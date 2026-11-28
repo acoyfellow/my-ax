@@ -854,6 +854,10 @@
 
   async function refreshRemoteTurn(sessionId = currentSessionId()) {
     if (!sessionId || sessionId === "unknown") return;
+    if (piTranscript && !piTranscript.busy && wsState.conn === "live") {
+      remoteTurn = null;
+      return;
+    }
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/turn`, { credentials: "include" });
       if (!response.ok) return;
@@ -1403,6 +1407,8 @@
     reactionsByMsg = {};
     clearPendingReaction();
     activeUserReaction = null;
+    remoteTurn = null;
+    turnState = idleStreamingTurnState;
     piTranscript = new PiTranscript();
     return `${proto}//${location.host}/agents/pi-chat/${encodeURIComponent(sessionId)}`;
   }
@@ -1619,7 +1625,13 @@
       }
     }
     if (sessionId && savingSnapshots) savedSnapshots.write(sessionId, piTranscript.toSnapshot());
-    if (piTranscript.busy !== (wsState.status === "running" || wsState.status === "thinking")) applyStatus(piTranscript.busy ? "running" : "idle");
+    if (!piTranscript.busy) {
+      remoteTurn = null;
+      if (turnState.tag === "active") turnState = idleStreamingTurnState;
+      if (wsState.status !== "idle" && wsState.status !== "done") applyStatus("idle");
+    } else if (wsState.status !== "running" && wsState.status !== "thinking") {
+      applyStatus("running");
+    }
     bootstrapPending = false;
     resumingExistingSession = false;
     sessionResumeVisible = false;
@@ -1675,6 +1687,12 @@
     if (frame.type === "pi_error") {
       liveLayerLine = null;
       activeTurnMetric = null;
+      remoteTurn = null;
+      if (turnState.tag === "active") turnState = idleStreamingTurnState;
+      if (!piTranscript.busy) {
+        piBusy = false;
+        applyStatus("idle");
+      }
       setLatestUserReaction("⚠️", "error");
       pushError(String(frame.message ?? "Message failed"));
       return true;
@@ -1682,6 +1700,12 @@
     if (frame.type === "pi_aborted") {
       liveLayerLine = null;
       activeTurnMetric = null;
+      remoteTurn = null;
+      if (turnState.tag === "active") turnState = idleStreamingTurnState;
+      if (!piTranscript.busy) {
+        piBusy = false;
+        applyStatus("idle");
+      }
       setLatestUserReaction("⏹️", "stopped");
       return true;
     }
