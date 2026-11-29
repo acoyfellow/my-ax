@@ -3,6 +3,7 @@ import { resolvePiModelChoice } from "./pi-engine/gateway-models";
 import { sanitizeThinkingLevel, type ThinkingLevel } from "./pi-engine/thinking-level";
 
 import { defaultContextPolicy, hasContextOverrides, sanitizeContextPolicy, type ContextPolicySettings } from "./context-management";
+import { defaultCustomClassifierConfig, hasClassifierOverrides, sanitizeCustomClassifierConfig, type CustomClassifierConfig } from "./custom-classifier";
 import { MAX_AGENT_INSTRUCTIONS_LENGTH } from "./agent-settings-limits";
 
 export { MAX_AGENT_INSTRUCTIONS_LENGTH };
@@ -14,6 +15,7 @@ export type AgentSettings = {
   instructions: string | null;
   showMetrics: boolean;
   context: ContextPolicySettings;
+  classifier: CustomClassifierConfig;
 };
 
 export type GlobalSettings = {
@@ -30,7 +32,15 @@ export type EffectiveSettings = {
 };
 
 export function defaultAgentSettings(): AgentSettings {
-  return { model: null, reasoning: null, layers: null, instructions: null, showMetrics: false, context: defaultContextPolicy() };
+  return {
+    model: null,
+    reasoning: null,
+    layers: null,
+    instructions: null,
+    showMetrics: false,
+    context: defaultContextPolicy(),
+    classifier: defaultCustomClassifierConfig(),
+  };
 }
 
 function sanitizeModel(raw: unknown): string | null {
@@ -54,11 +64,20 @@ export function sanitizeAgentSettings(raw: unknown): AgentSettings {
     instructions: sanitizeInstructions(source.instructions),
     showMetrics: source.showMetrics === true,
     context: sanitizeContextPolicy(source.context),
+    classifier: sanitizeCustomClassifierConfig(source.classifier),
   };
 }
 
 export function hasAgentOverrides(settings: AgentSettings): boolean {
-  return settings.model !== null || settings.reasoning !== null || settings.layers !== null || settings.instructions !== null || settings.showMetrics || hasContextOverrides(settings.context);
+  return (
+    settings.model !== null ||
+    settings.reasoning !== null ||
+    settings.layers !== null ||
+    settings.instructions !== null ||
+    settings.showMetrics ||
+    hasContextOverrides(settings.context) ||
+    hasClassifierOverrides(settings.classifier)
+  );
 }
 
 export function resolveEffectiveSettings(agent: AgentSettings, global: GlobalSettings): EffectiveSettings {

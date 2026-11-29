@@ -4,6 +4,17 @@
   import { PI_ENGINE_MODEL_CHOICES } from "../pi-engine/pi-model-choices";
   import { VERIFIED_LAYER_OPTIONS, MAX_MODEL_LAYERS, DEFAULT_LAYER_IDS } from "../model-layers";
   import { MAX_AGENT_INSTRUCTIONS_LENGTH } from "../agent-settings-limits";
+  import {
+    CLASSIFIER_PRESETS,
+    MAX_CLASSIFIER_TEXT_LENGTH,
+    defaultCustomClassifierConfig,
+    type ClassifierAction,
+    type ClassifierEngine,
+    type ClassifierHook,
+    type ClassifierStatus,
+    type ClassifierVerdict,
+    type CustomClassifierConfig,
+  } from "../custom-classifier";
 
   type Tab = "general" | "context" | "experiments" | "hooks";
   const TABS: readonly { id: Tab; label: string }[] = [
@@ -37,8 +48,30 @@
   type LayerMode = "default" | "0" | "1" | "2" | "3";
   const REASONING_CHOICES = ["low", "medium", "high"] as const;
   const LAYER_MODES: readonly LayerMode[] = ["default", "0", "1", "2", "3"];
+  const CLASSIFIER_ENGINES: readonly { id: ClassifierEngine; label: string }[] = [
+    { id: "clef", label: "Clef" },
+    { id: "warden", label: "INT8 pack" },
+  ];
+  const CLASSIFIER_HOOKS: readonly { id: ClassifierHook; label: string }[] = [
+    { id: "turn", label: "Turn" },
+    { id: "tool", label: "Tool" },
+    { id: "both", label: "Both" },
+  ];
+  const CLASSIFIER_ACTIONS: readonly { id: ClassifierAction; label: string }[] = [
+    { id: "shadow", label: "Shadow" },
+    { id: "ask", label: "Ask" },
+    { id: "block", label: "Block" },
+    { id: "route_fast", label: "Fast" },
+  ];
 
   let open = $state(false);
+  let classifier = $state<CustomClassifierConfig>(defaultCustomClassifierConfig());
+  let classifierStatus = $state<ClassifierStatus | null>(null);
+  let classifierTestInput = $state("");
+  let classifierTestBusy = $state(false);
+  let classifierTestVerdict = $state<ClassifierVerdict | null>(null);
+  let classifierNotice = $state("");
+  let classifierUploadBusy = $state(false);
   let docked = $state(true);
   let savedFlash = $state(false);
   let sessionId = $state("");
@@ -128,13 +161,14 @@
   });
   const barScale = $derived(snapshot ? Math.max(snapshot.compactAtTokens, snapshot.activeTokens, 1) : 1);
 
-  function applySettings(settings: { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean; context?: ContextPolicy }) {
+  function applySettings(settings: { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean; context?: ContextPolicy; classifier?: CustomClassifierConfig }) {
     const context = settings.context;
     autoCompact = boolToTri(context?.autoCompact ?? null);
     compactAt = context?.compactAtTokens ?? null;
     keepRecent = context?.keepRecentTokens ?? null;
     preserveFirst = boolToTri(context?.preserveFirstMessage ?? null);
     compactionNotes = context?.compactionNotes ?? "";
+    classifier = settings.classifier ? { ...defaultCustomClassifierConfig(), ...settings.classifier } : defaultCustomClassifierConfig();
     showMetrics = settings.showMetrics;
     model = settings.model ?? "";
     reasoning = settings.reasoning ?? "";
@@ -156,7 +190,91 @@
       instructions: instructions.trim() || null,
       showMetrics,
       context: contextPayload(),
+      classifier: { ...classifier },
     };
+  }
+
+  async function refreshClassifierStatus() {
+    try {
+      const response = await fetch(`${sessionUrl}/classifier`, { credentials: "include" });
+      const body = await response.json();
+      if (response.ok && body?.ok) classifierStatus = body.result;
+    } catch {}
+  }
+
+  function applyClassifierPreset(presetConfig: Partial<CustomClassifierConfig>) {
+    classifier = { ...classifier, ...presetConfig, enabled: true };
+    classifierTestVerdict = null;
+    classifierNotice = "";
+  }
+
+  async function runClassifierTest() {
+    const sample = classifierTestInput.trim();
+    if (!sample) return;
+    classifierTestBusy = true;
+    classifierNotice = "";
+    try {
+      const phase = classifier.hook === "turn" ? "turn" : "tool";
+      const response = await fetch(`${sessionUrl}/classifier/test`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ phase, text: sample, config: { ...classifier, enabled: true } }),
+      });
+      const body = await response.json();
+      if (!response.ok || !body?.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
+      classifierTestVerdict = body.result.verdict;
+    } catch (err) {
+      classifierNotice = err instanceof Error ? err.message : String(err);
+    } finally {
+      classifierTestBusy = false;
+    }
+  }
+
+  async function uploadWeightsFile(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    classifierUploadBusy = true;
+    classifierNotice = "";
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
+      const response = await fetch(`${sessionUrl}/classifier/weights`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ base64: btoa(binary) }),
+      });
+      const body = await response.json();
+      if (!response.ok || !body?.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
+      classifierNotice = `Loaded gen ${body.result.generation} (${(body.result.bytes / 1024).toFixed(1)} KB)`;
+      await refreshClassifierStatus();
+    } catch (err) {
+      classifierNotice = err instanceof Error ? err.message : String(err);
+    } finally {
+      classifierUploadBusy = false;
+    }
+  }
+
+  async function resetClassifier(clearCustomWeights = false) {
+    classifierNotice = "";
+    try {
+      const response = await fetch(`${sessionUrl}/classifier/reset`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ clearCustomWeights }),
+      });
+      const body = await response.json();
+      if (!response.ok || !body?.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
+      classifierStatus = body.result;
+      classifierNotice = clearCustomWeights ? "Restored built-in gen 1 pack." : "Cleared state and verdict log.";
+    } catch (err) {
+      classifierNotice = err instanceof Error ? err.message : String(err);
+    }
   }
 
   function contextPayload(): ContextPolicy {
@@ -235,8 +353,12 @@
     createdHook = null;
     hookLabel = "";
     hooks = [];
+    classifierStatus = null;
+    classifierTestVerdict = null;
+    classifierNotice = "";
     void loadHooks();
     void refreshSnapshot();
+    void refreshClassifierStatus();
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/agent-settings`, { credentials: "include" });
       const body = await response.json();
@@ -310,7 +432,17 @@
   }
 
   async function resetAll() {
-    if (await persist({ model: null, reasoning: null, layers: null, instructions: null, showMetrics: false, context: { autoCompact: null, compactAtTokens: null, keepRecentTokens: null, preserveFirstMessage: null, compactionNotes: null } })) {
+    if (
+      await persist({
+        model: null,
+        reasoning: null,
+        layers: null,
+        instructions: null,
+        showMetrics: false,
+        context: { autoCompact: null, compactAtTokens: null, keepRecentTokens: null, preserveFirstMessage: null, compactionNotes: null },
+        classifier: defaultCustomClassifierConfig(),
+      })
+    ) {
       savedFlash = true;
       setTimeout(() => (savedFlash = false), 1600);
     }
@@ -628,6 +760,129 @@
         <input type="checkbox" bind:checked={showMetrics} />
         <span>Show 4 turn metrics (first response, reasoning, approval, finish)</span>
       </label>
+
+      <div class="clf-box" data-agent-classifier>
+        <div class="clf-head">
+          <span>Custom classifier</span>
+          <label class="clf-toggle">
+            <input type="checkbox" bind:checked={classifier.enabled} />
+            <span>{classifier.enabled ? "On" : "Off"}</span>
+          </label>
+        </div>
+
+        <div class="clf-presets">
+          {#each CLASSIFIER_PRESETS as preset (preset.id)}
+            <button type="button" class="clf-chip" onclick={() => applyClassifierPreset(preset.config)}>{preset.label}</button>
+          {/each}
+        </div>
+
+        <div class="agent-settings__field">
+          <span>Engine</span>
+          <div class="agent-settings__seg" role="radiogroup" aria-label="Classifier engine">
+            {#each CLASSIFIER_ENGINES as item (item.id)}
+              <button type="button" role="radio" aria-checked={classifier.engine === item.id} onclick={() => (classifier.engine = item.id)}>{item.label}</button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="agent-settings__field">
+          <span>Run on</span>
+          <div class="agent-settings__seg" role="radiogroup" aria-label="Classifier hook">
+            {#each CLASSIFIER_HOOKS as item (item.id)}
+              <button type="button" role="radio" aria-checked={classifier.hook === item.id} onclick={() => (classifier.hook = item.id)}>{item.label}</button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="agent-settings__field">
+          <span>On match</span>
+          <div class="agent-settings__seg" role="radiogroup" aria-label="Classifier action">
+            {#each CLASSIFIER_ACTIONS as item (item.id)}
+              <button type="button" role="radio" aria-checked={classifier.action === item.id} onclick={() => (classifier.action = item.id)}>{item.label}</button>
+            {/each}
+          </div>
+        </div>
+
+        {#if classifier.engine === "clef"}
+          <label class="agent-settings__field">
+            <span>Question</span>
+            <input type="text" maxlength={MAX_CLASSIFIER_TEXT_LENGTH} bind:value={classifier.question} placeholder="Does this touch prod or secrets?" />
+          </label>
+          <label class="agent-settings__field">
+            <span>Trigger when</span>
+            <textarea rows="2" maxlength={MAX_CLASSIFIER_TEXT_LENGTH} bind:value={classifier.triggerCriteria}></textarea>
+          </label>
+          <details class="ctx-disclosure">
+            <summary><span>Safe criteria &amp; fallback</span></summary>
+            <div class="ctx-disclosure__body">
+              <label class="agent-settings__field">
+                <span>Safe when</span>
+                <textarea rows="2" maxlength={MAX_CLASSIFIER_TEXT_LENGTH} bind:value={classifier.safeCriteria}></textarea>
+              </label>
+              <label class="agent-settings__check">
+                <input type="checkbox" bind:checked={classifier.failClosed} />
+                <span>Fail closed if Clef times out</span>
+              </label>
+            </div>
+          </details>
+        {:else}
+          <div class="clf-warden-meta">
+            <span class="ctx-muted">
+              {#if classifierStatus}
+                gen {classifierStatus.packGeneration} · {(classifierStatus.packBytes / 1024).toFixed(1)} KB{classifierStatus.isCustomPack ? " (custom)" : ""} · {classifierStatus.stepCount} steps · {classifierStatus.blockedCount} flagged
+              {:else}
+                16.6 KB INT8 pack · 0 floats · h[32]
+              {/if}
+            </span>
+            <div class="clf-warden-actions">
+              <label class="clf-upload-btn">
+                <input type="file" accept=".bin,application/octet-stream" onchange={uploadWeightsFile} disabled={classifierUploadBusy} hidden />
+                <span>{classifierUploadBusy ? "Loading…" : "Upload .bin"}</span>
+              </label>
+              <button type="button" onclick={() => resetClassifier(false)}>Reset h[32]</button>
+              {#if classifierStatus?.isCustomPack}
+                <button type="button" onclick={() => resetClassifier(true)}>Restore gen 1</button>
+              {/if}
+            </div>
+          </div>
+        {/if}
+
+        <div class="clf-test">
+          <div class="agent-settings__row">
+            <input type="text" aria-label="Test classifier input" placeholder="Test prompt or shell cmd…" bind:value={classifierTestInput} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); void runClassifierTest(); } }} />
+            <button type="button" onclick={runClassifierTest} disabled={classifierTestBusy || !classifierTestInput.trim()}>{classifierTestBusy ? "…" : "Test"}</button>
+          </div>
+          {#if classifierTestVerdict}
+            <div class="clf-verdict" class:clf-verdict--hit={classifierTestVerdict.triggered}>
+              <strong>{classifierTestVerdict.triggered ? "TRIGGERED" : "ALLOW"}</strong>
+              <span>{classifierTestVerdict.label}</span>
+              <span>{classifierTestVerdict.ms}ms</span>
+            </div>
+          {/if}
+          {#if classifierNotice}<p class="ctx-muted">{classifierNotice}</p>{/if}
+        </div>
+
+        <details class="ctx-disclosure" ontoggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) void refreshClassifierStatus(); }}>
+          <summary>
+            <span>Recent verdicts</span>
+            <small>{classifierStatus?.recentVerdicts.length ?? 0}</small>
+          </summary>
+          <div class="ctx-disclosure__body">
+            {#if classifierStatus?.recentVerdicts.length}
+              {#each classifierStatus.recentVerdicts.slice(0, 10) as row (row.at + row.input)}
+                <div class="clf-log-row">
+                  <span class="clf-dot" class:clf-dot--hit={row.triggered}></span>
+                  <span class="clf-log-meta">{row.phase}·{row.label}</span>
+                  <span class="ctx-preview" title={row.input}>{row.input}</span>
+                  <span class="clf-log-ms">{row.ms}ms</span>
+                </div>
+              {/each}
+            {:else}
+              <p class="ctx-muted">No verdicts recorded yet.</p>
+            {/if}
+          </div>
+        </details>
+      </div>
     </div>
 
     </div>
@@ -763,6 +1018,24 @@
   .ctx-summary summary { cursor: pointer; font-size: 12px; color: var(--fg-mut); }
   .ctx-summary pre { margin-top: 6px; max-height: 180px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
   .agent-settings__error { font-size: 12px; color: var(--color-danger, #d33); }
+  .clf-box { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .clf-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 600; }
+  .clf-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--fg-mut); cursor: pointer; }
+  .clf-presets { display: flex; flex-wrap: wrap; gap: 5px; }
+  .clf-chip { font-size: 11px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--color-surface-1); color: var(--fg-mut); }
+  .clf-chip:hover { color: var(--fg); border-color: var(--fg-mut); }
+  .clf-warden-meta { display: flex; flex-direction: column; gap: 8px; }
+  .clf-warden-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .clf-warden-actions > button, .clf-upload-btn { height: 28px; padding: 0 10px; font-size: 12px; border: 1px solid var(--line); border-radius: 7px; display: inline-flex; align-items: center; cursor: pointer; background: var(--color-surface-1); color: var(--fg); }
+  .clf-test { display: flex; flex-direction: column; gap: 6px; }
+  .clf-verdict { display: flex; align-items: center; gap: 8px; font-size: 11.5px; padding: 5px 8px; border-radius: 7px; background: var(--color-surface-1); color: var(--fg-mut); font-variant-numeric: tabular-nums; }
+  .clf-verdict strong { color: #22c55e; }
+  .clf-verdict--hit strong { color: var(--color-danger, #e11d48); }
+  .clf-log-row { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
+  .clf-dot { width: 6px; height: 6px; border-radius: 999px; background: #22c55e; flex: none; }
+  .clf-dot--hit { background: var(--color-danger, #e11d48); }
+  .clf-log-meta { flex: none; font-size: 11px; color: var(--fg-mut); }
+  .clf-log-ms { flex: none; font-size: 11px; color: var(--fg-mut); font-variant-numeric: tabular-nums; }
   @media (max-width: 320px), (max-height: 260px) {
     .agent-settings__body { gap: 8px; padding: 8px 10px; }
     .agent-settings__tabs { overflow-x: auto; scrollbar-width: none; }

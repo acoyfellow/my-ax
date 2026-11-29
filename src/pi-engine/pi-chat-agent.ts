@@ -4,8 +4,12 @@ import { createRegistry, Harness, type EntryRecord } from "@earendil-works/pi-du
 import { Agent, type Connection, type WSMessage } from "agents-pi";
 import type { ConversationWatch, Report } from "@earendil-works/pi-durable";
 import { agentModel, inboxLength, isCompacting, liveDoc, viewEvents, type ViewEvent, type WatchedView } from "./view-events";
-import { sanitizeLayerIds } from "../model-layers";
+import { FAST_ROUTED_MODEL_ID, sanitizeLayerIds } from "../model-layers";
 import { combineInstructions, defaultAgentSettings, resolveEffectiveSettings, sanitizeAgentSettings, type AgentSettings } from "../agent-settings";
+import { MAX_CLASSIFIER_LOG, MAX_CLASSIFIER_WEIGHT_BYTES, sanitizeCustomClassifierConfig, type ClassifierStatus, type ClassifierVerdict } from "../custom-classifier";
+import { createDecision } from "../routes/decisions";
+import { classifierGateExtension, runCustomClassifier, type PersistedWardenState } from "./custom-classifier-runner";
+import { decodeBase64Bytes, defaultWardenPackBytes, parseWardenPack } from "./warden-engine";
 import { sanitizeThinkingLevel, type ThinkingLevel } from "./thinking-level";
 import { LayerTurnController, runClefJointRouter, type LayerAiBinding, type LayerFrame } from "./model-layers-runner";
 import { readUploadBytes } from "../uploads";
@@ -133,6 +137,28 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.registry.install(createToolSearchExtension());
       this.registry.install(compactionQualityExtension(() => this.readAgentSettings().context));
       this.registry.install(chatMemoryExtension(() => ({ read: () => this.ctx.storage.kv.get<string>("chat-memory") ?? "", write: (text) => this.ctx.storage.kv.put("chat-memory", text) })));
+      this.registry.install(
+        classifierGateExtension({
+          readConfig: () => this.readAgentSettings().classifier,
+          getAi: () => this.env.AI as unknown as LayerAiBinding | undefined,
+          readWardenPack: () => this.readClassifierWeights(),
+          readWardenState: () => this.readClassifierWardenState(),
+          writeWardenState: (state) => this.writeClassifierWardenState(state),
+          recordVerdict: (verdict) => this.appendClassifierVerdict(verdict),
+          askOwnerApproval: (question) => this.requestClassifierDecision(question),
+          onVerdict: (verdict) => {
+            if (!verdict.triggered) return;
+            this.emitLayerFrame({
+              type: "pi_layer",
+              kind: "status",
+              turnId: crypto.randomUUID(),
+              text: `Classifier (${verdict.engine}:${verdict.label} · ${verdict.enforced})`,
+              toolName: verdict.toolName ?? "classifier",
+              approval: verdict.enforced === "asked",
+            });
+          },
+        }),
+      );
       const opened = Harness.open(storage, { models, registry: this.registry, settings: () => ({ compaction: compactionSettingsWithOverride(PI_MODEL_WINDOWS, this.readAgentSettings().context) }), onWake, onReport: logHarnessReport, telemetry: new SpanLogContext(() => this.chatId(), this.recordSpan) }, context);
       this.rawHarness = opened;
       return opened;
@@ -278,7 +304,63 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         let targetModel = effective.model;
         let routedModel: string | null = null;
         let routerDecision: Awaited<ReturnType<typeof runClefJointRouter>> | null = null;
-        if (routerIdx >= 0) {
+        const classifierConfig = this.readAgentSettings().classifier;
+        if (classifierConfig.enabled && (classifierConfig.hook === "turn" || classifierConfig.hook === "both")) {
+          const { verdict, nextWardenState } = await runCustomClassifier({
+            ai: aiBinding,
+            config: classifierConfig,
+            phase: "turn",
+            text: frame.text ?? "",
+            wardenPackBytes: this.readClassifierWeights(),
+            wardenState: this.readClassifierWardenState(),
+            mutateState: true,
+          });
+          if (nextWardenState) this.writeClassifierWardenState(nextWardenState);
+          if (verdict.triggered && classifierConfig.action === "block") {
+            const enforced: ClassifierVerdict = { ...verdict, enforced: "blocked" };
+            this.appendClassifierVerdict(enforced);
+            connection.send(
+              JSON.stringify({
+                type: "pi_error",
+                operationId: frame.operationId,
+                message: `Blocked by custom classifier (${verdict.engine}:${verdict.label}).`,
+              }),
+            );
+            return;
+          }
+          if (verdict.triggered && classifierConfig.action === "ask") {
+            const decision = await this.requestClassifierDecision(
+              `Allow this turn? Classifier (${verdict.engine}:${verdict.label}) flagged: ${(frame.text ?? "").slice(0, 140)}`,
+            );
+            const enforced: ClassifierVerdict = { ...verdict, enforced: "asked" };
+            this.appendClassifierVerdict(enforced);
+            connection.send(
+              JSON.stringify({
+                type: "pi_error",
+                operationId: frame.operationId,
+                message: `Approval requested (decision ${decision.id}) before running this turn.`,
+              }),
+            );
+            return;
+          }
+          if (verdict.triggered && classifierConfig.action === "route_fast") {
+            targetModel = FAST_ROUTED_MODEL_ID;
+            routedModel = FAST_ROUTED_MODEL_ID;
+            this.appendClassifierVerdict({ ...verdict, enforced: "routed_fast" });
+            this.emitLayerFrame({
+              type: "pi_layer",
+              kind: "route",
+              turnId,
+              route: "fast",
+              targetModel: FAST_ROUTED_MODEL_ID,
+              topic: `classifier:${verdict.engine}`,
+              ms: verdict.ms,
+            });
+          } else {
+            this.appendClassifierVerdict(verdict);
+          }
+        }
+        if (routerIdx >= 0 && !routedModel) {
           routerDecision = await runClefJointRouter(aiBinding, frame.text ?? "", requestedModel, (frame.attachments ?? []).length > 0);
           if (routerDecision.route === "fast") {
             targetModel = routerDecision.targetModel;
@@ -442,6 +524,99 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     this.cachedAgentSettings = merged;
     this.cachedSlimView = null;
     return merged;
+  }
+
+  private readClassifierWeights(): Uint8Array {
+    const stored = this.ctx.storage.kv.get<string>("classifier:weights");
+    if (stored) {
+      try {
+        return decodeBase64Bytes(stored);
+      } catch {}
+    }
+    return defaultWardenPackBytes();
+  }
+
+  private readClassifierWardenState(): PersistedWardenState | undefined {
+    return this.ctx.storage.kv.get<PersistedWardenState>("classifier:state") ?? undefined;
+  }
+
+  private writeClassifierWardenState(state: PersistedWardenState): void {
+    this.ctx.storage.kv.put("classifier:state", state);
+  }
+
+  private readClassifierLog(): ClassifierVerdict[] {
+    const raw = this.ctx.storage.kv.get<ClassifierVerdict[]>("classifier:log");
+    return Array.isArray(raw) ? raw : [];
+  }
+
+  private appendClassifierVerdict(verdict: ClassifierVerdict): void {
+    const next = [verdict, ...this.readClassifierLog()].slice(0, MAX_CLASSIFIER_LOG);
+    this.ctx.storage.kv.put("classifier:log", next);
+  }
+
+  private async requestClassifierDecision(question: string): Promise<{ id: string }> {
+    const owner = this.identity().email.toLowerCase();
+    const decision = await createDecision(this.env, owner, this.chatId(), question, ["Allow once", "Deny"]);
+    if (!decision.reused) {
+      const ctx = this.sharedToolContext();
+      await ctx
+        .notifyOwner({
+          kind: "job.needs_input",
+          title: "My AX classifier check",
+          body: question.slice(0, 160),
+          href: decision.href,
+          decision: { id: decision.id, options: ["Allow once", "Deny"] },
+        })
+        .catch(() => undefined);
+    }
+    return { id: decision.id };
+  }
+
+  async getClassifierStatus(): Promise<ClassifierStatus> {
+    const hasCustom = Boolean(this.ctx.storage.kv.get<string>("classifier:weights"));
+    const pack = parseWardenPack(this.readClassifierWeights());
+    const state = this.readClassifierWardenState();
+    return {
+      packGeneration: pack.generation,
+      packBytes: pack.byteLength,
+      isCustomPack: hasCustom,
+      stepCount: state?.stepCount ?? 0,
+      blockedCount: state?.blockedCount ?? 0,
+      recentVerdicts: this.readClassifierLog(),
+    };
+  }
+
+  async testClassifier(input: { phase?: "turn" | "tool"; text: string; toolName?: string; config?: unknown }): Promise<{ verdict: ClassifierVerdict }> {
+    const config = input.config ? sanitizeCustomClassifierConfig(input.config) : this.readAgentSettings().classifier;
+    const { verdict } = await runCustomClassifier({
+      ai: this.env.AI as unknown as LayerAiBinding | undefined,
+      config,
+      phase: "test",
+      text: String(input.text ?? ""),
+      toolName: input.toolName,
+      wardenPackBytes: this.readClassifierWeights(),
+      wardenState: this.readClassifierWardenState(),
+      mutateState: false,
+    });
+    return { verdict };
+  }
+
+  async uploadClassifierWeights(base64: string): Promise<{ generation: number; bytes: number }> {
+    const raw = decodeBase64Bytes(base64);
+    if (raw.byteLength > MAX_CLASSIFIER_WEIGHT_BYTES) {
+      throw new Error(`Weight pack exceeds ${MAX_CLASSIFIER_WEIGHT_BYTES} bytes`);
+    }
+    const pack = parseWardenPack(raw);
+    this.ctx.storage.kv.put("classifier:weights", base64);
+    this.ctx.storage.kv.delete("classifier:state");
+    return { generation: pack.generation, bytes: pack.byteLength };
+  }
+
+  async resetClassifierState(clearCustomWeights = false): Promise<ClassifierStatus> {
+    this.ctx.storage.kv.delete("classifier:state");
+    this.ctx.storage.kv.delete("classifier:log");
+    if (clearCustomWeights) this.ctx.storage.kv.delete("classifier:weights");
+    return this.getClassifierStatus();
   }
 
   private machineRunner(): MachineToolRunner {

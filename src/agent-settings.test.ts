@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { combineInstructions, defaultAgentSettings, resolveEffectiveSettings, sanitizeAgentSettings } from "./agent-settings";
+import { defaultCustomClassifierConfig } from "./custom-classifier";
 import { PI_ENGINE_MODEL_CHOICES } from "./pi-engine/gateway-models";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("defaults inherit everything", () => {
-  assert.deepEqual(defaultAgentSettings(), { model: null, reasoning: null, layers: null, instructions: null, showMetrics: false, context: { autoCompact: null, compactAtTokens: null, keepRecentTokens: null, preserveFirstMessage: null, compactionNotes: null } });
+  assert.deepEqual(defaultAgentSettings(), { model: null, reasoning: null, layers: null, instructions: null, showMetrics: false, context: { autoCompact: null, compactAtTokens: null, keepRecentTokens: null, preserveFirstMessage: null, compactionNotes: null }, classifier: defaultCustomClassifierConfig() });
 });
 
 test("sanitize drops invalid values and keeps valid ones", () => {

@@ -282,6 +282,74 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { settings }, next_actions: [] });
   });
 
+  app.get("/api/sessions/:id/classifier", async (c) => {
+    const id = c.req.param("id");
+    const identity = c.get("identity");
+    if (!(await requireOwnedSession(c.env, id, identity.email))) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+    }
+    const { openPiChat } = await import("../pi-engine/routes");
+    const status = await rpc.query("PiChat.getClassifierStatus", async () => (await openPiChat(c.env, identity.email, id)).getClassifierStatus());
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: status, next_actions: [] });
+  });
+
+  app.post("/api/sessions/:id/classifier/test", async (c) => {
+    const id = c.req.param("id");
+    const identity = c.get("identity");
+    if (!(await requireOwnedSession(c.env, id, identity.email))) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+    }
+    const body = await c.req.json<{ phase?: "turn" | "tool"; text?: string; toolName?: string; config?: unknown }>().catch(() => ({}) as { phase?: "turn" | "tool"; text?: string; toolName?: string; config?: unknown });
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!text) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "text is required" }, next_actions: [] }, 400);
+    }
+    const { openPiChat } = await import("../pi-engine/routes");
+    const result = await rpc.command("PiChat.testClassifier", async () =>
+      (await openPiChat(c.env, identity.email, id)).testClassifier({
+        phase: body.phase === "tool" ? "tool" : "turn",
+        text,
+        toolName: typeof body.toolName === "string" ? body.toolName : undefined,
+        config: body.config,
+      }),
+    );
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result, next_actions: [] });
+  });
+
+  app.post("/api/sessions/:id/classifier/weights", async (c) => {
+    const id = c.req.param("id");
+    const identity = c.get("identity");
+    if (!(await requireOwnedSession(c.env, id, identity.email))) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+    }
+    const body = await c.req.json<{ base64?: string }>().catch(() => ({}) as { base64?: string });
+    const base64 = typeof body.base64 === "string" ? body.base64.trim() : "";
+    if (!base64) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "base64 pack is required" }, next_actions: [] }, 400);
+    }
+    const { openPiChat } = await import("../pi-engine/routes");
+    try {
+      const result = await rpc.command("PiChat.uploadClassifierWeights", async () => (await openPiChat(c.env, identity.email, id)).uploadClassifierWeights(base64));
+      return c.json<ApiResponse>({ ok: true, command: c.req.path, result, next_actions: [] });
+    } catch (err) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: err instanceof Error ? err.message : String(err) }, next_actions: [] }, 400);
+    }
+  });
+
+  app.post("/api/sessions/:id/classifier/reset", async (c) => {
+    const id = c.req.param("id");
+    const identity = c.get("identity");
+    if (!(await requireOwnedSession(c.env, id, identity.email))) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+    }
+    const body = await c.req.json<{ clearCustomWeights?: boolean }>().catch(() => ({}) as { clearCustomWeights?: boolean });
+    const { openPiChat } = await import("../pi-engine/routes");
+    const result = await rpc.command("PiChat.resetClassifierState", async () =>
+      (await openPiChat(c.env, identity.email, id)).resetClassifierState(body.clearCustomWeights === true),
+    );
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result, next_actions: [] });
+  });
+
   app.get("/api/sessions/:id/tile", async (c) => {
     const panel = await readSessionTilePanel(c.env, c.get("identity"), c.req.param("id"));
     if (!panel) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
