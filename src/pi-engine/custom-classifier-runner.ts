@@ -132,7 +132,9 @@ export async function runCustomClassifier(input: RunCustomClassifierInput): Prom
     ]);
     if (timer) clearTimeout(timer);
     const answer = reply?.answers?.match;
-    if (!answer || typeof answer.value !== "boolean") {
+    const hasNoul = typeof answer?.noul === "number" && Number.isFinite(answer.noul);
+    const hasValue = typeof answer?.value === "boolean";
+    if (!answer || (!hasNoul && !hasValue)) {
       return {
         verdict: {
           at: now(),
@@ -150,16 +152,17 @@ export async function runCustomClassifier(input: RunCustomClassifierInput): Prom
         nextWardenState: input.wardenState,
       };
     }
-    const confidence = typeof answer.noul === "number" && Number.isFinite(answer.noul) ? Number(answer.noul.toFixed(3)) : undefined;
+    const triggered = hasValue ? Boolean(answer.value) : Number(answer.noul) >= 0.5;
+    const confidence = hasNoul ? Number(Number(answer.noul).toFixed(3)) : undefined;
     return {
       verdict: {
         at: now(),
         phase,
         engine: "clef",
         action: config.action,
-        triggered: answer.value,
+        triggered,
         enforced: "none",
-        label: answer.value ? "triggered" : "allow",
+        label: triggered ? "triggered" : "allow",
         ...(confidence !== undefined ? { confidence } : {}),
         ms: Math.max(0, now() - started),
         input: snippet,

@@ -90,6 +90,19 @@ test("Clef custom classifier returns triggered verdict and respects failClosed o
   const safe = await runCustomClassifier({ ai: fakeAi, config: cfg, phase: "turn", text: "run local tests" });
   assert.equal(safe.verdict.triggered, false);
 
+  const wireOnlyAi = {
+    async run(_model: string, input: Record<string, unknown>) {
+      const stateText = String(input.state ?? "");
+      return { answers: { match: { noul: stateText.includes("prod") ? 0.94 : 0.07 } } };
+    },
+  };
+  const wireHit = await runCustomClassifier({ ai: wireOnlyAi, config: cfg, phase: "turn", text: "push to prod" });
+  assert.equal(wireHit.verdict.triggered, true);
+  assert.equal(wireHit.verdict.confidence, 0.94);
+  const wireSafe = await runCustomClassifier({ ai: wireOnlyAi, config: cfg, phase: "turn", text: "echo hi" });
+  assert.equal(wireSafe.verdict.triggered, false);
+  assert.equal(wireSafe.verdict.confidence, 0.07);
+
   const slowAi = { run: () => new Promise(() => {}) };
   const failOpen = await runCustomClassifier({ ai: slowAi, config: { ...cfg, failClosed: false }, phase: "turn", text: "hello", deadlineMs: 10 });
   assert.equal(failOpen.verdict.triggered, false);
