@@ -63,6 +63,7 @@ import { sanitizeLayerIds } from "./model-layers";
 import { registerVoiceRoutes } from "./routes/voice";
 import { registerTerminalRoutes } from "./routes/terminal";
 import { registerWorkspaceDirectoryRoutes } from "./routes/workspaces";
+import { scoutPreviewMiddleware } from "./scout-preview";
 import { bridgeOrigins, requestOriginGuard } from "./request-origin-guard";
 import { registerErrorRoutes } from "./routes/errors";
 import { registerCapabilityRoutes } from "./routes/capabilities";
@@ -94,6 +95,7 @@ export { PiChatAgent } from "./pi-engine/pi-chat-agent";
 export { ConnectorAgent } from "./connector-agent";
 export { RigPipeline } from "./rig-pipeline-workflow";
 const app = new Hono<AppEnv>();
+app.use("*", scoutPreviewMiddleware);
 
 // Fail loud on missing CORE secrets only. The two below are required for the
 // worker's own crypto (bridge tickets + at-rest encryption). Everything else

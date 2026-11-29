@@ -90,4 +90,13 @@ log "PROVEN: the factory review receipt records a live preview verification"
 ( cd "$ROOT" && npm run check >/dev/null 2>&1 ) || fail "npm run check does not pass"
 log "PROVEN: npm run check exits 0"
 
+SCOUT_BIN="${SCOUT_CLI:-$ROOT/../scout/bin/scout.mjs}"
+if [ "${SKIP_SCOUT:-0}" != "1" ] && [ -f "$SCOUT_BIN" ]; then
+  if node "$SCOUT_BIN" hunt "$BASE" --header "cf-access-token: $TOKEN" --auto; then
+    log "PROVEN: scout WebMCP preview hunt passed with 0 invariant failures"
+  else
+    fail "scout WebMCP preview hunt reported invariant failure(s) on $BASE"
+  fi
+fi
+
 printf '\n# pass preview-per-pr: PR #%s has an isolated preview behind Access, running its own head, verified by the factory\n' "$PR"
