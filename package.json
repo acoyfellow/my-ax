@@ -154,7 +154,7 @@
     "test:workspace-mcp": "tsx --test src/workspace-mcp.test.ts src/session-turn.test.ts src/control-plane-mcp.test.ts",
     "test:client-error-evidence": "tsx --test src/ui/client-error-evidence.test.ts",
     "test:deployable-config": "tsx --test src/deployable-config.test.ts",
-    "test:preview-isolation": "tsx --test src/preview-isolation.test.ts",
+    "test:preview-isolation": "tsx --test src/preview-isolation.test.ts src/scout-preview.test.ts",
     "verify:preview-isolation": "node scripts/verify-preview-isolation.mjs",
     "test:bootstrap-resume": "tsx --test src/ui/bootstrap-resume.test.ts",
     "test:image-attachment": "tsx --test src/attachment-reference.test.ts src/attachment-alignment.test.ts src/attachment-part-shape.test.ts",
