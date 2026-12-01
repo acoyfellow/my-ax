@@ -109,11 +109,15 @@
     } catch {}
   }
 
-  async function refreshApp() {
+  let lastDeskAppFetchedAt = 0;
+
+  async function refreshApp(force = false) {
+    if (!force && lastDeskAppFetchedAt > 0 && Date.now() - lastDeskAppFetchedAt < 3000) return;
     try {
       const response = await fetch("/api/desk/app", { credentials: "include" });
       if (!response.ok) return;
       const body = await response.json();
+      lastDeskAppFetchedAt = Date.now();
       deskApp = parseDeskApp(body?.result);
       pushStateToApp();
     } catch {}
@@ -207,8 +211,8 @@
 
 <svelte:window onkeydown={(event) => { if (open && event.key === "Escape") closePanel(); }} onpointerup={endDrag} onpointercancel={endDrag} />
 
-<button use:portal type="button" class="desk-scrim" aria-label="Close desk" tabindex="-1" onclick={closePanel} data-open={scrimBlocksInput(open, drag) ? "1" : "0"}></button>
-<section use:portal id="desk-drawer" class="desk-drawer" data-desk-panel="" data-open={open ? "1" : "0"} data-dragging={drag ? "1" : "0"} aria-label="Desk" aria-hidden={!open && !drag} inert={!open}
+<button use:portal type="button" class="desk-scrim" aria-label="Close desk" aria-hidden={!scrimBlocksInput(open, drag)} tabindex="-1" onclick={closePanel} data-open={scrimBlocksInput(open, drag) ? "1" : "0"}></button>
+<section use:portal id="desk-drawer" class="desk-drawer" role="dialog" aria-modal="true" data-desk-panel="" data-open={open ? "1" : "0"} data-dragging={drag ? "1" : "0"} aria-label="Desk" aria-hidden={!open && !drag} inert={!open}
   style:transform={drag ? `translateY(calc(-100% + ${drag.offset + drag.overshoot}px))` : undefined}>
   <button type="button" class="desk-drawer__close" onclick={closePanel} aria-label="Close desk" title="Close (Esc)">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>

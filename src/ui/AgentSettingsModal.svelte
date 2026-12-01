@@ -194,10 +194,14 @@
     };
   }
 
-  async function refreshClassifierStatus() {
+  import { fetchSessionContextShared, invalidateContextCache } from "./session-list-cache";
+  let modalLoadEpoch = 0;
+
+  async function refreshClassifierStatus(targetId = sessionId, epoch = modalLoadEpoch) {
     try {
-      const response = await fetch(`${sessionUrl}/classifier`, { credentials: "include" });
+      const response = await fetch(`/api/sessions/${encodeURIComponent(targetId)}/classifier`, { credentials: "include" });
       const body = await response.json();
+      if (epoch !== modalLoadEpoch || sessionId !== targetId) return;
       if (response.ok && body?.ok) classifierStatus = body.result;
     } catch {}
   }
@@ -293,18 +297,21 @@
     if (!response.ok || !json?.ok) throw new Error(json?.error?.message ?? `HTTP ${response.status}`);
   }
 
-  async function refreshSnapshot() {
+  async function refreshSnapshot(targetId = sessionId, epoch = modalLoadEpoch, force = false) {
     measuring = true;
     try {
-      const response = await fetch(`${sessionUrl}/context`, { credentials: "include" });
-      const body = await response.json();
-      if (!response.ok || !body?.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
+      if (force) invalidateContextCache(targetId);
+      const body = await fetchSessionContextShared(targetId, { force });
+      if (epoch !== modalLoadEpoch || sessionId !== targetId) return;
+      if (!body || body.ok === false || !body.result) throw new Error(body?.error?.message ?? "Failed to load context");
       snapshot = body.result;
-      window.dispatchEvent(new Event("my-ax:context-changed"));
+      window.dispatchEvent(new CustomEvent("my-ax:context-summary", { detail: { sessionId: targetId, summary: body.result } }));
     } catch (err) {
-      contextNotice = err instanceof Error ? err.message : String(err);
+      if (epoch === modalLoadEpoch && sessionId === targetId) {
+        contextNotice = err instanceof Error ? err.message : String(err);
+      }
     } finally {
-      measuring = false;
+      if (epoch === modalLoadEpoch && sessionId === targetId) measuring = false;
     }
   }
 
@@ -314,7 +321,7 @@
     try {
       await action();
       contextNotice = done;
-      await refreshSnapshot();
+      await refreshSnapshot(sessionId, modalLoadEpoch, true);
     } catch (err) {
       contextNotice = err instanceof Error ? err.message : String(err);
     } finally {
@@ -343,6 +350,7 @@
   }
 
   async function loadFor(id: string, nextTitle?: string) {
+    const epoch = ++modalLoadEpoch;
     sessionId = id;
     title = nextTitle || sessionState.title || "Untitled";
     error = "";
@@ -356,16 +364,17 @@
     classifierStatus = null;
     classifierTestVerdict = null;
     classifierNotice = "";
-    void loadHooks();
-    void refreshSnapshot();
-    void refreshClassifierStatus();
+    void loadHooks(id, epoch);
+    void refreshSnapshot(id, epoch);
+    void refreshClassifierStatus(id, epoch);
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/agent-settings`, { credentials: "include" });
       const body = await response.json();
+      if (epoch !== modalLoadEpoch || sessionId !== id) return;
       if (!response.ok || !body?.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
-      if (sessionId === id) applySettings(body.result.settings);
+      applySettings(body.result.settings);
     } catch (err) {
-      if (sessionId === id) error = err instanceof Error ? err.message : String(err);
+      if (epoch === modalLoadEpoch && sessionId === id) error = err instanceof Error ? err.message : String(err);
     }
   }
 
@@ -382,6 +391,7 @@
   }
 
   function close() {
+    modalLoadEpoch += 1;
     open = false;
     confirmingReset = false;
   }
@@ -402,10 +412,12 @@
   });
 
   async function persist(body: unknown) {
+    const targetId = sessionId;
+    const epoch = modalLoadEpoch;
     saving = true;
     error = "";
     try {
-      const response = await fetch(`${sessionUrl}/agent-settings`, {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(targetId)}/agent-settings`, {
         method: "PUT",
         credentials: "include",
         headers: { "content-type": "application/json" },
@@ -413,14 +425,14 @@
       });
       const json = await response.json();
       if (!response.ok || !json?.ok) throw new Error(json?.error?.message ?? `HTTP ${response.status}`);
-      applySettings(json.result.settings);
-      window.dispatchEvent(new CustomEvent("my-ax:agent-settings-saved", { detail: { sessionId, settings: json.result.settings } }));
+      if (epoch === modalLoadEpoch && sessionId === targetId) applySettings(json.result.settings);
+      window.dispatchEvent(new CustomEvent("my-ax:agent-settings-saved", { detail: { sessionId: targetId, settings: json.result.settings } }));
       return true;
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      if (epoch === modalLoadEpoch && sessionId === targetId) error = err instanceof Error ? err.message : String(err);
       return false;
     } finally {
-      saving = false;
+      if (epoch === modalLoadEpoch && sessionId === targetId) saving = false;
     }
   }
 
@@ -448,10 +460,11 @@
     }
   }
 
-  async function loadHooks() {
+  async function loadHooks(targetId = sessionId, epoch = modalLoadEpoch) {
     try {
-      const response = await fetch(`${sessionUrl}/hooks`, { credentials: "include" });
+      const response = await fetch(`/api/sessions/${encodeURIComponent(targetId)}/hooks`, { credentials: "include" });
       const body = await response.json();
+      if (epoch !== modalLoadEpoch || sessionId !== targetId) return;
       if (response.ok && body?.ok) hooks = body.hooks;
     } catch {}
   }

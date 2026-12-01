@@ -47,8 +47,11 @@
 
   async function refreshItems(current: ActiveToken) {
     if (current.kind === "slash") {
+      clearTimeout(mentionTimer);
+      mentionSeq += 1;
       loading = commandCache === null;
       const all = await loadCommands().catch(() => []);
+      if (!sameToken(token, current)) return;
       loading = false;
       if (!commandsEnabled) { token = null; return; }
       items = filterCommands(all, current.query).map((command) => ({ kind: "command", command }));
@@ -84,6 +87,9 @@
 
   function syncToken(next: ActiveToken | null) {
     if (!next) {
+      clearTimeout(mentionTimer);
+      mentionSeq += 1;
+      loading = false;
       if (token !== null) token = null;
       if (dismissedAt !== null) dismissedAt = null;
       if (items.length) items = [];

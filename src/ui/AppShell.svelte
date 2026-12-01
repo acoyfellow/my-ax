@@ -60,6 +60,8 @@
     if (!sessionState.id) return;
     window.dispatchEvent(new CustomEvent("my-ax:agent-settings-open", { detail: { sessionId: sessionState.id, title: sessionState.title } }));
   }
+  import { createSessionAsyncGuard, fetchSessionContextShared, invalidateContextCache } from "./session-list-cache";
+  const contextSummaryGuard = createSessionAsyncGuard();
   type ContextSummary = { activeTokens: number; compactAtTokens: number; percentOfCompact: number; compacting: boolean; compactionCount: number };
   let contextSummary = $state<ContextSummary | null>(null);
   const formatTokens = (tokens: number) => (tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1)}M` : tokens >= 1000 ? `${(tokens / 1000).toFixed(tokens >= 100_000 ? 0 : 1)}K` : String(tokens));
@@ -72,11 +74,11 @@
     const detail = (event as CustomEvent<{ sessionId?: string; summary?: ContextSummary }>).detail;
     if (detail?.sessionId === sessionState.id && detail.summary) contextSummary = detail.summary;
   }
-  async function fetchContextSummary(id: string) {
+  async function fetchContextSummary(id: string, force = false) {
+    const token = contextSummaryGuard.next();
     try {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/context`);
-      if (!response.ok || sessionState.id !== id) return;
-      const body = await response.json().catch(() => null);
+      const body = await fetchSessionContextShared(id, { force });
+      if (!contextSummaryGuard.isCurrent(token, id, sessionState.id)) return;
       const r = body?.result;
       if (!r || typeof r.activeTokens !== "number") return;
       contextSummary = {
@@ -89,7 +91,10 @@
     } catch {}
   }
   function onContextRefresh() {
-    if (sessionState.id) void fetchContextSummary(sessionState.id);
+    if (sessionState.id) {
+      invalidateContextCache(sessionState.id);
+      void fetchContextSummary(sessionState.id, true);
+    }
   }
   function onCompactingEvent(event: Event) {
     const detail = (event as CustomEvent<{ sessionId?: string; compacting?: boolean }>).detail;
@@ -99,15 +104,19 @@
   }
   $effect(() => {
     const id = sessionState.id;
+    contextSummaryGuard.invalidate();
     contextSummary = null;
     if (id) void fetchContextSummary(id);
   });
   function onOverrides(event: Event) {
-    const detail = (event as CustomEvent<{ active?: boolean }>).detail;
+    const detail = (event as CustomEvent<{ sessionId?: string | null; active?: boolean }>).detail;
+    if (detail?.sessionId !== undefined && detail.sessionId !== sessionState.id) return;
     hasAgentOverrides = Boolean(detail?.active);
   }
   function onSaved(event: Event) {
-    const settings = (event as CustomEvent<{ settings?: Record<string, unknown> }>).detail?.settings;
+    const detail = (event as CustomEvent<{ sessionId?: string; settings?: Record<string, unknown> }>).detail;
+    if (detail?.sessionId && detail.sessionId !== sessionState.id) return;
+    const settings = detail?.settings;
     hasAgentOverrides = Boolean(settings && Object.entries(settings).some(([key, value]) => (key === "context" ? Object.values((value as Record<string, unknown>) ?? {}).some((inner) => inner !== null) : value !== null && value !== false)));
     if (sessionState.id) void fetchContextSummary(sessionState.id);
   }

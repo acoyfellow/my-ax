@@ -958,9 +958,11 @@
   let modelSearchResults = $state<{ id: string; label?: string }[]>([]);
   let modelSearchMsg = $state<string | null>(null);
   let modelSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  let modelSearchSeq = 0;
   function onModelSearchInput(e: Event) {
     const q = (e.target as HTMLInputElement).value.trim();
     modelSearch = q;
+    const seq = ++modelSearchSeq;
     if (modelSearchTimer) clearTimeout(modelSearchTimer);
     if (!q) {
       modelSearchResults = [];
@@ -972,15 +974,19 @@
       try {
         const response = await fetch(`/api/models/catalog?q=${encodeURIComponent(q)}`);
         const body = await response.json();
+        if (seq !== modelSearchSeq) return;
         const models = body?.result?.data ?? [];
         modelSearchResults = [...new Map(models.map((model: { id: string }) => [model.id, model])).values()] as typeof modelSearchResults;
         modelSearchMsg = models.length ? null : "No matching models.";
       } catch {
+        if (seq !== modelSearchSeq) return;
         modelSearchMsg = "Model search failed.";
       }
     }, 180);
   }
   function chooseFromCatalog(m: { id: string; label?: string; reasoning?: boolean }) {
+    modelSearchSeq += 1;
+    if (modelSearchTimer) clearTimeout(modelSearchTimer);
     setModel(m.id, m.label ?? m.id, !!m.reasoning);
     modelSearch = "";
     modelSearchResults = [];

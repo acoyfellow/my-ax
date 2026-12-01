@@ -64,6 +64,7 @@
   import { captureConfig, frameDimensions, frameFilename } from "./webcam-frame";
   import { sessionTurnLocksComposer, type SessionTurnState } from "../session-turn";
   import { shouldApplyRemoteTurnResponse } from "./remote-turn-guard";
+  import { createSessionAsyncGuard, fetchSessionsShared } from "./session-list-cache";
   import { isScheduledJobRunMessage } from "../jobs-prompt";
   import { decideComposerKey, isMobileComposer } from "./composer-keys";
   import {
@@ -197,16 +198,37 @@
     renderPiTranscript();
   }
   const savedSnapshots = new PiSnapshotStore(typeof localStorage === "undefined" ? null : localStorage);
+  const inFlightPiLive = new Map<string, Promise<PiSnapshot | null>>();
+  const recentPiLiveCache = new Map<string, { fetchedAt: number; snapshot: PiSnapshot | null }>();
   function fetchPiLive(sessionId: string): Promise<PiSnapshot | null> {
     const early = (window as unknown as { __MY_AX_EARLY_LIVE__?: { id: string; promise: Promise<any> } }).__MY_AX_EARLY_LIVE__;
     if (early?.id === sessionId) {
       delete (window as unknown as { __MY_AX_EARLY_LIVE__?: unknown }).__MY_AX_EARLY_LIVE__;
-      return early.promise.then((body) => (Array.isArray(body?.result?.entries) ? (body.result as PiSnapshot) : null));
+      return early.promise.then((body) => {
+        const snap = Array.isArray(body?.result?.entries) ? (body.result as PiSnapshot) : null;
+        recentPiLiveCache.set(sessionId, { fetchedAt: Date.now(), snapshot: snap });
+        return snap;
+      });
     }
-    return fetch(`/api/pi/chats/${encodeURIComponent(sessionId)}/live`, { credentials: "include" })
+    const cachedLive = recentPiLiveCache.get(sessionId);
+    if (cachedLive && Date.now() - cachedLive.fetchedAt <= 3000) {
+      return Promise.resolve(cachedLive.snapshot);
+    }
+    const existing = inFlightPiLive.get(sessionId);
+    if (existing) return existing;
+    const req: Promise<PiSnapshot | null> = fetch(`/api/pi/chats/${encodeURIComponent(sessionId)}/live`, { credentials: "include" })
       .then((response) => (response.ok ? response.json() : null))
-      .then((body) => (Array.isArray(body?.result?.entries) ? (body.result as PiSnapshot) : null))
-      .catch(() => null);
+      .then((body) => {
+        const snap = Array.isArray(body?.result?.entries) ? (body.result as PiSnapshot) : null;
+        recentPiLiveCache.set(sessionId, { fetchedAt: Date.now(), snapshot: snap });
+        return snap;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (inFlightPiLive.get(sessionId) === req) inFlightPiLive.delete(sessionId);
+      });
+    inFlightPiLive.set(sessionId, req);
+    return req;
   }
   function applyEarlySnapshot(sessionId: string, pending: Promise<PiSnapshot | null>) {
     const transcript = piTranscript;
@@ -238,14 +260,14 @@
   async function prefetchRecentChats() {
     if (prefetchStarted) return;
     prefetchStarted = true;
-    const body = await fetch(`/api/sessions?limit=${PREFETCH_CHAT_LIMIT}`, { credentials: "include" }).then((response) => response.json()).catch(() => null);
-    const rows: Array<{ id: string; engine?: string }> = body?.result?.sessions ?? [];
+    const body = await fetchSessionsShared(PREFETCH_CHAT_LIMIT);
+    const rows = body?.result?.sessions ?? [];
     for (const row of rows.slice(0, PREFETCH_CHAT_LIMIT)) {
-      if (row.engine !== "pi" || savedSnapshots.read(row.id)) continue;
+      if (row.engine !== "pi" || row.id === readTabSession() || savedSnapshots.read(row.id)) continue;
       if (document.visibilityState !== "visible") return;
       rememberSessionEngine(row.id, "pi");
-      const live = await fetch(`/api/pi/chats/${encodeURIComponent(row.id)}/live`, { credentials: "include" }).then((response) => response.json()).catch(() => null);
-      if (live?.result?.entries) savedSnapshots.write(row.id, { ...live.result, busy: false, partial: null, tools: [] });
+      const live = await fetchPiLive(row.id);
+      if (live?.entries) savedSnapshots.write(row.id, { ...live, busy: false, partial: null, tools: [] });
     }
   }
   let savingSnapshots = false;
@@ -1776,19 +1798,25 @@
   type AgentSettingsView = { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean };
   let agentSettings = $state<AgentSettingsView | null>(null);
 
-  function applyAgentSettings(settings: AgentSettingsView | null | undefined) {
+  const agentSettingsGuard = createSessionAsyncGuard();
+  const pendingDecisionGuard = createSessionAsyncGuard();
+
+  function applyAgentSettings(settings: AgentSettingsView | null | undefined, targetSessionId = readTabSession()) {
     agentSettings = settings ?? null;
     const active = Boolean(settings && Object.values(settings).some((value) => value !== null && value !== false));
-    window.dispatchEvent(new CustomEvent("my-ax:agent-settings-overrides", { detail: { sessionId: readTabSession(), active } }));
+    window.dispatchEvent(new CustomEvent("my-ax:agent-settings-overrides", { detail: { sessionId: targetSessionId, active } }));
   }
 
-  async function refreshAgentSettings() {
-    const id = readTabSession();
-    if (!id) { applyAgentSettings(null); return; }
+  async function refreshAgentSettings(targetId = readTabSession()) {
+    const id = targetId;
+    const token = agentSettingsGuard.next();
+    if (!id) { applyAgentSettings(null, null); return; }
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/agent-settings`, { credentials: "include" });
+      if (!response.ok) return;
       const body = await response.json();
-      applyAgentSettings(body?.result?.settings);
+      if (!agentSettingsGuard.isCurrent(token, id, readTabSession())) return;
+      applyAgentSettings(body?.result?.settings, id);
     } catch {}
   }
 
@@ -1868,12 +1896,15 @@
   }
 
   async function refreshPendingDecision(sessionId: string | null) {
+    const token = pendingDecisionGuard.next();
     pendingDecision = null;
     if (!sessionId) return;
     try {
       const response = await fetch(`/api/decisions/pending?sessionId=${encodeURIComponent(sessionId)}`, { credentials: "include" });
       if (!response.ok) return;
-      pendingDecision = (await response.json())?.result?.decision ?? null;
+      const body = await response.json();
+      if (!pendingDecisionGuard.isCurrent(token, sessionId, readTabSession())) return;
+      pendingDecision = body?.result?.decision ?? null;
     } catch {}
   }
 
@@ -1949,6 +1980,7 @@
     voiceClient = null;
     voiceReady = false;
     void refreshPendingDecision(id);
+    void refreshAgentSettings(id);
     void refreshActiveSessionTitle(id);
     void refreshRemoteTurn(id);
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -1964,18 +1996,28 @@
   async function refreshActiveSessionTitle(id: string) {
     const epoch = captureTitleEpoch();
     try {
-      const body = await fetch("/api/sessions?limit=100", { credentials: "include" }).then((response) => response.json());
-      const row = body?.result?.sessions?.find((session: any) => session.id === id);
-      // Drop the server title if the active session changed or a newer local
-      // title (rename/fork) landed while this fetch was in flight.
-      if (row?.name && readTabSession() === id && isTitleEpochCurrent(epoch)) setActiveSession(id, row.name);
+      const shared = await fetchSessionsShared(50);
+      let row = shared?.result?.sessions?.find((session) => session.id === id);
+      if (!row) {
+        const body = await fetch("/api/sessions?limit=100", { credentials: "include" }).then((response) => response.json());
+        row = body?.result?.sessions?.find((session: any) => session.id === id);
+      }
+      if (row?.name && readTabSession() === id && isTitleEpochCurrent(epoch)) setActiveSession(id, String(row.name));
     } catch {}
   }
 
   async function latestServerSessionId(): Promise<string | null> {
-    const response = await fetch("/api/sessions?limit=1", { credentials: "include" });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = await response.json();
+    const body = await fetchSessionsShared(50);
+    if (!body) {
+      const response = await fetch("/api/sessions?limit=1", { credentials: "include" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const fallback = await response.json();
+      const first = fallback?.result?.sessions?.[0];
+      const id = first?.id;
+      if (typeof id !== "string" || !id) return null;
+      if (first.engine === "pi" || first.engine === "think") rememberSessionEngine(id, first.engine);
+      return id;
+    }
     const first = body?.result?.sessions?.[0];
     const id = first?.id;
     if (typeof id !== "string" || !id) return null;

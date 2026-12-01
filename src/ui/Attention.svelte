@@ -275,7 +275,7 @@
     {#if unread > 0}<span class="absolute top-0.5 right-0.5 min-w-3 h-3 px-0.5 rounded-full bg-brand text-white text-[8px] leading-3 text-center">{unread > 9 ? "9+" : unread}</span>{/if}
   </NavIconButton>
   <button use:portal type="button" class="notif-scrim" data-open={open ? "1" : "0"} tabindex="-1" aria-label="Close notifications" aria-hidden={!open} onclick={closePanel}></button>
-  <aside use:portal class="notif-rail" data-attention-owner-panel="" data-open={open ? "1" : "0"} aria-label="Notifications" aria-hidden={!open} inert={!open}>
+  <aside use:portal class="notif-rail" role="dialog" aria-modal="true" data-attention-owner-panel="" data-open={open ? "1" : "0"} aria-label="Notifications" aria-hidden={!open} inert={!open}>
     <header class="notif-rail__bar">
       {#if selectedId}
         <button type="button" onclick={showList} class="modal-panel__control" aria-label="Back to notifications">←</button>

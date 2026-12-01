@@ -4,6 +4,7 @@
   import { sessionSignalOf, type SessionSignal } from "./session-signal";
   import { recurringJobCount, recurringJobText } from "./session-job-indicator";
   import { emptyListView } from "./session-list-empty";
+  import { fetchSessionsShared, invalidateSessionsCache } from "./session-list-cache";
   // 1:1 port of src/views/SessionsSidebar.tsx + the conversations-sidebar
   // block of chat.js (~250 lines: refreshSessions, loadMoreSessions,
   // buildSessionRow, renameSession, deleteSession, switchToSession,
@@ -326,31 +327,45 @@
     return [...new Map(rows.map((row) => [row.id, row])).values()];
   }
 
+  let sessionsLoadSeq = 0;
+
   async function refreshQuietly() {
+    const seq = ++sessionsLoadSeq;
+    const archivedSnapshot = showArchived;
     try {
       const r = await fetch(sessionsUrl(), { credentials: "include" });
       if (!r.ok) return;
       const d = await r.json();
+      if (seq !== sessionsLoadSeq || showArchived !== archivedSnapshot) return;
       const fresh = uniqueSessions(d?.result?.sessions ?? []);
       const freshIds = new Set(fresh.map((row) => row.id));
       sessions = [...fresh, ...sessions.filter((row) => !freshIds.has(row.id))];
     } catch {}
   }
 
-  async function refresh() {
+  async function refresh(options: { force?: boolean } = {}) {
+    const seq = ++sessionsLoadSeq;
+    const archivedSnapshot = showArchived;
     loading = sessions.length === 0;
     errorText = null;
     cursor = null;
     const titleEpoch = captureTitleEpoch();
     try {
       const requestedId = readTabSession();
-      const r = await fetch(sessionsUrl(), {
-        credentials: "include",
-      });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      const d = await r.json();
+      let d: any;
+      if (!archivedSnapshot) {
+        d = await fetchSessionsShared(PAGE_SIZE, { force: Boolean(options.force) });
+        if (!d) throw new Error("Failed to load sessions");
+      } else {
+        const r = await fetch(sessionsUrl(), {
+          credentials: "include",
+        });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        d = await r.json();
+      }
+      if (seq !== sessionsLoadSeq || showArchived !== archivedSnapshot) return;
       sessions = uniqueSessions(d?.result?.sessions ?? []);
-      if (!showArchived) saveSessions(sessions);
+      if (!archivedSnapshot) saveSessions(sessions);
       const active = sessions.find((row) => row.id === requestedId);
       // Chat bootstrap can choose the latest server session while this eager
       // sidebar fetch is in flight. Do not let a stale pre-bootstrap null reset
@@ -362,9 +377,9 @@
       // Scroll the active row into view after the next paint.
       if (open) setTimeout(scrollActiveIntoView, 100);
     } catch (err: any) {
-      errorText = err?.message || String(err);
+      if (seq === sessionsLoadSeq) errorText = err?.message || String(err);
     } finally {
-      loading = false;
+      if (seq === sessionsLoadSeq) loading = false;
     }
   }
 
@@ -705,7 +720,11 @@
     window.addEventListener("my-ax:sessions-open", openSidebar);
     window.addEventListener("my-ax:sessions-close", close);
     window.addEventListener("my-ax:sessions-toggle", toggle);
-    window.addEventListener("my-ax:sessions-refresh", refresh);
+    const onForcedRefresh = () => {
+      invalidateSessionsCache();
+      void refresh({ force: true });
+    };
+    window.addEventListener("my-ax:sessions-refresh", onForcedRefresh);
     const rowForEvent = (event: Event) => sessions.find((row) => row.id === (event as CustomEvent<{ sessionId?: string }>).detail?.sessionId);
     const onTileEdit = (event: Event) => { const row = rowForEvent(event); if (row) void editTileSource(row); };
     const onTileReset = () => { void refreshQuietly(); };
@@ -733,7 +752,7 @@
       window.removeEventListener("my-ax:sessions-open", openSidebar);
       window.removeEventListener("my-ax:sessions-close", close);
       window.removeEventListener("my-ax:sessions-toggle", toggle);
-      window.removeEventListener("my-ax:sessions-refresh", refresh);
+      window.removeEventListener("my-ax:sessions-refresh", onForcedRefresh);
       window.removeEventListener(COMMAND_EVENT, onBuiltinCommand);
       clearInterval(statusPoll);
       window.removeEventListener("resize", onViewportResize);

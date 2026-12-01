@@ -189,6 +189,7 @@ export const Layout: FC<PropsWithChildren<LayoutProps>> = (props) => {
             constant above for the rationale. */}
         <script dangerouslySetInnerHTML={{ __html: ANTI_FLASH_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: VIEWPORT_SYNC_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: "(function(){try{var w=window.innerWidth;if(w<900)return;var raw=localStorage.getItem('my-ax-sessions-panel');var p=raw?JSON.parse(raw):null;var open=p&&typeof p.open==='boolean'?p.open:true;var req=p&&typeof p.width==='number'&&isFinite(p.width)?p.width:300;var room=Math.max(220,w-420);var clamped=Math.round(Math.min(Math.max(req,220),480,room));document.documentElement.style.setProperty('--sessions-dock-width',open?clamped+'px':'0px');}catch(_){}})();" }} />
         <script dangerouslySetInnerHTML={{ __html: pwaBootScript(props.buildId, props.buildTimestamp) }} />
         <script dangerouslySetInnerHTML={{ __html: EARLY_HISTORY_SCRIPT }} />
 

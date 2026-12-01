@@ -101,23 +101,54 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
       }
       try {
         const res = await origFetch(input, init);
-        network.push({ id: ++seq, method, url: safeUrl, status: res.status, ok: res.ok, durationMs: Math.round(performance.now() - started), faultId: active ? active.id : null });
-        if (network.length > 60) network.shift();
+        network.push({ id: ++seq, method, url: safeUrl, status: res.status, ok: res.ok, durationMs: Math.round(performance.now() - started), atMs: Math.round(started), faultId: active ? active.id : null });
+        if (network.length > 80) network.shift();
         return res;
       } catch (err) {
-        network.push({ id: ++seq, method, url: safeUrl, status: 0, ok: false, durationMs: Math.round(performance.now() - started), faultId: active ? active.id : null, error: String(err) });
+        network.push({ id: ++seq, method, url: safeUrl, status: 0, ok: false, durationMs: Math.round(performance.now() - started), atMs: Math.round(started), faultId: active ? active.id : null, error: String(err) });
         throw err;
       }
     };
   }
 
+  const isVisibleControl = (el) => {
+    if (!el || el.closest("[aria-hidden='true'], [inert]")) return false;
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || style.pointerEvents === "none" || parseFloat(style.opacity || "1") <= 0.01) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) return false;
+    if (rect.bottom <= 0 || rect.top >= window.innerHeight || rect.right <= 0 || rect.left >= window.innerWidth) return false;
+    let parent = el.parentElement;
+    while (parent && parent !== document.body) {
+      const ps = getComputedStyle(parent);
+      if (ps.visibility === "hidden" || ps.pointerEvents === "none" || parseFloat(ps.opacity || "1") <= 0.01) return false;
+      if (ps.overflow === "hidden" || ps.overflow === "clip" || ps.overflowX === "hidden" || ps.overflowY === "hidden") {
+        const pr = parent.getBoundingClientRect();
+        if (rect.right <= pr.left + 1 || rect.left >= pr.right - 1 || rect.bottom <= pr.top + 1 || rect.top >= pr.bottom - 1) return false;
+      }
+      parent = parent.parentElement;
+    }
+    return true;
+  };
+
+  const findActiveDialogRoot = () => {
+    const candidates = Array.from(document.querySelectorAll("[role='dialog'], [aria-modal='true'], dialog[open]")).filter((el) => {
+      if (el.closest("[aria-hidden='true'], [inert]")) return false;
+      const st = getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden" || st.pointerEvents === "none" || parseFloat(st.opacity || "1") <= 0.01) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 40 && r.height > 40 && r.right > 0 && r.left < window.innerWidth && r.bottom > 0 && r.top < window.innerHeight;
+    });
+    return candidates.length ? candidates[candidates.length - 1] : null;
+  };
+
   const findOccludedControls = () => {
     const blocked = [];
-    const els = Array.from(document.querySelectorAll("button, a[href], [role='button'], [data-scout-action]"));
+    const root = findActiveDialogRoot() || document;
+    const els = Array.from(root.querySelectorAll("button, a[href], [role='button'], [data-scout-action]"));
     for (const el of els.slice(0, 60)) {
+      if (!isVisibleControl(el)) continue;
       const rect = el.getBoundingClientRect();
-      if (rect.width < 8 || rect.height < 8) continue;
-      if (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) continue;
       const cx = Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
       const cy = Math.min(window.innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
       const top = document.elementFromPoint(cx, cy);
@@ -126,6 +157,21 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
       }
     }
     return blocked;
+  };
+
+  const findDuplicateFetches = () => {
+    const bursts = new Map();
+    const dups = [];
+    for (const n of network) {
+      if (n.method !== "GET" || !n.ok || n.faultId) continue;
+      const key = n.method + " " + n.url;
+      const times = bursts.get(key) || [];
+      const recent = times.filter((t) => n.atMs - t <= 2500);
+      recent.push(n.atMs);
+      bursts.set(key, recent);
+      if (recent.length === 2) dups.push(key);
+    }
+    return dups;
   };
 
   const discoverDomActions = () => {
@@ -223,6 +269,16 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
       expected: "0 occluded visible controls",
       actual: blocked.length + " occluded control(s)",
       detail: blocked.length === 0 ? "All sampled visible controls pass elementFromPoint." : "Occluded controls: " + blocked.slice(0, 5).join(", ")
+    });
+    const dupFetches = findDuplicateFetches();
+    checks.push({
+      id: "no_duplicate_fetches",
+      title: "No redundant identical GET bursts within 2.5s",
+      severity: "low",
+      ok: dupFetches.length === 0,
+      expected: "0 duplicate GET bursts",
+      actual: dupFetches.length + " duplicate burst(s)",
+      detail: dupFetches.length === 0 ? "No duplicate GET requests within 2.5s." : "Duplicate GET bursts: " + dupFetches.slice(0, 4).join(", ")
     });
     checks.push({
       id: "no_stuck_running_timer",

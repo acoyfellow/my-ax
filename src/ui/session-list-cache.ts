@@ -1,0 +1,120 @@
+export type SessionListRow = {
+  id: string
+  name?: string | null
+  engine?: string
+  [key: string]: unknown
+}
+
+export type SessionListPayload = {
+  ok?: boolean
+  result?: {
+    sessions?: SessionListRow[]
+    nextCursor?: string | null
+  }
+}
+
+type CacheEntry = {
+  limit: number
+  fetchedAt: number
+  data: SessionListPayload
+}
+
+const TTL_MS = 2500
+let inFlight: { limit: number; promise: Promise<SessionListPayload | null> } | null = null
+let cached: CacheEntry | null = null
+const contextInFlight = new Map<string, Promise<unknown>>()
+const contextCache = new Map<string, { fetchedAt: number; data: unknown }>()
+
+export function invalidateSessionsCache() {
+  cached = null
+  inFlight = null
+}
+
+export function invalidateContextCache(sessionId?: string) {
+  if (sessionId) {
+    contextCache.delete(sessionId)
+    contextInFlight.delete(sessionId)
+    return
+  }
+  contextCache.clear()
+  contextInFlight.clear()
+}
+
+export async function fetchSessionContextShared(
+  sessionId: string,
+  options: { force?: boolean; fetcher?: typeof fetch } = {}
+): Promise<any> {
+  const now = Date.now()
+  const hit = contextCache.get(sessionId)
+  if (!options.force && hit && now - hit.fetchedAt <= TTL_MS) return hit.data
+  const existing = !options.force ? contextInFlight.get(sessionId) : undefined
+  if (existing) return existing
+  const doFetch = options.fetcher ?? fetch
+  const req: Promise<any> = (async () => {
+    try {
+      const response = await doFetch(`/api/sessions/${encodeURIComponent(sessionId)}/context`, { credentials: "include" })
+      if (!response.ok) return null
+      const body = (await response.json().catch(() => null)) as { ok?: boolean; result?: unknown } | null
+      if (body && body.ok !== false && body.result) {
+        contextCache.set(sessionId, { fetchedAt: Date.now(), data: body })
+      }
+      return body
+    } catch {
+      return null
+    }
+  })()
+  contextInFlight.set(sessionId, req)
+  void req.finally(() => {
+    if (contextInFlight.get(sessionId) === req) contextInFlight.delete(sessionId)
+  })
+  return req
+}
+
+export async function fetchSessionsShared(
+  minLimit = 50,
+  options: { force?: boolean; fetcher?: typeof fetch } = {}
+): Promise<SessionListPayload | null> {
+  const effectiveLimit = Math.max(50, minLimit)
+  const now = Date.now()
+  if (!options.force && cached && cached.limit >= effectiveLimit && now - cached.fetchedAt <= TTL_MS) {
+    return cached.data
+  }
+  if (!options.force && inFlight && inFlight.limit >= effectiveLimit) {
+    return inFlight.promise
+  }
+  const doFetch = options.fetcher ?? fetch
+  const promise: Promise<SessionListPayload | null> = (async () => {
+    try {
+      const response = await doFetch(`/api/sessions?limit=${effectiveLimit}`, { credentials: "include" })
+      if (!response.ok) return null
+      const body = (await response.json().catch(() => null)) as SessionListPayload | null
+      if (body && Array.isArray(body.result?.sessions)) {
+        cached = { limit: effectiveLimit, fetchedAt: Date.now(), data: body }
+      }
+      return body
+    } catch {
+      return null
+    }
+  })()
+  inFlight = { limit: effectiveLimit, promise }
+  void promise.finally(() => {
+    if (inFlight?.promise === promise) inFlight = null
+  })
+  return promise
+}
+
+export function createSessionAsyncGuard() {
+  let epoch = 0
+  return {
+    next() {
+      epoch += 1
+      return epoch
+    },
+    invalidate() {
+      epoch += 1
+    },
+    isCurrent(token: number, expectedSessionId: string | null, activeSessionId: string | null) {
+      return token === epoch && expectedSessionId !== null && expectedSessionId === activeSessionId
+    }
+  }
+}
