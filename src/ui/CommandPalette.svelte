@@ -110,8 +110,11 @@
 {/if}
 
 <style>
-  .palette-backdrop { position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.45); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
-  .palette { width: min(640px, 92vw); border-radius: 12px; background: var(--color-bg, #fff); color: var(--color-fg, inherit); box-shadow: 0 20px 60px rgba(0,0,0,.35); overflow: hidden; }
+  .palette-backdrop { position: fixed; inset: 0; z-index: 80; background: rgb(0 0 0 / 0.38); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; animation: palette-fade-in 160ms ease; }
+  .palette { width: min(640px, 92vw); border-radius: 12px; background: var(--color-bg, #fff); color: var(--color-fg, inherit); box-shadow: 0 20px 60px rgb(0 0 0 / 0.35); overflow: hidden; animation: palette-pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1); }
+  @keyframes palette-fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes palette-pop-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .palette-backdrop, .palette { animation: none; } }
   .palette input { width: 100%; padding: 14px 16px; font-size: 15px; border: 0; border-bottom: 1px solid var(--color-line, rgba(127,127,127,.25)); background: transparent; outline: none; }
   .palette ul { max-height: 52vh; overflow-y: auto; overflow-x: hidden; padding: 4px; }
   .palette li button { display: grid; min-width: 0; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; font-size: 13px; }

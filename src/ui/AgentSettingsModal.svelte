@@ -385,6 +385,7 @@
       close();
       return;
     }
+    window.dispatchEvent(new Event("my-ax:attention-close"));
     tab = nextTab;
     const sameSession = open && sessionId === detail.sessionId;
     open = true;
@@ -541,12 +542,15 @@
         snapshot = { ...snapshot, compacting: Boolean(detail.compacting) };
       }
     };
+    const onClose = () => { if (open) close(); };
     window.addEventListener("my-ax:agent-settings-open", onOpen);
+    window.addEventListener("my-ax:agent-settings-close", onClose);
     window.addEventListener("my-ax:context-compacting", onCompacting);
     window.addEventListener("keydown", onKey);
     return () => {
       mq.removeEventListener("change", syncDock);
       window.removeEventListener("my-ax:agent-settings-open", onOpen);
+      window.removeEventListener("my-ax:agent-settings-close", onClose);
       window.removeEventListener("my-ax:context-compacting", onCompacting);
       window.removeEventListener("keydown", onKey);
     };
@@ -560,14 +564,15 @@
       <h2>{title}</h2>
       <span class="agent-settings__sub">This chat · <code>{sessionId.slice(0, 8)}</code></span>
     </div>
-    <button type="button" class="modal-panel__control" aria-label="Close agent settings" title="Close (Esc)" onclick={close}>×</button>
+    <button type="button" class="ax-icon-btn" aria-label="Close agent settings" title="Close (Esc)" onclick={close}>×</button>
   </header>
   <div class="agent-settings__body">
-
-    <div class="agent-settings__tabs" role="tablist" aria-label="Agent settings sections">
-      {#each TABS as item (item.id)}
-        <button type="button" role="tab" aria-selected={tab === item.id} onclick={() => (tab = item.id)}>{item.label}</button>
-      {/each}
+    <div class="agent-settings__tabs-wrap">
+      <div class="agent-settings__tabs" role="tablist" aria-label="Agent settings sections">
+        {#each TABS as item (item.id)}
+          <button type="button" role="tab" aria-selected={tab === item.id} onclick={() => (tab = item.id)}>{item.label}</button>
+        {/each}
+      </div>
     </div>
 
     <div class="agent-settings__content">
@@ -959,8 +964,9 @@
   .agent-inspector__scrim[data-open="1"] { opacity: 1; pointer-events: auto; }
   @media (prefers-reduced-motion: reduce) { .agent-inspector, .agent-inspector__scrim { transition: none; } }
   .agent-settings__head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 48px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--line); }
-  .agent-settings__body { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 12px 14px 14px; min-height: 0; }
-  .agent-settings__content { flex: 1; min-height: 0; overflow-y: auto; padding-right: 2px; }
+  .agent-settings__body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .agent-settings__tabs-wrap { flex: none; padding: 12px 14px 0; }
+  .agent-settings__content { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 14px; }
   .agent-settings__id { min-width: 0; }
   .agent-settings__head h2 { font-size: 14px; font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .agent-settings__sub { display: flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.2; color: var(--fg-mut); }
@@ -968,25 +974,31 @@
   .agent-settings__field { display: flex; flex-direction: column; gap: 6px; }
   .agent-settings__field > span { font-size: 12px; font-weight: 600; color: var(--fg-mut); }
   .agent-settings__field small { align-self: flex-end; font-size: 11px; color: var(--fg-mut); }
-  .agent-inspector select, .agent-inspector textarea { width: 100%; padding: 6px 8px; font-size: 13px; background: var(--color-surface-1); color: var(--fg); border: 1px solid var(--line); border-radius: 7px; }
-  .agent-settings__seg { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--color-surface-1); }
-  .agent-settings__seg > button { flex: 1; height: 28px; font-size: 12px; border-radius: 6px; color: var(--fg-mut); text-transform: capitalize; }
-  .agent-settings__seg > button[aria-checked="true"] { background: var(--bg); color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+  .agent-inspector select, .agent-inspector textarea, .agent-inspector input[type="text"] { width: 100%; padding: 6px 8px; font-size: 13px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 7px; transition: border-color 120ms, box-shadow 120ms; }
+  .agent-inspector select:focus-visible, .agent-inspector textarea:focus-visible, .agent-inspector input[type="text"]:focus-visible { outline: none; border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 22%, transparent); }
+  .agent-inspector input[type="text"] { flex: 1; min-width: 0; }
+  .agent-settings__seg { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--color-surface-1); }
+  .agent-settings__seg > button { flex: 1; height: 28px; font-size: 12px; font-weight: 500; border: 1px solid transparent; border-radius: 6px; color: var(--fg-mut); text-transform: capitalize; transition: color 120ms, background 120ms, border-color 120ms; }
+  .agent-settings__seg > button:hover { color: var(--fg); }
+  .agent-settings__seg > button[aria-checked="true"] { background: var(--bg); color: var(--fg); border-color: var(--line); box-shadow: none; }
   .agent-settings__row { display: flex; gap: 8px; }
-  .agent-settings__row > button, .agent-settings__foot > button { height: 30px; padding: 0 12px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 7px; }
-  .agent-settings__foot { flex: none; display: flex; justify-content: space-between; padding-top: 10px; border-top: 1px solid var(--line); }
-  .agent-settings__save { background: var(--fg); color: var(--bg); border-color: var(--fg) !important; }
+  .agent-settings__row > button, .agent-settings__foot > button { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; font-size: 12.5px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); transition: color 120ms, border-color 120ms, background 120ms; }
+  .agent-settings__row > button:hover:not(:disabled), .agent-settings__foot > button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--surface-2); }
+  .agent-settings__foot { flex: none; display: flex; justify-content: space-between; gap: 8px; padding: 10px 14px 14px; border-top: 1px solid var(--line); }
+  .agent-settings__save { background: var(--fg) !important; color: var(--bg) !important; border-color: var(--fg) !important; }
+  .agent-settings__save:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 88%, var(--bg)) !important; border-color: color-mix(in srgb, var(--fg) 88%, var(--bg)) !important; }
   .agent-settings__section { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
   .agent-settings__section > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--fg-mut); }
   .agent-settings__section[open] > summary { margin-bottom: 8px; }
   .agent-settings__check { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--fg-mut); }
-  .agent-inspector input[type="text"] { flex: 1; min-width: 0; padding: 6px 8px; font-size: 13px; background: var(--color-surface-1); color: var(--fg); border: 1px solid var(--line); border-radius: 7px; }
   .agent-settings__hook { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
   .agent-settings__hook code { font-size: 11px; word-break: break-all; color: var(--fg-mut); }
-  .agent-settings__hook > button { align-self: flex-start; height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; }
-  .agent-settings__tabs { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--color-surface-1); }
-  .agent-settings__tabs > button { flex: 1; height: 28px; font-size: 12px; border-radius: 6px; color: var(--fg-mut); }
-  .agent-settings__tabs > button[aria-selected="true"] { background: var(--bg); color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+  .agent-settings__hook > button { align-self: flex-start; height: 28px; padding: 0 10px; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); }
+  .agent-settings__hook > button:hover:not(:disabled) { background: var(--surface-2); }
+  .agent-settings__tabs { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--color-surface-1); }
+  .agent-settings__tabs > button { flex: 1; height: 28px; font-size: 12px; font-weight: 500; border: 1px solid transparent; border-radius: 6px; color: var(--fg-mut); transition: color 120ms, background 120ms, border-color 120ms; }
+  .agent-settings__tabs > button:hover { color: var(--fg); }
+  .agent-settings__tabs > button[aria-selected="true"] { background: var(--bg); color: var(--fg); border-color: var(--line); box-shadow: none; }
   .agent-settings__panel { display: flex; flex-direction: column; gap: 14px; }
   .agent-settings__panel[hidden], .agent-settings__content > div[hidden] { display: none; }
   .ctx-panel { gap: 16px; }
@@ -1001,7 +1013,8 @@
   .ctx-notice { font-size: 12px; color: var(--fg); }
   .ctx-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--color-surface-1); color: var(--fg-mut); white-space: nowrap; }
   .ctx-badge--live { color: #d9a441; }
-  .ctx-icon { width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 7px; color: var(--fg-mut); }
+  .ctx-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg-mut); }
+  .ctx-icon:hover:not(:disabled) { color: var(--fg); background: var(--surface-2); }
   .ctx-bar { position: relative; display: flex; height: 6px; border-radius: 999px; overflow: hidden; background: var(--color-surface-1); }
   .ctx-bar--compacting::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 0%, rgba(217, 164, 65, 0.55) 50%, transparent 100%); animation: ctx-sweep 1.2s ease-in-out infinite; }
   @keyframes ctx-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
@@ -1017,8 +1030,10 @@
   .ctx-legend i { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
   .ctx-legend b { color: var(--fg); font-weight: 500; }
   .ctx-actions { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
-  .ctx-btn { height: 30px; padding: 0 12px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 7px; color: var(--fg); }
-  .ctx-btn--primary { background: var(--color-surface-1); font-weight: 500; }
+  .ctx-btn { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; font-size: 12.5px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); transition: background 120ms, border-color 120ms; }
+  .ctx-btn:hover:not(:disabled) { background: var(--surface-2); border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); }
+  .ctx-btn--primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .ctx-btn--primary:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 88%, var(--bg)); }
   .ctx-link { margin-left: auto; font-size: 12px; color: var(--fg-mut); }
   .ctx-link:hover { color: var(--fg); }
   .ctx-note-box { display: flex; flex-direction: column; gap: 6px; }
@@ -1050,7 +1065,8 @@
   .clf-chip:hover { color: var(--fg); border-color: var(--fg-mut); }
   .clf-warden-meta { display: flex; flex-direction: column; gap: 8px; }
   .clf-warden-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .clf-warden-actions > button, .clf-upload-btn { height: 28px; padding: 0 10px; font-size: 12px; border: 1px solid var(--line); border-radius: 7px; display: inline-flex; align-items: center; cursor: pointer; background: var(--color-surface-1); color: var(--fg); }
+  .clf-warden-actions > button, .clf-upload-btn { height: 28px; padding: 0 10px; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: var(--bg); color: var(--fg); transition: background 120ms, border-color 120ms; }
+  .clf-warden-actions > button:hover, .clf-upload-btn:hover { background: var(--surface-2); }
   .clf-test { display: flex; flex-direction: column; gap: 6px; }
   .clf-verdict { display: flex; align-items: center; gap: 8px; font-size: 11.5px; padding: 5px 8px; border-radius: 7px; background: var(--color-surface-1); color: var(--fg-mut); font-variant-numeric: tabular-nums; }
   .clf-verdict strong { color: #22c55e; }

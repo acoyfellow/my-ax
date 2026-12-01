@@ -1269,6 +1269,88 @@ body {
   padding-bottom: var(--keyboard-inset, 0px);
 }
 
+.ax-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: color 120ms, border-color 120ms, background 120ms;
+}
+
+.ax-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line));
+  background: var(--surface-2);
+}
+
+.ax-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ax-btn--primary {
+  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.ax-btn--primary:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--fg) 88%, var(--bg));
+  background: color-mix(in srgb, var(--fg) 88%, var(--bg));
+}
+
+.ax-btn--sm {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.ax-icon-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--fg-mut);
+  font-size: 16px;
+  line-height: 1;
+  box-shadow: none;
+  transition: color 120ms, border-color 120ms, background 120ms;
+}
+
+.ax-icon-btn:hover:not(:disabled) {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line));
+  background: var(--surface-2);
+}
+
+.ax-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ax-btn:focus-visible,
+.ax-icon-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brand) 70%, transparent);
+  outline-offset: -2px;
+}
+
 @supports (animation-timeline: scroll()) {
   [data-scroll-progress] {
     position: fixed;

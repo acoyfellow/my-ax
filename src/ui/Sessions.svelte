@@ -772,9 +772,8 @@
   });
 </script>
 
-<!-- Backdrop -->
 <div
-  class="fixed inset-0 z-40 bg-black/60 transition-opacity duration-150"
+  class="fixed inset-0 z-40 bg-black/32 backdrop-blur-[2px] transition-opacity duration-200"
   class:opacity-100={open && !docked}
   class:opacity-0={!open || docked}
   class:pointer-events-auto={open && !docked}
@@ -783,7 +782,6 @@
   onclick={close}
 ></div>
 
-<!-- Drawer -->
 <aside
   role={docked ? "complementary" : "dialog"}
   aria-modal={docked ? undefined : "true"}
@@ -795,7 +793,7 @@
   style={docked ? `width:${panelWidth}px` : undefined}
   class={docked
     ? "fixed z-30 top-[var(--appbar-height,52px)] bottom-0 left-0 bg-bg-alt border-r border-line flex flex-col"
-    : "fixed z-50 top-0 bottom-0 left-0 w-[88vw] max-w-[360px] bg-bg-alt border-r border-line shadow-2xl transition-all duration-200 flex flex-col"}
+    : "fixed z-50 top-0 bottom-0 left-0 w-[88vw] max-w-[360px] bg-bg-alt border-r border-line shadow-2xl sessions-docked-motion flex flex-col"}
   inert={!shown}
   class:sessions-docked-motion={docked}
   class:translate-x-0={shown}
@@ -1111,16 +1109,16 @@
   #sessions-panel[data-open="1"] :global(li.session-row:nth-child(n+5)) { animation-delay: 80ms; }
   @keyframes session-row-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .sessions-docked-motion { transition: none; } #sessions-panel :global(.session-row), #sessions-panel .session-root { animation: none; } }
-  .sessions-icon { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; color: var(--fg-mut); }
-  .sessions-icon:hover { background: var(--color-surface-2); color: var(--fg); }
+  .sessions-icon { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); display: grid; place-items: center; color: var(--fg-mut); transition: color 120ms, border-color 120ms, background 120ms; }
+  .sessions-icon:hover { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--color-surface-2); color: var(--fg); }
   .sessions-head, .sessions-scroll { --rail-inset: 12px; --rail-gap: 6px; padding-inline: var(--rail-inset); scrollbar-gutter: stable; }
   .sessions-head { padding-block: 10px var(--rail-gap); overflow-y: hidden; scrollbar-width: thin; }
   .sessions-tools { display: flex; align-items: center; gap: var(--rail-gap); }
   .sessions-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 9px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); background: color-mix(in srgb, var(--color-surface-1) 70%, var(--bg)); color: var(--fg-mut); transition: border-color 140ms ease, background-color 140ms ease; }
   .sessions-search:hover { background: var(--color-surface-1); border-color: var(--line); }
   .sessions-search:focus-within { background: var(--bg); border-color: var(--line); }
-  .sessions-plus { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
-  .sessions-plus:hover { border-color: color-mix(in srgb, var(--fg) 25%, transparent); }
+  .sessions-plus { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); transition: border-color 120ms, background 120ms; }
+  .sessions-plus:hover { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--color-surface-2); }
   .sessions-search:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 55%, transparent); }
   .sessions-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; font-size: 13px; color: var(--fg); appearance: none; }
   .sessions-search input::placeholder { color: var(--fg-mut); }
@@ -1128,14 +1126,14 @@
   :global(.session-tile[data-size="medium"]) { grid-column: span 2; height: 74px; }
   :global(.session-tile[data-size="large"]) { grid-column: span 2; height: 128px; padding: 12px 14px; }
   :global(.session-tile[data-size="large"] .session-row__title) { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  :global(.session-menu__sizes) { display: flex; gap: 2px; padding: 2px; margin-bottom: 4px; border-radius: 7px; background: var(--color-surface-1); }
-  :global(.session-menu__sizes > button) { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; height: 26px; border-radius: 5px; font-size: 12px; color: var(--fg-mut); }
-  :global(.session-menu__sizes > button[aria-checked="true"]) { background: var(--bg); color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+  :global(.session-menu__sizes) { display: flex; gap: 2px; padding: 2px; margin-bottom: 4px; border: 1px solid var(--line); border-radius: 7px; background: var(--color-surface-1); }
+  :global(.session-menu__sizes > button) { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; height: 26px; border: 1px solid transparent; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--fg-mut); }
+  :global(.session-menu__sizes > button[aria-checked="true"]) { background: var(--bg); color: var(--fg); border-color: var(--line); box-shadow: none; }
   .session-sep { height: 1px; background: var(--line); margin: 2px 8px 2px; }
 
-  :global(.session-row) { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 7px; color: var(--fg); cursor: pointer; }
+  :global(.session-row) { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; color: var(--fg); cursor: pointer; }
   :global(.session-row:hover) { background: var(--color-surface-1); }
-  :global(.session-row[data-active="1"]) { background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.04); }
+  :global(.session-row[data-active="1"]) { background: var(--bg); border-color: var(--line); box-shadow: none; }
   :global(.session-row__main) { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; outline: none; }
   :global(.session-row__title) { flex: 1; min-width: 0; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   :global(.session-row__status) { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 12px; line-height: 0; }

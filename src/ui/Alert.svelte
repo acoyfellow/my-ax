@@ -84,7 +84,7 @@
 
 <style>
   .ax-alert { margin: auto; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--fg); width: min(360px, calc(100vw - 32px)); box-shadow: 0 24px 60px rgb(0 0 0 / 0.28); }
-  .ax-alert::backdrop { background: rgb(0 0 0 / 0.45); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+  .ax-alert::backdrop { background: rgb(0 0 0 / 0.38); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
   .ax-alert[open] { animation: ax-alert-in 160ms cubic-bezier(0.22, 1, 0.36, 1); }
   @keyframes ax-alert-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
   .ax-alert__card { display: grid; gap: 10px; padding: 18px; }
@@ -96,9 +96,11 @@
   .ax-alert__input--code { min-height: min(60vh, 520px); resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.45; white-space: pre; tab-size: 2; }
   .ax-alert__input:focus { outline: none; border-color: color-mix(in srgb, var(--brand) 60%, transparent); }
   .ax-alert__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-  .ax-alert__button { min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; color: var(--fg); background: var(--bg); }
-  .ax-alert__button--primary { border-color: transparent; background: var(--brand); color: white; font-weight: 600; }
-  .ax-alert[data-tone="danger"] .ax-alert__button--primary { background: var(--bad); }
+  .ax-alert__button { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; font-size: 12.5px; font-weight: 500; color: var(--fg); background: var(--bg); transition: background 120ms, border-color 120ms; }
+  .ax-alert__button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--surface-2); }
+  .ax-alert__button--primary { border-color: var(--fg); background: var(--fg); color: var(--bg); font-weight: 500; }
+  .ax-alert__button--primary:hover:not(:disabled) { border-color: color-mix(in srgb, var(--fg) 88%, var(--bg)); background: color-mix(in srgb, var(--fg) 88%, var(--bg)); }
+  .ax-alert[data-tone="danger"] .ax-alert__button--primary { border-color: var(--bad); background: var(--bad); color: white; }
   .ax-alert__button:disabled { opacity: 0.45; }
   .ax-toasts { position: fixed; z-index: 2147483100; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: grid; gap: 8px; width: min(360px, calc(100vw - 32px)); pointer-events: none; }
   .ax-toast { pointer-events: auto; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); font-size: 13px; text-align: left; box-shadow: 0 10px 30px rgb(0 0 0 / 0.18); }

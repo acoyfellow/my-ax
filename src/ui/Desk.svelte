@@ -272,8 +272,8 @@
   .desk-drawer__handle span { width: 44px; height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 22%, transparent); }
   :global(html[data-desk-open="1"] body > div.contents > *) { transform: scale(var(--desk-bg-scale, 1)); transform-origin: 50% 100%; border-radius: calc(16px * var(--desk-progress, 0)); overflow: hidden; transition: transform 500ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 500ms cubic-bezier(0.22, 1, 0.36, 1); }
   :global(html[data-desk-dragging="1"] body > div.contents > *) { transition: none; }
-  .desk-drawer__close { position: absolute; z-index: 2; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); width: 40px; height: 40px; display: grid; place-items: center; border-radius: 6px; color: var(--fg-mut); background: transparent; }
-  .desk-drawer__close:hover { color: var(--fg); background: var(--color-surface-2); }
+  .desk-drawer__close { position: absolute; z-index: 2; top: max(8px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 7px; color: var(--fg-mut); background: var(--bg); transition: color 120ms, border-color 120ms, background 120ms; }
+  .desk-drawer__close:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--color-surface-2); }
   .desk-drawer__close:active { background: var(--color-surface-3); }
   .desk-drawer__body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
   .desk-drawer__body > :global(:not(iframe)) { margin: 16px; }

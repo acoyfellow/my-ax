@@ -1227,7 +1227,7 @@
               type="button"
               onclick={() => pickReasoning(v as Reasoning)}
               data-active={modelState.reasoning === v ? "1" : "0"}
-              class="py-2 rounded text-xs font-medium text-fg-mut hover:text-fg data-[active='1']:bg-bg-alt data-[active='1']:text-fg data-[active='1']:shadow-raise transition-colors"
+              class="py-1.5 rounded-[6px] border border-transparent text-xs font-medium text-fg-mut hover:text-fg data-[active='1']:bg-bg data-[active='1']:border-line data-[active='1']:text-fg transition-colors"
             >
               {v}
             </button>
@@ -1731,11 +1731,22 @@
   .settings-command[open] {
     display: flex;
     flex-direction: column;
+    animation: settings-modal-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .settings-command::backdrop {
-    background: rgb(0 0 0 / 0.56);
+    background: rgb(0 0 0 / 0.38);
     backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+  }
+
+  @keyframes settings-modal-in {
+    from { opacity: 0; transform: translateX(-50%) translateY(6px) scale(0.985); }
+    to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .settings-command[open] { animation: none; }
   }
 
   .settings-header {
@@ -1804,15 +1815,16 @@
     font-family: 'JetBrains Mono Variable', 'JetBrains Mono', monospace;
     font-size: 10px;
     line-height: 1;
-    box-shadow: 0 1px 1px rgb(0 0 0 / 0.05);
+    box-shadow: none;
   }
 
   .settings-close {
-    min-height: 36px;
+    min-height: 32px;
     padding-inline: 11px;
     background: var(--bg);
     font-family: inherit;
     font-size: 12px;
+    font-weight: 500;
     transition: color 120ms, border-color 120ms, background 120ms;
   }
 
@@ -1838,8 +1850,8 @@
     position: relative;
     color: var(--fg-mut);
     border: 1px solid transparent;
-    border-radius: 9px;
-    transition: color 120ms, border-color 120ms, background 120ms, box-shadow 120ms;
+    border-radius: 7px;
+    transition: color 120ms, border-color 120ms, background 120ms;
   }
 
   .settings-nav-item:hover {
@@ -1850,8 +1862,8 @@
   .settings-nav-item.is-active {
     color: var(--fg);
     border-color: var(--line);
-    background: var(--bg-alt);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+    background: var(--bg);
+    box-shadow: none;
   }
 
   .settings-nav-item.is-active::before {
@@ -1867,15 +1879,15 @@
 
   .job-action-button {
     display: inline-flex;
-    min-height: 2rem;
+    min-height: 32px;
     align-items: center;
     justify-content: center;
-    border-radius: 0.5rem;
+    border-radius: 7px;
     border: 1px solid var(--line);
     background: var(--bg);
-    padding: 0.4rem 0.75rem;
-    font-size: 0.75rem;
-    font-weight: 700;
+    padding: 0 12px;
+    font-size: 12.5px;
+    font-weight: 500;
     line-height: 1;
     transition: border-color 120ms, color 120ms, background 120ms;
   }
@@ -1897,15 +1909,15 @@
 
   .settings-icon-action {
     display: inline-flex;
-    width: 2rem;
-    height: 2rem;
+    width: 32px;
+    height: 32px;
     align-items: center;
     justify-content: center;
-    border-radius: 0.5rem;
+    border-radius: 7px;
     border: 1px solid var(--line);
     background: var(--bg);
-    font-size: 0.875rem;
-    font-weight: 700;
+    font-size: 14px;
+    font-weight: 500;
     transition: border-color 120ms, color 120ms, background 120ms;
   }
 

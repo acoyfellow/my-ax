@@ -213,11 +213,22 @@
   .run-receipt-modal[open] {
     display: flex;
     flex-direction: column;
+    animation: run-receipt-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .run-receipt-modal::backdrop {
-    background: rgb(0 0 0 / 0.56);
+    background: rgb(0 0 0 / 0.38);
     backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+  }
+
+  @keyframes run-receipt-in {
+    from { opacity: 0; transform: translateX(-50%) translateY(6px) scale(0.985); }
+    to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .run-receipt-modal[open] { animation: none; }
   }
 
   .run-receipt-modal__header {
@@ -248,9 +259,9 @@
     flex: none;
     align-items: center;
     justify-content: center;
-    min-height: 36px;
-    min-width: 36px;
-    padding: 0 11px;
+    width: 32px;
+    height: 32px;
+    padding: 0;
     color: var(--fg-mut);
     border: 1px solid var(--line);
     border-radius: 7px;
@@ -258,7 +269,7 @@
     font-family: inherit;
     font-size: 16px;
     line-height: 1;
-    box-shadow: 0 1px 1px rgb(0 0 0 / 0.05);
+    box-shadow: none;
     transition: color 120ms, border-color 120ms, background 120ms;
   }
 

@@ -348,7 +348,7 @@
   <!-- Add-MCP modal. -->
   {#if modalOpen}
     <div
-      class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      class="fixed inset-0 z-[60] flex items-center justify-center bg-black/38 backdrop-blur-[3px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-mcp-title"

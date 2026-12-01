@@ -160,10 +160,8 @@
     if (!item?.id) throw new Error("That notification is no longer available");
     items = [item, ...items.filter((candidate) => candidate.id !== item.id)];
   }
-  const RAIL_WIDTH = 360;
   $effect(() => {
-    const docks = open && window.innerWidth >= 1024;
-    document.documentElement.style.setProperty("--attention-dock-width", docks ? `${RAIL_WIDTH}px` : "0px");
+    document.documentElement.style.setProperty("--attention-dock-width", "0px");
   });
   function closePanel() {
     open = false;
@@ -171,6 +169,7 @@
     replaceAttentionUrl(null, false);
   }
   async function openPanel(attentionId: string | null = null) {
+    window.dispatchEvent(new Event("my-ax:agent-settings-close"));
     selectedId = attentionId;
     if (attentionId) replaceAttentionUrl(attentionId, true);
     open = true;
@@ -259,12 +258,15 @@
       const attentionId = (event as CustomEvent<{ attentionId?: string | null }>).detail?.attentionId ?? null;
       void openPanel(attentionId);
     };
+    const closeFromOther = () => { if (open) closePanel(); };
     navigator.serviceWorker?.addEventListener("message", refreshMessage);
     window.addEventListener("my-ax:attention-open", openFromLaunch);
+    window.addEventListener("my-ax:attention-close", closeFromOther);
     return () => {
       document.removeEventListener("visibilitychange", refreshVisible);
       navigator.serviceWorker?.removeEventListener("message", refreshMessage);
       window.removeEventListener("my-ax:attention-open", openFromLaunch);
+      window.removeEventListener("my-ax:attention-close", closeFromOther);
     };
   });
 </script>
@@ -280,13 +282,13 @@
   <aside use:portal class="notif-rail" role="dialog" aria-modal="true" data-attention-owner-panel="" data-open={open ? "1" : "0"} aria-label="Notifications" aria-hidden={!open} inert={!open}>
     <header class="notif-rail__bar">
       {#if selectedId}
-        <button type="button" onclick={showList} class="modal-panel__control" aria-label="Back to notifications">←</button>
+        <button type="button" onclick={showList} class="ax-icon-btn" aria-label="Back to notifications">←</button>
       {/if}
       <h2 class="flex-1 truncate text-sm font-semibold text-fg">{selectedId ? "Notification" : "Notifications"}</h2>
       {#if !selectedId && stream.length > 0}
         <button type="button" onclick={clearAll} disabled={clearing} class="notif-clear-all">{clearing ? "Clearing…" : "Clear all"}</button>
       {/if}
-      <button type="button" class="modal-panel__control" onclick={closePanel} aria-label="Close notifications" title="Close (Esc)">×</button>
+      <button type="button" class="ax-icon-btn" onclick={closePanel} aria-label="Close notifications" title="Close (Esc)">×</button>
     </header>
     <div class="notif-rail__body" data-attention-owner-content>
         {#if selected}
@@ -348,14 +350,20 @@
   .notif-rail__body { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 8px; }
   @media (prefers-reduced-motion: reduce) { .notif-rail, .notif-scrim { transition: none; } }
   .notif-clear-all {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 32px;
     border: 1px solid var(--line);
-    border-radius: 0.375rem;
+    border-radius: 7px;
+    background: var(--bg);
     color: var(--fg-mut);
-    padding: 0.3rem 0.55rem;
-    font-size: 0.75rem;
-    transition: color 120ms, background 120ms;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 500;
+    transition: color 120ms, border-color 120ms, background 120ms;
   }
-  .notif-clear-all:hover { color: var(--fg); background: var(--surface-2); }
+  .notif-clear-all:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--surface-2); }
   .notif-empty {
     padding: 2.5rem 1.25rem;
     text-align: center;
@@ -433,26 +441,32 @@
   .notif-detail-source:hover { opacity: 0.9; }
   .notif-actions { display: flex; flex: none; align-items: center; gap: 4px; }
   .notif-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
     border: 1px solid var(--line);
-    border-radius: 0.375rem;
+    border-radius: 7px;
+    background: var(--bg);
     color: var(--fg-mut);
-    padding: 0.25rem 0.5rem;
-    font-size: 0.72rem;
-    font-weight: 600;
+    padding: 0 9px;
+    font-size: 12px;
+    font-weight: 500;
   }
-  .notif-action:hover { color: var(--fg); background: var(--surface-2); }
+  .notif-action:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--surface-2); }
   .notif-dismiss {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 28px;
-    min-height: 28px;
+    width: 28px;
+    height: 28px;
+    border: 1px solid transparent;
     color: var(--fg-mut);
-    border-radius: 6px;
+    border-radius: 7px;
     font-size: 14px;
     line-height: 1;
   }
-  .notif-dismiss:hover { color: var(--fg); background: var(--surface-2); }
+  .notif-dismiss:hover { color: var(--fg); border-color: var(--line); background: var(--bg); }
 
   /* Type pill — colour by tone. */
   .notif-pill {
