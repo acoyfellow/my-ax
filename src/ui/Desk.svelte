@@ -163,14 +163,21 @@
     window.dispatchEvent(new CustomEvent("my-ax:navigate", { detail: { href } }));
   }
 
-  function closePanel() {
+  let lastActiveElement: HTMLElement | null = null;
+
+  function closePanel(restoreFocus = true) {
+    if (!open) return;
     open = false;
     const url = new URL(location.href);
     if (url.searchParams.get("action") === "desk") url.searchParams.delete("action");
     history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    if (restoreFocus) lastActiveElement?.focus?.();
+    lastActiveElement = null;
   }
 
   async function openPanel() {
+    lastActiveElement = document.activeElement as HTMLElement | null;
+    window.dispatchEvent(new CustomEvent("my-ax:overlays-close", { detail: { except: "desk" } }));
     open = true;
     const url = new URL(location.href);
     url.searchParams.set("action", "desk");
@@ -181,6 +188,10 @@
   onMount(() => {
     registerStatusRing();
     const onOpen = () => { void openPanel(); };
+    const onOverlaysClose = (event: Event) => {
+      const except = (event as CustomEvent<{ except?: string }>).detail?.except;
+      if (except !== "desk" && open) closePanel(false);
+    };
     const onBoard = (event: Event) => {
       const next = parseDeskBoard((event as CustomEvent).detail);
       board = next;
@@ -197,6 +208,7 @@
       if (data.type === "my-ax:desk-app-write") { void refreshApp(); }
     };
     window.addEventListener("my-ax:desk-open", onOpen);
+    window.addEventListener("my-ax:overlays-close", onOverlaysClose);
     window.addEventListener("my-ax:desk-board", onBoard);
     window.addEventListener("my-ax:desk-app", onAppState);
     window.addEventListener("message", onMessage);
@@ -204,6 +216,7 @@
     if (new URL(location.href).searchParams.get("action") === "desk") void openPanel();
     return () => {
       window.removeEventListener("my-ax:desk-open", onOpen);
+      window.removeEventListener("my-ax:overlays-close", onOverlaysClose);
       window.removeEventListener("my-ax:desk-board", onBoard);
       window.removeEventListener("my-ax:desk-app", onAppState);
       window.removeEventListener("message", onMessage);

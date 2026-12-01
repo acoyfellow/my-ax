@@ -3,6 +3,7 @@
   import type { Command } from "../commands/registry";
   import { runCommand } from "./command-runner";
   import { KIND_LABEL, menuKey } from "./slash-menu-state";
+  import { fetchJsonShared } from "./session-list-cache";
   import { readTabSession } from "@my-ax/store";
 
   let open = $state(false);
@@ -10,6 +11,7 @@
   let commands = $state<Command[]>([]);
   let index = $state(0);
   let inputEl = $state<HTMLInputElement | undefined>(undefined);
+  let lastActiveElement: HTMLElement | null = null;
   let loadSeq = 0;
 
   function sessionId() {
@@ -18,14 +20,15 @@
 
   async function load() {
     const seq = ++loadSeq;
-    const response = await fetch(`/api/commands?limit=60&q=${encodeURIComponent(query)}`, { credentials: "include" }).catch(() => null);
-    const body = await response?.json().catch(() => null);
+    const body = await fetchJsonShared(`/api/commands?limit=60&q=${encodeURIComponent(query)}`, { ttlMs: 3000 });
     if (seq !== loadSeq) return;
     commands = body?.result?.enabled === false ? [] : (body?.result?.commands ?? []);
     index = 0;
   }
 
   async function show() {
+    lastActiveElement = document.activeElement as HTMLElement | null;
+    window.dispatchEvent(new CustomEvent("my-ax:overlays-close", { detail: { except: "palette" } }));
     open = true;
     query = "";
     await load();
@@ -33,8 +36,11 @@
     inputEl?.focus();
   }
 
-  function hide() {
+  function hide(restoreFocus = true) {
+    if (!open) return;
     open = false;
+    if (restoreFocus) lastActiveElement?.focus?.();
+    lastActiveElement = null;
   }
 
   function sendToComposer(text: string) {
@@ -83,11 +89,17 @@
       }
     };
     const onOpen = () => void show();
+    const onOverlaysClose = (event: Event) => {
+      const except = (event as CustomEvent<{ except?: string }>).detail?.except;
+      if (except !== "palette" && open) hide(false);
+    };
     document.addEventListener("keydown", onGlobalKey);
     window.addEventListener("my-ax:palette-open", onOpen);
+    window.addEventListener("my-ax:overlays-close", onOverlaysClose);
     return () => {
       document.removeEventListener("keydown", onGlobalKey);
       window.removeEventListener("my-ax:palette-open", onOpen);
+      window.removeEventListener("my-ax:overlays-close", onOverlaysClose);
     };
   });
 </script>

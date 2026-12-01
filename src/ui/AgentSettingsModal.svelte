@@ -379,12 +379,16 @@
     }
   }
 
+  let lastActiveElement: HTMLElement | null = null;
+
   async function openFor(detail: { sessionId: string; title?: string; section?: Tab }) {
     const nextTab: Tab = detail.section ?? "general";
     if (open && sessionId === detail.sessionId && tab === nextTab) {
       close();
       return;
     }
+    lastActiveElement = document.activeElement as HTMLElement | null;
+    window.dispatchEvent(new CustomEvent("my-ax:overlays-close", { detail: { except: "agent-settings" } }));
     window.dispatchEvent(new Event("my-ax:attention-close"));
     tab = nextTab;
     const sameSession = open && sessionId === detail.sessionId;
@@ -392,10 +396,13 @@
     if (!sameSession) await loadFor(detail.sessionId, detail.title);
   }
 
-  function close() {
+  function close(restoreFocus = true) {
     modalLoadEpoch += 1;
+    if (!open) return;
     open = false;
     confirmingReset = false;
+    if (restoreFocus) lastActiveElement?.focus?.();
+    lastActiveElement = null;
   }
 
   $effect(() => {
@@ -542,15 +549,21 @@
         snapshot = { ...snapshot, compacting: Boolean(detail.compacting) };
       }
     };
-    const onClose = () => { if (open) close(); };
+    const onClose = () => { if (open) close(false); };
+    const onOverlaysClose = (event: Event) => {
+      const except = (event as CustomEvent<{ except?: string }>).detail?.except;
+      if (except !== "agent-settings" && open) close(false);
+    };
     window.addEventListener("my-ax:agent-settings-open", onOpen);
     window.addEventListener("my-ax:agent-settings-close", onClose);
+    window.addEventListener("my-ax:overlays-close", onOverlaysClose);
     window.addEventListener("my-ax:context-compacting", onCompacting);
     window.addEventListener("keydown", onKey);
     return () => {
       mq.removeEventListener("change", syncDock);
       window.removeEventListener("my-ax:agent-settings-open", onOpen);
       window.removeEventListener("my-ax:agent-settings-close", onClose);
+      window.removeEventListener("my-ax:overlays-close", onOverlaysClose);
       window.removeEventListener("my-ax:context-compacting", onCompacting);
       window.removeEventListener("keydown", onKey);
     };

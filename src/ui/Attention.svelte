@@ -163,12 +163,18 @@
   $effect(() => {
     document.documentElement.style.setProperty("--attention-dock-width", "0px");
   });
-  function closePanel() {
+  let lastActiveElement: HTMLElement | null = null;
+  function closePanel(restoreFocus = true) {
+    if (!open) return;
     open = false;
     selectedId = null;
     replaceAttentionUrl(null, false);
+    if (restoreFocus) lastActiveElement?.focus?.();
+    lastActiveElement = null;
   }
   async function openPanel(attentionId: string | null = null) {
+    lastActiveElement = document.activeElement as HTMLElement | null;
+    window.dispatchEvent(new CustomEvent("my-ax:overlays-close", { detail: { except: "attention" } }));
     window.dispatchEvent(new Event("my-ax:agent-settings-close"));
     selectedId = attentionId;
     if (attentionId) replaceAttentionUrl(attentionId, true);
@@ -258,15 +264,21 @@
       const attentionId = (event as CustomEvent<{ attentionId?: string | null }>).detail?.attentionId ?? null;
       void openPanel(attentionId);
     };
-    const closeFromOther = () => { if (open) closePanel(); };
+    const closeFromOther = () => { if (open) closePanel(false); };
+    const onOverlaysClose = (event: Event) => {
+      const except = (event as CustomEvent<{ except?: string }>).detail?.except;
+      if (except !== "attention" && open) closePanel(false);
+    };
     navigator.serviceWorker?.addEventListener("message", refreshMessage);
     window.addEventListener("my-ax:attention-open", openFromLaunch);
     window.addEventListener("my-ax:attention-close", closeFromOther);
+    window.addEventListener("my-ax:overlays-close", onOverlaysClose);
     return () => {
       document.removeEventListener("visibilitychange", refreshVisible);
       navigator.serviceWorker?.removeEventListener("message", refreshMessage);
       window.removeEventListener("my-ax:attention-open", openFromLaunch);
       window.removeEventListener("my-ax:attention-close", closeFromOther);
+      window.removeEventListener("my-ax:overlays-close", onOverlaysClose);
     };
   });
 </script>

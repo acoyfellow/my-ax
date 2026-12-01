@@ -128,8 +128,11 @@
     openDrawer(new CustomEvent("my-ax:settings-open", { detail: { section: "skills" } }));
   }
 
+  let lastSettingsSyncAt = 0;
+
   function openDrawer(event?: Event) {
     lastActiveElement = document.activeElement as HTMLElement | null;
+    window.dispatchEvent(new CustomEvent("my-ax:overlays-close", { detail: { except: "settings" } }));
     const detail = event instanceof CustomEvent ? event.detail as { section?: string; recipeName?: string } : undefined;
     const query = new URL(window.location.href).searchParams;
     const requestedSection = detail?.section ?? query.get("section");
@@ -142,34 +145,38 @@
     if (requestedSection === "skills") activeSection = "skills";
     if (requestedSection === "model") activeSection = "general";
     open = true;
-    refreshJobs();
-    void refreshArtifacts();
-    void refreshComputers();
-    void refreshDeskApp();
-    void refreshStarters();
-    void refreshRecipePreferences();
-    void refreshOwnerInstructions();
-    void refreshRecipes().then(async () => {
-      if (!requestedRecipeName) return;
-      const match = recipes.find((recipe) => recipe.name === requestedRecipeName);
-      if (!match) {
-        recipeStatusText = `Pending reusable tool ${requestedRecipeName} is not available yet. Try reopening review.`;
-        return;
-      }
-      await editRecipe(match);
-      await tick();
-      document.getElementById(`reusable-tool-${match.id}`)?.scrollIntoView({ block: "nearest" });
-    });
+    const now = Date.now();
+    if (requestedRecipeName || now - lastSettingsSyncAt >= 3000) {
+      lastSettingsSyncAt = now;
+      refreshJobs();
+      void refreshArtifacts();
+      void refreshComputers();
+      void refreshDeskApp();
+      void refreshStarters();
+      void refreshRecipePreferences();
+      void refreshOwnerInstructions();
+      void refreshRecipes().then(async () => {
+        if (!requestedRecipeName) return;
+        const match = recipes.find((recipe) => recipe.name === requestedRecipeName);
+        if (!match) {
+          recipeStatusText = `Pending reusable tool ${requestedRecipeName} is not available yet. Try reopening review.`;
+          return;
+        }
+        await editRecipe(match);
+        await tick();
+        document.getElementById(`reusable-tool-${match.id}`)?.scrollIntoView({ block: "nearest" });
+      });
+    }
     tick().then(() => {
       if (dialogEl && !dialogEl.open) dialogEl.showModal();
       if (requestedSection !== "recipes") searchInput?.focus();
     });
   }
-  function closeDrawer() {
+  function closeDrawer(restoreFocus = true) {
     open = false;
     settingsQuery = "";
     if (dialogEl?.open) dialogEl.close();
-    (lastActiveElement ?? document.getElementById("settings-button"))?.focus?.();
+    if (restoreFocus) (lastActiveElement ?? document.getElementById("settings-button"))?.focus?.();
     lastActiveElement = null;
   }
   function toggleDrawer() {
@@ -177,7 +184,7 @@
     else openDrawer();
   }
   function handleKeydown(e: KeyboardEvent) {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    if ((e.metaKey || e.ctrlKey) && e.key === ",") {
       e.preventDefault();
       toggleDrawer();
       return;
@@ -1080,10 +1087,14 @@
     setupPwa();
     void refreshPushUi();
     relocateExtras();
-    // Settings open/close events
+    const onOverlaysClose = (event: Event) => {
+      const except = (event as CustomEvent<{ except?: string }>).detail?.except;
+      if (except !== "settings" && open) closeDrawer(false);
+    };
     window.addEventListener("my-ax:settings-open", openDrawer);
     window.addEventListener("my-ax:skills-open", openSkills);
     window.addEventListener("my-ax:settings-close", closeDrawer);
+    window.addEventListener("my-ax:overlays-close", onOverlaysClose);
     window.addEventListener("my-ax:settings-toggle", toggleDrawer);
     window.addEventListener("keydown", handleKeydown);
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1092,6 +1103,7 @@
       window.removeEventListener("my-ax:settings-open", openDrawer);
       window.removeEventListener("my-ax:skills-open", openSkills);
       window.removeEventListener("my-ax:settings-close", closeDrawer);
+      window.removeEventListener("my-ax:overlays-close", onOverlaysClose);
       window.removeEventListener("my-ax:settings-toggle", toggleDrawer);
       window.removeEventListener("keydown", handleKeydown);
       mq.removeEventListener("change", onSystemThemeChange);
@@ -1140,7 +1152,7 @@
         placeholder="Search settings…"
         aria-label="Search settings"
       />
-      <kbd class="hidden sm:inline">⌘K</kbd>
+      <kbd class="hidden sm:inline">⌘,</kbd>
     </div>
     <button type="button" onclick={closeDrawer} class="settings-close" aria-label="Close settings">Esc</button>
   </header>
