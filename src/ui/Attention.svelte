@@ -6,6 +6,7 @@
   import { parseMyAxDeepLink } from "./deep-links";
   import { attentionSourceLabel, isExternalSourceHref } from "../source-href";
   import { reconcileSeen } from "./attention-state";
+  import { fetchJsonShared, invalidateSharedGet } from "./session-list-cache";
   import {
     buildNotificationStream,
     unreadCount,
@@ -33,11 +34,10 @@
     if (unread > 0) void (navigator as any).setAppBadge?.(unread).catch?.(() => {});
     else void (navigator as any).clearAppBadge?.().catch?.(() => {});
   }
-  async function refresh() {
+  async function refresh(force = false) {
     try {
-      const r = await fetch("/api/attention", { credentials: "include" });
-      if (!r.ok) throw new Error("Notifications unavailable");
-      const body = await r.json();
+      const body = await fetchJsonShared("/api/attention", { ttlMs: 3000, force });
+      if (!body) throw new Error("Notifications unavailable");
       unread = Number(body?.result?.unread ?? 0);
       items = body?.result?.items ?? [];
       error = null;
@@ -67,6 +67,7 @@
         body: JSON.stringify({ ids }),
       });
       if (!response.ok) throw new Error("Could not mark notifications as seen");
+      invalidateSharedGet("/api/attention");
       const body = await response.json();
       const serverUnread = Number(body?.result?.unread);
       if (!Number.isFinite(serverUnread)) throw new Error("Could not reconcile notification state");
@@ -90,6 +91,7 @@
       if (hasRuns) requests.push(fetch("/api/runs/dismiss-all", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "failed" }) }));
       const [attnRes] = await Promise.all(requests);
       if (!attnRes.ok) throw new Error("Could not clear notifications");
+      invalidateSharedGet("/api/attention");
       const body = await attnRes.json();
       const serverItems = body?.result?.items;
       const serverUnread = Number(body?.result?.unread);

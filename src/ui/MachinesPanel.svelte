@@ -30,12 +30,22 @@
     }
   }
 
+  let actionBusy = $state(false);
+
   async function post(path: string, done: string) {
-    const response = await fetch(path, { method: "POST", credentials: "include" });
-    const body = await response.json().catch(() => null);
-    if (!response.ok || !body?.ok) { status = body?.error?.message ?? "That did not work."; return; }
-    status = done;
-    await refresh();
+    if (actionBusy) return;
+    actionBusy = true;
+    try {
+      const response = await fetch(path, { method: "POST", credentials: "include" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.ok) { status = body?.error?.message ?? "That did not work."; return; }
+      status = done;
+      await refresh();
+    } catch (err) {
+      status = err instanceof Error ? err.message : "That did not work.";
+    } finally {
+      actionBusy = false;
+    }
   }
 
   async function approve(machine: PairedMachine) {
@@ -54,21 +64,37 @@
   }
 
   async function rename(machine: PairedMachine) {
+    if (actionBusy) return;
     const title = (await promptDialog({ title: "Rename machine", value: machine.title }))?.trim();
     if (!title || title === machine.title) return;
-    const response = await fetch("/api/machines/" + encodeURIComponent(machine.name), { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) });
-    const body = await response.json().catch(() => null);
-    if (!response.ok || !body?.ok) { status = body?.error?.message ?? "Rename failed."; return; }
-    machines = machines.map((item) => (item.name === machine.name ? { ...item, title: body.title } : item));
-    status = "Machine renamed.";
+    actionBusy = true;
+    try {
+      const response = await fetch("/api/machines/" + encodeURIComponent(machine.name), { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.ok) { status = body?.error?.message ?? "Rename failed."; return; }
+      machines = machines.map((item) => (item.name === machine.name ? { ...item, title: body.title } : item));
+      status = "Machine renamed.";
+    } catch (err) {
+      status = err instanceof Error ? err.message : "Rename failed.";
+    } finally {
+      actionBusy = false;
+    }
   }
 
   async function forget(machine: PairedMachine) {
-    const response = await fetch("/api/machines/" + encodeURIComponent(machine.name), { method: "DELETE", credentials: "include" });
-    const body = await response.json().catch(() => null);
-    if (!response.ok || !body?.ok) { status = body?.error?.message ?? "Remove failed."; return; }
-    machines = machines.filter((item) => item.name !== machine.name);
-    status = "Removed from the list.";
+    if (actionBusy) return;
+    actionBusy = true;
+    try {
+      const response = await fetch("/api/machines/" + encodeURIComponent(machine.name), { method: "DELETE", credentials: "include" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.ok) { status = body?.error?.message ?? "Remove failed."; return; }
+      machines = machines.filter((item) => item.name !== machine.name);
+      status = "Removed from the list.";
+    } catch (err) {
+      status = err instanceof Error ? err.message : "Remove failed.";
+    } finally {
+      actionBusy = false;
+    }
   }
 
   async function copyCommand() {

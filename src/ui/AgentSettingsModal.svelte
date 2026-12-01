@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { portal } from "./portal";
   import { modelState, sessionState } from "@my-ax/store";
   import { PI_ENGINE_MODEL_CHOICES } from "../pi-engine/pi-model-choices";
   import { VERIFIED_LAYER_OPTIONS, MAX_MODEL_LAYERS, DEFAULT_LAYER_IDS } from "../model-layers";
@@ -398,10 +399,7 @@
 
   $effect(() => {
     if (typeof document === "undefined") return;
-    document.documentElement.style.setProperty("--inspector-dock-width", open && docked ? "372px" : "0px");
-    return () => {
-      document.documentElement.style.setProperty("--inspector-dock-width", "0px");
-    };
+    document.documentElement.style.setProperty("--inspector-dock-width", "0px");
   });
 
   $effect(() => {
@@ -555,19 +553,16 @@
   });
 </script>
 
-{#if open}
-{#if !docked}
-  <button type="button" class="agent-inspector__scrim" aria-label="Close agent inspector" onclick={close}></button>
-{/if}
-<aside class="agent-inspector" role="complementary" aria-label="Agent settings">
+<button use:portal type="button" class="agent-inspector__scrim" data-open={open ? "1" : "0"} tabindex="-1" aria-label="Close agent settings" aria-hidden={!open} onclick={close}></button>
+<aside use:portal class="agent-inspector" role="dialog" aria-modal="true" data-open={open ? "1" : "0"} aria-label="Agent settings" aria-hidden={!open} inert={!open}>
+  <header class="agent-settings__head">
+    <div class="agent-settings__id">
+      <h2>{title}</h2>
+      <span class="agent-settings__sub">This chat · <code>{sessionId.slice(0, 8)}</code></span>
+    </div>
+    <button type="button" class="modal-panel__control" aria-label="Close agent settings" title="Close (Esc)" onclick={close}>×</button>
+  </header>
   <div class="agent-settings__body">
-    <header class="agent-settings__head">
-      <div class="agent-settings__id">
-        <h2>{title}</h2>
-        <span class="agent-settings__sub">This chat · <code>{sessionId.slice(0, 8)}</code></span>
-      </div>
-      <button type="button" class="agent-settings__x" aria-label="Close" onclick={close}>×</button>
-    </header>
 
     <div class="agent-settings__tabs" role="tablist" aria-label="Agent settings sections">
       {#each TABS as item (item.id)}
@@ -956,20 +951,20 @@
     </footer>
   </div>
 </aside>
-{/if}
 
 <style>
-  .agent-inspector__scrim { position: fixed; inset: var(--appbar-height, 52px) 0 0 0; z-index: 34; background: rgba(0, 0, 0, 0.22); border: 0; padding: 0; }
-  .agent-inspector { position: fixed; top: var(--appbar-height, 52px); right: 0; bottom: 0; z-index: 35; width: min(372px, 100vw); background: var(--bg); color: var(--fg); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
-  .agent-settings__body { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px; height: 100%; min-height: 0; }
+  .agent-inspector { position: fixed; z-index: 50; top: 0; padding-top: env(safe-area-inset-top, 0px); right: 0; bottom: 0; width: min(360px, 100vw); display: flex; flex-direction: column; background: var(--bg-alt); color: var(--fg); border-left: 1px solid var(--line); transform: translateX(100%); transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1); }
+  .agent-inspector[data-open="1"] { transform: translateX(0); }
+  .agent-inspector__scrim { position: fixed; inset: 0; z-index: 49; border: 0; padding: 0; background: rgb(0 0 0 / 0.32); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); opacity: 0; pointer-events: none; transition: opacity 220ms ease; }
+  .agent-inspector__scrim[data-open="1"] { opacity: 1; pointer-events: auto; }
+  @media (prefers-reduced-motion: reduce) { .agent-inspector, .agent-inspector__scrim { transition: none; } }
+  .agent-settings__head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 48px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--line); }
+  .agent-settings__body { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 12px 14px 14px; min-height: 0; }
   .agent-settings__content { flex: 1; min-height: 0; overflow-y: auto; padding-right: 2px; }
-  .agent-settings__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex: none; }
   .agent-settings__id { min-width: 0; }
-  .agent-settings__head h2 { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .agent-settings__sub { display: flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--fg-mut); }
-  .agent-settings__sub code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
-  .agent-settings__x { flex: none; width: 26px; height: 26px; border-radius: 6px; font-size: 18px; line-height: 1; color: var(--fg-mut); }
-  .agent-settings__x:hover { background: var(--color-surface-1); color: var(--fg); }
+  .agent-settings__head h2 { font-size: 14px; font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-settings__sub { display: flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.2; color: var(--fg-mut); }
+  .agent-settings__sub code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; }
   .agent-settings__field { display: flex; flex-direction: column; gap: 6px; }
   .agent-settings__field > span { font-size: 12px; font-weight: 600; color: var(--fg-mut); }
   .agent-settings__field small { align-self: flex-end; font-size: 11px; color: var(--fg-mut); }

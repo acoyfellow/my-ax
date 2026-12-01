@@ -221,11 +221,11 @@
     finally { computersLoading = false; }
   }
   function openArtifact(artifact: LibraryArtifact) { window.open("/api/artifacts/" + encodeURIComponent(artifact.id) + "/preview", "_blank", "noopener,noreferrer"); }
+  import { fetchJsonShared, invalidateSharedGet } from "./session-list-cache";
   let deskArtifactId = $state<string | null>(null);
-  async function refreshDeskApp() {
+  async function refreshDeskApp(force = false) {
     try {
-      const response = await fetch("/api/desk/app", { credentials: "include" });
-      const body = await response.json();
+      const body = await fetchJsonShared("/api/desk/app", { ttlMs: 3000, force });
       deskArtifactId = body?.result?.artifactId ?? null;
     } catch { deskArtifactId = null; }
   }
@@ -244,7 +244,8 @@
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) { artifactStatus = body?.error?.message || "Promote failed"; return; }
-      await refreshDeskApp();
+      invalidateSharedGet("/api/desk/app");
+      await refreshDeskApp(true);
       artifactStatus = replaces ? `“${artifact.title}” is on the desk. “${replaces.title}” came down.` : `“${artifact.title}” is on the desk.`;
     } catch (err) {
       artifactStatus = err instanceof Error ? err.message : "Promote failed";
@@ -580,13 +581,12 @@
   let starters = $state<Starter[]>([]);
   let startersStatus = $state("");
   let startersSaving = $state(false);
-  async function refreshStarters() {
+  async function refreshStarters(force = false) {
     try {
-      const r = await fetch("/api/starters", { credentials: "include" });
-      if (!r.ok) return;
-      const body = await r.json();
+      const body = await fetchJsonShared("/api/starters", { ttlMs: 3000, force });
+      if (!body) return;
       starters = Array.isArray(body?.result?.starters) ? body.result.starters.map((s: Starter) => ({ title: s.title ?? "", hint: s.hint ?? "", prompt: s.prompt ?? "" })) : [];
-    } catch { /* keep current */ }
+    } catch {}
   }
   function addStarter() {
     if (starters.length >= 8) { startersStatus = "Up to 8 starters."; return; }
@@ -610,6 +610,7 @@
       const r = await fetch("/api/starters", { method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ starters: payload }) });
       if (!r.ok) throw new Error("HTTP " + r.status);
       const body = await r.json();
+      invalidateSharedGet("/api/starters");
       starters = (body?.result?.starters ?? []).map((s: Starter) => ({ title: s.title ?? "", hint: s.hint ?? "", prompt: s.prompt ?? "" }));
       startersStatus = "Saved.";
       window.dispatchEvent(new Event("my-ax:starters-refresh"));
@@ -686,43 +687,50 @@
     if (!(await confirmDialog({ title: "Delete this job?", body: "Delete this recurring job? Existing run receipts stay, but it will not run again.", confirmLabel: "Delete", tone: "danger" }))) return;
     await jobAction(id, "delete", () => fetch(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" }));
   }
+  let jobSubmitting = $state(false);
   async function submitJob(e: SubmitEvent) {
     e.preventDefault();
+    if (jobSubmitting) return;
     const sessionId = readTabSession();
     if (!sessionId) {
       jobsStatusText = "Start a conversation before adding a job.";
       return;
     }
-    // "Specific thread" targets an owner-supplied thread id instead of the
-    // current conversation. We never guess or fall back silently.
     const targetSessionId = jobThreadMode === "specific_session" ? jobSpecificId.trim() : sessionId;
     if (jobThreadMode === "specific_session" && !targetSessionId) {
       jobsStatusText = "Paste a thread id for a Specific thread.";
       return;
     }
-    const response = await fetch("/api/jobs", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sessionId: targetSessionId,
-        name: jobName.trim(),
-        prompt: jobPrompt.trim(),
-        cadenceSecs: Number(jobCadence),
-        threadMode: jobThreadMode,
-      }),
-    });
-    const body = await response.json();
-    if (!response.ok) {
-      jobsStatusText = body?.error?.message || "Could not add job.";
-      return;
+    jobSubmitting = true;
+    try {
+      const response = await fetch("/api/jobs", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: targetSessionId,
+          name: jobName.trim(),
+          prompt: jobPrompt.trim(),
+          cadenceSecs: Number(jobCadence),
+          threadMode: jobThreadMode,
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        jobsStatusText = body?.error?.message || "Could not add job.";
+        return;
+      }
+      jobName = "";
+      jobPrompt = "";
+      jobThreadMode = "same_session";
+      jobSpecificId = "";
+      jobsStatusText = "Job added.";
+      await refreshJobs();
+    } catch (err: any) {
+      jobsStatusText = err?.message || "Could not add job.";
+    } finally {
+      jobSubmitting = false;
     }
-    jobName = "";
-    jobPrompt = "";
-    jobThreadMode = "same_session";
-    jobSpecificId = "";
-    jobsStatusText = "Job added.";
-    await refreshJobs();
   }
 
   // ── Inline job edit (destination + name/prompt/cadence) ───────────────

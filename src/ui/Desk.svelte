@@ -8,6 +8,7 @@
   import { parseDeskApp, type DeskApp } from "../desk-app";
   import { ArtifactOutboundBridge, type OutboundVerb } from "./artifact-outbound";
   import { handlePageCall, type PageCallFrame } from "./page-registry";
+  import { primeSharedGet } from "./session-list-cache";
 
   let open = $state(false);
   type DeskDrag = { pointerId: number; startY: number; direction: "open" | "close"; height: number; offset: number; overshoot: number; moved: boolean; samples: Array<{ y: number; t: number }> };
@@ -118,6 +119,7 @@
       if (!response.ok) return;
       const body = await response.json();
       lastDeskAppFetchedAt = Date.now();
+      primeSharedGet("/api/desk/app", body);
       deskApp = parseDeskApp(body?.result);
       pushStateToApp();
     } catch {}

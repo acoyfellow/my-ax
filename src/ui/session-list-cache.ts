@@ -24,6 +24,51 @@ let inFlight: { limit: number; promise: Promise<SessionListPayload | null> } | n
 let cached: CacheEntry | null = null
 const contextInFlight = new Map<string, Promise<unknown>>()
 const contextCache = new Map<string, { fetchedAt: number; data: unknown }>()
+const sharedGetInFlight = new Map<string, Promise<any>>()
+const sharedGetCache = new Map<string, { fetchedAt: number; data: any }>()
+
+export function primeSharedGet(url: string, data: any) {
+  if (data !== null && data !== undefined) sharedGetCache.set(url, { fetchedAt: Date.now(), data })
+}
+
+export function invalidateSharedGet(url?: string) {
+  if (url) {
+    sharedGetCache.delete(url)
+    sharedGetInFlight.delete(url)
+    return
+  }
+  sharedGetCache.clear()
+  sharedGetInFlight.clear()
+}
+
+export async function fetchJsonShared(
+  url: string,
+  options: { ttlMs?: number; force?: boolean; fetcher?: typeof fetch } = {}
+): Promise<any> {
+  const ttlMs = options.ttlMs ?? TTL_MS
+  const now = Date.now()
+  const hit = sharedGetCache.get(url)
+  if (!options.force && hit && now - hit.fetchedAt <= ttlMs) return hit.data
+  const existing = !options.force ? sharedGetInFlight.get(url) : undefined
+  if (existing) return existing
+  const doFetch = options.fetcher ?? fetch
+  const req: Promise<any> = (async () => {
+    try {
+      const response = await doFetch(url, { credentials: "include" })
+      if (!response.ok) return null
+      const body = await response.json().catch(() => null)
+      if (body !== null) sharedGetCache.set(url, { fetchedAt: Date.now(), data: body })
+      return body
+    } catch {
+      return null
+    }
+  })()
+  sharedGetInFlight.set(url, req)
+  void req.finally(() => {
+    if (sharedGetInFlight.get(url) === req) sharedGetInFlight.delete(url)
+  })
+  return req
+}
 
 export function invalidateSessionsCache() {
   cached = null

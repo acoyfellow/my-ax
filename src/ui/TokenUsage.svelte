@@ -3,13 +3,15 @@
   import { countLabel, formatTokens, loadTokenUsage, type TokenUsageState } from "./token-usage";
 
   let usage = $state<TokenUsageState>({ kind: "loading" });
+  let lastFetchedAt = 0;
 
-  async function refresh() {
+  async function refresh(force = false) {
+    if (!force && lastFetchedAt > 0 && Date.now() - lastFetchedAt < 3000) return;
+    lastFetchedAt = Date.now();
     usage = await loadTokenUsage(fetch);
   }
 
   onMount(() => {
-    void refresh();
     const onOpen = () => void refresh();
     window.addEventListener("my-ax:settings-open", onOpen);
     return () => window.removeEventListener("my-ax:settings-open", onOpen);

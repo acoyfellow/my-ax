@@ -4,6 +4,7 @@
   import { pillView, clampPosition, nextSessionIndex, type TurnState } from "../miniplayer-pill";
   import { pipSupport, pipSize, pipLabel } from "../miniplayer-pip";
   import { buildAction, canSend } from "../miniplayer-actions";
+  import { fetchSessionsShared } from "./session-list-cache";
 
   type SessionRow = { id: string; name?: string; status?: string };
 
@@ -33,18 +34,16 @@
     try { localStorage.setItem("my-ax-miniplayer-pos", JSON.stringify(pos)); } catch { /* ignore */ }
   }
 
-  async function refresh() {
+  async function refresh(force = false) {
     try {
-      const r = await fetch("/api/sessions?limit=20", { credentials: "include" });
-      if (!r.ok) return;
-      const body = await r.json();
-      const rows = (body?.result?.sessions ?? body?.result ?? []) as SessionRow[];
+      const body = await fetchSessionsShared(20, { force });
+      const rows = (body?.result?.sessions ?? []) as SessionRow[];
       if (Array.isArray(rows) && rows.length) {
         sessions = rows;
         const active = rows.findIndex((s) => s.id === sessionState.id);
         if (active >= 0) sessionIndex = active;
       }
-    } catch { /* offline */ }
+    } catch {}
   }
 
   function startDrag(e: PointerEvent) {
@@ -65,7 +64,7 @@
   }
 
   async function send() {
-    if (!current || !canSend(draft)) return;
+    if (sending || !current || !canSend(draft)) return;
     sending = true;
     error = null;
     try {
@@ -76,7 +75,7 @@
       });
       if (!r.ok) throw new Error("send failed");
       draft = "";
-      await refresh();
+      await refresh(true);
     } catch {
       error = "Send failed";
     } finally {
@@ -90,7 +89,7 @@
     try {
       const r = await fetch(`/api/sessions/${encodeURIComponent(current.id)}/stop`, { method: "POST", credentials: "include" });
       if (!r.ok) throw new Error("stop failed");
-      await refresh();
+      await refresh(true);
     } catch {
       error = "Stop failed";
     }

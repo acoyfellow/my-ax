@@ -64,7 +64,7 @@
   import { captureConfig, frameDimensions, frameFilename } from "./webcam-frame";
   import { sessionTurnLocksComposer, type SessionTurnState } from "../session-turn";
   import { shouldApplyRemoteTurnResponse } from "./remote-turn-guard";
-  import { createSessionAsyncGuard, fetchSessionsShared } from "./session-list-cache";
+  import { createSessionAsyncGuard, fetchSessionsShared, primeSharedGet } from "./session-list-cache";
   import { isScheduledJobRunMessage } from "../jobs-prompt";
   import { decideComposerKey, isMobileComposer } from "./composer-keys";
   import {
@@ -3110,9 +3110,10 @@
       const r = await fetch("/api/starters", { credentials: "include" });
       if (!r.ok) return;
       const body = await r.json();
+      primeSharedGet("/api/starters", body);
       const list = body?.result?.starters;
       if (Array.isArray(list) && list.length) prompts = list;
-    } catch { /* keep defaults on failure */ }
+    } catch {}
   }
   function pickPrompt(p: string) {
     composerText = p;
