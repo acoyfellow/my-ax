@@ -114,7 +114,7 @@
     {#if editingTitle}
       <input bind:this={titleInput} bind:value={titleDraft} onkeydown={renameKeydown} onblur={saveRename} maxlength={200} class="w-full min-w-0 rounded border border-brand/40 bg-bg px-2 py-1 text-sm text-fg outline-none" aria-label="Rename active conversation" />
     {:else}
-      <button type="button" onclick={beginRename} disabled={!sessionState.id} class="group block w-full max-w-full min-w-0 overflow-hidden text-left disabled:cursor-default" aria-label={sessionState.id ? "Rename active conversation" : "New conversation"} title={sessionState.id ? "Rename active conversation" : "New conversation"}>
+      <button type="button" onclick={beginRename} disabled={!sessionState.id} class="group block w-full max-w-full min-w-0 overflow-hidden rounded-md text-left focus-visible:outline-2 focus-visible:outline-brand/70 focus-visible:-outline-offset-2 disabled:cursor-default" aria-label={sessionState.id ? "Rename active conversation" : "New conversation"} title={sessionState.id ? "Rename active conversation" : "New conversation"}>
         <span class="flex items-center gap-1.5 min-w-0">{#if sessionState.id}<span class="block truncate text-sm font-semibold text-fg">{sessionState.title}</span>{/if}{#if sessionState.id}<span class="hidden sm:inline text-sm text-fg-mut opacity-0 group-hover:opacity-70">✎</span>{/if}</span>
         {#if sessionState.id}<span data-active-session-id={sessionState.id} class="appbar-session-id block truncate font-mono text-[0.8em] leading-tight text-fg-mut/70">{sessionState.id.slice(0, 8)}</span>{/if}
       </button>

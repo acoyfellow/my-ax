@@ -8,7 +8,7 @@
   import { parseDeskApp, type DeskApp } from "../desk-app";
   import { ArtifactOutboundBridge, type OutboundVerb } from "./artifact-outbound";
   import { handlePageCall, type PageCallFrame } from "./page-registry";
-  import { primeSharedGet } from "./session-list-cache";
+  import { getSharedGetFresh, primeSharedGet } from "./session-list-cache";
 
   let open = $state(false);
   type DeskDrag = { pointerId: number; startY: number; direction: "open" | "close"; height: number; offset: number; overshoot: number; moved: boolean; samples: Array<{ y: number; t: number }> };
@@ -110,15 +110,19 @@
     } catch {}
   }
 
-  let lastDeskAppFetchedAt = 0;
-
   async function refreshApp(force = false) {
-    if (!force && lastDeskAppFetchedAt > 0 && Date.now() - lastDeskAppFetchedAt < 3000) return;
+    if (!force) {
+      const cached = getSharedGetFresh("/api/desk/app", 3000);
+      if (cached) {
+        deskApp = parseDeskApp(cached?.result);
+        pushStateToApp();
+        return;
+      }
+    }
     try {
       const response = await fetch("/api/desk/app", { credentials: "include" });
       if (!response.ok) return;
       const body = await response.json();
-      lastDeskAppFetchedAt = Date.now();
       primeSharedGet("/api/desk/app", body);
       deskApp = parseDeskApp(body?.result);
       pushStateToApp();

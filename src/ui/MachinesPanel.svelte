@@ -2,6 +2,7 @@
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
   import { addMachineCommand, machineStatusLine, type PairedMachine } from "./machines-panel";
   import { MACHINES_CHANGED, onOwnerEvent } from "./owner-live";
+  import { getSharedGetFresh, invalidateSharedGet, primeSharedGet } from "./session-list-cache";
 
   let { active }: { active: boolean } = $props();
 
@@ -16,12 +17,20 @@
   const command = $derived(addMachineCommand(typeof window === "undefined" ? "" : window.location.origin, newName, allowShell));
   const liveCount = $derived(machines.filter((machine) => machine.state !== "logged_out").length);
 
-  async function refresh() {
+  async function refresh(force = false) {
+    if (!force) {
+      const cached = getSharedGetFresh("/api/machines", 3000);
+      if (cached) {
+        machines = cached.machines ?? [];
+        return;
+      }
+    }
     loading = true;
     try {
       const response = await fetch("/api/machines", { credentials: "include" });
       const body = await response.json();
       if (!response.ok || !body?.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
+      primeSharedGet("/api/machines", body);
       machines = body.machines ?? [];
     } catch (error) {
       status = "Could not load machines: " + (error instanceof Error ? error.message : String(error));
@@ -40,7 +49,8 @@
       const body = await response.json().catch(() => null);
       if (!response.ok || !body?.ok) { status = body?.error?.message ?? "That did not work."; return; }
       status = done;
-      await refresh();
+      invalidateSharedGet("/api/machines");
+      await refresh(true);
     } catch (err) {
       status = err instanceof Error ? err.message : "That did not work.";
     } finally {

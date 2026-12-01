@@ -27,6 +27,12 @@ const contextCache = new Map<string, { fetchedAt: number; data: unknown }>()
 const sharedGetInFlight = new Map<string, Promise<any>>()
 const sharedGetCache = new Map<string, { fetchedAt: number; data: any }>()
 
+export function getSharedGetFresh(url: string, ttlMs = TTL_MS): any | null {
+  const hit = sharedGetCache.get(url)
+  if (hit && Date.now() - hit.fetchedAt <= ttlMs) return hit.data
+  return null
+}
+
 export function primeSharedGet(url: string, data: any) {
   if (data !== null && data !== undefined) sharedGetCache.set(url, { fetchedAt: Date.now(), data })
 }
