@@ -63,6 +63,7 @@
   import { activeTurnIsRestorable, pendingFirstBelongsHere } from "./session-latch";
   import { captureConfig, frameDimensions, frameFilename } from "./webcam-frame";
   import { sessionTurnLocksComposer, type SessionTurnState } from "../session-turn";
+  import { shouldApplyRemoteTurnResponse } from "./remote-turn-guard";
   import { isScheduledJobRunMessage } from "../jobs-prompt";
   import { decideComposerKey, isMobileComposer } from "./composer-keys";
   import {
@@ -846,6 +847,7 @@
 
   // ── Composer derived ───────────────────────────────────────────────
   let remoteTurn = $state<SessionTurnState | null>(null);
+  let remoteTurnEpoch = 0;
   const composerLocked = $derived(
     isComposerLocked(turnState)
       || sessionTurnLocksComposer(remoteTurn)
@@ -856,12 +858,30 @@
     if (!sessionId || sessionId === "unknown") return;
     if (piTranscript && !piTranscript.busy && wsState.conn === "live") {
       remoteTurn = null;
+      remoteTurnEpoch += 1;
       return;
     }
+    const epoch = ++remoteTurnEpoch;
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/turn`, { credentials: "include" });
       if (!response.ok) return;
       const body = await response.json();
+      if (
+        !shouldApplyRemoteTurnResponse({
+          requestEpoch: epoch,
+          currentEpoch: remoteTurnEpoch,
+          requestedSessionId: sessionId,
+          activeSessionId: currentSessionId(),
+          hasPiTranscript: Boolean(piTranscript),
+          piBusy: Boolean(piTranscript?.busy),
+          wsConn: wsState.conn,
+        })
+      ) {
+        if (piTranscript && !piTranscript.busy && wsState.conn === "live" && sessionId === currentSessionId()) {
+          remoteTurn = null;
+        }
+        return;
+      }
       const result = body?.result;
       if (result && typeof result === "object") remoteTurn = result as SessionTurnState;
     } catch {}
@@ -1409,6 +1429,7 @@
     activeUserReaction = null;
     remoteTurn = null;
     turnState = idleStreamingTurnState;
+    remoteTurnEpoch += 1;
     piTranscript = new PiTranscript();
     return `${proto}//${location.host}/agents/pi-chat/${encodeURIComponent(sessionId)}`;
   }
@@ -1627,6 +1648,7 @@
     if (sessionId && savingSnapshots) savedSnapshots.write(sessionId, piTranscript.toSnapshot());
     if (!piTranscript.busy) {
       remoteTurn = null;
+      remoteTurnEpoch += 1;
       if (turnState.tag === "active") turnState = idleStreamingTurnState;
       if (wsState.status !== "idle" && wsState.status !== "done") applyStatus("idle");
     } else if (wsState.status !== "running" && wsState.status !== "thinking") {
@@ -1688,6 +1710,7 @@
       liveLayerLine = null;
       activeTurnMetric = null;
       remoteTurn = null;
+      remoteTurnEpoch += 1;
       if (turnState.tag === "active") turnState = idleStreamingTurnState;
       if (!piTranscript.busy) {
         piBusy = false;
@@ -1701,6 +1724,7 @@
       liveLayerLine = null;
       activeTurnMetric = null;
       remoteTurn = null;
+      remoteTurnEpoch += 1;
       if (turnState.tag === "active") turnState = idleStreamingTurnState;
       if (!piTranscript.busy) {
         piBusy = false;
