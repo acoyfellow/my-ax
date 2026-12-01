@@ -124,7 +124,7 @@
       <input class="w-full rounded border border-line bg-bg px-2 py-1 text-xs" placeholder="tools this skill expects, comma separated (optional)" bind:value={draft.allowedTools} aria-label="Skill tools" />
       <div class="flex gap-2 justify-end">
         <button type="button" class="text-xs px-2 py-1" onclick={() => (draft = null)}>Cancel</button>
-        <button type="submit" class="text-xs rounded bg-brand text-white px-3 py-1 disabled:opacity-50" disabled={saving}>{saving ? "Saving…" : "Save skill"}</button>
+        <button type="submit" class="text-xs font-medium rounded-[7px] bg-fg text-bg px-3 h-8 hover:opacity-90 disabled:opacity-50" disabled={saving}>{saving ? "Saving…" : "Save skill"}</button>
       </div>
     </form>
   {/if}

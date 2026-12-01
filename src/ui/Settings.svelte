@@ -1260,7 +1260,7 @@
       ></textarea>
       <p class="mt-2 text-xs text-fg-mut">Applies to every chat from its next reply. Safety rules stay fixed.</p>
       <div class="mt-3 flex gap-2">
-        <button type="button" onclick={saveOwnerInstructions} class="rounded-md bg-brand text-white text-sm font-medium px-3 py-2 hover:bg-brand/90">Save instructions</button>
+        <button type="button" onclick={saveOwnerInstructions} class="rounded-[7px] bg-fg text-bg text-xs font-medium px-3 h-8 hover:opacity-90 transition-opacity">Save instructions</button>
         <button type="button" onclick={resetOwnerInstructions} class="rounded-md border border-line text-sm px-3 py-2 hover:border-brand/60">Reset to default</button>
       </div>
       {#if ownerInstructionsStatus}<p class="mt-2 text-xs text-fg-mut" aria-live="polite">{ownerInstructionsStatus}</p>{/if}
@@ -1273,7 +1273,7 @@
           <button
             type="button"
             onclick={installPwa}
-            class="w-full rounded-md bg-brand text-white text-sm font-medium px-3 py-2.5 hover:bg-brand/90"
+            class="w-full rounded-[7px] bg-fg text-bg text-xs font-medium px-3 py-2 hover:opacity-90 transition-opacity"
           >
             Install my · ax
           </button>
@@ -1507,7 +1507,7 @@
           <textarea rows={4} placeholder="return input;" bind:value={recipeCode} class="font-mono w-full min-h-[112px] rounded-md bg-bg border border-line text-fg text-sm px-3 py-2 focus:outline-none focus:border-brand/60"></textarea>
           <textarea rows={3} placeholder="Input schema JSON" bind:value={recipeInputSchema} class="font-mono w-full min-h-[88px] rounded-md bg-bg border border-line text-fg text-xs px-3 py-2 focus:outline-none focus:border-brand/60"></textarea>
           <textarea rows={2} placeholder="workspace.read" bind:value={recipeCapabilities} class="font-mono w-full min-h-[64px] rounded-md bg-bg border border-line text-fg text-xs px-3 py-2 focus:outline-none focus:border-brand/60"></textarea>
-          <button type="submit" class="min-h-[44px] rounded-md bg-brand px-3 py-2 text-sm font-medium text-white hover:bg-brand/90">{editingRecipeId ? "Update reusable tool" : "Save pending reusable tool"}</button>
+          <button type="submit" class="min-h-[36px] rounded-[7px] bg-fg px-3 py-2 text-xs font-medium text-bg hover:opacity-90 transition-opacity">{editingRecipeId ? "Update reusable tool" : "Save pending reusable tool"}</button>
         </form>
       </div>
 
@@ -1628,7 +1628,7 @@
             <span id="job-specific-help" class="text-xs text-fg-mut">Runs in this thread.</span>
           {/if}
         </div>
-        <button type="submit" class="min-h-[44px] rounded-md bg-brand px-3 py-2 text-sm font-medium text-white hover:bg-brand/90">Add recurring job</button>
+        <button type="submit" class="min-h-[36px] rounded-[7px] bg-fg px-3 py-2 text-xs font-medium text-bg hover:opacity-90 transition-opacity" disabled={jobSubmitting}>{jobSubmitting ? "Adding…" : "Add recurring job"}</button>
       </form>
       <p class="mt-2 text-xs text-fg-mut" role="status" aria-live="polite">{jobsStatusText}</p>
     </section>

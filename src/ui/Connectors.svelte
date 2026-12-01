@@ -425,7 +425,7 @@
             type="button"
             onclick={save}
             disabled={saving || !probe}
-            class="flex-1 rounded-md bg-brand text-bg text-[12px] font-semibold px-3 py-2 min-h-[36px] hover:bg-brand/90 active:bg-brand/80 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            class="flex-1 rounded-[7px] bg-fg text-bg text-[12px] font-medium px-3 h-9 hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
             title="Save and authorize"
           >
             {saving ? "Saving…" : "Save"}
