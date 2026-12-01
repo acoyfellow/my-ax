@@ -489,10 +489,18 @@
   }
 
   async function revokeHook(hookId: string) {
+    const targetId = sessionId;
+    const epoch = modalLoadEpoch;
     error = "";
-    const response = await fetch(`${sessionUrl}/hooks/${encodeURIComponent(hookId)}`, { method: "DELETE", credentials: "include" });
-    if (!response.ok) error = `Revoke failed (HTTP ${response.status})`;
-    await loadHooks();
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(targetId)}/hooks/${encodeURIComponent(hookId)}`, { method: "DELETE", credentials: "include" });
+      if (!response.ok) {
+        if (epoch === modalLoadEpoch && sessionId === targetId) error = `Revoke failed (HTTP ${response.status})`;
+      }
+      await loadHooks(targetId, epoch);
+    } catch (err) {
+      if (epoch === modalLoadEpoch && sessionId === targetId) error = err instanceof Error ? err.message : String(err);
+    }
   }
 
   function copy(text: string) {
@@ -505,8 +513,16 @@
   }
 
   async function resetTile() {
-    await fetch(`${sessionUrl}/tile`, { method: "DELETE", credentials: "include" });
-    window.dispatchEvent(new CustomEvent("my-ax:tile-reset", { detail: { sessionId } }));
+    const targetId = sessionId;
+    const epoch = modalLoadEpoch;
+    error = "";
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(targetId)}/tile`, { method: "DELETE", credentials: "include" });
+      if (!response.ok) throw new Error(`Reset tile failed (HTTP ${response.status})`);
+      window.dispatchEvent(new CustomEvent("my-ax:tile-reset", { detail: { sessionId: targetId } }));
+    } catch (err) {
+      if (epoch === modalLoadEpoch && sessionId === targetId) error = err instanceof Error ? err.message : String(err);
+    }
   }
 
   onMount(() => {

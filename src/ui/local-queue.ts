@@ -1,9 +1,29 @@
 export type QueuedMessage = { id: string; text: string };
 
+const DEFAULT_SESSION_KEY = "__default__";
+
 export class LocalMessageQueue {
-  private items: QueuedMessage[] = [];
+  private readonly bySession = new Map<string, QueuedMessage[]>();
+  private activeSession = DEFAULT_SESSION_KEY;
 
   constructor(private readonly makeId: () => string) {}
+
+  setSession(sessionId: string | null | undefined): void {
+    this.activeSession = sessionId && sessionId.trim() ? sessionId : DEFAULT_SESSION_KEY;
+  }
+
+  get session(): string {
+    return this.activeSession;
+  }
+
+  private get items(): QueuedMessage[] {
+    return this.bySession.get(this.activeSession) ?? [];
+  }
+
+  private set items(next: QueuedMessage[]) {
+    if (next.length === 0) this.bySession.delete(this.activeSession);
+    else this.bySession.set(this.activeSession, next);
+  }
 
   get messages(): readonly QueuedMessage[] {
     return this.items;

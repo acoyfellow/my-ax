@@ -49,3 +49,18 @@ test("up arrow recalls only from an empty composer with a non-empty queue", () =
   assert.equal(shouldRecallQueue({ key: "ArrowUp", composerText: "", queued: 1, modifier: true }), false);
   assert.equal(shouldRecallQueue({ key: "ArrowDown", composerText: "", queued: 1, modifier: false }), false);
 });
+
+test("queued messages stay isolated per session and never flush into another chat", () => {
+  const q = queue();
+  q.setSession("s1");
+  q.add("delete old cluster");
+  assert.equal(q.size, 1);
+
+  q.setSession("s2");
+  assert.equal(q.size, 0);
+  assert.equal(q.takeForSending(), null);
+
+  q.setSession("s1");
+  assert.equal(q.size, 1);
+  assert.equal(q.takeForSending(), "delete old cluster");
+});

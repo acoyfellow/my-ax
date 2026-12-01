@@ -1914,6 +1914,9 @@
 
   function attachFreshVoiceChatSession(sessionId: string) {
     sessionGeneration.activate(sessionId);
+    pendingSends.clear();
+    localQueue.setSession(sessionId);
+    syncQueuedMessages();
     onboardingHidden = true;
     resumingExistingSession = false;
     sessionResumeVisible = false;
@@ -1928,6 +1931,9 @@
     showOAuthCallbackToast();
     const sessionId = await sessionForBootstrap();
     sessionGeneration.activate(sessionId);
+    pendingSends.clear();
+    localQueue.setSession(sessionId);
+    syncQueuedMessages();
     if (!sessionId) {
       setConn("live");
       return;
@@ -1957,6 +1963,9 @@
     if (!id || id === readTabSession()) return;
     void stopVoiceMode();
     sessionGeneration.activate(id);
+    pendingSends.clear();
+    localQueue.setSession(id);
+    syncQueuedMessages();
     try { ws?.close(); } catch {}
     ws = null;
     activeRequestId = null;
@@ -2885,7 +2894,7 @@
     return "u-" + Math.random().toString(36).slice(2, 10) + "-" + Date.now().toString(36);
   }
 
-  const pendingSends = createPendingSendQueue<string>({
+  const pendingSends = createPendingSendQueue<{ text: string; sessionId: string }>({
     schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
     cancel: (handle) => window.clearTimeout(handle as number),
   });
@@ -2893,11 +2902,12 @@
   function queueSendUntilOpen(text: string) {
     if (pendingSends.size() > 0) return;
     pushError(RECONNECTING_SEND_ERROR, { alreadyReported: true });
-    pendingSends.enqueue(makeClientMsgId(), text, () => undefined);
+    pendingSends.enqueue(makeClientMsgId(), { text, sessionId: currentSessionId() }, () => undefined);
   }
 
   function flushPendingSends() {
-    pendingSends.flush((text) => {
+    pendingSends.flush(({ text, sessionId }) => {
+      if (sessionId !== currentSessionId()) return;
       if (composerText !== text) return;
       queueMicrotask(() => formEl?.requestSubmit());
     });

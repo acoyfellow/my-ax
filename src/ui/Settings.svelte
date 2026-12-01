@@ -231,79 +231,111 @@
   }
   async function promoteArtifact(artifact: LibraryArtifact) {
     artifactStatus = "";
-    const preview = await fetch("/api/desk/app/promotion-preview?artifactId=" + encodeURIComponent(artifact.id), { credentials: "include" });
-    const previewBody = await preview.json();
-    if (!preview.ok) { artifactStatus = previewBody?.error?.message || "Could not check the desk"; return; }
-    const { summary, replaces, isNoop } = previewBody.result as { summary: string; replaces: { id: string; title: string } | null; isNoop: boolean };
-    if (isNoop) { artifactStatus = summary; return; }
-    if (replaces && !(await confirmDialog({ title: "Replace the desk app?", body: summary, confirmLabel: "Replace" }))) return;
-    const response = await fetch("/api/desk/app/promote", {
-      method: "POST", credentials: "include", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ artifactId: artifact.id, replacing: replaces?.id ?? null }),
-    });
-    const body = await response.json();
-    if (!response.ok) { artifactStatus = body?.error?.message || "Promote failed"; return; }
-    await refreshDeskApp();
-    artifactStatus = replaces ? `“${artifact.title}” is on the desk. “${replaces.title}” came down.` : `“${artifact.title}” is on the desk.`;
+    try {
+      const preview = await fetch("/api/desk/app/promotion-preview?artifactId=" + encodeURIComponent(artifact.id), { credentials: "include" });
+      const previewBody = await preview.json().catch(() => null);
+      if (!preview.ok) { artifactStatus = previewBody?.error?.message || "Could not check the desk"; return; }
+      const { summary, replaces, isNoop } = previewBody.result as { summary: string; replaces: { id: string; title: string } | null; isNoop: boolean };
+      if (isNoop) { artifactStatus = summary; return; }
+      if (replaces && !(await confirmDialog({ title: "Replace the desk app?", body: summary, confirmLabel: "Replace" }))) return;
+      const response = await fetch("/api/desk/app/promote", {
+        method: "POST", credentials: "include", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ artifactId: artifact.id, replacing: replaces?.id ?? null }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) { artifactStatus = body?.error?.message || "Promote failed"; return; }
+      await refreshDeskApp();
+      artifactStatus = replaces ? `“${artifact.title}” is on the desk. “${replaces.title}” came down.` : `“${artifact.title}” is on the desk.`;
+    } catch (err) {
+      artifactStatus = err instanceof Error ? err.message : "Promote failed";
+    }
   }
   function openArtifactConversation(artifact: LibraryArtifact) { closeDrawer(); window.location.href = "/?session=" + encodeURIComponent(artifact.sessionId); }
   async function renameArtifact(artifact: LibraryArtifact) {
     const title = (await promptDialog({ title: "Rename widget", value: artifact.title }))?.trim();
     if (!title || title === artifact.title) return;
-    const response = await fetch("/api/artifacts/" + encodeURIComponent(artifact.id), { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) });
-    const body = await response.json();
-    if (!response.ok) { artifactStatus = body?.error?.message || "Rename failed"; return; }
-    await refreshArtifacts(); artifactStatus = "Widget renamed.";
+    try {
+      const response = await fetch("/api/artifacts/" + encodeURIComponent(artifact.id), { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) { artifactStatus = body?.error?.message || "Rename failed"; return; }
+      await refreshArtifacts(); artifactStatus = "Widget renamed.";
+    } catch (err) {
+      artifactStatus = err instanceof Error ? err.message : "Rename failed";
+    }
   }
   async function editArtifactSource(artifact: LibraryArtifact) {
-    const loaded = await fetch("/api/artifacts/" + encodeURIComponent(artifact.id) + "/source", { credentials: "include" }).then((response) => response.json()).catch(() => null);
-    const current = loaded?.result?.source;
-    if (typeof current !== "string") { artifactStatus = loaded?.error?.message || "Could not load the widget source."; return; }
-    const source = await promptDialog({ title: `Edit “${artifact.title}”`, value: current, multiline: true, confirmLabel: "Save" });
-    if (source === null || source === current) return;
-    const response = await fetch("/api/artifacts/" + encodeURIComponent(artifact.id), { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ source }) });
-    const body = await response.json();
-    if (!response.ok) { artifactStatus = body?.error?.message || "Save failed"; return; }
-    await refreshArtifacts(); artifactStatus = "Widget saved.";
+    try {
+      const loaded = await fetch("/api/artifacts/" + encodeURIComponent(artifact.id) + "/source", { credentials: "include" }).then((response) => response.json()).catch(() => null);
+      const current = loaded?.result?.source;
+      if (typeof current !== "string") { artifactStatus = loaded?.error?.message || "Could not load the widget source."; return; }
+      const source = await promptDialog({ title: `Edit “${artifact.title}”`, value: current, multiline: true, confirmLabel: "Save" });
+      if (source === null || source === current) return;
+      const response = await fetch("/api/artifacts/" + encodeURIComponent(artifact.id), { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ source }) });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) { artifactStatus = body?.error?.message || "Save failed"; return; }
+      await refreshArtifacts(); artifactStatus = "Widget saved.";
+    } catch (err) {
+      artifactStatus = err instanceof Error ? err.message : "Save failed";
+    }
   }
   async function createComputer() {
     const id = (await promptDialog({ title: "New computer", body: "Lowercase letters, digits and hyphens.", placeholder: "my-desktop", confirmLabel: "Create" }))?.trim().toLowerCase();
     if (!id) return;
     computerStatus = "Creating " + id + "…";
-    const response = await fetch("/api/computers", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
-    const body = await response.json().catch(() => null);
-    if (!response.ok) { computerStatus = body?.error?.message || "Create failed"; return; }
-    await refreshComputers(); computerStatus = "Computer created.";
+    try {
+      const response = await fetch("/api/computers", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) { computerStatus = body?.error?.message || "Create failed"; return; }
+      await refreshComputers(); computerStatus = "Computer created.";
+    } catch (err) {
+      computerStatus = err instanceof Error ? err.message : "Create failed";
+    }
   }
   async function renameComputer(computer: ComputerSummary) {
     const title = (await promptDialog({ title: "Rename computer", value: computer.title || computer.computer_id }))?.trim();
     if (!title || title === computer.title) return;
-    const response = await fetch("/api/computers/" + encodeURIComponent(computer.computer_id), { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) });
-    const body = await response.json().catch(() => null);
-    if (!response.ok) { computerStatus = body?.error?.message || "Rename failed"; return; }
-    await refreshComputers(); computerStatus = "Computer renamed.";
+    try {
+      const response = await fetch("/api/computers/" + encodeURIComponent(computer.computer_id), { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) { computerStatus = body?.error?.message || "Rename failed"; return; }
+      await refreshComputers(); computerStatus = "Computer renamed.";
+    } catch (err) {
+      computerStatus = err instanceof Error ? err.message : "Rename failed";
+    }
   }
   async function snapshotComputer(computer: ComputerSummary) {
     computerStatus = "Saving " + (computer.title || computer.computer_id) + "…";
-    const response = await fetch("/api/computers/" + encodeURIComponent(computer.computer_id) + "/snapshot", { method: "POST", credentials: "include" });
-    const body = await response.json().catch(() => null);
-    if (!response.ok) { computerStatus = body?.error?.message || "Save failed"; return; }
-    await refreshComputers(); computerStatus = "Files saved.";
+    try {
+      const response = await fetch("/api/computers/" + encodeURIComponent(computer.computer_id) + "/snapshot", { method: "POST", credentials: "include" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) { computerStatus = body?.error?.message || "Save failed"; return; }
+      await refreshComputers(); computerStatus = "Files saved.";
+    } catch (err) {
+      computerStatus = err instanceof Error ? err.message : "Save failed";
+    }
   }
   async function deleteComputer(computer: ComputerSummary) {
     const name = computer.title || computer.computer_id;
     if (!(await confirmDialog({ title: `Delete “${name}”?`, body: "This shuts the desktop down and deletes its saved files.", confirmLabel: "Delete", tone: "danger", typeToConfirm: computer.computer_id }))) return;
-    const response = await fetch("/api/computers/" + encodeURIComponent(computer.computer_id), { method: "DELETE", credentials: "include" });
-    const body = await response.json().catch(() => null);
-    if (!response.ok) { computerStatus = body?.error?.message || "Delete failed"; return; }
-    computers = computers.filter((item) => item.computer_id !== computer.computer_id); computerStatus = "Computer deleted.";
+    try {
+      const response = await fetch("/api/computers/" + encodeURIComponent(computer.computer_id), { method: "DELETE", credentials: "include" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) { computerStatus = body?.error?.message || "Delete failed"; return; }
+      computers = computers.filter((item) => item.computer_id !== computer.computer_id); computerStatus = "Computer deleted.";
+    } catch (err) {
+      computerStatus = err instanceof Error ? err.message : "Delete failed";
+    }
   }
   async function deleteArtifact(artifact: LibraryArtifact) {
     if (!(await confirmDialog({ title: `Delete “${artifact.title}”?`, confirmLabel: "Delete", tone: "danger" }))) return;
-    const response = await fetch("/api/artifacts/" + encodeURIComponent(artifact.id), { method: "DELETE", credentials: "include" });
-    const body = await response.json();
-    if (!response.ok) { artifactStatus = body?.error?.message || "Delete failed"; return; }
-    artifacts = artifacts.filter((item) => item.id !== artifact.id); artifactStatus = "Widget deleted.";
+    try {
+      const response = await fetch("/api/artifacts/" + encodeURIComponent(artifact.id), { method: "DELETE", credentials: "include" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) { artifactStatus = body?.error?.message || "Delete failed"; return; }
+      artifacts = artifacts.filter((item) => item.id !== artifact.id); artifactStatus = "Widget deleted.";
+    } catch (err) {
+      artifactStatus = err instanceof Error ? err.message : "Delete failed";
+    }
   }
 
   async function refreshOwnerInstructions() {
@@ -311,7 +343,7 @@
     ownerInstructionsStatus = "Loading instructions…";
     try {
       const response = await fetch("/api/instructions", { credentials: "include" });
-      const body = await response.json();
+      const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error?.message || "Could not load instructions");
       if (revision === ownerInstructionsRevision) ownerInstructions = body.result.instructions;
       ownerInstructionsStatus = "";
@@ -321,25 +353,33 @@
   }
   async function saveOwnerInstructions() {
     ownerInstructionsStatus = "Saving…";
-    const response = await fetch("/api/instructions", {
-      method: "PUT",
-      credentials: "include",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ instructions: ownerInstructions }),
-    });
-    const body = await response.json();
-    if (!response.ok) { ownerInstructionsStatus = body?.error?.message || "Could not save instructions"; return; }
-    ownerInstructions = body.result.instructions;
-    ownerInstructionsStatus = "Saved. Existing and new conversations use these instructions on their next reply.";
+    try {
+      const response = await fetch("/api/instructions", {
+        method: "PUT",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ instructions: ownerInstructions }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) { ownerInstructionsStatus = body?.error?.message || "Could not save instructions"; return; }
+      ownerInstructions = body.result.instructions;
+      ownerInstructionsStatus = "Saved. Existing and new conversations use these instructions on their next reply.";
+    } catch (err) {
+      ownerInstructionsStatus = err instanceof Error ? err.message : "Could not save instructions";
+    }
   }
   async function resetOwnerInstructions() {
     ownerInstructionsStatus = "Resetting…";
-    const response = await fetch("/api/instructions/reset", { method: "POST", credentials: "include" });
-    const body = await response.json();
-    if (!response.ok) { ownerInstructionsStatus = body?.error?.message || "Could not reset instructions"; return; }
-    ownerInstructions = body.result.instructions;
-    ownerInstructionsRevision += 1;
-    ownerInstructionsStatus = "Reset to the shipped default.";
+    try {
+      const response = await fetch("/api/instructions/reset", { method: "POST", credentials: "include" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) { ownerInstructionsStatus = body?.error?.message || "Could not reset instructions"; return; }
+      ownerInstructions = body.result.instructions;
+      ownerInstructionsRevision += 1;
+      ownerInstructionsStatus = "Reset to the shipped default.";
+    } catch (err) {
+      ownerInstructionsStatus = err instanceof Error ? err.message : "Could not reset instructions";
+    }
   }
 
   // ── PWA install ─────────────────────────────────────────────────────

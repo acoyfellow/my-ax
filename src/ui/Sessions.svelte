@@ -22,7 +22,7 @@
   // bootstrap than a stateful in-page swap.
 
   import { onMount } from "svelte";
-  import { captureTitleEpoch, readTabSession, writeTabSession, FIRST_SEND_SESSION_ONCE_KEY, isTitleEpochCurrent, RESUME_SESSION_ONCE_KEY, SESSION_KEY, sessionState, setActiveSession, wsState, rememberSessionEngine } from "@my-ax/store";
+  import { captureTitleEpoch, pushError, readTabSession, writeTabSession, FIRST_SEND_SESSION_ONCE_KEY, isTitleEpochCurrent, RESUME_SESSION_ONCE_KEY, SESSION_KEY, sessionState, setActiveSession, wsState, rememberSessionEngine } from "@my-ax/store";
   import { planKeyboardStep, planReorder, reorderAnnouncement, splitPinned } from "./pinned-reorder";
   import { groupByTime, matchesTitle, runStateOf } from "./session-groups";
   import { PIN_SIZES, PIN_SIZE_LABEL, pinSizeOf, type PinSize } from "../session-pin-size";
@@ -98,8 +98,16 @@
   }
 
   async function resetTilePanel(row: SessionRow) {
-    await fetch(`/api/sessions/${encodeURIComponent(row.id)}/tile`, { method: "DELETE", credentials: "include" });
-    sessions = sessions.map((item) => item.id === row.id ? { ...item, tile_artifact_id: null, tile_state: {} } : item);
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(row.id)}/tile`, { method: "DELETE", credentials: "include" });
+      if (!response.ok) {
+        pushError(`Couldn't reset tile (HTTP ${response.status})`, { alreadyReported: true });
+        return;
+      }
+      sessions = sessions.map((item) => item.id === row.id ? { ...item, tile_artifact_id: null, tile_state: {} } : item);
+    } catch (err: any) {
+      pushError("Couldn't reset tile: " + (err?.message || err), { alreadyReported: true });
+    }
   }
 
   function openAgentSettings(row: SessionRow) {
@@ -461,14 +469,11 @@
         throw new Error("HTTP " + r.status + ": " + text.slice(0, 200));
       }
       if (row.id === currentId) setActiveSession(row.id, trimmed);
-      refresh();
+      invalidateSessionsCache();
+      void refresh({ force: true });
     } catch (err: any) {
       console.error("renameSession failed:", err);
-      // chat.js's appendError exists for in-chat error toasts. We use the
-      // window-global bridge so the Svelte component doesn't depend on it.
-      (window as any).__appendError?.(
-        "Couldn't rename: " + (err?.message || err),
-      );
+      pushError("Couldn't rename: " + (err?.message || err), { alreadyReported: true });
     }
   }
 
@@ -486,12 +491,11 @@
         location.reload();
         return;
       }
-      refresh();
+      invalidateSessionsCache();
+      void refresh({ force: true });
     } catch (err: any) {
       console.error("deleteSession failed:", err);
-      (window as any).__appendError?.(
-        "Couldn't delete that conversation: " + (err?.message || err),
-      );
+      pushError("Couldn't delete that conversation: " + (err?.message || err), { alreadyReported: true });
     }
   }
 
@@ -509,20 +513,20 @@
       }
       sessions = sessions.filter((candidate) => candidate.id !== row.id);
       pinAnnounce = archived ? `Archived ${row.name || "conversation"}.` : `Restored ${row.name || "conversation"}.`;
-      refresh();
+      invalidateSessionsCache();
+      void refresh({ force: true });
     } catch (err: any) {
-      (window as any).__appendError?.(`Couldn't ${archived ? "archive" : "restore"} that conversation: ` + (err?.message || err));
+      pushError(`Couldn't ${archived ? "archive" : "restore"} that conversation: ` + (err?.message || err), { alreadyReported: true });
     }
   }
 
   function toggleArchivedView() {
     showArchived = !showArchived;
     sessions = [];
-    refresh();
+    invalidateSessionsCache();
+    void refresh({ force: true });
   }
 
-  // Pin/unpin: server holds the authoritative pinned flag + fractional rank so
-  // it syncs across devices. Optimistic local update, reconciled by refresh().
   async function setPinSize(row: SessionRow, size: PinSize) {
     const previous = row.pin_size ?? null;
     row.pin_size = size;
@@ -545,17 +549,16 @@
       });
       if (!r.ok) throw new Error("HTTP " + r.status);
       pinAnnounce = nextPinned ? `Pinned ${row.name || "conversation"}.` : `Unpinned ${row.name || "conversation"}.`;
-      refresh();
+      invalidateSessionsCache();
+      void refresh({ force: true });
     } catch (err: any) {
-      row.pinned = prev; // roll back the optimistic flip
+      row.pinned = prev;
       sessions = [...sessions];
       console.error("togglePin failed:", err);
-      (window as any).__appendError?.("Couldn't change pin: " + (err?.message || err));
+      pushError("Couldn't change pin: " + (err?.message || err), { alreadyReported: true });
     }
   }
 
-  // Reorder a pinned conversation. `beforeId` is neighbor intent; the server
-  // computes the fractional key. Used by both keyboard and (later) DnD.
   async function sendReorder(movedId: string, beforeId: string | null) {
     try {
       const r = await fetch(`/api/sessions/${encodeURIComponent(movedId)}/rank`, {
@@ -565,11 +568,13 @@
         body: JSON.stringify({ beforeId }),
       });
       if (!r.ok) throw new Error("HTTP " + r.status);
-      refresh();
+      invalidateSessionsCache();
+      void refresh({ force: true });
     } catch (err: any) {
       console.error("reorderPinned failed:", err);
-      (window as any).__appendError?.("Couldn't reorder: " + (err?.message || err));
-      refresh(); // resync to server truth
+      pushError("Couldn't reorder: " + (err?.message || err), { alreadyReported: true });
+      invalidateSessionsCache();
+      void refresh({ force: true });
     }
   }
 
@@ -702,8 +707,14 @@
     if (detail.name === "archive") return setArchived(row, true);
     if (detail.name === "export") { location.href = `/api/sessions/${encodeURIComponent(id)}/export?format=markdown`; return; }
     if (detail.name === "rename" && detail.args.name) {
-      await fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: detail.args.name }) }).catch(() => undefined);
-      refresh();
+      try {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: detail.args.name }) });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        invalidateSessionsCache();
+        void refresh({ force: true });
+      } catch (err: any) {
+        pushError("Couldn't rename: " + (err?.message || err), { alreadyReported: true });
+      }
       return;
     }
   }

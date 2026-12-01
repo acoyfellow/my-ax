@@ -5,7 +5,7 @@
   import { onMount, tick } from "svelte";
   import { startTabLeader } from "./tab-leader.svelte";
   import { startKeyboardInset } from "./keyboard-inset.svelte";
-  import { sessionState, setActiveSession } from "@my-ax/store";
+  import { pushError, sessionState, setActiveSession } from "@my-ax/store";
   import Attention from "./Attention.svelte";
   import Alert from "./Alert.svelte";
   import Desk from "./Desk.svelte";
@@ -44,11 +44,20 @@
     const title = titleDraft.trim();
     if (!id || !title) return cancelRename();
     if (title === sessionState.title) return cancelRename();
-    const response = await fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: title }) });
-    if (!response.ok) return;
-    setActiveSession(id, title);
-    window.dispatchEvent(new Event("my-ax:sessions-refresh"));
-    editingTitle = false;
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: title }) });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        pushError(body?.error?.message || `Couldn't rename conversation (HTTP ${response.status})`, { alreadyReported: true });
+        return;
+      }
+      invalidateSessionsCache();
+      if (sessionState.id === id) setActiveSession(id, title);
+      window.dispatchEvent(new Event("my-ax:sessions-refresh"));
+      editingTitle = false;
+    } catch (err) {
+      pushError(`Couldn't rename conversation: ${err instanceof Error ? err.message : String(err)}`, { alreadyReported: true });
+    }
   }
   function renameKeydown(event: KeyboardEvent) {
     if (event.key === "Enter") { event.preventDefault(); void saveRename(); }
@@ -60,7 +69,7 @@
     if (!sessionState.id) return;
     window.dispatchEvent(new CustomEvent("my-ax:agent-settings-open", { detail: { sessionId: sessionState.id, title: sessionState.title } }));
   }
-  import { createSessionAsyncGuard, fetchSessionContextShared, invalidateContextCache } from "./session-list-cache";
+  import { createSessionAsyncGuard, fetchSessionContextShared, invalidateContextCache, invalidateSessionsCache } from "./session-list-cache";
   const contextSummaryGuard = createSessionAsyncGuard();
   type ContextSummary = { activeTokens: number; compactAtTokens: number; percentOfCompact: number; compacting: boolean; compactionCount: number };
   let contextSummary = $state<ContextSummary | null>(null);
