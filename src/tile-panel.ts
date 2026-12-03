@@ -45,9 +45,12 @@ export const TILE_RUNTIME_JS = `(function(){
     session:{},
     onUpdate:function(fn){
       if(typeof fn!=='function')return function(){};
+      var active=true;
       listeners.push(fn);
-      try{fn(api.state,api.session);}catch(e){}
-      return function(){var i=listeners.indexOf(fn);if(i>=0)listeners.splice(i,1);};
+      var emit=function(){if(!active)return;try{fn(api.state,api.session);}catch(e){}};
+      if(typeof queueMicrotask==='function')queueMicrotask(emit);
+      else setTimeout(emit,0);
+      return function(){active=false;var i=listeners.indexOf(fn);if(i>=0)listeners.splice(i,1);};
     },
     send:function(text){
       if(typeof text!=='string'||!text.trim())return;

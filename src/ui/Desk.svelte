@@ -73,9 +73,13 @@
   let board = $state<DeskBoard>({ cards: [], updatedAt: "" });
   let deskApp = $state<DeskApp>({ artifactId: null, state: null, updatedAt: "", updatedBy: null });
   let error = $state<string | null>(null);
+  let hasOpened = $state(false);
   let appFrameEl: HTMLIFrameElement | null = null;
 
   const hostedArtifactId = $derived(deskApp.artifactId);
+  $effect(() => {
+    if (open || drag) hasOpened = true;
+  });
 
   const outbound = new ArtifactOutboundBridge({
     artifactIdForWindow: (source) => (appFrameEl && source === appFrameEl.contentWindow ? appFrameEl.getAttribute("data-artifact-id") : null),
@@ -237,7 +241,7 @@
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
   </button>
   <div class="desk-drawer__body">
-    {#if hostedArtifactId}
+    {#if hostedArtifactId && hasOpened}
       <iframe
         bind:this={appFrameEl}
         class="desk-app-frame"
