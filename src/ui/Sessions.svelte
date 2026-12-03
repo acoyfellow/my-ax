@@ -1,5 +1,6 @@
 <script lang="ts">
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
+  import { activeAppDocument, activeAppWindow, PIP_HOST_CHANGE_EVENT } from "./portal";
   import SessionSignalDot from "./SessionSignal.svelte";
   import { sessionSignalOf, type SessionSignal } from "./session-signal";
   import { recurringJobCount, recurringJobText } from "./session-job-indicator";
@@ -216,7 +217,7 @@
 
   function moveResize(event: PointerEvent) {
     if (!resizing) return;
-    panelWidth = clampPanelWidth(event.clientX, window.innerWidth);
+    panelWidth = clampPanelWidth(event.clientX, activeAppWindow().innerWidth);
   }
 
   function endResize() {
@@ -226,7 +227,7 @@
   }
 
   function resetWidth() {
-    panelWidth = clampPanelWidth(PANEL_DEFAULT_WIDTH, window.innerWidth);
+    panelWidth = clampPanelWidth(PANEL_DEFAULT_WIDTH, activeAppWindow().innerWidth);
     saveLayout();
   }
 
@@ -661,7 +662,7 @@
     open = false;
     document.documentElement.removeAttribute("data-svelte-sessions-open");
     // Return focus to whatever opened us. chat.js still owns the hamburger.
-    document.getElementById("sessions-button")?.focus();
+    activeAppDocument().getElementById("sessions-button")?.focus();
   }
   function dismissPanel() {
     if (docked) {
@@ -691,7 +692,7 @@
   }
 
   function onViewportResize() {
-    viewportWidth = window.innerWidth;
+    viewportWidth = activeAppWindow().innerWidth;
     if (docked) panelWidth = clampPanelWidth(panelWidth, viewportWidth);
   }
 
@@ -723,9 +724,18 @@
     window.addEventListener(COMMAND_EVENT, onBuiltinCommand);
     const saved = parseLayout(localStorage.getItem(LAYOUT_STORAGE_KEY));
     dockOpen = saved.open;
-    panelWidth = clampPanelWidth(saved.width, window.innerWidth);
-    viewportWidth = window.innerWidth;
-    window.addEventListener("resize", onViewportResize, { passive: true });
+    let resizeHost: Window = activeAppWindow();
+    panelWidth = clampPanelWidth(saved.width, resizeHost.innerWidth);
+    viewportWidth = resizeHost.innerWidth;
+    resizeHost.addEventListener("resize", onViewportResize, { passive: true });
+    const onPipHostChange = () => {
+      resizeHost.removeEventListener("resize", onViewportResize);
+      resizeHost = activeAppWindow();
+      resizeHost.addEventListener("resize", onViewportResize, { passive: true });
+      onViewportResize();
+      publishDock();
+    };
+    window.addEventListener(PIP_HOST_CHANGE_EVENT, onPipHostChange);
     // Eager-fetch so opening the drawer reveals an already-rendered list.
     refresh();
     window.addEventListener("my-ax:sessions-open", openSidebar);
@@ -766,7 +776,8 @@
       window.removeEventListener("my-ax:sessions-refresh", onForcedRefresh);
       window.removeEventListener(COMMAND_EVENT, onBuiltinCommand);
       clearInterval(statusPoll);
-      window.removeEventListener("resize", onViewportResize);
+      resizeHost.removeEventListener("resize", onViewportResize);
+      window.removeEventListener(PIP_HOST_CHANGE_EVENT, onPipHostChange);
       document.removeEventListener("keydown", handleKeydown);
     };
   });

@@ -5,7 +5,7 @@ export type DocumentPictureInPicture = {
   window: Window | null;
 };
 
-export const APP_PIP_SIZE = { width: 480, height: 720 } as const;
+export const APP_PIP_SIZE = { width: 960, height: 760 } as const;
 
 export const APP_PIP_OPTIONS: PipWindowOptions = { ...APP_PIP_SIZE, disallowReturnToOpener: true };
 

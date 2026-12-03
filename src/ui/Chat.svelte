@@ -1,5 +1,6 @@
 <script lang="ts">
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
+  import { activeAppDocument } from "./portal";
   import { postSessionWithRetry, sessionCreateErrorMessage } from "./session-create";
   // Canonical conversation UI and browser runtime: transport recovery,
   // transcript rendering, composer, attachments, voice, and tool results.
@@ -3227,7 +3228,7 @@
   // Global Esc → cancel agent, unless a modal or conversation sidebar is open.
   function onGlobalKeydown(e: KeyboardEvent) {
     if (e.key !== "Escape") return;
-    const settingsOpen = document.querySelector<HTMLDialogElement>("dialog#settings-drawer")?.open ?? false;
+    const settingsOpen = activeAppDocument().querySelector<HTMLDialogElement>("dialog#settings-drawer")?.open ?? false;
     const sidebarOpen = document.documentElement.dataset.svelteSessionsOpen === "1";
     if (settingsOpen || sidebarOpen) return;
     cancelAgent();

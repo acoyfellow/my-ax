@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { activeAppDocument } from "./portal";
   import type { Command } from "../commands/registry";
   import { runCommand } from "./command-runner";
   import { KIND_LABEL, menuKey } from "./slash-menu-state";
@@ -44,7 +45,7 @@
   }
 
   function sendToComposer(text: string) {
-    const textarea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+    const textarea = activeAppDocument().querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
     if (!textarea) return;
     textarea.value = text;
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
@@ -60,7 +61,7 @@
     }
     await runCommand(command, {}, "", {
       sessionId,
-      send: (text) => { sendToComposer(text); document.querySelector<HTMLFormElement>("form.safe-area-composer")?.requestSubmit(); },
+      send: (text) => { sendToComposer(text); activeAppDocument().querySelector<HTMLFormElement>("form.safe-area-composer")?.requestSubmit(); },
       toast: (text, kind) => window.dispatchEvent(new CustomEvent("my-ax:toast", { detail: { text, kind: kind ?? "info" } })),
       fetchJson: async (path, init) => (await fetch(path, { credentials: "include", ...init })).json(),
     });

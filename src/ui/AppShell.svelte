@@ -174,5 +174,6 @@
     .safe-area-appbar :global(.nav-icon-button) { width: 26px; height: 26px; }
     .safe-area-appbar :global(.nav-icon-button svg) { width: 15px; height: 15px; }
   }
+  :global(html[data-pip="1"]) .appbar-pip { display: contents !important; }
   @keyframes context-pulse { 50% { opacity: 0.25; } }
 </style>

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { APP_PIP_OPTIONS, APP_PIP_SIZE, copiedStyles, documentPip, mirroredAttributes } from "./root-pip";
+import { DOCK_BREAKPOINT } from "./side-panel-layout";
 
 test("pop-out is offered only where Document Picture-in-Picture exists", () => {
   assert.equal(documentPip({}), null);
@@ -24,4 +26,14 @@ test("the theme on the page root carries into the pop-out", () => {
 test("the pop-out hides the browser's back-to-tab button", () => {
   assert.equal(APP_PIP_OPTIONS.disallowReturnToOpener, true);
   assert.equal(APP_PIP_OPTIONS.width, APP_PIP_SIZE.width);
+});
+
+test("the pop-out keeps the entire app including sidebar and portaled overlays", () => {
+  assert.ok(APP_PIP_SIZE.width >= DOCK_BREAKPOINT, "default PiP width should fit the docked sidebar");
+  const popOut = readFileSync(new URL("./AppPopOut.svelte", import.meta.url), "utf8");
+  assert.doesNotMatch(popOut, /#sessions-panel[^\n]*display:\s*none/);
+  assert.doesNotMatch(popOut, /Toggle conversations sidebar[^\n]*display:\s*none/);
+  assert.match(popOut, /movePortalsToDocument\(opened\.document\)/);
+  assert.match(popOut, /movePortalsToDocument\(document\)/);
+  assert.match(popOut, /observePipMirrors\(opened\)/);
 });

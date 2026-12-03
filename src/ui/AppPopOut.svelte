@@ -1,17 +1,34 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import NavIconButton from "./NavIconButton.svelte";
+  import { movePortalsToDocument } from "./portal";
   import { APP_PIP_OPTIONS, copiedStyles, documentPip, mirroredAttributes } from "./root-pip";
 
   const APP_MOUNT_ID = "svelte-hono-beta-root";
-  const PIP_RESET_PROPERTIES = ["--sessions-dock-width", "--attention-dock-width", "--inspector-dock-width"] as const;
+  const SYNCED_ROOT_PROPERTIES = ["--sessions-dock-width", "--attention-dock-width", "--inspector-dock-width", "--appbar-height"] as const;
 
   let supported = $state(false);
   let popped = $state(false);
   let pipWindow: Window | null = null;
 
+  function syncRootState(target: Document) {
+    for (const [name, value] of mirroredAttributes(document.documentElement)) {
+      if (name === "style") continue;
+      target.documentElement.setAttribute(name, value);
+    }
+    const sessionsOpen = document.documentElement.getAttribute("data-svelte-sessions-open");
+    if (sessionsOpen === null) target.documentElement.removeAttribute("data-svelte-sessions-open");
+    else target.documentElement.setAttribute("data-svelte-sessions-open", sessionsOpen);
+    for (const name of SYNCED_ROOT_PROPERTIES) {
+      const value = document.documentElement.style.getPropertyValue(name);
+      if (value) target.documentElement.style.setProperty(name, value);
+      else target.documentElement.style.removeProperty(name);
+    }
+    target.documentElement.dataset.pip = "1";
+  }
+
   function copyDocumentShell(target: Document) {
-    for (const [name, value] of mirroredAttributes(document.documentElement)) target.documentElement.setAttribute(name, value);
+    syncRootState(target);
     for (const style of copiedStyles(document.styleSheets)) {
       if (style.kind === "link") {
         const link = target.createElement("link");
@@ -24,11 +41,55 @@
         target.head.append(element);
       }
     }
-    for (const name of PIP_RESET_PROPERTIES) target.documentElement.style.setProperty(name, "0px");
-    target.documentElement.dataset.pip = "1";
     target.title = document.title;
     target.body.className = document.body.className;
     target.body.style.cssText = "margin:0;height:100vh;display:flex;flex-direction:column;";
+  }
+
+  function observePipMirrors(opened: Window): () => void {
+    const rootObserver = new MutationObserver(() => syncRootState(opened.document));
+    rootObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "data-theme", "style", "data-svelte-sessions-open"],
+    });
+    const headObserver = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof HTMLStyleElement) {
+            const copy = opened.document.createElement("style");
+            copy.textContent = node.textContent;
+            opened.document.head.append(copy);
+          } else if (node instanceof HTMLLinkElement && node.rel === "stylesheet" && node.href) {
+            const copy = opened.document.createElement("link");
+            copy.rel = "stylesheet";
+            copy.href = node.href;
+            opened.document.head.append(copy);
+          }
+        }
+      }
+    });
+    headObserver.observe(document.head, { childList: true });
+    const forwardKeydown = (event: KeyboardEvent) => {
+      const isShortcut = ((event.metaKey || event.ctrlKey) && !event.altKey) || event.key === "Escape";
+      if (!isShortcut) return;
+      const forwarded = new KeyboardEvent("keydown", {
+        key: event.key,
+        code: event.code,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      if (!document.dispatchEvent(forwarded)) event.preventDefault();
+    };
+    opened.document.addEventListener("keydown", forwardKeydown);
+    return () => {
+      rootObserver.disconnect();
+      headObserver.disconnect();
+      opened.document.removeEventListener("keydown", forwardKeydown);
+    };
   }
 
   async function popOut() {
@@ -46,11 +107,15 @@
     placeholder.querySelector("button")?.addEventListener("click", () => opened.close());
     app.before(placeholder);
     opened.document.body.append(app);
+    movePortalsToDocument(opened.document);
+    const stopMirrors = observePipMirrors(opened);
     pipWindow = opened;
     popped = true;
     document.documentElement.dataset.pipActive = "1";
     opened.addEventListener("pagehide", () => {
+      stopMirrors();
       placeholder.replaceWith(app);
+      movePortalsToDocument(document);
       pipWindow = null;
       popped = false;
       delete document.documentElement.dataset.pipActive;
@@ -78,7 +143,6 @@
 {/if}
 
 <style>
-  :global(html[data-pip="1"] #sessions-panel), :global(html[data-pip="1"] [aria-label="Toggle conversations sidebar"]) { display: none !important; }
   :global(.app-popped-out) { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--bg); color: var(--fg-mut); font-size: 14px; }
   :global(.app-popped-out button) { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; color: var(--fg); background: var(--bg-alt); }
 </style>
