@@ -107,7 +107,19 @@
   import { TOOL_ROW_STATUS_LABEL, formatToolResult, toolArgFields, toolArgSummary, toolRowState, unescapeIfEscaped, type ToolRowState } from "./tool-row";
   import { classifyLookup, isOfflineFailure, planResume, type LookupOutcome } from "./bootstrap-resume";
   import { PiTranscript, type PiCompactionNote, type PiSnapshot } from "./pi-transcript";
-  import { activeLayerIds, formatTurnLayerMetrics, reactionAckDelayMs, reactionForPrompt, type TurnLayerMetrics } from "../model-layers";
+  import {
+    activeLayerIds,
+    appendLayerBeat,
+    formatTurnLayerMetrics,
+    layerBeatFromFrame,
+    reactionAckDelayMs,
+    reactionForPrompt,
+    reactionIconName,
+    summarizeLayerBeats,
+    type LayerBeat,
+    type ReactionIconName,
+    type TurnLayerMetrics,
+  } from "../model-layers";
   import { LocalMessageQueue, shouldRecallQueue, type QueuedMessage } from "./local-queue";
   import AgentSettingsModal from "./AgentSettingsModal.svelte";
   import SlashMenu from "./SlashMenu.svelte";
@@ -1058,35 +1070,45 @@
     });
     return wrapper.innerHTML;
   }
+  const MARKDOWN_CACHE_LIMIT = 400;
+  const markdownRenderCache = new Map<string, string>();
   function renderMarkdown(md: string): string {
-    let html = sanitizeRenderedMarkdown(marked.parse(md ?? "") as string);
+    const source = md ?? "";
+    const cacheKey = `${hljs ? "h" : "p"}:${source}`;
+    const cached = markdownRenderCache.get(cacheKey);
+    if (cached !== undefined) {
+      markdownRenderCache.delete(cacheKey);
+      markdownRenderCache.set(cacheKey, cached);
+      return cached;
+    }
+    let html = sanitizeRenderedMarkdown(marked.parse(source) as string);
     html = unescapeCodeBlocks(html);
-    // post-process <pre><code> for hljs + copy button. We need to do this
-    // on the rendered HTML, since we're returning a string for {@html}.
-    if (hljs) {
+    if (typeof document !== "undefined" && (html.includes("<pre") || html.includes("<a"))) {
       const wrapper = document.createElement("div");
       wrapper.innerHTML = html;
-      wrapper.querySelectorAll("pre > code").forEach((codeEl) => {
-        const pre = codeEl.parentElement as HTMLPreElement;
-        pre.classList.add("relative", "rounded-lg", "border", "border-line", "overflow-x-auto", "text-xs", "leading-relaxed");
-        pre.style.background = "#0a0a0a";
-        pre.style.color = "#e9e9ec";
-        pre.style.padding = "12px 14px 12px 14px";
-        const langMatch = (codeEl.className || "").match(/language-([\w-]+)/);
-        if (langMatch && hljs.getLanguage(langMatch[1])) {
-          try {
-            codeEl.innerHTML = hljs.highlight(codeEl.textContent || "", { language: langMatch[1] }).value;
-          } catch {}
-        } else {
-          try {
-            codeEl.innerHTML = hljs.highlightAuto(codeEl.textContent || "").value;
-          } catch {}
-        }
-        // copy button is added via DOM after-mount because it needs a click handler.
-      });
-      hardenLinks(wrapper);
+      if (hljs && html.includes("<pre")) {
+        wrapper.querySelectorAll("pre > code").forEach((codeEl) => {
+          const pre = codeEl.parentElement as HTMLPreElement;
+          pre.classList.add("relative", "rounded-lg", "border", "border-line", "overflow-x-auto", "text-xs", "leading-relaxed");
+          pre.style.background = "#0a0a0a";
+          pre.style.color = "#e9e9ec";
+          pre.style.padding = "12px 14px 12px 14px";
+          const langMatch = (codeEl.className || "").match(/language-([\w-]+)/);
+          if (langMatch && hljs.getLanguage(langMatch[1])) {
+            try {
+              codeEl.innerHTML = hljs.highlight(codeEl.textContent || "", { language: langMatch[1] }).value;
+            } catch {}
+          }
+        });
+      }
+      if (html.includes("<a")) hardenLinks(wrapper);
       html = wrapper.innerHTML;
     }
+    if (markdownRenderCache.size >= MARKDOWN_CACHE_LIMIT) {
+      const oldest = markdownRenderCache.keys().next().value;
+      if (oldest !== undefined) markdownRenderCache.delete(oldest);
+    }
+    markdownRenderCache.set(cacheKey, html);
     return html;
   }
 
@@ -1442,11 +1464,13 @@
     savingSnapshots = false;
     piOlderCount = 0;
     piCompacting = false;
-    liveLayerLine = null;
-    liveLayerSource = "";
+    liveLayerBeats = [];
+    layerBeatSeq = 0;
     activeTurnMetric = null;
     turnMetricsByMsg = {};
-    reactionsByMsg = {};
+    layerBeatsByMsg = readSavedLayerBeats(sessionId);
+    reactionsByMsg = readSavedReactions(sessionId);
+    cancelScheduledPiRender();
     clearPendingReaction();
     activeUserReaction = null;
     remoteTurn = null;
@@ -1455,17 +1479,93 @@
     piTranscript = new PiTranscript();
     return `${proto}//${location.host}/agents/pi-chat/${encodeURIComponent(sessionId)}`;
   }
+  const LAYER_BEATS_STORAGE_PREFIX = "my-ax-layer-beats:";
+  const REACTIONS_STORAGE_PREFIX = "my-ax-reactions:";
+  function readStorageJson<T>(key: string): T | null {
+    if (typeof localStorage === "undefined") return null;
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? (parsed as T) : null;
+    } catch {
+      return null;
+    }
+  }
+  function writeStorageJson(key: string, value: Record<string, unknown>, maxEntries: number) {
+    if (typeof localStorage === "undefined") return;
+    try {
+      const entries = Object.entries(value).slice(-maxEntries);
+      localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)));
+    } catch {}
+  }
+  function readSavedLayerBeats(sessionId: string): Record<string, LayerBeat[]> {
+    return sessionId ? (readStorageJson<Record<string, LayerBeat[]>>(`${LAYER_BEATS_STORAGE_PREFIX}${sessionId}`) ?? {}) : {};
+  }
+  function saveLayerBeats(sessionId: string, next: Record<string, LayerBeat[]>) {
+    if (sessionId) writeStorageJson(`${LAYER_BEATS_STORAGE_PREFIX}${sessionId}`, next, 40);
+  }
+  function readSavedReactions(sessionId: string): Record<string, { emoji: string; label?: string }> {
+    return sessionId ? (readStorageJson<Record<string, { emoji: string; label?: string }>>(`${REACTIONS_STORAGE_PREFIX}${sessionId}`) ?? {}) : {};
+  }
+  function saveReactions(sessionId: string, next: Record<string, { emoji: string; label?: string }>) {
+    if (sessionId) writeStorageJson(`${REACTIONS_STORAGE_PREFIX}${sessionId}`, next, 120);
+  }
   let piBusy = $state(false);
   let piCompacting = $state(false);
-  let liveLayerLine = $state<string | null>(null);
-  let liveLayerSource = $state("");
+  let liveLayerBeats = $state<LayerBeat[]>([]);
+  let layerBeatSeq = 0;
+  let layerBeatsByMsg = $state<Record<string, LayerBeat[]>>({});
   let reactionsByMsg = $state<Record<string, { emoji: string; label?: string }>>({});
   let activeUserReaction = $state<{ emoji: string; label?: string } | null>(null);
   let pendingReactionTimer: ReturnType<typeof setTimeout> | null = null;
   type ClientTurnMetric = { startedAt: number; layers: string[]; firstResponseMs: number | null; firstReasoningMs: number | null; approvalMs: number | null; finishMs: number | null; routedModel?: string | null };
   let activeTurnMetric: ClientTurnMetric | null = null;
   let turnMetricsByMsg = $state<Record<string, TurnLayerMetrics>>({});
-  const showTurnMetrics = $derived(Boolean(agentSettings?.showMetrics || (agentSettings?.layers?.length ?? 0) > 0));
+  const effectiveConfiguredLayers = $derived(
+    agentSettings?.layers === null || agentSettings?.layers === undefined
+      ? activeLayerIds(modelLayersState)
+      : agentSettings.layers,
+  );
+  const showTurnMetrics = $derived(Boolean(agentSettings?.showMetrics || modelLayersState.showMetrics || effectiveConfiguredLayers.length > 0));
+
+  function commitLiveLayerBeats() {
+    if (!liveLayerBeats.length) return;
+    const lastAssistant = [...messages].reverse().find((item) => item.role === "assistant");
+    if (lastAssistant) {
+      const next = { ...layerBeatsByMsg, [lastAssistant.id]: [...liveLayerBeats] };
+      layerBeatsByMsg = next;
+      const sid = currentSessionId();
+      if (sid) saveLayerBeats(sid, next);
+    }
+    liveLayerBeats = [];
+  }
+
+  let piRenderRafId: number | null = null;
+  function cancelScheduledPiRender() {
+    if (piRenderRafId !== null && typeof cancelAnimationFrame !== "undefined") {
+      cancelAnimationFrame(piRenderRafId);
+      piRenderRafId = null;
+    }
+  }
+  function schedulePiTranscriptRender(immediate: boolean) {
+    if (immediate || typeof requestAnimationFrame === "undefined") {
+      cancelScheduledPiRender();
+      renderPiTranscript();
+      return;
+    }
+    if (piRenderRafId !== null) return;
+    piRenderRafId = requestAnimationFrame(() => {
+      piRenderRafId = null;
+      renderPiTranscript();
+    });
+  }
+  function eventsNeedImmediateRender(events: ReadonlyArray<Record<string, unknown>>): boolean {
+    return events.some((ev) => {
+      const t = ev?.type;
+      return t === "run_end" || t === "agent_end" || t === "message_end" || t === "tool_execution_end" || t === "entry_appended";
+    });
+  }
 
   function clearPendingReaction() {
     if (pendingReactionTimer !== null) {
@@ -1478,7 +1578,12 @@
     clearPendingReaction();
     activeUserReaction = { emoji, label };
     const lastUser = [...messages].reverse().find((item) => item.role === "user");
-    if (lastUser) reactionsByMsg = { ...reactionsByMsg, [lastUser.id]: { emoji, label } };
+    if (lastUser) {
+      const next = { ...reactionsByMsg, [lastUser.id]: { emoji, label } };
+      reactionsByMsg = next;
+      const sid = currentSessionId();
+      if (sid) saveReactions(sid, next);
+    }
   }
 
   function scheduleInitialReaction(text: string, hasAttachments: boolean) {
@@ -1504,7 +1609,6 @@
           if (change.type === "thinking_delta" && activeTurnMetric.firstReasoningMs === null) activeTurnMetric.firstReasoningMs = elapsed;
           if (change.type === "text_delta" && typeof change.delta === "string" && change.delta.trim() && activeTurnMetric.firstResponseMs === null) {
             activeTurnMetric.firstResponseMs = elapsed;
-            liveLayerLine = null;
           }
           if (change.type === "message" && change.message && typeof change.message === "object") {
             const content = Array.isArray((change.message as { content?: unknown }).content) ? ((change.message as { content: Array<Record<string, unknown>> }).content) : [];
@@ -1512,7 +1616,6 @@
               if (block.type === "thinking" && activeTurnMetric.firstReasoningMs === null) activeTurnMetric.firstReasoningMs = elapsed;
               if (block.type === "text" && typeof block.text === "string" && block.text.trim() && activeTurnMetric.firstResponseMs === null) {
                 activeTurnMetric.firstResponseMs = elapsed;
-                liveLayerLine = null;
               }
               if (block.type === "toolCall") {
                 if (activeTurnMetric.firstReasoningMs === null) activeTurnMetric.firstReasoningMs = elapsed;
@@ -1530,7 +1633,6 @@
             if (block.type === "thinking" && activeTurnMetric.firstReasoningMs === null) activeTurnMetric.firstReasoningMs = elapsed;
             if (block.type === "text" && typeof block.text === "string" && block.text.trim() && activeTurnMetric.firstResponseMs === null) {
               activeTurnMetric.firstResponseMs = elapsed;
-              liveLayerLine = null;
             }
             if (block.type === "toolCall") {
               if (activeTurnMetric.firstReasoningMs === null) activeTurnMetric.firstReasoningMs = elapsed;
@@ -1541,8 +1643,7 @@
       }
       if (event.type === "run_end") {
         activeTurnMetric.finishMs = elapsed;
-        liveLayerLine = null;
-        liveLayerSource = "";
+        commitLiveLayerBeats();
         setLatestUserReaction("✅", "done");
         window.dispatchEvent(new Event("my-ax:context-refresh"));
         const finished: TurnLayerMetrics = {
@@ -1653,19 +1754,40 @@
     // send comes back with the server's default text) and keep that copy's
     // upload thumbnails, so the thumb never blinks out when the echo arrives.
     const pendingUsers = [...optimistic];
+    const migratedReactions: Record<string, { emoji: string; label?: string }> = { ...reactionsByMsg };
+    let reactionsChanged = false;
     for (const view of rendered) {
       if (view.role !== "user") continue;
       const index = pendingUsers.findIndex((pending) => pending.content === view.content || (!pending.content.trim() && view.content === "Describe the attached image."));
       if (index < 0) continue;
       const [match] = pendingUsers.splice(index, 1);
       if (match?.attachments?.length && !view.attachments?.length) view.attachments = match.attachments;
+      if (match && migratedReactions[match.id] && !migratedReactions[view.id]) {
+        migratedReactions[view.id] = migratedReactions[match.id];
+        delete migratedReactions[match.id];
+        reactionsChanged = true;
+      }
     }
     messages = annotateTurnDurations([...rendered, ...pendingUsers]);
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i];
+      if (msg.role !== "user" || migratedReactions[msg.id]) continue;
+      const nextMsg = messages[i + 1];
+      if (nextMsg && nextMsg.role === "assistant" && !nextMsg.streaming) {
+        migratedReactions[msg.id] = { emoji: "✅", label: "done" };
+        reactionsChanged = true;
+      }
+    }
     if (activeUserReaction) {
       const lastUser = [...messages].reverse().find((item) => item.role === "user");
-      if (lastUser && reactionsByMsg[lastUser.id]?.emoji !== activeUserReaction.emoji) {
-        reactionsByMsg = { ...reactionsByMsg, [lastUser.id]: activeUserReaction };
+      if (lastUser && migratedReactions[lastUser.id]?.emoji !== activeUserReaction.emoji) {
+        migratedReactions[lastUser.id] = activeUserReaction;
+        reactionsChanged = true;
       }
+    }
+    if (reactionsChanged) {
+      reactionsByMsg = migratedReactions;
+      if (sessionId) saveReactions(sessionId, migratedReactions);
     }
     if (sessionId && savingSnapshots) savedSnapshots.write(sessionId, piTranscript.toSnapshot());
     if (!piTranscript.busy) {
@@ -1695,33 +1817,39 @@
       return true;
     }
     if (frame.type === "pi_events") {
+      const evs = frame.events ?? [];
       piTranscript.recordEntryTimes(frame.entryTimes);
-      piTranscript.applyEvents(frame.events ?? []);
-      renderPiTranscript();
-      noteTurnEventsForMetrics(frame.events ?? []);
+      piTranscript.applyEvents(evs);
+      schedulePiTranscriptRender(eventsNeedImmediateRender(evs));
+      noteTurnEventsForMetrics(evs);
       return true;
     }
     if (frame.type === "pi_layer") {
+      const elapsed = activeTurnMetric ? Math.max(0, Date.now() - activeTurnMetric.startedAt) : 0;
       if (frame.kind === "reaction" && typeof frame.emoji === "string") {
         setLatestUserReaction(frame.emoji, typeof frame.label === "string" ? frame.label : undefined);
-      } else if (frame.kind === "route" && activeTurnMetric && frame.route === "fast" && typeof frame.targetModel === "string") {
-        activeTurnMetric.routedModel = frame.targetModel;
+      } else if (frame.kind === "route") {
+        if (activeTurnMetric && typeof frame.targetModel === "string") {
+          activeTurnMetric.routedModel = frame.targetModel;
+          if (activeTurnMetric.firstResponseMs === null) activeTurnMetric.firstResponseMs = elapsed;
+        }
+        const beat = layerBeatFromFrame(frame as Record<string, unknown>, elapsed, ++layerBeatSeq);
+        if (beat) liveLayerBeats = appendLayerBeat(liveLayerBeats, beat);
       } else if (frame.kind === "opener" || frame.kind === "status") {
-        const text = typeof frame.text === "string" ? frame.text.trim() : "";
-        if (typeof frame.reaction === "string" && frame.reaction) setLatestUserReaction(frame.reaction, frame.kind === "status" ? String(frame.toolName ?? "") : String(frame.layerId ?? ""));
-        if (text) {
-          liveLayerLine = text;
-          liveLayerSource = frame.kind === "opener" ? `L${frame.layerIndex ?? 1} · ${frame.layerId ?? "layer"}` : String(frame.toolName ?? "status");
+        if (typeof frame.reaction === "string" && frame.reaction) {
+          setLatestUserReaction(frame.reaction, frame.kind === "status" ? String(frame.toolName ?? "") : String(frame.layerId ?? ""));
+        }
+        const beat = layerBeatFromFrame(frame as Record<string, unknown>, elapsed, ++layerBeatSeq);
+        if (beat) {
+          liveLayerBeats = appendLayerBeat(liveLayerBeats, beat);
           if (activeTurnMetric) {
-            const elapsed = Math.max(0, Date.now() - activeTurnMetric.startedAt);
             if (activeTurnMetric.firstResponseMs === null) activeTurnMetric.firstResponseMs = elapsed;
             if (frame.kind === "status" && activeTurnMetric.firstReasoningMs === null) activeTurnMetric.firstReasoningMs = elapsed;
             if (frame.approval && activeTurnMetric.approvalMs === null) activeTurnMetric.approvalMs = elapsed;
           }
         }
       } else if (frame.kind === "metrics" && frame.metrics && typeof frame.metrics === "object") {
-        liveLayerLine = null;
-        liveLayerSource = "";
+        commitLiveLayerBeats();
         const lastAssistant = [...messages].reverse().find((item) => item.role === "assistant");
         if (lastAssistant) turnMetricsByMsg = { ...turnMetricsByMsg, [lastAssistant.id]: frame.metrics as TurnLayerMetrics };
         activeTurnMetric = null;
@@ -1729,7 +1857,7 @@
       return true;
     }
     if (frame.type === "pi_error") {
-      liveLayerLine = null;
+      commitLiveLayerBeats();
       activeTurnMetric = null;
       remoteTurn = null;
       remoteTurnEpoch += 1;
@@ -1743,25 +1871,26 @@
       return true;
     }
     if (frame.type === "pi_aborted") {
-      liveLayerLine = null;
+      commitLiveLayerBeats();
       activeTurnMetric = null;
       remoteTurn = null;
       remoteTurnEpoch += 1;
       if (turnState.tag === "active") turnState = idleStreamingTurnState;
-      if (!piTranscript.busy) {
-        piBusy = false;
-        applyStatus("idle");
-      }
+      piTranscript.markAborted();
+      piBusy = false;
+      piCompacting = false;
+      applyStatus("idle");
+      renderPiTranscript();
       setLatestUserReaction("⏹️", "stopped");
       return true;
     }
     return frame.type === "pi_receipt" || frame.type === "pi_pong" || frame.type === "my_ax_pong";
   }
   function sendPiMessage(text: string, attachments: Attachment[], clientMsgId: string) {
-    const layers = agentSettings?.layers ?? [];
-    liveLayerLine = null;
-    liveLayerSource = "";
-    activeTurnMetric = { startedAt: Date.now(), layers, firstResponseMs: null, firstReasoningMs: null, approvalMs: null, finishMs: null };
+    const layers = effectiveConfiguredLayers;
+    liveLayerBeats = [];
+    layerBeatSeq = 0;
+    activeTurnMetric = { startedAt: Date.now(), layers: [...layers], firstResponseMs: null, firstReasoningMs: null, approvalMs: null, finishMs: null };
     scheduleInitialReaction(text, attachments.length > 0);
     ws!.send(JSON.stringify({ type: "pi_submit", text, attachments, operationId: clientMsgId, ...(layers.length ? { layers } : {}), reasoning: modelState.reasoning, model: modelState.current }));
   }
@@ -3044,11 +3173,11 @@
 
   function onSendClick(e: MouseEvent) {
     if (sendStatus === "idle") return;
-    const cancellable = wsState.status !== "idle" && wsState.status !== "done";
+    const cancellable = piBusy || turnIsLive || (wsState.status !== "idle" && wsState.status !== "done");
     if (!cancellable) return;
     e.preventDefault();
     e.stopPropagation();
-    void confirmDialog({ title: "Stop the agent?", confirmLabel: "Stop", tone: "danger" }).then((stop) => { if (stop) cancelAgent(); });
+    confirmStopTurn();
   }
   async function stopTurnOnServer() {
     const sessionId = currentSessionId();
@@ -3056,16 +3185,27 @@
     await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, { method: "POST", credentials: "include" }).catch(() => undefined);
   }
   function confirmStopTurn() {
-    void confirmDialog({ title: "Stop the agent?", confirmLabel: "Stop", tone: "danger" }).then((stop) => {
-      if (!stop) return;
-      cancelAgent();
-      void stopTurnOnServer();
-    });
+    cancelAgent();
+    void stopTurnOnServer();
   }
   function cancelAgent() {
-    if (wsState.status === "idle" || wsState.status === "done") return;
-    if (piTranscript && ws && (ws as any).readyState === WebSocket.OPEN) {
-      (ws as any).send(JSON.stringify({ type: "pi_abort" }));
+    const active = piBusy || turnIsLive || (wsState.status !== "idle" && wsState.status !== "done");
+    if (!active) return;
+    if (piTranscript) {
+      if (ws && (ws as any).readyState === WebSocket.OPEN) {
+        (ws as any).send(JSON.stringify({ type: "pi_abort" }));
+      }
+      commitLiveLayerBeats();
+      activeTurnMetric = null;
+      remoteTurn = null;
+      remoteTurnEpoch += 1;
+      if (turnState.tag === "active") turnState = idleStreamingTurnState;
+      piTranscript.markAborted();
+      piBusy = false;
+      piCompacting = false;
+      applyStatus("idle");
+      renderPiTranscript();
+      setLatestUserReaction("⏹️", "stopped");
       return;
     }
     if (ws && (ws as any).readyState === WebSocket.OPEN) {
@@ -3722,20 +3862,50 @@
                     <div class="mb-2 inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs text-fg-mut">{m.imageCount === 1 ? "1 image" : `${m.imageCount} images`}</div>
                   {/if}<div class="msg-user-content">{#each [userTextBlock(m.content)] as block}{@render textBlock(block)}{/each}</div></div>
                 {#if reactionsByMsg[m.id]}
-                  <div class="mt-1 flex justify-end">
-                    {#key reactionsByMsg[m.id].emoji}
+                  {@const ackIcon = reactionIconName(reactionsByMsg[m.id].emoji)}
+                  <div class="mt-2 mr-0.5 flex justify-end">
+                    {#key ackIcon}
                     <span
-                      class="msg-reaction-pop inline-flex items-center gap-1 rounded-full border border-line bg-bg px-2 py-0.5 text-xs shadow-sm"
-                      data-msg-reaction={reactionsByMsg[m.id].emoji}
-                      title={reactionsByMsg[m.id].label ?? "Agent reaction"}
-                      aria-label={`Agent reacted ${reactionsByMsg[m.id].emoji}`}
+                      class="msg-reaction-pop msg-reaction-icon inline-flex items-center justify-center rounded-full border border-line bg-bg w-7 h-7 p-1.5 shadow-sm"
+                      data-msg-reaction-icon={ackIcon}
+                      title={reactionsByMsg[m.id].label ?? ackIcon}
+                      aria-label={`Agent acknowledged (${reactionsByMsg[m.id].label ?? ackIcon})`}
                     >
-                      <span>{reactionsByMsg[m.id].emoji}</span>
+                      {@render reactionIconSvg(ackIcon)}
                     </span>
                     {/key}
                   </div>
                 {/if}
               {:else if m.role === "assistant"}
+                {#if layerBeatsByMsg[m.id]?.length}
+                  {@const settledBeats = layerBeatsByMsg[m.id]}
+                  <details class="layer-trace" data-layer-trace>
+                    <summary class="layer-trace__summary">
+                      <span class="layer-trace__chev" aria-hidden="true">▸</span>
+                      <span>{summarizeLayerBeats(settledBeats)}</span>
+                    </summary>
+                    <div class="layer-trace__body">
+                      {#each settledBeats as beat (beat.id)}
+                        <div class="layer-beat" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>
+                          <span class="layer-beat__badge">
+                            {#if beat.icon}{@render reactionIconSvg(beat.icon)}{/if}
+                            <span>{beat.badge}</span>
+                          </span>
+                          <span class="layer-beat__text">
+                            {#if beat.slots}
+                              <span class="layer-slot">{beat.slots.action}</span>
+                              <span class="layer-slot">{beat.slots.thing}</span>
+                              <span> now.</span>
+                            {:else}
+                              {beat.text}
+                            {/if}
+                          </span>
+                          <span class="layer-beat__ms">{beat.ms}ms</span>
+                        </div>
+                      {/each}
+                    </div>
+                  </details>
+                {/if}
                 {#if m.parts.length === 0 && !m.streaming}
                   <div class="msg-body" data-empty="1"></div>
                 {:else}
@@ -3821,11 +3991,33 @@
           </article>
         {/each}
 
-        {#if turnIsLive && liveLayerLine}
-          <div class="msg text-sm text-fg flex items-center gap-2 py-1" data-layer-voice role="status" aria-live="polite">
-            <span class="inline-block w-1.5 h-1.5 rounded-full bg-brand shrink-0"></span>
-            <span>{liveLayerLine}</span>
-            {#if liveLayerSource}<span class="text-[11px] font-mono text-fg-mut">{liveLayerSource}</span>{/if}
+        {#if liveLayerBeats.length > 0}
+          <div class="msg layer-rail" data-layer-voice role="status" aria-live="polite">
+            {#each liveLayerBeats as beat, beatIdx (beat.id)}
+              <div
+                class="layer-beat"
+                class:layer-beat--live={beatIdx === liveLayerBeats.length - 1}
+                class:layer-beat--superseded={beatIdx < liveLayerBeats.length - 1}
+                data-layer-kind={beat.layerKind ?? beat.kind}
+                data-route={beat.route ?? ""}
+                data-approval={beat.approval ? "1" : "0"}
+              >
+                <span class="layer-beat__badge">
+                  {#if beat.icon}{@render reactionIconSvg(beat.icon)}{/if}
+                  <span>{beat.badge}</span>
+                </span>
+                <span class="layer-beat__text">
+                  {#if beat.slots}
+                    <span class="layer-slot">{beat.slots.action}</span>
+                    <span class="layer-slot">{beat.slots.thing}</span>
+                    <span> now.</span>
+                  {:else}
+                    {beat.text}
+                  {/if}
+                </span>
+                <span class="layer-beat__ms">{beat.ms}ms</span>
+              </div>
+            {/each}
           </div>
         {/if}
 
@@ -3844,7 +4036,7 @@
           <div class="msg msg-duration msg-duration--running" data-task-timer role="status" aria-label={piCompacting ? (taskElapsedText ? `Compacting conversation for ${taskElapsedText}` : "Compacting conversation") : (taskElapsedText ? `Running for ${taskElapsedText}` : "Agent is thinking")} aria-live="off">
             <span class="agent-thinking" aria-hidden="true"><span class="agent-thinking__dot"></span><span class="agent-thinking__dot"></span><span class="agent-thinking__dot"></span></span>
             {#if piCompacting}<span>{taskElapsedText ? `Compacting conversation · ${taskElapsedText}` : "Compacting conversation…"}</span>{:else if taskElapsedText}<span>Running for {taskElapsedText}</span>{/if}
-            {#if turnIsLive}<button type="button" class="msg-duration__stop" data-stop-turn onclick={confirmStopTurn}>Stop</button>{/if}
+            {#if turnIsLive && sendStatus !== "running" && sendStatus !== "thinking"}<button type="button" class="msg-duration__stop" data-stop-turn onclick={confirmStopTurn}>Stop</button>{/if}
           </div>
         {/if}
         {#if terminalOpen}
@@ -4069,6 +4261,50 @@
 
 <ImageLightbox />
 
+{#snippet reactionIconSvg(icon: ReactionIconName)}
+  {#if icon === "wrench" || icon === "hammer"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+  {:else if icon === "check"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+  {:else if icon === "zap"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+  {:else if icon === "terminal"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+  {:else if icon === "search"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+  {:else if icon === "rocket"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg>
+  {:else if icon === "palette"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.43-.18-.83-.44-1.12-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z"/></svg>
+  {:else if icon === "flask"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>
+  {:else if icon === "eraser"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+  {:else if icon === "calendar"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+  {:else if icon === "send"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+  {:else if icon === "brain"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg>
+  {:else if icon === "folder"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+  {:else if icon === "globe"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+  {:else if icon === "image"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+  {:else if icon === "thumb"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
+  {:else if icon === "hand" || icon === "hand-stop"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+  {:else if icon === "alert"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+  {:else if icon === "stop"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+  {:else}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+  {/if}
+{/snippet}
+
 {#snippet stepRow(step: "thinking" | "tool", state: ToolRowState, label: string, summary: string, elapsed: string)}
   <summary class="step-row__summary">
     <span class="step-row__status" data-status={state} role="img" aria-label={step === "thinking" ? "Thinking" : TOOL_ROW_STATUS_LABEL[state]} title={step === "thinking" ? "Thinking" : TOOL_ROW_STATUS_LABEL[state]}>
@@ -4125,7 +4361,37 @@
   .ctx-chat-note__details pre { margin-top: 6px; max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 11.5px; color: var(--fg-mut); padding: 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); }
   @keyframes ctx-banner-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }
   .msg-reaction-pop { animation: reaction-pop 160ms cubic-bezier(0.22, 1.4, 0.36, 1) both; transform-origin: right center; }
+  .msg-reaction-icon { color: var(--fg-mut); }
+  .msg-reaction-icon[data-msg-reaction-icon="check"] { color: color-mix(in srgb, #059669 84%, var(--fg)); }
+  .msg-reaction-icon[data-msg-reaction-icon="zap"] { color: color-mix(in srgb, #d97706 84%, var(--fg)); }
+  .msg-reaction-icon[data-msg-reaction-icon="alert"] { color: color-mix(in srgb, #dc2626 84%, var(--fg)); }
+  .msg-reaction-icon[data-msg-reaction-icon="hand-stop"] { color: color-mix(in srgb, #ea580c 84%, var(--fg)); }
   @keyframes reaction-pop { from { opacity: 0; transform: scale(0.55) translateY(3px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+  :global(.msg) { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+  .layer-rail { display: flex; flex-direction: column; gap: 6px; border-left: 2px solid var(--line); padding-left: 12px; margin-block: 8px; }
+  .layer-trace { margin-bottom: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--color-surface-1); overflow: hidden; }
+  .layer-trace__summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 8px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--fg-mut); user-select: none; }
+  .layer-trace__summary::-webkit-details-marker { display: none; }
+  .layer-trace[open] .layer-trace__chev { transform: rotate(90deg); }
+  .layer-trace__chev { display: inline-block; transition: transform 140ms ease; }
+  .layer-trace__body { padding: 8px 10px 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .layer-beat { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 7px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 12.5px; color: var(--fg); animation: layer-beat-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  .layer-beat--superseded { opacity: 0.6; }
+  .layer-beat--live { border-color: color-mix(in srgb, var(--brand, #38bdf8) 55%, var(--line)); }
+  .layer-beat[data-route="fast"] { border-color: color-mix(in srgb, #f59e0b 55%, var(--line)); background: color-mix(in srgb, #f59e0b 8%, var(--bg)); }
+  .layer-beat[data-route="worker"] { border-color: color-mix(in srgb, #8b5cf6 50%, var(--line)); background: color-mix(in srgb, #8b5cf6 7%, var(--bg)); }
+  .layer-beat[data-approval="1"] { border-color: color-mix(in srgb, #f97316 60%, var(--line)); background: color-mix(in srgb, #f97316 10%, var(--bg)); }
+  .layer-beat__badge { display: inline-flex; align-items: center; gap: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
+  .layer-beat__badge :global(svg) { width: 11px; height: 11px; flex-shrink: 0; }
+  .layer-beat[data-layer-kind="fixed"] .layer-beat__badge { background: color-mix(in srgb, #0284c7 14%, transparent); color: color-mix(in srgb, #0284c7 82%, var(--fg)); }
+  .layer-beat[data-layer-kind="clef"] .layer-beat__badge { background: color-mix(in srgb, #059669 14%, transparent); color: color-mix(in srgb, #059669 82%, var(--fg)); }
+  .layer-beat[data-layer-kind="clef-router"] .layer-beat__badge { background: color-mix(in srgb, #d97706 16%, transparent); color: color-mix(in srgb, #b45309 82%, var(--fg)); }
+  .layer-beat[data-layer-kind="clairic"] .layer-beat__badge { background: color-mix(in srgb, #9333ea 14%, transparent); color: color-mix(in srgb, #7e22ce 82%, var(--fg)); }
+  .layer-beat[data-layer-kind="chat"] .layer-beat__badge { background: color-mix(in srgb, #ea580c 14%, transparent); color: color-mix(in srgb, #c2410c 82%, var(--fg)); }
+  .layer-beat__text { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+  .layer-slot { display: inline-block; padding: 1px 6px; border-radius: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; background: color-mix(in srgb, #059669 13%, transparent); color: color-mix(in srgb, #047857 84%, var(--fg)); border: 1px solid color-mix(in srgb, #059669 32%, transparent); }
+  .layer-beat__ms { margin-left: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; }
+  @keyframes layer-beat-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
   @media (max-width: 360px) {
     .ctx-chat-banner__sub { display: none; }
     .ctx-chat-note, .ctx-chat-banner { padding: 7px 9px; font-size: 12px; }

@@ -19,6 +19,18 @@ export function isScoutPreviewHost(hostname: string, search = ""): boolean {
   return PREVIEW_HOST_PATTERNS.some((pattern) => pattern.test(hostname));
 }
 
+export function hasOwnerAccessCredentials(request: Request): boolean {
+  if (request.headers.get("cf-access-jwt-assertion")) return true;
+  const cookie = request.headers.get("cookie") ?? "";
+  return /(?:^|;\s*)CF_Authorization=[^;]+/.test(cookie);
+}
+
+export function shouldInjectScout(request: Request, authenticated = false): boolean {
+  const url = new URL(request.url);
+  if (isScoutPreviewHost(url.hostname, url.search)) return true;
+  return authenticated || hasOwnerAccessCredentials(request);
+}
+
 export function renderScoutPreviewScript(previewRef: string, gitSha: string): string {
   const refJson = JSON.stringify(previewRef);
   const shaJson = JSON.stringify(gitSha);
@@ -55,8 +67,24 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
   const errors = [];
   const network = [];
   const faults = [];
+  const longTasks = [];
+  let maxLongTaskMs = 0;
   const customInvariants = [];
   const customActions = [];
+
+  if (typeof PerformanceObserver === "function") {
+    try {
+      const po = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          const durationMs = Math.round(entry.duration || 0);
+          if (durationMs > maxLongTaskMs) maxLongTaskMs = durationMs;
+          longTasks.push({ id: ++seq, name: entry.name || "longtask", durationMs, atMs: Math.round(entry.startTime || 0) });
+          if (longTasks.length > 25) longTasks.shift();
+        }
+      });
+      po.observe({ entryTypes: ["longtask"] });
+    } catch {}
+  }
 
   const origErr = console.error.bind(console);
   console.error = (...args) => {
@@ -207,6 +235,9 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
     const bodyText = (document.body && document.body.innerText) || "";
     const hasRunningTimer = /Running for \\d+/.test(bodyText);
     const hasStopButton = Boolean(document.querySelector("button[aria-label*='Stop' i], [data-turn-active='true']"));
+    const domNodeCount = document.getElementsByTagName("*").length;
+    const msgCount = document.querySelectorAll(".msg").length;
+    const iframeCount = document.querySelectorAll("iframe").length;
     return redact({
       pathname: location.pathname,
       search: location.search,
@@ -216,6 +247,11 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
       openDialogs: dialogs,
       hasRunningTimer,
       hasStopButton,
+      domNodeCount,
+      msgCount,
+      iframeCount,
+      longTaskCount: longTasks.length,
+      maxLongTaskMs,
       errorCount: errors.length,
       failedFetchCount: network.filter((n) => !n.ok).length,
       ...customState
@@ -289,6 +325,15 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
       actual: "hasRunningTimer=" + state.hasRunningTimer + ", hasStopButton=" + state.hasStopButton,
       detail: state.hasRunningTimer && !state.hasStopButton ? "Stale Running timer detected while no active turn is stoppable." : "Turn timer state is consistent."
     });
+    checks.push({
+      id: "no_severe_long_tasks",
+      title: "Main thread stays free of severe (>250ms) long tasks",
+      severity: "medium",
+      ok: maxLongTaskMs < 250,
+      expected: "maxLongTaskMs < 250ms",
+      actual: "maxLongTaskMs=" + maxLongTaskMs + "ms (" + longTasks.length + " long tasks)",
+      detail: maxLongTaskMs < 250 ? "No severe main-thread stalls observed." : "Observed main-thread stall up to " + maxLongTaskMs + "ms across " + state.domNodeCount + " DOM nodes."
+    });
     return checks;
   };
 
@@ -303,12 +348,17 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
     if (name === "diag_health") {
       const failed = network.filter((n) => !n.ok);
       return {
-        appName: "my-ax-preview",
+        appName: "my-ax",
         previewRef: ref,
         gitSha: ${shaJson},
         errorCount: errors.length,
         failedFetchCount: failed.length,
         activeFaultCount: faults.length,
+        domNodeCount: document.getElementsByTagName("*").length,
+        msgCount: document.querySelectorAll(".msg").length,
+        longTaskCount: longTasks.length,
+        maxLongTaskMs,
+        recentLongTasks: longTasks.slice(-10),
         overflowPx: Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth)),
         errors: errors.slice(-10),
         failedFetches: failed.slice(-10),
@@ -387,9 +437,10 @@ export async function injectScoutIntoHtmlResponse(
   request: Request,
   response: Response,
   gitSha = "preview",
+  authenticated = false,
 ): Promise<Response> {
   const url = new URL(request.url);
-  if (!isScoutPreviewHost(url.hostname, url.search)) {
+  if (!shouldInjectScout(request, authenticated)) {
     return response;
   }
 
@@ -428,13 +479,12 @@ export async function injectScoutIntoHtmlResponse(
 
 export const scoutPreviewMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   const url = new URL(c.req.url);
-  if (!isScoutPreviewHost(url.hostname, url.search)) {
-    await next();
-    return;
-  }
-
   const gitSha = c.env.CF_VERSION_METADATA?.id ?? "preview";
   if (url.pathname === SCOUT_SCRIPT_PATH) {
+    if (!shouldInjectScout(c.req.raw, false)) {
+      await next();
+      return;
+    }
     return new Response(renderScoutPreviewScript(url.host, gitSha), {
       status: 200,
       headers: {
@@ -445,7 +495,8 @@ export const scoutPreviewMiddleware: MiddlewareHandler<AppEnv> = async (c, next)
   }
 
   await next();
-  if (c.res) {
-    c.res = await injectScoutIntoHtmlResponse(c.req.raw, c.res, gitSha);
+  const authenticated = Boolean(c.get("identity")?.email);
+  if (c.res && shouldInjectScout(c.req.raw, authenticated)) {
+    c.res = await injectScoutIntoHtmlResponse(c.req.raw, c.res, gitSha, authenticated);
   }
 };

@@ -11,6 +11,16 @@ export const SLOW_FLAGSHIP_MODEL_IDS: ReadonlySet<string> = new Set([
   "gemini-4-carbon",
 ]);
 
+export function isSlowFlagshipModel(modelId: string | null | undefined): boolean {
+  if (!modelId) return false;
+  const trimmed = modelId.trim();
+  if (!trimmed) return false;
+  const bare = trimmed.includes("/") ? trimmed.slice(trimmed.lastIndexOf("/") + 1) : trimmed;
+  if (SLOW_FLAGSHIP_MODEL_IDS.has(trimmed) || SLOW_FLAGSHIP_MODEL_IDS.has(bare)) return true;
+  if (/(flash|hydrogen|mini|haiku|fast|lite|nano)/i.test(bare)) return false;
+  return /^(claude-(opus|sonnet|fable)|gemini-[\d.]+-(pro|neon|carbon)|gpt-[56]|o[134])/i.test(bare);
+}
+
 export type ModelLayerKind = "fixed" | "clef" | "clef-router" | "clairic" | "chat";
 
 export type ModelLayerOption = {
@@ -25,7 +35,7 @@ export type ModelLayerOption = {
 };
 
 export const MODEL_LAYER_OPTIONS: readonly ModelLayerOption[] = [
-  { id: "fixed", label: "Fixed line + 👀 reaction · 0.0s", providerModel: "none", kind: "fixed", p50Ms: 0, fast: true },
+  { id: "fixed", label: "Fixed line + icon ack · 0.0s", providerModel: "none", kind: "fixed", p50Ms: 0, fast: true },
   { id: "clef-flash", label: "Clef Flash (topic opener) · 0.15s p50", providerModel: "@cf/cloudflare/clef-flash", kind: "clef", p50Ms: 150, fast: true },
   { id: "clef-router", label: "Clef Flash Router (opener + fast tier) · 0.18s", providerModel: "@cf/cloudflare/clef-flash", kind: "clef-router", p50Ms: 180, fast: true },
   { id: "clef", label: "Clef (topic opener) · 0.20s p50", providerModel: "@cf/cloudflare/clef", kind: "clef", p50Ms: 200, fast: true },
@@ -121,8 +131,61 @@ export function reactionForTool(toolName: string): string {
   return "🔧";
 }
 
-export const REACTION_ACK_MIN_MS = 50;
-export const REACTION_ACK_MAX_MS = 150;
+export const REACTION_ACK_MIN_MS = 100;
+export const REACTION_ACK_MAX_MS = 200;
+
+export type ReactionIconName =
+  | "eye"
+  | "rocket"
+  | "wrench"
+  | "palette"
+  | "flask"
+  | "search"
+  | "eraser"
+  | "calendar"
+  | "send"
+  | "terminal"
+  | "hammer"
+  | "brain"
+  | "hand"
+  | "thumb"
+  | "image"
+  | "folder"
+  | "globe"
+  | "hand-stop"
+  | "zap"
+  | "check"
+  | "alert"
+  | "stop";
+
+const REACTION_ICON_MAP: Readonly<Record<string, ReactionIconName>> = {
+  "👀": "eye",
+  "🚀": "rocket",
+  "🔧": "wrench",
+  "🎨": "palette",
+  "🧪": "flask",
+  "🔍": "search",
+  "🧹": "eraser",
+  "📅": "calendar",
+  "📣": "send",
+  "💻": "terminal",
+  "🛠️": "hammer",
+  "🧠": "brain",
+  "👋": "hand",
+  "👍": "thumb",
+  "🖼️": "image",
+  "📁": "folder",
+  "🌐": "globe",
+  "✋": "hand-stop",
+  "⚡": "zap",
+  "✅": "check",
+  "⚠️": "alert",
+  "⏹️": "stop",
+};
+
+export function reactionIconName(reaction: string): ReactionIconName {
+  return REACTION_ICON_MAP[reaction] ?? "eye";
+}
 
 export function reactionAckDelayMs(random: () => number = Math.random): number {
   const unit = Math.max(0, Math.min(0.999999, Number.isFinite(random()) ? random() : 0.5));
@@ -194,6 +257,133 @@ export type TurnLayerMetrics = {
 function formatSec(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms) || ms < 0) return "—";
   return ms < 10_000 ? `${(ms / 1000).toFixed(2)}s` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+export type LayerBeat = {
+  readonly id: string;
+  readonly kind: "opener" | "route" | "status";
+  readonly layerIndex?: number;
+  readonly layerId?: string;
+  readonly layerKind?: ModelLayerKind;
+  readonly icon?: ReactionIconName;
+  readonly badge: string;
+  readonly text: string;
+  readonly topic?: string;
+  readonly route?: "fast" | "worker";
+  readonly targetModel?: string;
+  readonly slots?: { readonly action: string; readonly thing: string };
+  readonly toolName?: string;
+  readonly reaction?: string;
+  readonly approval?: boolean;
+  readonly ms: number;
+  readonly fellBack?: boolean;
+};
+
+export function layerBeatFromFrame(
+  frame: Record<string, unknown>,
+  elapsedMs: number,
+  seq: number,
+): LayerBeat | null {
+  const kind = frame.kind;
+  const ms = typeof frame.ms === "number" && Number.isFinite(frame.ms) ? Math.max(0, Math.round(frame.ms)) : Math.max(0, Math.round(elapsedMs));
+  if (kind === "route") {
+    const route = frame.route === "fast" ? "fast" : "worker";
+    const targetModel = typeof frame.targetModel === "string" && frame.targetModel ? frame.targetModel : "worker";
+    const topic = typeof frame.topic === "string" && frame.topic ? frame.topic : "other";
+    return {
+      id: `route-${seq}`,
+      kind: "route",
+      layerIndex: 0,
+      layerId: "clef-router",
+      layerKind: "clef-router",
+      icon: route === "fast" ? "zap" : "terminal",
+      badge: route === "fast" ? "FAST FORK" : "WORKER FORK",
+      text: route === "fast" ? `Routed directly to ${targetModel}` : `Topic ${topic} -> ${targetModel}`,
+      topic,
+      route,
+      targetModel,
+      ms,
+    };
+  }
+  if (kind === "opener") {
+    const text = typeof frame.text === "string" ? frame.text.trim() : "";
+    if (!text) return null;
+    const layerIndex = typeof frame.layerIndex === "number" ? frame.layerIndex : 1;
+    const layerId = typeof frame.layerId === "string" && frame.layerId ? frame.layerId : "layer";
+    const opt = findModelLayerOption(layerId);
+    const layerKind = (typeof frame.layerKind === "string" ? frame.layerKind : opt?.kind) as ModelLayerKind | undefined;
+    const topic = typeof frame.topic === "string" && frame.topic ? frame.topic : undefined;
+    const rawSlots = frame.slots as { action?: unknown; thing?: unknown } | undefined;
+    const slots =
+      rawSlots && typeof rawSlots.action === "string" && typeof rawSlots.thing === "string" && rawSlots.action && rawSlots.thing
+        ? { action: rawSlots.action, thing: rawSlots.thing }
+        : undefined;
+    const badge =
+      layerKind === "fixed"
+        ? `L${layerIndex} FIXED`
+        : layerKind === "clef" || layerKind === "clef-router"
+          ? `L${layerIndex} CLEF${topic ? ` · ${topic.toUpperCase()}` : ""}`
+          : layerKind === "clairic"
+            ? `L${layerIndex} CLAIRIC`
+            : `L${layerIndex} ${layerId.toUpperCase()}`;
+    return {
+      id: `opener-${layerIndex}-${layerId}`,
+      kind: "opener",
+      layerIndex,
+      layerId,
+      layerKind,
+      ...(typeof frame.reaction === "string" && frame.reaction ? { icon: reactionIconName(frame.reaction) } : {}),
+      badge,
+      text,
+      ...(topic ? { topic } : {}),
+      ...(slots ? { slots } : {}),
+      ...(typeof frame.reaction === "string" && frame.reaction ? { reaction: frame.reaction } : {}),
+      ms,
+      fellBack: frame.fellBack === true,
+    };
+  }
+  if (kind === "status") {
+    const text = typeof frame.text === "string" ? frame.text.trim() : "";
+    if (!text) return null;
+    const toolName = typeof frame.toolName === "string" && frame.toolName ? frame.toolName : "status";
+    const approval = frame.approval === true;
+    return {
+      id: `status-${seq}-${toolName}`,
+      kind: "status",
+      icon: approval ? "hand-stop" : reactionIconName(typeof frame.reaction === "string" ? frame.reaction : reactionForTool(toolName)),
+      badge: approval ? "APPROVAL" : toolName.toUpperCase(),
+      text,
+      toolName,
+      ...(typeof frame.reaction === "string" && frame.reaction ? { reaction: frame.reaction } : {}),
+      approval,
+      ms,
+    };
+  }
+  return null;
+}
+
+export function appendLayerBeat(beats: readonly LayerBeat[], next: LayerBeat): LayerBeat[] {
+  const existingIdx = beats.findIndex((item) => item.id === next.id);
+  const copy = [...beats];
+  if (existingIdx >= 0) {
+    copy[existingIdx] = next;
+  } else {
+    copy.push(next);
+  }
+  return copy.slice(-16);
+}
+
+export function summarizeLayerBeats(beats: readonly LayerBeat[]): string {
+  if (!beats.length) return "";
+  const firstMs = Math.min(...beats.map((b) => b.ms));
+  const routeBeat = beats.find((b) => b.kind === "route");
+  const routePart = routeBeat
+    ? routeBeat.route === "fast"
+      ? ` · fast: ${routeBeat.targetModel ?? "fast"}`
+      : ` · worker: ${routeBeat.targetModel ?? "worker"}`
+    : "";
+  const countLabel = beats.length === 1 ? "1 beat" : `${beats.length} beats`;
+  return `Layers · ${countLabel} · first ${formatSec(firstMs)}${routePart}`;
 }
 
 export function formatTurnLayerMetrics(metrics: TurnLayerMetrics): string {

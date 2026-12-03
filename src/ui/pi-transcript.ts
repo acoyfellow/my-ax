@@ -168,6 +168,13 @@ export class PiTranscript {
     return ids;
   }
 
+  markAborted(): void {
+    this.busy = false;
+    this.compacting = false;
+    this.partial = null;
+    this.queued = 0;
+  }
+
   applyEvents(events: ReadonlyArray<Record<string, unknown>>): void {
     for (const event of events) {
       switch (event.type) {

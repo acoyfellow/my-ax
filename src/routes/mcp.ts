@@ -29,6 +29,7 @@ import { recentObserveEvents } from "../observe-events";
 import { summarizeCoordinatorJob, wrapCoordinatorCode } from "../coordinator-code";
 import { runComputerMethod, isComputerMethod } from "../computer-coordinator";
 import { ComputerLeaseHeldError } from "../domain/ComputerLease/ComputerLease.store";
+import { getUserAgent } from "../agent-stub";
 
 const METHODS = ["list_sessions", "sessions_search", "get_session", "entries", "inject", "send_and_wait", "session_state", "abort", "heal", "attention_list", "attention_acknowledge", "recipes_list", "recipes_delete", "recipes_run", "jobs_list", "jobs_create", "jobs_update", "jobs_pause", "jobs_resume", "jobs_run", "jobs_delete", "jobs_history", "workspace_list", "workspace_read", "workspace_write", "workspace_snapshots", "workspace_restore", "observe_turn", "observe_recent", "artifact_list", "artifact_get", "desk_get", "desk_upsert", "desk_remove", "desk_clear", "deployment", "computer_create", "computer_exec", "computer_lease", "computer_release", "computer_lease_status", "computer_input", "computer_screenshot", "computer_wait"] as const;
 type Method = typeof METHODS[number];
@@ -138,6 +139,22 @@ const TOOLS = [
         note: { type: "string" },
       },
       required: ["runId", "harness", "sessionId"],
+    },
+  },
+  {
+    name: "scout_audit",
+    description: "Run a live Scout diagnostic audit (invariants, long tasks, DOM count, failed fetches, state) against the owner's open my-ax browser or iOS PWA tab.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tool: {
+          type: "string",
+          enum: ["diag_invariants", "diag_health", "diag_state", "diag_repro_ticket", "diag_actions"],
+          description: "Scout diagnostic tool to run (default: diag_invariants).",
+        },
+        params: { type: "object", description: "Optional tool arguments." },
+        timeoutMs: { type: "number", description: "Max wait in ms (default 4000)." },
+      },
     },
   },
 ];
@@ -601,6 +618,15 @@ export function registerMcpRoutes(app: Hono<AppEnv>) {
           if (error instanceof RunReceiptNotFoundError) return c.json(rpc(req.id, { ...text({ error: error.message }), isError: true }));
           throw error;
         }
+      }
+      if (name === "scout_audit") {
+        const allowed = new Set(["diag_invariants", "diag_health", "diag_state", "diag_repro_ticket", "diag_actions"]);
+        const tool = typeof args.tool === "string" && allowed.has(args.tool) ? args.tool : "diag_invariants";
+        const params = args.params && typeof args.params === "object" ? (args.params as Record<string, unknown>) : {};
+        const timeoutMs = typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs) ? args.timeoutMs : 4_000;
+        const userAgent = await getUserAgent(c.env, c.get("identity").email);
+        const audit = await userAgent.requestScoutAudit(tool, params, timeoutMs);
+        return c.json(rpc(req.id, text(audit)));
       }
       if (name === "my_ax_code") {
         const code = typeof args.code === "string" ? args.code : "";

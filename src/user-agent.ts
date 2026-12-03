@@ -1,4 +1,4 @@
-import { Agent } from "agents";
+import { Agent, type Connection, type WSMessage } from "agents";
 import { deskAppFrame, deskBoardFrame, filterLiveDeskTargets, LIVE_CHAT_KEY_PREFIX, LIVE_CHAT_TTL_MS } from "./desk-live";
 import { SESSION_TILE_FRAME, type TileStateObject } from "./tile-panel";
 import type { DeskBoard } from "./desk-board";
@@ -6,15 +6,54 @@ import type { DeskApp } from "./desk-app";
 import type { Env } from "./types";
 
 export const MACHINES_CHANGED_FRAME = "machines.changed";
+export const SCOUT_AUDIT_REQUEST_FRAME = "scout.audit.request";
+export const SCOUT_AUDIT_RESULT_FRAME = "scout.audit.result";
 
 export type JobAlarmPayload = { jobId: string; ownerEmail: string };
 
 export class UserAgent extends Agent<Env> {
+  private pendingScoutAudits = new Map<string, (result: unknown) => void>();
+
   shouldSendProtocolMessages(): boolean {
     return false;
   }
 
-  onMessage(): void {}
+  onMessage(_connection: Connection, message: WSMessage): void {
+    if (typeof message !== "string") return;
+    try {
+      const frame = JSON.parse(message) as { type?: unknown; requestId?: unknown; result?: unknown };
+      if (frame.type !== SCOUT_AUDIT_RESULT_FRAME || typeof frame.requestId !== "string") return;
+      const resolve = this.pendingScoutAudits.get(frame.requestId);
+      if (!resolve) return;
+      this.pendingScoutAudits.delete(frame.requestId);
+      resolve(frame.result);
+    } catch {}
+  }
+
+  async requestScoutAudit(
+    tool = "diag_invariants",
+    params: Record<string, unknown> = {},
+    timeoutMs = 4_000,
+  ): Promise<{ ok: boolean; tool: string; result?: unknown; reason?: string; hint?: string }> {
+    const requestId = crypto.randomUUID();
+    const boundedMs = Math.max(500, Math.min(15_000, Math.trunc(timeoutMs)));
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingScoutAudits.delete(requestId);
+        resolve({
+          ok: false,
+          tool,
+          reason: "no_live_tab",
+          hint: "No authenticated my-ax browser/PWA tab answered within timeout. Open my-ax and retry.",
+        });
+      }, boundedMs);
+      this.pendingScoutAudits.set(requestId, (result) => {
+        clearTimeout(timer);
+        resolve({ ok: true, tool, result });
+      });
+      this.broadcast(JSON.stringify({ type: SCOUT_AUDIT_REQUEST_FRAME, requestId, tool, params }));
+    });
+  }
 
   async scheduleJobAlarm(payload: JobAlarmPayload & { cadenceSecs: number }): Promise<{ id: string }> {
     const schedule = await this.scheduleEvery(payload.cadenceSecs, "runJobAlarm", { jobId: payload.jobId, ownerEmail: payload.ownerEmail });

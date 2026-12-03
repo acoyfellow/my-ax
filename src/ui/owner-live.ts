@@ -2,11 +2,35 @@ import { createReconnectingSocket, type ReconnectingSocket } from "./reconnectin
 
 export const MACHINES_CHANGED = "machines.changed";
 export const SESSION_TILE_CHANGED = "session.tile";
+export const SCOUT_AUDIT_REQUEST = "scout.audit.request";
+export const SCOUT_AUDIT_RESULT = "scout.audit.result";
 
 type Listener = (payload?: Record<string, unknown>) => void;
+type ScoutGlobal = { callTool(name: string, input?: Record<string, unknown>): Promise<unknown> };
 
 const listeners = new Map<string, Set<Listener>>();
 let socket: ReconnectingSocket | null = null;
+
+async function handleScoutAuditRequest(payload: Record<string, unknown>) {
+  const requestId = typeof payload.requestId === "string" ? payload.requestId : "";
+  if (!requestId || !socket) return;
+  const tool = typeof payload.tool === "string" && payload.tool ? payload.tool : "diag_invariants";
+  const params = payload.params && typeof payload.params === "object" ? (payload.params as Record<string, unknown>) : {};
+  const scout = (window as unknown as { __SCOUT__?: ScoutGlobal }).__SCOUT__;
+  let result: unknown;
+  if (!scout || typeof scout.callTool !== "function") {
+    result = { ok: false, error: "scout_not_loaded" };
+  } else {
+    try {
+      result = await scout.callTool(tool, params);
+    } catch (err) {
+      result = { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  try {
+    socket.send(JSON.stringify({ type: SCOUT_AUDIT_RESULT, requestId, result }));
+  } catch {}
+}
 
 export function ownerLiveUrl(location: Pick<Location, "protocol" | "host">): string {
   return `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/agents/live`;
@@ -34,6 +58,10 @@ function ensureSocket() {
     onMessage: (data) => {
       try {
         const parsed = JSON.parse(data) as Record<string, unknown>;
+        if (parsed?.type === SCOUT_AUDIT_REQUEST) {
+          void handleScoutAuditRequest(parsed);
+          return;
+        }
         if (typeof parsed?.type === "string") notify(parsed.type, parsed);
       } catch {}
     },

@@ -373,7 +373,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
           this.activeLayerTurn = controller;
           if (routerDecision) {
             this.emitLayerFrame({ type: "pi_layer", kind: "route", turnId, route: routerDecision.route, targetModel: routerDecision.targetModel, topic: routerDecision.topic, ms: routerDecision.ms });
-            controller.recordPrecomputedOpener(routerIdx + 1, "clef-router", routerDecision.opener, routerDecision.reaction, routerDecision.ms, routerDecision.fellBack, this.emitLayerFrame);
+            controller.recordPrecomputedOpener(routerIdx + 1, "clef-router", routerDecision.opener, routerDecision.reaction, routerDecision.ms, routerDecision.fellBack, this.emitLayerFrame, routerDecision.topic);
           }
           const skip = routerDecision ? new Set([routerIdx + 1]) : undefined;
           this.ctx.waitUntil(controller.start(aiBinding, frame.text ?? "", this.emitLayerFrame, undefined, skip).catch(() => {}));
@@ -882,7 +882,10 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     this.activeLayerTurn?.stop();
     this.activeLayerTurn = null;
     await this.harness.abort();
+    await this.disarmTurnWatchdog().catch(() => undefined);
     this.progressSample = undefined;
+    const entries = this.watchedView?.entries ?? [];
+    await this.publishRunStatus(false, entries).catch(() => undefined);
     this.broadcast(JSON.stringify({ type: "pi_aborted" }));
   }
 

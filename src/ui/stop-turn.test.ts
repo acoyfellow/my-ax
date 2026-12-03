@@ -6,7 +6,14 @@ const chat = readFileSync(new URL("./Chat.svelte", import.meta.url), "utf8");
 const agent = readFileSync(new URL("../pi-engine/pi-chat-agent.ts", import.meta.url), "utf8");
 
 test("a live turn always shows a Stop button beside the timer, even while the composer has text", () => {
-  assert.match(chat, /\{#if turnIsLive\}<button type="button" class="msg-duration__stop" data-stop-turn onclick=\{confirmStopTurn\}>Stop<\/button>\{\/if\}/);
+  assert.match(chat, /\{#if turnIsLive && sendStatus !== "running" && sendStatus !== "thinking"\}<button type="button" class="msg-duration__stop" data-stop-turn onclick=\{confirmStopTurn\}>Stop<\/button>\{\/if\}/);
+  const onSendBody = chat.slice(chat.indexOf("function onSendClick"), chat.indexOf("async function stopTurnOnServer"));
+  assert.match(onSendBody, /confirmStopTurn\(\);/);
+  const abortedBlock = chat.slice(chat.indexOf('if (frame.type === "pi_aborted")'), chat.indexOf('return frame.type === "pi_receipt"'));
+  assert.match(abortedBlock, /piTranscript\.markAborted\(\);/);
+  assert.match(abortedBlock, /piBusy = false;/);
+  const alertStore = readFileSync(new URL("./alert-store.svelte.ts", import.meta.url), "utf8");
+  assert.match(alertStore, /__myAxSharedAlertState/);
 });
 
 test("Stop reaches the server over HTTP, so it works when the socket is down or the view thinks it is idle", () => {
