@@ -1058,35 +1058,51 @@
     });
     return wrapper.innerHTML;
   }
+  const markdownCache = new Map<string, string>();
+  const MARKDOWN_CACHE_LIMIT = 400;
+
   function renderMarkdown(md: string): string {
-    let html = sanitizeRenderedMarkdown(marked.parse(md ?? "") as string);
+    const raw = md ?? "";
+    const cacheKey = `${hljs ? 1 : 0}:${raw}`;
+    const cached = markdownCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+
+    let html = sanitizeRenderedMarkdown(marked.parse(raw) as string);
     html = unescapeCodeBlocks(html);
-    // post-process <pre><code> for hljs + copy button. We need to do this
-    // on the rendered HTML, since we're returning a string for {@html}.
-    if (hljs) {
+    // post-process <pre><code> for hljs + link hardening only when needed;
+    // skip the detached DOM parse/serialize on plain-text messages, and avoid
+    // hljs.highlightAuto() which stalls iOS WebKit on long threads.
+    const hasCode = html.includes("<pre><code") || html.includes("<pre ");
+    const hasLink = html.includes("<a ");
+    if (hasCode || hasLink) {
       const wrapper = document.createElement("div");
       wrapper.innerHTML = html;
-      wrapper.querySelectorAll("pre > code").forEach((codeEl) => {
-        const pre = codeEl.parentElement as HTMLPreElement;
-        pre.classList.add("relative", "rounded-lg", "border", "border-line", "overflow-x-auto", "text-xs", "leading-relaxed");
-        pre.style.background = "#0a0a0a";
-        pre.style.color = "#e9e9ec";
-        pre.style.padding = "12px 14px 12px 14px";
-        const langMatch = (codeEl.className || "").match(/language-([\w-]+)/);
-        if (langMatch && hljs.getLanguage(langMatch[1])) {
-          try {
-            codeEl.innerHTML = hljs.highlight(codeEl.textContent || "", { language: langMatch[1] }).value;
-          } catch {}
-        } else {
-          try {
-            codeEl.innerHTML = hljs.highlightAuto(codeEl.textContent || "").value;
-          } catch {}
-        }
-        // copy button is added via DOM after-mount because it needs a click handler.
-      });
-      hardenLinks(wrapper);
+      if (hasCode) {
+        wrapper.querySelectorAll("pre > code").forEach((codeEl) => {
+          const pre = codeEl.parentElement as HTMLPreElement;
+          pre.classList.add("relative", "rounded-lg", "border", "border-line", "overflow-x-auto", "text-xs", "leading-relaxed");
+          pre.style.background = "#0a0a0a";
+          pre.style.color = "#e9e9ec";
+          pre.style.padding = "12px 14px 12px 14px";
+          if (hljs) {
+            const langMatch = (codeEl.className || "").match(/language-([\w-]+)/);
+            if (langMatch && hljs.getLanguage(langMatch[1])) {
+              try {
+                codeEl.innerHTML = hljs.highlight(codeEl.textContent || "", { language: langMatch[1] }).value;
+              } catch {}
+            }
+          }
+        });
+      }
+      if (hasLink) hardenLinks(wrapper);
       html = wrapper.innerHTML;
     }
+
+    if (markdownCache.size >= MARKDOWN_CACHE_LIMIT) {
+      const oldest = markdownCache.keys().next().value;
+      if (oldest !== undefined) markdownCache.delete(oldest);
+    }
+    markdownCache.set(cacheKey, html);
     return html;
   }
 
@@ -1618,6 +1634,16 @@
     if (!shown.length) return undefined;
     return shown.map((image) => ({ id: image.uploadKey!, kind: "image" as const, mime: image.mime || "image/png", key: image.uploadKey!, bytes: 0 }));
   }
+  let piRenderRaf: number | null = null;
+  function scheduleRenderPiTranscript() {
+    if (piRenderRaf !== null) return;
+    if (typeof requestAnimationFrame === "undefined") { renderPiTranscript(); return; }
+    piRenderRaf = requestAnimationFrame(() => {
+      piRenderRaf = null;
+      renderPiTranscript();
+    });
+  }
+
   function renderPiTranscript() {
     if (!piTranscript) return;
     const followLatest = bootstrapPending || resumingExistingSession || sessionResumeVisible || isLogPinned();
@@ -1696,9 +1722,16 @@
     }
     if (frame.type === "pi_events") {
       piTranscript.recordEntryTimes(frame.entryTimes);
-      piTranscript.applyEvents(frame.events ?? []);
-      renderPiTranscript();
-      noteTurnEventsForMetrics(frame.events ?? []);
+      const events = frame.events ?? [];
+      piTranscript.applyEvents(events);
+      const hasTerminal = events.some((ev: any) => ev?.type === "agent_end" || ev?.type === "message_end" || ev?.type === "turn_end" || ev?.type === "tool_execution_end");
+      if (hasTerminal) {
+        if (piRenderRaf !== null) { cancelAnimationFrame(piRenderRaf); piRenderRaf = null; }
+        renderPiTranscript();
+      } else {
+        scheduleRenderPiTranscript();
+      }
+      noteTurnEventsForMetrics(events);
       return true;
     }
     if (frame.type === "pi_layer") {
@@ -4124,6 +4157,7 @@
   .ctx-chat-note__details summary { cursor: pointer; font-size: 11.5px; color: var(--fg-mut); }
   .ctx-chat-note__details pre { margin-top: 6px; max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 11.5px; color: var(--fg-mut); padding: 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); }
   @keyframes ctx-banner-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }
+  :global(.msg) { content-visibility: auto; contain-intrinsic-size: auto 120px; }
   .msg-reaction-pop { animation: reaction-pop 160ms cubic-bezier(0.22, 1.4, 0.36, 1) both; transform-origin: right center; }
   @keyframes reaction-pop { from { opacity: 0; transform: scale(0.55) translateY(3px); } to { opacity: 1; transform: scale(1) translateY(0); } }
   @media (max-width: 360px) {
