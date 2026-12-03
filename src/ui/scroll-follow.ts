@@ -22,21 +22,39 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
   let following = true;
   let unread = 0;
   let programmatic = false;
+  let jumpRaf: number | null = null;
+  let settleRaf: number | null = null;
 
   const publish = () => onChange({ following, unread });
 
+  const cancelPendingJump = () => {
+    if (jumpRaf !== null) {
+      cancelAnimationFrame(jumpRaf);
+      jumpRaf = null;
+    }
+    if (settleRaf !== null) {
+      cancelAnimationFrame(settleRaf);
+      settleRaf = null;
+    }
+  };
+
   const jump = () => {
+    if (jumpRaf !== null) return;
     programmatic = true;
-    element.scrollTop = element.scrollHeight;
-    requestAnimationFrame(() => {
+    jumpRaf = requestAnimationFrame(() => {
+      jumpRaf = null;
       if (following) element.scrollTop = element.scrollHeight;
-      requestAnimationFrame(() => {
+      if (settleRaf !== null) cancelAnimationFrame(settleRaf);
+      settleRaf = requestAnimationFrame(() => {
+        settleRaf = null;
         programmatic = false;
       });
     });
   };
 
   const release = () => {
+    cancelPendingJump();
+    programmatic = false;
     if (!following) return;
     following = false;
     publish();
@@ -105,6 +123,7 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
       publish();
     },
     dispose() {
+      cancelPendingJump();
       mutations.disconnect();
       resizes.disconnect();
       element.removeEventListener("wheel", onWheel);

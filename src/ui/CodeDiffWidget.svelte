@@ -45,7 +45,14 @@
       instance = new FileDiff(options());
       update();
       status = "ready";
-      observer = new ResizeObserver(update);
+      let lastWidth = host.clientWidth;
+      observer = new ResizeObserver(() => {
+        if (disposed || !host) return;
+        const nextWidth = host.clientWidth;
+        if (nextWidth === lastWidth) return;
+        lastWidth = nextWidth;
+        update();
+      });
       observer.observe(host);
       themeObserver = new MutationObserver(update);
       themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });

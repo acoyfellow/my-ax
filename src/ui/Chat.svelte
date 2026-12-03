@@ -353,6 +353,22 @@
   // occurrences keep their receipt row but downgrade to the ordinary inert
   // raw-text preview so a second card never appears. Historical results
   // without the metadata continue to render whatever they resolve to.
+  const toolWidgetCache = new Map<string, ReturnType<typeof resolveToolResultWidget>>();
+  function cachedToolWidget(toolId: string, result: unknown, name: string) {
+    const key = `${toolId}:${name}:${typeof result === "string" ? result.length + ":" + result.slice(0, 64) + ":" + result.slice(-32) : ""}`;
+    const hit = toolWidgetCache.get(key);
+    if (hit && typeof result === "string") return hit;
+    const resolved = resolveToolResultWidget(result, name);
+    if (typeof result === "string") {
+      if (toolWidgetCache.size >= 400) {
+        const oldest = toolWidgetCache.keys().next().value;
+        if (oldest !== undefined) toolWidgetCache.delete(oldest);
+      }
+      toolWidgetCache.set(key, resolved);
+    }
+    return resolved;
+  }
+
   const visibleReusableCandidateIds = $derived.by<Set<string>>(() => {
     const receipts: CandidateReceipt[] = [];
     for (const message of messages) {
@@ -361,7 +377,7 @@
         if (part.kind !== "tool") continue;
         const tool = part.tool;
         if (tool.state !== "done") continue;
-        const widget = resolveToolResultWidget(tool.result, tool.name);
+        const widget = cachedToolWidget(tool.id, tool.result, tool.name);
         const fingerprint = widget.kind === "reusable-tool-candidate" ? widget.fingerprint : undefined;
         receipts.push({ id: tool.id, widgetKind: widget.kind, fingerprint });
       }
@@ -1004,8 +1020,11 @@
   // session-loading veil. Normal history replay clears this immediately; this
   // is the fail-open UI guard that reveals whatever durable content exists.
   $effect(() => {
-    if (!sessionResumeVisible) return;
-    const timer = setTimeout(() => { sessionResumeVisible = false; }, 12_000);
+    if (!bootstrapPending && !sessionResumeVisible) return;
+    const timer = setTimeout(() => {
+      bootstrapPending = false;
+      sessionResumeVisible = false;
+    }, 6_000);
     return () => clearTimeout(timer);
   });
 
@@ -1115,7 +1134,8 @@
 
   // After markdown HTML is injected via {@html}, attach copy buttons.
   function attachCopyButtons(container: HTMLElement) {
-    container.querySelectorAll("pre").forEach((pre) => {
+    container.querySelectorAll<HTMLElement>("pre:not([data-copy-btn])").forEach((pre) => {
+      pre.dataset.copyBtn = "1";
       if (pre.querySelector(".code-copy-btn")) return;
       const codeEl = pre.querySelector("code");
       if (!codeEl) return;
@@ -1472,6 +1492,7 @@
     layerBeatsByMsg = readSavedLayerBeats(sessionId);
     reactionsByMsg = readSavedReactions(sessionId);
     cancelScheduledPiRender();
+    cancelScheduledSnapshotWrite();
     clearPendingReaction();
     activeUserReaction = null;
     remoteTurn = null;
@@ -1540,6 +1561,31 @@
       if (sid) saveLayerBeats(sid, next);
     }
     liveLayerBeats = [];
+  }
+
+  let snapshotWriteTimer: ReturnType<typeof setTimeout> | null = null;
+  function cancelScheduledSnapshotWrite() {
+    if (snapshotWriteTimer !== null) {
+      clearTimeout(snapshotWriteTimer);
+      snapshotWriteTimer = null;
+    }
+  }
+  function flushSnapshotWrite(sessionId: string) {
+    cancelScheduledSnapshotWrite();
+    if (!sessionId || !savingSnapshots || !piTranscript) return;
+    savedSnapshots.write(sessionId, piTranscript.toSnapshot());
+  }
+  function scheduleSnapshotWrite(sessionId: string) {
+    if (!sessionId || !savingSnapshots || !piTranscript) return;
+    if (snapshotWriteTimer !== null) return;
+    snapshotWriteTimer = setTimeout(() => {
+      snapshotWriteTimer = null;
+      whenIdle(() => {
+        if (currentSessionId() === sessionId && savingSnapshots && piTranscript) {
+          savedSnapshots.write(sessionId, piTranscript.toSnapshot());
+        }
+      });
+    }, 1500);
   }
 
   let piRenderRafId: number | null = null;
@@ -1720,7 +1766,24 @@
     if (!shown.length) return undefined;
     return shown.map((image) => ({ id: image.uploadKey!, kind: "image" as const, mime: image.mime || "image/png", key: image.uploadKey!, bytes: 0 }));
   }
-  function renderPiTranscript() {
+  function sameSettledParts(prev: MessageView["parts"], next: ReturnType<PiTranscript["messages"]>[number]["parts"]): boolean {
+    if (prev.length !== next.length) return false;
+    for (let i = 0; i < prev.length; i++) {
+      const a = prev[i];
+      const b = next[i];
+      if (a.kind !== b.kind) return false;
+      if (a.kind === "text" && b.kind === "text" && a.text !== b.text) return false;
+      if (a.kind === "thinking" && b.kind === "thinking" && a.text !== b.text) return false;
+      if (a.kind === "tool" && b.kind === "tool") {
+        if (a.tool.id !== b.tool.id || a.tool.state !== b.tool.state || a.tool.result !== b.tool.result || a.tool.isError !== b.tool.isError) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function renderPiTranscript(flushSnapshot = false) {
     if (!piTranscript) return;
     const followLatest = bootstrapPending || resumingExistingSession || sessionResumeVisible || isLogPinned();
     piBusy = piTranscript.busy;
@@ -1733,24 +1796,41 @@
     piOlderCount = piTranscript.olderCount;
     const sessionId = currentSessionId();
     const optimistic = messages.filter((message) => message.pending && message.role === "user");
-    const rendered: MessageView[] = piTranscript.messages().map((message) => ({
-      id: message.id,
-      role: message.role,
-      content: message.content,
-      parts: message.parts.map((part) => part.kind === "text"
-        ? { kind: "text" as const, text: part.text, rendered: renderMarkdown(part.text) }
-        : part.kind === "thinking"
-        ? { kind: "thinking" as const, text: part.text }
-        : { kind: "tool" as const, tool: { id: part.tool.id, name: part.tool.name, arguments: part.tool.arguments, state: part.tool.state, startedAt: piToolStart(part.tool.id), elapsedText: piToolElapsed(part.tool.id, part.tool.state), result: part.tool.result, isError: part.tool.isError } }),
-      reasoning: message.reasoning,
-      compaction: message.compaction,
-      attachments: piImageAttachments(message.images),
-      imageCount: message.images?.length,
-      timestamp: message.timestamp,
-      endedAt: message.endedAt,
-      ...messagePhase(initialPhase(message.role, message.streaming)),
-      sessionId,
-    }));
+    const prevById = new Map<string, MessageView>();
+    for (const prev of messages) {
+      if (!prev.streaming && !prev.pending && prev.sessionId === sessionId) prevById.set(prev.id, prev);
+    }
+    const rendered: MessageView[] = piTranscript.messages().map((message) => {
+      const prev = !message.streaming ? prevById.get(message.id) : undefined;
+      if (
+        prev &&
+        prev.role === message.role &&
+        prev.content === message.content &&
+        prev.timestamp === message.timestamp &&
+        prev.endedAt === message.endedAt &&
+        sameSettledParts(prev.parts, message.parts)
+      ) {
+        return prev;
+      }
+      return {
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        parts: message.parts.map((part) => part.kind === "text"
+          ? { kind: "text" as const, text: part.text, rendered: renderMarkdown(part.text) }
+          : part.kind === "thinking"
+          ? { kind: "thinking" as const, text: part.text }
+          : { kind: "tool" as const, tool: { id: part.tool.id, name: part.tool.name, arguments: part.tool.arguments, state: part.tool.state, startedAt: piToolStart(part.tool.id), elapsedText: piToolElapsed(part.tool.id, part.tool.state), result: part.tool.result, isError: part.tool.isError } }),
+        reasoning: message.reasoning,
+        compaction: message.compaction,
+        attachments: piImageAttachments(message.images),
+        imageCount: message.images?.length,
+        timestamp: message.timestamp,
+        endedAt: message.endedAt,
+        ...messagePhase(initialPhase(message.role, message.streaming)),
+        sessionId,
+      };
+    });
     // Match each confirmed user message to its optimistic copy (an image-only
     // send comes back with the server's default text) and keep that copy's
     // upload thumbnails, so the thumb never blinks out when the echo arrives.
@@ -1790,7 +1870,10 @@
       reactionsByMsg = migratedReactions;
       if (sessionId) saveReactions(sessionId, migratedReactions);
     }
-    if (sessionId && savingSnapshots) savedSnapshots.write(sessionId, piTranscript.toSnapshot());
+    if (sessionId && savingSnapshots) {
+      if (flushSnapshot || !piTranscript.busy) flushSnapshotWrite(sessionId);
+      else scheduleSnapshotWrite(sessionId);
+    }
     if (!piTranscript.busy) {
       remoteTurn = null;
       remoteTurnEpoch += 1;
@@ -1814,7 +1897,7 @@
       whenIdle(() => void prefetchRecentChats());
       piTranscript.applySnapshot(frame.view as PiSnapshot);
       applyAgentSettings(frame.view?.agentSettings);
-      renderPiTranscript();
+      renderPiTranscript(true);
       return true;
     }
     if (frame.type === "pi_events") {
@@ -3628,11 +3711,13 @@
 
   // Attach copy buttons after each markdown re-render.
   $effect(() => {
-    void messages; // dependency
+    void messages;
     if (!logEl) return;
-    tick().then(() => {
-      if (logEl) attachCopyButtons(logEl);
-    });
+    const container = logEl;
+    const timer = setTimeout(() => {
+      if (logEl === container) attachCopyButtons(container);
+    }, piBusy ? 180 : 0);
+    return () => clearTimeout(timer);
   });
 </script>
 

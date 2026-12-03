@@ -92,6 +92,10 @@ test("Scout auto-injects on authenticated prod requests and reports longtask per
     headers: { "Cf-Access-Jwt-Assertion": "valid-jwt" },
   });
   assert.equal(shouldInjectScout(authProd, false), true);
+  const artifactIframe = new Request("https://app.example.dev/api/artifacts/abc/preview?tile=1", {
+    headers: { "Cf-Access-Jwt-Assertion": "valid-jwt" },
+  });
+  assert.equal(shouldInjectScout(artifactIframe, true), false);
   const injected = await injectScoutIntoHtmlResponse(
     authProd,
     new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } }),

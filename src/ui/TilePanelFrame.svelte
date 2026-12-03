@@ -24,25 +24,27 @@
   let frameEl = $state<HTMLIFrameElement | null>(null);
   let theme = $state<"light" | "dark">("dark");
   let ready = $state(false);
+  let lastPushedJson = "";
 
   function currentTheme(): "light" | "dark" {
     if (typeof document === "undefined") return "dark";
     return document.documentElement.classList.contains("light") ? "light" : "dark";
   }
 
-  function pushState() {
+  function pushState(force = false) {
     const win = frameEl?.contentWindow;
     if (!win) return;
     try {
-      win.postMessage(
-        {
-          type: "my-ax:tile-state",
-          theme,
-          state: JSON.parse(JSON.stringify(tileState ?? {})),
-          session: { id: sessionId, title, running, blocked, size, updatedAt, pulse: pulse ? JSON.parse(JSON.stringify(pulse)) : null },
-        },
-        "*",
-      );
+      const payload = {
+        type: "my-ax:tile-state",
+        theme,
+        state: JSON.parse(JSON.stringify(tileState ?? {})),
+        session: { id: sessionId, title, running, blocked, size, updatedAt, pulse: pulse ? JSON.parse(JSON.stringify(pulse)) : null },
+      };
+      const serialized = JSON.stringify(payload);
+      if (!force && serialized === lastPushedJson) return;
+      lastPushedJson = serialized;
+      win.postMessage(payload, "*");
     } catch {}
   }
 
@@ -61,7 +63,7 @@
       const data = event.data as { type?: unknown; text?: unknown; x?: unknown; y?: unknown } | null;
       if (data?.type === "my-ax:tile-ready") {
         ready = true;
-        pushState();
+        pushState(true);
       } else if (data?.type === "my-ax:tile-send" && typeof data.text === "string" && data.text.trim()) {
         onSend?.(data.text.trim());
       } else if (data?.type === "my-ax:tile-select") {
@@ -103,7 +105,7 @@
   sandbox="allow-scripts"
   loading="lazy"
   referrerpolicy="no-referrer"
-  onload={() => { ready = true; pushState(); }}
+  onload={() => { ready = true; pushState(true); }}
 ></iframe>
 
 <style>
