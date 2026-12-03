@@ -3737,6 +3737,7 @@
         tabindex={-1}
         aria-live="polite"
         aria-label="Conversation"
+        inert={bootstrapPending || sessionResumeVisible}
         onscroll={syncScrollToBottom}
       >
         {#if webFeatures.scrollProgress}
@@ -4059,7 +4060,7 @@
       {/if}
 
       <!-- Composer -->
-      <div bind:this={composerEl} class="flex-none border-t border-line bg-bg-alt" class:hidden={composerHidden} data-composer-target={binding.followsTab ? composerRoute.target : "embedded"}>
+      <div bind:this={composerEl} class="flex-none border-t border-line bg-bg-alt" class:hidden={composerHidden} inert={bootstrapPending || sessionResumeVisible} data-composer-target={binding.followsTab ? composerRoute.target : "embedded"}>
         {#if queuedMessages.length > 0}
           <div class="w-full max-w-5xl mx-auto px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
             {#each queuedMessages as queued (queued.id)}
