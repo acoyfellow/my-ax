@@ -129,7 +129,7 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
       }
       try {
         const res = await origFetch(input, init);
-        network.push({ id: ++seq, method, url: safeUrl, status: res.status, ok: res.ok, durationMs: Math.round(performance.now() - started), atMs: Math.round(started), faultId: active ? active.id : null });
+        network.push({ id: ++seq, method, url: safeUrl, rawKey: method + " " + hashState(rawUrl), status: res.status, ok: res.ok || res.status === 304, durationMs: Math.round(performance.now() - started), atMs: Math.round(started), faultId: active ? active.id : null });
         if (network.length > 80) network.shift();
         return res;
       } catch (err) {
@@ -192,26 +192,27 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
     const dups = [];
     for (const n of network) {
       if (n.method !== "GET" || !n.ok || n.faultId) continue;
-      const key = n.method + " " + n.url;
+      const key = n.rawKey || (n.method + " " + n.url);
       const times = bursts.get(key) || [];
       const recent = times.filter((t) => n.atMs - t <= 2500);
       recent.push(n.atMs);
       bursts.set(key, recent);
-      if (recent.length === 2) dups.push(key);
+      if (recent.length === 2) dups.push(n.method + " " + n.url);
     }
     return dups;
   };
 
+  const UNSAFE_ACTION_RE = /(sign out|log out|logout|delete|remove|destroy|erase|reset|pop out|open in new|new window|retry|regenerate|resend|send|submit|archive|pin|unpin|fork|branch|rename|copy)/i;
+
   const discoverDomActions = () => {
     const out = [];
     const seen = new Set();
-    const els = Array.from(document.querySelectorAll("[data-scout-action], [role='tab'], nav button, aside button"));
+    const els = Array.from(document.querySelectorAll("[data-scout-action], [role='tab'], nav button, header button, aside button"));
     for (const el of els) {
-      const rect = el.getBoundingClientRect();
-      if (rect.width < 6 || rect.height < 6) continue;
+      if (!isVisibleControl(el) || el.disabled) continue;
       const explicit = el.getAttribute("data-scout-action");
       const label = (explicit || el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 32);
-      if (!label || seen.has(label) || /delete|remove|reset|logout|sign out/i.test(label)) continue;
+      if (!label || seen.has(label) || UNSAFE_ACTION_RE.test(label)) continue;
       seen.add(label);
       out.push({
         name: "click:" + label,
@@ -219,7 +220,7 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
         examples: [{}],
         run: async () => {
           el.click();
-          await new Promise((r) => setTimeout(r, 80));
+          await new Promise((r) => setTimeout(r, 260));
           return { clicked: label, pathname: location.pathname };
         }
       });
@@ -379,6 +380,11 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
         errors.length = 0;
         network.length = 0;
         faults.length = 0;
+        try {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        } catch {}
+        await new Promise((r) => setTimeout(r, 180));
         if (typeof window.__SCOUT_RESET__ === "function") await window.__SCOUT_RESET__();
         return { action: "__reset__", ok: true, stateHash: hashState(getState()) };
       }
