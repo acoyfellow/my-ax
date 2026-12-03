@@ -342,9 +342,15 @@
     const seq = ++sessionsLoadSeq;
     const archivedSnapshot = showArchived;
     try {
-      const r = await fetch(sessionsUrl(), { credentials: "include" });
-      if (!r.ok) return;
-      const d = await r.json();
+      let d: any;
+      if (!archivedSnapshot) {
+        d = await fetchSessionsShared(PAGE_SIZE);
+        if (!d) return;
+      } else {
+        const r = await fetch(sessionsUrl(), { credentials: "include" });
+        if (!r.ok) return;
+        d = await r.json();
+      }
       if (seq !== sessionsLoadSeq || showArchived !== archivedSnapshot) return;
       const fresh = uniqueSessions(d?.result?.sessions ?? []);
       const freshIds = new Set(fresh.map((row) => row.id));
