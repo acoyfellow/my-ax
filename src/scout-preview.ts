@@ -146,13 +146,18 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
     const rect = el.getBoundingClientRect();
     if (rect.width < 8 || rect.height < 8) return false;
     if (rect.bottom <= 0 || rect.top >= window.innerHeight || rect.right <= 0 || rect.left >= window.innerWidth) return false;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
     let parent = el.parentElement;
     while (parent && parent !== document.body) {
       const ps = getComputedStyle(parent);
       if (ps.visibility === "hidden" || ps.pointerEvents === "none" || parseFloat(ps.opacity || "1") <= 0.01) return false;
-      if (ps.overflow === "hidden" || ps.overflow === "clip" || ps.overflowX === "hidden" || ps.overflowY === "hidden") {
+      const clipsX = ps.overflowX === "hidden" || ps.overflowX === "clip" || ps.overflowX === "auto" || ps.overflowX === "scroll";
+      const clipsY = ps.overflowY === "hidden" || ps.overflowY === "clip" || ps.overflowY === "auto" || ps.overflowY === "scroll";
+      if (clipsX || clipsY) {
         const pr = parent.getBoundingClientRect();
-        if (rect.right <= pr.left + 1 || rect.left >= pr.right - 1 || rect.bottom <= pr.top + 1 || rect.top >= pr.bottom - 1) return false;
+        if (clipsX && (cx <= pr.left + 1 || cx >= pr.right - 1)) return false;
+        if (clipsY && (cy <= pr.top + 1 || cy >= pr.bottom - 1)) return false;
       }
       parent = parent.parentElement;
     }
