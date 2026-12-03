@@ -10,7 +10,7 @@
     tileState: TileStateObject;
     running: boolean;
     blocked: boolean;
-    size: "small" | "medium" | "large";
+    size: "small" | "medium" | "large" | "xlarge";
     updatedAt: string;
     pulse: SeismoPulse | null;
     dragging?: boolean;

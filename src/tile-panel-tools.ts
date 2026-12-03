@@ -109,7 +109,7 @@ function targetSessionId(args: Record<string, unknown>, ctx: ToolContext): strin
 
 export const SET_TILE_PANEL_TOOL: ToolDef = {
   name: "set_tile_panel",
-  description: "Compile and attach a live Svelte 5 micro-panel inside a conversation's sidebar tile (this conversation by default, or any owned sessionId such as a child from spawn_child). Exact safe inner box budgets (zero scrolling, overflow hidden): small ~104x24px, medium ~232x30px, large ~232x74px. Inside the Svelte component, read window.myAxTile.state and window.myAxTile.session, subscribe via $effect(() => window.myAxTile?.onUpdate((s) => { state = s; })), and optionally steer the chat with window.myAxTile.send(text) from a <button>. Use theme tokens var(--fg), var(--fg-mut), var(--brand), var(--good), var(--warn), var(--bad), var(--line), var(--seismo-box), var(--seismo-mac), var(--seismo-web).",
+  description: "Compile and attach a live Svelte 5 micro-panel inside a conversation's sidebar tile (this conversation by default, or any owned sessionId such as a child from spawn_child). Exact safe inner box budgets (zero scrolling, overflow hidden): small ~104x24px, medium ~232x30px, large ~232x74px, xlarge ~232x170px. Inside the Svelte component, read window.myAxTile.state and window.myAxTile.session, subscribe via $effect(() => window.myAxTile?.onUpdate((s) => { state = s; })), and optionally steer the chat with window.myAxTile.send(text) from a <button>. Use theme tokens var(--fg), var(--fg-mut), var(--brand), var(--good), var(--warn), var(--bad), var(--line), var(--seismo-box), var(--seismo-mac), var(--seismo-web).",
   parameters: {
     type: "object",
     properties: {
@@ -118,7 +118,7 @@ export const SET_TILE_PANEL_TOOL: ToolDef = {
       source: { type: "string", description: "Self-contained Svelte 5 component source for the sidebar tile body." },
       state: { type: "object", description: "Initial JSON state object pushed live into window.myAxTile.state." },
       pin: { type: "boolean", description: "Pin the conversation to the sidebar tile grid so the panel is visible immediately." },
-      size: { type: "string", enum: ["small", "medium", "large"], description: "Optional pinned tile size." },
+      size: { type: "string", enum: ["small", "medium", "large", "xlarge"], description: "Optional pinned tile size." },
     },
     required: ["source"],
   },

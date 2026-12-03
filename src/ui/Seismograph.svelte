@@ -5,7 +5,7 @@
     pulse?: SeismoPulse | null;
     running?: boolean;
     blocked?: boolean;
-    size?: "small" | "medium" | "large";
+    size?: "small" | "medium" | "large" | "xlarge";
   }
 
   const { pulse = null, running = false, blocked = false, size = "small" }: Props = $props();
@@ -182,6 +182,9 @@
   }
   .seismo[data-size="large"] {
     height: 36px;
+  }
+  .seismo[data-size="xlarge"] {
+    height: 64px;
   }
   .seismo__hit {
     fill: transparent;

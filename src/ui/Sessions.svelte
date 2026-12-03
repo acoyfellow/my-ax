@@ -1125,7 +1125,8 @@
   .session-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; gap: var(--rail-gap); padding: 0 0 8px; }
   :global(.session-tile[data-size="medium"]) { grid-column: span 2; height: 74px; }
   :global(.session-tile[data-size="large"]) { grid-column: span 2; height: 128px; padding: 12px 14px; }
-  :global(.session-tile[data-size="large"] .session-row__title) { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  :global(.session-tile[data-size="xlarge"]) { grid-column: span 2; height: 224px; padding: 12px 14px; }
+  :global(.session-tile[data-size="large"] .session-row__title), :global(.session-tile[data-size="xlarge"] .session-row__title) { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   :global(.session-menu__sizes) { display: flex; gap: 2px; padding: 2px; margin-bottom: 4px; border: 1px solid var(--line); border-radius: 7px; background: var(--color-surface-1); }
   :global(.session-menu__sizes > button) { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; height: 26px; border: 1px solid transparent; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--fg-mut); }
   :global(.session-menu__sizes > button[aria-checked="true"]) { background: var(--bg); color: var(--fg); border-color: var(--line); box-shadow: none; }
@@ -1194,6 +1195,6 @@
   }
   @media (max-width: 280px) {
     .session-tiles { grid-template-columns: minmax(0, 1fr); }
-    :global(.session-tile[data-size="medium"]), :global(.session-tile[data-size="large"]) { grid-column: span 1; }
+    :global(.session-tile[data-size="medium"]), :global(.session-tile[data-size="large"]), :global(.session-tile[data-size="xlarge"]) { grid-column: span 1; }
   }
 </style>

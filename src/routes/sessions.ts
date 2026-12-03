@@ -419,7 +419,7 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     const command = `POST /api/sessions/${id}/pin-size`;
     const body = (await c.req.json<{ size?: unknown }>().catch(() => ({}))) as { size?: unknown };
     const size = parsePinSize(body.size);
-    if (!size) return c.json<ApiResponse>({ ok: false, command, error: { code: "InvalidInput", message: "size must be small, medium or large" }, next_actions: [] }, 400);
+    if (!size) return c.json<ApiResponse>({ ok: false, command, error: { code: "InvalidInput", message: "size must be small, medium, large or xlarge" }, next_actions: [] }, 400);
     const result = await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S11_PIN, [size, id, c.get("identity").email]);
     if (!result.meta.changes) return c.json<ApiResponse>({ ok: false, command, error: { code: "NotFound", message: "pinned session not found or not owned" }, next_actions: [] }, 404);
     return c.json<ApiResponse>({ ok: true, command, result: { id, size }, next_actions: [] });
