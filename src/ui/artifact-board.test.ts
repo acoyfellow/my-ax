@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   artifactBoardColumnsForWidth,
@@ -91,5 +92,18 @@ describe("artifact-board", () => {
       reconcileArtifactBoard(discovered, restored).map((c) => c.id),
       ["terminal:1", "widget:art-1"],
     );
+  });
+
+  it("keeps browser replay iframes unsandboxed so rrweb module import and Access cookies work, while sandboxing widgets", () => {
+    const drawer = readFileSync(new URL("./ArtifactDrawer.svelte", import.meta.url), "utf8");
+    const browserIdx = drawer.indexOf("/browser/replay/");
+    assert.ok(browserIdx > 0);
+    const browserTag = drawer.slice(drawer.lastIndexOf("<iframe", browserIdx), drawer.indexOf("</iframe>", browserIdx));
+    assert.doesNotMatch(browserTag, /\bsandbox=/);
+
+    const widgetIdx = drawer.indexOf("/api/artifacts/");
+    assert.ok(widgetIdx > 0);
+    const widgetTag = drawer.slice(drawer.lastIndexOf("<iframe", widgetIdx), drawer.indexOf("</iframe>", widgetIdx));
+    assert.match(widgetTag, /sandbox="allow-scripts"/);
   });
 });

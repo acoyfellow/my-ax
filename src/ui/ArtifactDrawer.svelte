@@ -640,6 +640,7 @@
       data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
       src={`/api/computers/${encodeURIComponent(card.computerId)}/screen/`}
       title={card.title}
+      loading="lazy"
       allow="clipboard-read; clipboard-write"
     ></iframe>
   {:else if card.kind === "browser"}
@@ -649,7 +650,8 @@
         data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
         src={`/browser/replay/${encodeURIComponent(card.recordingId)}?embed=1`}
         title={card.title}
-        sandbox="allow-scripts"
+        loading="lazy"
+        referrerpolicy="no-referrer"
       ></iframe>
     {:else if card.screenshotSrc}
       <div class="artifact-card__media">
@@ -665,7 +667,9 @@
       data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
       src={`/api/artifacts/${encodeURIComponent(card.artifactId)}/preview?inline=1`}
       title={card.title}
+      loading="lazy"
       sandbox="allow-scripts"
+      referrerpolicy="no-referrer"
     ></iframe>
   {:else}
     <div class="artifact-card__fallback">Artifact unavailable</div>
