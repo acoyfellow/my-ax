@@ -83,6 +83,7 @@
   let loading = $state(false);
 
   let picker = $state<"computer" | "browser" | "widget" | null>(null);
+  let addMenuOpen = $state(false);
   let newComputerName = $state("");
   let creatingComputer = $state(false);
   let pickerError = $state<string | null>(null);
@@ -203,6 +204,7 @@
   }
 
   async function openComputerPicker() {
+    addMenuOpen = false;
     if (picker === "computer") {
       picker = null;
       return;
@@ -219,6 +221,7 @@
   }
 
   async function openBrowserPicker() {
+    addMenuOpen = false;
     if (picker === "browser") {
       picker = null;
       return;
@@ -235,6 +238,7 @@
   }
 
   async function openWidgetPicker() {
+    addMenuOpen = false;
     if (picker === "widget") {
       picker = null;
       return;
@@ -252,6 +256,7 @@
 
   function addTerminalCard() {
     if (!activeSessionId) return;
+    addMenuOpen = false;
     picker = null;
     const existingNums = cards
       .filter((c) => c.kind === "terminal")
@@ -518,7 +523,13 @@
   function closeDrawer() {
     open = false;
     picker = null;
+    addMenuOpen = false;
     persistPanelLayout();
+  }
+
+  function toggleAddMenu() {
+    addMenuOpen = !addMenuOpen;
+    if (addMenuOpen) picker = null;
   }
 
   $effect(() => {
@@ -579,6 +590,8 @@
       } else if (event.key === "Escape") {
         if (fullscreenCardId) {
           fullscreenCardId = null;
+        } else if (addMenuOpen) {
+          addMenuOpen = false;
         } else if (picker) {
           picker = null;
         } else if (cardResize.phase !== "idle") {
@@ -663,7 +676,7 @@
   <button
     type="button"
     class="artifact-drawer__scrim"
-    aria-label="Close artifacts drawer"
+    aria-label="Close right drawer"
     onclick={closeDrawer}
   ></button>
 {/if}
@@ -677,7 +690,7 @@
   data-overlaying={overlaying ? "1" : "0"}
   data-resizing={panelResizing ? "1" : "0"}
   style={`width: ${docked ? `${effectiveWidth}px` : "min(95vw, 560px)"}; --board-cols: ${boardCols};`}
-  aria-label="Conversation artifacts"
+  aria-label="Workspace canvas"
   aria-hidden={!open}
   inert={!open}
 >
@@ -686,7 +699,7 @@
       class="artifact-drawer__edge"
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize artifacts drawer"
+      aria-label="Resize right drawer"
       title="Drag to resize (double-click to maximize)"
       ondblclick={toggleMaximize}
       onpointerdown={startPanelResize}
@@ -697,20 +710,70 @@
   {/if}
 
   <header class="artifact-drawer__header">
-    <div class="artifact-drawer__title">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
-      <span>Artifacts</span>
-      {#if cards.length > 0}
-        <span class="artifact-drawer__count">{cards.length}</span>
+    <div class="artifact-add-wrap">
+      <button
+        type="button"
+        class="artifact-drawer__plus-btn"
+        data-canvas-add
+        disabled={!activeSessionId}
+        aria-label="Add to canvas"
+        aria-haspopup="menu"
+        aria-expanded={addMenuOpen}
+        title="Add"
+        onclick={toggleAddMenu}
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+      </button>
+
+      {#if addMenuOpen}
+        <div class="artifact-add-menu" role="menu" data-canvas-add-menu>
+          <button type="button" role="menuitem" onclick={addTerminalCard}>
+            <span class="artifact-add-menu__icon">{@render kindIcon("terminal")}</span>
+            <span class="artifact-add-menu__copy">
+              <strong>Terminal</strong>
+              <span>Live workspace shell</span>
+            </span>
+          </button>
+          <button type="button" role="menuitem" onclick={openComputerPicker}>
+            <span class="artifact-add-menu__icon">{@render kindIcon("computer")}</span>
+            <span class="artifact-add-menu__copy">
+              <strong>Computer</strong>
+              <span>Linux desktop display</span>
+            </span>
+          </button>
+          <button type="button" role="menuitem" onclick={openBrowserPicker}>
+            <span class="artifact-add-menu__icon">{@render kindIcon("browser")}</span>
+            <span class="artifact-add-menu__copy">
+              <strong>Browser</strong>
+              <span>Session replays</span>
+            </span>
+          </button>
+          <button type="button" role="menuitem" onclick={openWidgetPicker}>
+            <span class="artifact-add-menu__icon">{@render kindIcon("widget")}</span>
+            <span class="artifact-add-menu__copy">
+              <strong>Widget</strong>
+              <span>Interactive Svelte view</span>
+            </span>
+          </button>
+          {#if hiddenCount > 0}
+            <hr class="artifact-add-menu__sep" />
+            <button type="button" role="menuitem" onclick={() => { addMenuOpen = false; restoreHidden(); }}>
+              <span class="artifact-add-menu__copy">
+                <strong>Restore hidden ({hiddenCount})</strong>
+              </span>
+            </button>
+          {/if}
+        </div>
       {/if}
     </div>
+
     <div class="artifact-drawer__head-actions">
       {#if docked}
         <button
           type="button"
           class="artifact-drawer__icon-btn"
           data-artifacts-maximize
-          aria-label={maximized ? "Restore artifacts drawer width" : "Maximize artifacts drawer"}
+          aria-label={maximized ? "Restore drawer width" : "Maximize drawer"}
           title={maximized ? "Restore width" : "Maximize (95%)"}
           aria-pressed={maximized}
           onclick={toggleMaximize}
@@ -722,34 +785,20 @@
           {/if}
         </button>
       {/if}
-      <button type="button" class="artifact-drawer__icon-btn" aria-label="Close artifacts drawer" title="Close (⌘.)" onclick={closeDrawer}>
+      <button type="button" class="artifact-drawer__icon-btn" aria-label="Close right drawer" title="Close (⌘.)" onclick={closeDrawer}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
     </div>
   </header>
 
-  <div class="artifact-drawer__toolbar" role="toolbar" aria-label="Add artifact">
-    <button type="button" class="artifact-add-btn" disabled={!activeSessionId} onclick={addTerminalCard}>
-      {@render kindIcon("terminal")}<span>Terminal</span>
-    </button>
-    <button type="button" class="artifact-add-btn" data-active={picker === "computer" ? "1" : "0"} disabled={!activeSessionId} onclick={openComputerPicker}>
-      {@render kindIcon("computer")}<span>Computer</span>
-    </button>
-    <button type="button" class="artifact-add-btn" data-active={picker === "browser" ? "1" : "0"} disabled={!activeSessionId} onclick={openBrowserPicker}>
-      {@render kindIcon("browser")}<span>Browser</span>
-    </button>
-    <button type="button" class="artifact-add-btn" data-active={picker === "widget" ? "1" : "0"} disabled={!activeSessionId} onclick={openWidgetPicker}>
-      {@render kindIcon("widget")}<span>Widget</span>
-    </button>
-    {#if hiddenCount > 0}
-      <button type="button" class="artifact-add-btn artifact-add-btn--ghost" onclick={restoreHidden}>
-        Restore {hiddenCount}
-      </button>
-    {/if}
-  </div>
-
   {#if picker === "computer"}
     <div class="artifact-picker" data-picker="computer">
+      <div class="artifact-picker__head">
+        <span>Computer</span>
+        <button type="button" class="artifact-drawer__icon-btn" aria-label="Close picker" onclick={() => { picker = null; }}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
       <form class="artifact-picker__create" onsubmit={(e) => { e.preventDefault(); void createAndAttachComputer(); }}>
         <input
           type="text"
@@ -777,6 +826,12 @@
     </div>
   {:else if picker === "browser"}
     <div class="artifact-picker" data-picker="browser">
+      <div class="artifact-picker__head">
+        <span>Browser</span>
+        <button type="button" class="artifact-drawer__icon-btn" aria-label="Close picker" onclick={() => { picker = null; }}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
       {#if libraryRecordings.length > 0}
         <ul class="artifact-picker__list">
           {#each libraryRecordings as rec (rec.id)}
@@ -789,11 +844,17 @@
           {/each}
         </ul>
       {:else}
-        <p class="artifact-picker__empty">No browser replays yet. Browser runs in this conversation appear on the board automatically.</p>
+        <p class="artifact-picker__empty">No browser replays yet. Browser runs in this conversation appear here automatically.</p>
       {/if}
     </div>
   {:else if picker === "widget"}
     <div class="artifact-picker" data-picker="widget">
+      <div class="artifact-picker__head">
+        <span>Widget</span>
+        <button type="button" class="artifact-drawer__icon-btn" aria-label="Close picker" onclick={() => { picker = null; }}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
       {#if libraryWidgets.length > 0}
         <ul class="artifact-picker__list">
           {#each libraryWidgets as art (art.id)}
@@ -811,23 +872,36 @@
     </div>
   {/if}
 
-  <div class="artifact-drawer__scroll">
-    {#if !activeSessionId}
-      <div class="artifact-empty">
-        <p>Select or start a conversation to pin terminals, computers, browsers, and widgets here.</p>
-      </div>
-    {:else if cards.length === 0 && !loading}
-      <div class="artifact-empty" data-testid="artifact-board-empty">
-        <p class="artifact-empty__title">No artifacts on this board yet</p>
-        <p class="artifact-empty__hint">Widgets and browser replays from this conversation land here automatically, or add a live surface below.</p>
-        <div class="artifact-empty__actions">
-          <button type="button" class="artifact-add-btn" onclick={addTerminalCard}>
-            {@render kindIcon("terminal")}<span>Open terminal</span>
+  <div class="artifact-drawer__scroll" data-empty={cards.length === 0 ? "1" : "0"} onclick={() => { if (addMenuOpen) addMenuOpen = false; }}>
+    {#if cards.length === 0 && !loading}
+      <div class="canvas-empty" data-testid="artifact-board-empty">
+        <div class="canvas-empty__grid">
+          <button type="button" class="canvas-starter" disabled={!activeSessionId} onclick={addTerminalCard}>
+            <span class="canvas-starter__icon">{@render kindIcon("terminal")}</span>
+            <span class="canvas-starter__title">Terminal</span>
+            <span class="canvas-starter__sub">Live workspace shell</span>
           </button>
-          <button type="button" class="artifact-add-btn" onclick={openComputerPicker}>
-            {@render kindIcon("computer")}<span>Attach computer</span>
+          <button type="button" class="canvas-starter" disabled={!activeSessionId} onclick={openComputerPicker}>
+            <span class="canvas-starter__icon">{@render kindIcon("computer")}</span>
+            <span class="canvas-starter__title">Computer</span>
+            <span class="canvas-starter__sub">Linux desktop display</span>
+          </button>
+          <button type="button" class="canvas-starter" disabled={!activeSessionId} onclick={openBrowserPicker}>
+            <span class="canvas-starter__icon">{@render kindIcon("browser")}</span>
+            <span class="canvas-starter__title">Browser</span>
+            <span class="canvas-starter__sub">Session replays</span>
+          </button>
+          <button type="button" class="canvas-starter" disabled={!activeSessionId} onclick={openWidgetPicker}>
+            <span class="canvas-starter__icon">{@render kindIcon("widget")}</span>
+            <span class="canvas-starter__title">Widget</span>
+            <span class="canvas-starter__sub">Interactive Svelte view</span>
           </button>
         </div>
+        {#if hiddenCount > 0}
+          <button type="button" class="canvas-restore" onclick={restoreHidden}>
+            Restore {hiddenCount} hidden
+          </button>
+        {/if}
       </div>
     {:else}
       <ol
@@ -979,17 +1053,18 @@
   .artifact-drawer__scrim {
     position: fixed;
     inset: 0;
-    z-index: 38;
+    z-index: 46;
     border: 0;
     padding: 0;
-    background: rgb(0 0 0 / 0.34);
+    background: rgb(0 0 0 / 0.32);
     backdrop-filter: blur(2px);
     -webkit-backdrop-filter: blur(2px);
   }
   .artifact-drawer {
     position: fixed;
-    z-index: 39;
-    top: var(--appbar-height, 52px);
+    z-index: 47;
+    top: 0;
+    padding-top: env(safe-area-inset-top, 0px);
     right: 0;
     bottom: 0;
     display: flex;
@@ -1004,7 +1079,7 @@
     transform: translateX(0);
   }
   .artifact-drawer[data-overlaying="1"] {
-    z-index: 44;
+    z-index: 48;
     box-shadow: -12px 0 32px rgb(0 0 0 / 0.16);
   }
   .artifact-drawer[data-resizing="1"] {
@@ -1044,34 +1119,103 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 10px 12px 8px;
+    height: var(--appbar-height, 52px);
+    padding: 0 10px 0 10px;
     border-bottom: 1px solid var(--line);
     flex: none;
   }
-  .artifact-drawer__title {
+  .artifact-add-wrap {
+    position: relative;
+  }
+  .artifact-drawer__plus-btn {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--fg);
-  }
-  .artifact-drawer__count {
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--fg-mut);
-    background: var(--bg);
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
     border: 1px solid var(--line);
-    border-radius: 999px;
-    padding: 0 6px;
-    line-height: 17px;
+    background: var(--bg);
+    color: var(--fg);
+    cursor: pointer;
+  }
+  .artifact-drawer__plus-btn:hover:not(:disabled),
+  .artifact-drawer__plus-btn[aria-expanded="true"] {
+    border-color: var(--fg-mut);
+  }
+  .artifact-drawer__plus-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .artifact-add-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 20;
+    width: 224px;
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .artifact-add-menu button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--fg);
+    text-align: left;
+    cursor: pointer;
+  }
+  .artifact-add-menu button:hover {
+    background: var(--bg-alt);
+  }
+  .artifact-add-menu__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-alt);
+    color: var(--fg-mut);
+    flex: none;
+  }
+  .artifact-add-menu__copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .artifact-add-menu__copy strong {
+    font-size: 12.5px;
+    font-weight: 550;
+    line-height: 1.25;
+  }
+  .artifact-add-menu__copy span {
+    font-size: 11px;
+    color: var(--fg-mut);
+    line-height: 1.25;
+  }
+  .artifact-add-menu__sep {
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: 3px 4px;
   }
   .artifact-drawer__icon-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 26px;
-    height: 26px;
+    width: 28px;
+    height: 28px;
     border: 0;
     border-radius: 6px;
     background: transparent;
@@ -1081,15 +1225,6 @@
   .artifact-drawer__icon-btn:hover {
     background: var(--bg);
     color: var(--fg);
-  }
-  .artifact-drawer__toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--line);
-    flex: none;
   }
   .artifact-add-btn {
     display: inline-flex;
@@ -1105,18 +1240,8 @@
     cursor: pointer;
     line-height: 1.3;
   }
-  .artifact-add-btn:hover:not(:disabled),
-  .artifact-add-btn[data-active="1"] {
+  .artifact-add-btn:hover:not(:disabled) {
     border-color: var(--fg-mut);
-  }
-  .artifact-add-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  .artifact-add-btn--ghost {
-    margin-left: auto;
-    background: transparent;
-    color: var(--fg-mut);
   }
   .artifact-picker {
     padding: 8px 12px 10px;
@@ -1126,6 +1251,14 @@
     flex-direction: column;
     gap: 8px;
     flex: none;
+  }
+  .artifact-picker__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--fg-mut);
   }
   .artifact-picker__create {
     display: flex;
@@ -1201,28 +1334,86 @@
     overflow-y: auto;
     padding: 10px;
   }
-  .artifact-empty {
-    border: 1px dashed var(--line);
-    border-radius: 10px;
-    padding: 20px 16px;
-    text-align: center;
-    color: var(--fg-mut);
-    font-size: 12.5px;
+  .artifact-drawer__scroll[data-empty="1"] {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 20px;
+    background-image: radial-gradient(circle, var(--line) 1px, transparent 1px);
+    background-size: 20px 20px;
   }
-  .artifact-empty__title {
-    margin: 0;
+  .canvas-empty {
+    width: 100%;
+    max-width: 360px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .canvas-empty__grid {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .canvas-starter {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 14px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 140ms ease, transform 140ms ease;
+  }
+  .canvas-starter:hover:not(:disabled) {
+    border-color: var(--fg-mut);
+    transform: translateY(-1px);
+  }
+  .canvas-starter:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .canvas-starter__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--bg-alt);
+    color: var(--fg);
+    margin-bottom: 6px;
+  }
+  .canvas-starter__title {
+    font-size: 13px;
     font-weight: 600;
     color: var(--fg);
+    line-height: 1.25;
   }
-  .artifact-empty__hint {
-    margin: 6px 0 12px;
-    line-height: 1.45;
+  .canvas-starter__sub {
+    font-size: 11.5px;
+    color: var(--fg-mut);
+    line-height: 1.3;
   }
-  .artifact-empty__actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px;
+  .canvas-restore {
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg-mut);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .canvas-restore:hover {
+    color: var(--fg);
+    border-color: var(--fg-mut);
   }
   .artifact-board {
     list-style: none;

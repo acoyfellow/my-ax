@@ -158,8 +158,8 @@
   </NavIconButton>
 
   <NavIconButton
-    label="Toggle artifacts drawer"
-    title="Artifacts (⌘.)"
+    label="Toggle right drawer"
+    title="Right drawer (⌘.)"
     data-artifacts-toggle
     aria-controls="artifacts-panel"
     aria-expanded={artifactsOpen}
