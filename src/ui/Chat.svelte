@@ -238,14 +238,14 @@
       if (key.startsWith("pi-partial:")) delete thinkingOpen[key];
     }
   }
-  function stepRunKey(run: { kind: "text"; start: number } | { kind: "steps"; start: number; blocks: RenderBlock[] }): string {
-    if (run.kind === "text") return `text:${run.start}`;
+  function stepRunKey(run: { kind: "text"; block: { text: string; rendered?: string } } | { kind: "steps"; start: number; blocks: RenderBlock[] }, runIdx: number): string {
+    if (run.kind === "text") return `text:${runIdx}`;
     const first = run.blocks[0];
-    if (first?.kind === "tools" && first.tools[0]?.id) return `tools:${first.tools[0].id}`;
-    return `steps:${run.start}`;
+    if (first?.kind === "tools" && first.tools[0]?.id) return `tools:${run.start}:${first.tools[0].id}`;
+    return `steps:${run.start}:${runIdx}`;
   }
   function stepBlockKey(block: RenderBlock, blockIdx: number): string {
-    if (block.kind === "tools" && block.tools[0]?.id) return `tools:${block.tools[0].id}`;
+    if (block.kind === "tools" && block.tools[0]?.id) return `tools:${blockIdx}:${block.tools[0].id}`;
     return `${block.kind}:${blockIdx}`;
   }
   const fullEntryRequests = new Set<string>();
@@ -4198,7 +4198,7 @@
                             <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
                           </details>
                         {/if}
-                        {#each groupStepRuns(groupParts(split.sublayer)) as run (stepRunKey(run))}
+                        {#each groupStepRuns(groupParts(split.sublayer)) as run, runIdx (stepRunKey(run, runIdx))}
                           {#if run.kind !== "text"}
                             <div class="step-group sublayer-drawer__group" data-steps={run.blocks.length}>
                               {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
@@ -4246,7 +4246,7 @@
                       <div class="msg-body" data-empty="1"></div>
                     {/if}
                   {:else}
-                    {#each groupStepRuns(groupParts(split.front)) as run (stepRunKey(run))}
+                    {#each groupStepRuns(groupParts(split.front)) as run, runIdx (stepRunKey(run, runIdx))}
                       {#if run.kind === "text"}
                         <div class="msg-body">{@render textBlock(run.block)}</div>
                       {:else}
@@ -4273,7 +4273,7 @@
                 {:else if m.parts.length === 0 && !m.streaming}
                   <div class="msg-body" data-empty="1"></div>
                 {:else}
-                  {#each groupStepRuns(groupParts(m.parts)) as run (stepRunKey(run))}
+                  {#each groupStepRuns(groupParts(m.parts)) as run, runIdx (stepRunKey(run, runIdx))}
                     {#if run.kind === "text"}
                       <div class="msg-body">{@render textBlock(run.block)}</div>
                     {:else}
