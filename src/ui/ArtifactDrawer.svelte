@@ -2,31 +2,28 @@
   import { onMount } from "svelte";
   import { sessionState } from "@my-ax/store";
   import Terminal from "./Terminal.svelte";
+  import { onOwnerEvent, SESSION_CANVAS_CHANGED } from "./owner-live";
   import {
     ARTIFACT_PANEL_DEFAULT_WIDTH,
     ARTIFACT_PANEL_LAYOUT_KEY,
     artifactBoardColumnsForWidth,
     artifactDockReservation,
-    boardStorageKey,
     canDockArtifactPanel,
-    cardsFromSessionPayload,
     clampArtifactPanelWidth,
-    defaultSizeForKind,
-    emptySavedBoard,
     maxArtifactPanelWidth,
     parseArtifactPanelLayout,
-    parseSavedBoard,
-    reconcileArtifactBoard,
-    reorderArtifactCards,
-    withCardAdded,
-    withCardCollapsedToggled,
-    withCardRemoved,
-    withCardSize,
-    withOrderSaved,
-    type ArtifactCard,
-    type ArtifactCardKind,
-    type SavedArtifactBoard,
   } from "./artifact-board";
+  import {
+    addCanvasCard,
+    defaultCanvasCardSize,
+    nextTerminalCardId,
+    removeCanvasCard,
+    reorderCanvasCards,
+    sanitizeCanvasCards,
+    updateCanvasCard,
+    type CanvasCard,
+    type CanvasCardKind,
+  } from "../canvas-board";
   import {
     BENTO_GAP_PX,
     BENTO_ROW_PX,
@@ -53,6 +50,7 @@
     id: string;
     kind: string;
     title: string;
+    session_id?: string;
     updated_at?: string;
   }
 
@@ -74,9 +72,7 @@
   let panelResizing = $state(false);
   let boardEl = $state<HTMLOListElement | null>(null);
 
-  let savedBoard = $state<SavedArtifactBoard>(emptySavedBoard());
-  let discoveredCards = $state<ArtifactCard[]>([]);
-  let liveSeenCards = $state<ArtifactCard[]>([]);
+  let cards = $state<CanvasCard[]>([]);
   let computers = $state<ComputerOption[]>([]);
   let libraryWidgets = $state<WidgetOption[]>([]);
   let libraryRecordings = $state<RecordingOption[]>([]);
@@ -92,7 +88,6 @@
   let dragId = $state<string | null>(null);
   let dragOverId = $state<string | null>(null);
   let cardResize = $state<BentoResizeState>(INITIAL_BENTO_RESIZE_STATE);
-  let terminalCounter = 0;
 
   const activeSessionId = $derived(sessionState.id);
   const docked = $derived(canDockArtifactPanel(viewportWidth));
@@ -110,16 +105,6 @@
   );
   const overlaying = $derived(open && docked && effectiveWidth > dockReservation);
   const boardCols = $derived(artifactBoardColumnsForWidth(effectiveWidth));
-
-  const mergedDiscovered = $derived.by(() => {
-    const map = new Map<string, ArtifactCard>();
-    for (const c of liveSeenCards) map.set(c.id, c);
-    for (const c of discoveredCards) if (!map.has(c.id)) map.set(c.id, c);
-    return [...map.values()];
-  });
-
-  const cards = $derived(reconcileArtifactBoard(mergedDiscovered, savedBoard));
-  const hiddenCount = $derived(savedBoard.hidden.length);
   const fullscreenCard = $derived(cards.find((c) => c.id === fullscreenCardId) ?? null);
   const interactionBusy = $derived(panelResizing || dragId !== null || cardResize.phase === "dragging");
 
@@ -134,15 +119,35 @@
     persistPanelLayout();
   }
 
-  function persistBoard(sessionId: string | null, next: SavedArtifactBoard) {
-    savedBoard = next;
+  let saveSeq = 0;
+  async function commitCards(sessionId: string | null, nextCards: readonly CanvasCard[]) {
+    const clean = sanitizeCanvasCards(nextCards);
+    cards = clean;
     if (!sessionId) return;
+    const seq = ++saveSeq;
     try {
-      localStorage.setItem(boardStorageKey(sessionId), JSON.stringify(next));
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/canvas`, {
+        method: "PUT",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          cards: clean.map((card) => ({
+            ...card,
+            size: formatBentoSpec(card.size),
+          })),
+        }),
+      });
+      if (seq !== saveSeq || sessionId !== activeSessionId) return;
+      if (response.ok) {
+        const body = (await response.json().catch(() => null)) as { result?: { cards?: unknown } } | null;
+        if (Array.isArray(body?.result?.cards)) {
+          cards = sanitizeCanvasCards(body.result.cards);
+        }
+      }
     } catch {}
   }
 
-  function effectiveCardSize(card: ArtifactCard): BentoSize {
+  function effectiveCardSize(card: CanvasCard): BentoSize {
     if (cardResize.phase === "dragging" && cardResize.sessionId === card.id) {
       return cardResize.preview;
     }
@@ -153,51 +158,36 @@
   }
 
   let fetchEpoch = 0;
-  async function loadSessionArtifacts(sessionId: string | null) {
+  async function loadSessionCanvas(sessionId: string | null) {
     const epoch = ++fetchEpoch;
     picker = null;
+    addMenuOpen = false;
     pickerError = null;
     fullscreenCardId = null;
-    liveSeenCards = [];
 
     if (!sessionId) {
-      savedBoard = emptySavedBoard();
-      discoveredCards = [];
+      cards = [];
       loading = false;
       return;
     }
 
-    try {
-      savedBoard = parseSavedBoard(localStorage.getItem(boardStorageKey(sessionId)));
-    } catch {
-      savedBoard = emptySavedBoard();
-    }
-
     loading = true;
     try {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/artifacts`, {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/canvas`, {
         credentials: "include",
       });
       if (epoch !== fetchEpoch) return;
       if (!response.ok) {
-        discoveredCards = [];
+        cards = [];
         return;
       }
       const body = (await response.json().catch(() => null)) as {
-        result?: {
-          artifacts?: Array<{ id: string; kind: string; title: string; created_at?: string; updated_at?: string }>;
-          recordings?: Array<{ id: string; created_at?: string }>;
-          computers?: ComputerOption[];
-        };
+        result?: { cards?: unknown };
       } | null;
       if (epoch !== fetchEpoch) return;
-      discoveredCards = cardsFromSessionPayload({
-        artifacts: body?.result?.artifacts ?? [],
-        recordings: body?.result?.recordings ?? [],
-      });
-      computers = body?.result?.computers ?? [];
+      cards = sanitizeCanvasCards(body?.result?.cards);
     } catch {
-      if (epoch === fetchEpoch) discoveredCards = [];
+      if (epoch === fetchEpoch) cards = [];
     } finally {
       if (epoch === fetchEpoch) loading = false;
     }
@@ -232,7 +222,12 @@
       const res = await fetch("/api/browser/recordings", { credentials: "include" });
       if (res.ok) {
         const body = (await res.json().catch(() => null)) as { result?: { recordings?: RecordingOption[] } } | null;
-        libraryRecordings = body?.result?.recordings ?? [];
+        const rows = body?.result?.recordings ?? [];
+        libraryRecordings = [...rows].sort((a, b) => {
+          const aHere = a.session_id === activeSessionId ? 0 : 1;
+          const bHere = b.session_id === activeSessionId ? 0 : 1;
+          return aHere - bHere;
+        });
       }
     } catch {}
   }
@@ -249,7 +244,12 @@
       const res = await fetch("/api/artifacts?limit=50", { credentials: "include" });
       if (res.ok) {
         const body = (await res.json().catch(() => null)) as { result?: { artifacts?: WidgetOption[] } } | null;
-        libraryWidgets = (body?.result?.artifacts ?? []).filter((a) => a.kind === "svelte");
+        const rows = (body?.result?.artifacts ?? []).filter((a) => a.kind === "svelte");
+        libraryWidgets = [...rows].sort((a, b) => {
+          const aHere = a.session_id === activeSessionId ? 0 : 1;
+          const bHere = b.session_id === activeSessionId ? 0 : 1;
+          return aHere - bHere;
+        });
       }
     } catch {}
   }
@@ -258,34 +258,28 @@
     if (!activeSessionId) return;
     addMenuOpen = false;
     picker = null;
-    const existingNums = cards
-      .filter((c) => c.kind === "terminal")
-      .map((c) => Number(c.id.split(":")[1] || 0));
-    const nextNum = Math.max(terminalCounter, ...existingNums, 0) + 1;
-    terminalCounter = nextNum;
-    const card: ArtifactCard = {
-      id: `terminal:${nextNum}`,
+    const next = nextTerminalCardId(cards);
+    const card: CanvasCard = {
+      id: next.id,
       kind: "terminal",
-      title: `Terminal ${nextNum}`,
-      source: "manual",
-      size: defaultSizeForKind("terminal"),
+      title: next.title,
+      size: defaultCanvasCardSize("terminal"),
     };
-    persistBoard(activeSessionId, withCardAdded(savedBoard, card));
+    void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
     open = true;
     persistPanelLayout();
   }
 
   function attachComputerCard(comp: ComputerOption) {
     if (!activeSessionId) return;
-    const card: ArtifactCard = {
+    const card: CanvasCard = {
       id: `computer:${comp.computer_id}`,
       kind: "computer",
       title: comp.title || comp.computer_id,
-      source: "manual",
       computerId: comp.computer_id,
-      size: defaultSizeForKind("computer"),
+      size: defaultCanvasCardSize("computer"),
     };
-    persistBoard(activeSessionId, withCardAdded(savedBoard, card));
+    void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
     picker = null;
   }
 
@@ -331,49 +325,51 @@
 
   function attachBrowserCard(rec: RecordingOption) {
     if (!activeSessionId) return;
-    const card: ArtifactCard = {
+    const card: CanvasCard = {
       id: `browser:${rec.id}`,
       kind: "browser",
-      title: `Browser replay`,
-      source: "manual",
+      title: "Browser replay",
       recordingId: rec.id,
-      size: defaultSizeForKind("browser"),
+      size: defaultCanvasCardSize("browser"),
     };
-    persistBoard(activeSessionId, withCardAdded(savedBoard, card));
+    void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
     picker = null;
   }
 
   function attachWidgetCard(art: WidgetOption) {
     if (!activeSessionId) return;
-    const card: ArtifactCard = {
+    const card: CanvasCard = {
       id: `widget:${art.id}`,
       kind: "widget",
       title: art.title || "Widget",
-      source: "manual",
       artifactId: art.id,
-      size: defaultSizeForKind("widget"),
+      size: defaultCanvasCardSize("widget"),
     };
-    persistBoard(activeSessionId, withCardAdded(savedBoard, card));
+    void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
     picker = null;
   }
 
-  function removeCard(card: ArtifactCard) {
+  function removeCard(card: CanvasCard) {
     if (!activeSessionId) return;
     if (fullscreenCardId === card.id) fullscreenCardId = null;
-    persistBoard(activeSessionId, withCardRemoved(savedBoard, card));
+    void commitCards(activeSessionId, removeCanvasCard({ cards }, card.id).state.cards);
   }
 
-  function toggleCollapse(card: ArtifactCard) {
+  function clearAllCards() {
     if (!activeSessionId) return;
-    persistBoard(activeSessionId, withCardCollapsedToggled(savedBoard, card.id));
+    addMenuOpen = false;
+    picker = null;
+    fullscreenCardId = null;
+    void commitCards(activeSessionId, []);
   }
 
-  function restoreHidden() {
-    if (!activeSessionId || !savedBoard.hidden.length) return;
-    persistBoard(activeSessionId, { ...savedBoard, hidden: [] });
+  function toggleCollapse(card: CanvasCard) {
+    if (!activeSessionId) return;
+    const next = updateCanvasCard({ cards }, card.id, { collapsed: !card.collapsed }).state.cards;
+    void commitCards(activeSessionId, next);
   }
 
-  function onCardDragStart(event: DragEvent, card: ArtifactCard) {
+  function onCardDragStart(event: DragEvent, card: CanvasCard) {
     if (cardResize.phase === "dragging") {
       event.preventDefault();
       return;
@@ -386,20 +382,25 @@
     }
   }
 
-  function onCardDragOver(event: DragEvent, card: ArtifactCard) {
+  function onCardDragOver(event: DragEvent, card: CanvasCard) {
     if (!dragId || dragId === card.id) return;
     event.preventDefault();
     dragOverId = card.id;
   }
 
-  function onCardDrop(event: DragEvent, target: ArtifactCard) {
+  function onCardDrop(event: DragEvent, target: CanvasCard) {
     event.preventDefault();
     const fromId = dragId;
     dragId = null;
     dragOverId = null;
     if (!fromId || fromId === target.id || !activeSessionId) return;
-    const next = reorderArtifactCards(cards, fromId, target.id);
-    persistBoard(activeSessionId, withOrderSaved(savedBoard, next));
+    const ids = cards.map((c) => c.id);
+    const fromIdx = ids.indexOf(fromId);
+    const toIdx = ids.indexOf(target.id);
+    if (fromIdx < 0 || toIdx < 0) return;
+    ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, fromId);
+    void commitCards(activeSessionId, reorderCanvasCards({ cards }, ids).cards);
   }
 
   function onCardDragEnd() {
@@ -407,7 +408,7 @@
     dragOverId = null;
   }
 
-  function startCardResize(event: PointerEvent, card: ArtifactCard, axis: BentoResizeAxis) {
+  function startCardResize(event: PointerEvent, card: CanvasCard, axis: BentoResizeAxis) {
     if (event.button !== 0 || card.collapsed) return;
     event.preventDefault();
     event.stopPropagation();
@@ -461,7 +462,8 @@
           boardCols,
           Boolean(effect.size.full),
         );
-        persistBoard(activeSessionId, withCardSize(savedBoard, effect.sessionId, clamped));
+        const next = updateCanvasCard({ cards }, effect.sessionId, { size: clamped }).state.cards;
+        void commitCards(activeSessionId, next);
       }
     }
   }
@@ -472,7 +474,7 @@
     cardResize = state;
   }
 
-  function onResizeHandleKeydown(event: KeyboardEvent, card: ArtifactCard) {
+  function onResizeHandleKeydown(event: KeyboardEvent, card: CanvasCard) {
     if (!activeSessionId || card.collapsed) return;
     const cur = card.size;
     let next: BentoSize | null = null;
@@ -480,10 +482,11 @@
     else if (event.key === "ArrowLeft") next = clampBentoSize(resolvedBentoCols(cur, boardCols) - 1, cur.rows, boardCols, false);
     else if (event.key === "ArrowDown") next = clampBentoSize(cur.cols, cur.rows + 1, boardCols, Boolean(cur.full));
     else if (event.key === "ArrowUp") next = clampBentoSize(cur.cols, Math.max(2, cur.rows - 1), boardCols, Boolean(cur.full));
-    else if (event.key === "r" || event.key === "R") next = defaultSizeForKind(card.kind);
+    else if (event.key === "r" || event.key === "R") next = defaultCanvasCardSize(card.kind);
     if (!next) return;
     event.preventDefault();
-    persistBoard(activeSessionId, withCardSize(savedBoard, card.id, next));
+    const updated = updateCanvasCard({ cards }, card.id, { size: next }).state.cards;
+    void commitCards(activeSessionId, updated);
   }
 
   let panelDragStartX = 0;
@@ -533,7 +536,7 @@
   }
 
   $effect(() => {
-    void loadSessionArtifacts(activeSessionId);
+    void loadSessionCanvas(activeSessionId);
   });
 
   $effect(() => {
@@ -562,27 +565,23 @@
         persistPanelLayout();
       }
     };
-    const onArtifactSeen = (event: Event) => {
-      const detail = (event as CustomEvent<{
-        sessionId?: string | null;
-        card?: Partial<ArtifactCard> & { id: string; kind: ArtifactCardKind; title: string };
-      }>).detail;
-      if (!detail?.card || (detail.sessionId && detail.sessionId !== activeSessionId)) return;
-      const incoming: ArtifactCard = {
-        id: detail.card.id,
-        kind: detail.card.kind,
-        title: detail.card.title,
-        source: "session",
-        artifactId: detail.card.artifactId,
-        computerId: detail.card.computerId,
-        recordingId: detail.card.recordingId,
-        url: detail.card.url,
-        screenshotSrc: detail.card.screenshotSrc,
-        size: detail.card.size ?? defaultSizeForKind(detail.card.kind),
-      };
-      if (liveSeenCards.some((c) => c.id === incoming.id)) return;
-      liveSeenCards = [incoming, ...liveSeenCards];
-    };
+    const stopCanvasLive = onOwnerEvent(SESSION_CANVAS_CHANGED, (payload) => {
+      const targetId = typeof payload?.sessionId === "string" ? payload.sessionId : "";
+      if (!targetId || targetId !== activeSessionId) return;
+      if (Array.isArray(payload?.cards)) {
+        cards = sanitizeCanvasCards(payload.cards);
+        if (fullscreenCardId && !cards.some((c) => c.id === fullscreenCardId)) {
+          fullscreenCardId = null;
+        }
+      }
+      if (payload?.open === true && !open) {
+        open = true;
+        persistPanelLayout();
+      } else if (payload?.open === false && open) {
+        open = false;
+        persistPanelLayout();
+      }
+    });
     const onKeydown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ".") {
         event.preventDefault();
@@ -604,20 +603,19 @@
     window.addEventListener("resize", onResize, { passive: true });
     window.addEventListener("my-ax:artifacts-toggle", onToggle);
     window.addEventListener("my-ax:artifacts-open", onOpen);
-    window.addEventListener("my-ax:session-artifact-seen", onArtifactSeen);
     window.addEventListener("keydown", onKeydown);
     return () => {
+      stopCanvasLive();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("my-ax:artifacts-toggle", onToggle);
       window.removeEventListener("my-ax:artifacts-open", onOpen);
-      window.removeEventListener("my-ax:session-artifact-seen", onArtifactSeen);
       window.removeEventListener("keydown", onKeydown);
       document.documentElement.style.setProperty("--artifacts-dock-width", "0px");
     };
   });
 </script>
 
-{#snippet kindIcon(kind: ArtifactCardKind)}
+{#snippet kindIcon(kind: CanvasCardKind)}
   {#if kind === "terminal"}
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
   {:else if kind === "computer"}
@@ -629,7 +627,7 @@
   {/if}
 {/snippet}
 
-{#snippet cardBody(card: ArtifactCard, isFullscreen: boolean)}
+{#snippet cardBody(card: CanvasCard, isFullscreen: boolean)}
   {#if card.kind === "terminal"}
     <div class="artifact-card__terminal">
       <Terminal onClose={() => removeCard(card)} />
@@ -672,7 +670,7 @@
       referrerpolicy="no-referrer"
     ></iframe>
   {:else}
-    <div class="artifact-card__fallback">Artifact unavailable</div>
+    <div class="artifact-card__fallback">Panel unavailable</div>
   {/if}
 {/snippet}
 
@@ -759,11 +757,12 @@
               <span>Interactive Svelte view</span>
             </span>
           </button>
-          {#if hiddenCount > 0}
+          {#if cards.length > 0}
             <hr class="artifact-add-menu__sep" />
-            <button type="button" role="menuitem" onclick={() => { addMenuOpen = false; restoreHidden(); }}>
+            <button type="button" role="menuitem" data-canvas-clear-all onclick={clearAllCards}>
               <span class="artifact-add-menu__copy">
-                <strong>Restore hidden ({hiddenCount})</strong>
+                <strong>Close all</strong>
+                <span>Clear this board</span>
               </span>
             </button>
           {/if}
@@ -842,13 +841,13 @@
             <li>
               <button type="button" onclick={() => attachBrowserCard(rec)}>
                 <span class="truncate">Replay {rec.id.slice(0, 12)}</span>
-                <span class="artifact-picker__meta">{rec.created_at ? rec.created_at.slice(0, 16) : "replay"}</span>
+                <span class="artifact-picker__meta">{rec.session_id === activeSessionId ? "this chat" : (rec.created_at ? rec.created_at.slice(0, 16) : "replay")}</span>
               </button>
             </li>
           {/each}
         </ul>
       {:else}
-        <p class="artifact-picker__empty">No browser replays yet. Browser runs in this conversation appear here automatically.</p>
+        <p class="artifact-picker__empty">No browser replays recorded yet.</p>
       {/if}
     </div>
   {:else if picker === "widget"}
@@ -865,13 +864,13 @@
             <li>
               <button type="button" onclick={() => attachWidgetCard(art)}>
                 <span class="truncate">{art.title || "Untitled widget"}</span>
-                <span class="artifact-picker__meta">widget</span>
+                <span class="artifact-picker__meta">{art.session_id === activeSessionId ? "this chat" : "widget"}</span>
               </button>
             </li>
           {/each}
         </ul>
       {:else}
-        <p class="artifact-picker__empty">No Svelte widgets yet. Ask the agent to build one in chat.</p>
+        <p class="artifact-picker__empty">No Svelte widgets yet. Ask the agent to build one.</p>
       {/if}
     </div>
   {/if}
@@ -901,11 +900,6 @@
             <span class="canvas-starter__sub">Interactive Svelte view</span>
           </button>
         </div>
-        {#if hiddenCount > 0}
-          <button type="button" class="canvas-restore" onclick={restoreHidden}>
-            Restore {hiddenCount} hidden
-          </button>
-        {/if}
       </div>
     {:else}
       <ol
@@ -1405,19 +1399,6 @@
     font-size: 11.5px;
     color: var(--fg-mut);
     line-height: 1.3;
-  }
-  .canvas-restore {
-    padding: 5px 10px;
-    border-radius: 7px;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    color: var(--fg-mut);
-    font-size: 11.5px;
-    cursor: pointer;
-  }
-  .canvas-restore:hover {
-    color: var(--fg);
-    border-color: var(--fg-mut);
   }
   .artifact-board {
     list-style: none;

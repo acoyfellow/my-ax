@@ -1,6 +1,7 @@
 import { Agent, type Connection, type WSMessage } from "agents";
 import { deskAppFrame, deskBoardFrame, filterLiveDeskTargets, LIVE_CHAT_KEY_PREFIX, LIVE_CHAT_TTL_MS } from "./desk-live";
 import { SESSION_TILE_FRAME, type TileStateObject } from "./tile-panel";
+import { SESSION_CANVAS_FRAME, type CanvasCard } from "./canvas-board";
 import type { DeskBoard } from "./desk-board";
 import type { DeskApp } from "./desk-app";
 import type { Env } from "./types";
@@ -78,6 +79,10 @@ export class UserAgent extends Agent<Env> {
 
   async announceSessionTile(sessionId: string, tileArtifactId: string | null, tileState: TileStateObject): Promise<void> {
     this.broadcast(JSON.stringify({ type: SESSION_TILE_FRAME, sessionId, tileArtifactId, tileState }));
+  }
+
+  async announceSessionCanvas(sessionId: string, cards: readonly CanvasCard[], options: { open?: boolean } = {}): Promise<void> {
+    this.broadcast(JSON.stringify({ type: SESSION_CANVAS_FRAME, sessionId, cards, open: options.open }));
   }
 
   async registerChatSocket(chatId: string, connected: boolean): Promise<void> {

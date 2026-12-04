@@ -19,6 +19,7 @@ import { cancelJobSchedule, type JobRow } from "../jobs";
 import { parsePinSizeValue } from "../session-pin-size";
 import { buildSeismographMap, type SpanSample } from "../seismograph";
 import { clearSessionTilePanel, patchSessionTileState, readSessionTilePanel, saveSessionTilePanel } from "../tile-panel-tools";
+import { readSessionCanvas, saveSessionCanvas } from "../canvas-tools";
 import { listNamedComputers } from "../named-computer";
 import { parseTileState } from "../tile-panel";
 import { requireOwnedSession, SessionOwnershipCheckError } from "../session-ownership";
@@ -392,6 +393,26 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     const cleared = await clearSessionTilePanel(c.env, c.get("identity"), c.req.param("id"));
     if (!cleared) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { cleared: true }, next_actions: [] });
+  });
+
+  app.get("/api/sessions/:id/canvas", async (c) => {
+    const board = await readSessionCanvas(c.env, c.get("identity"), c.req.param("id"));
+    if (!board) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: board, next_actions: [] });
+  });
+
+  app.put("/api/sessions/:id/canvas", async (c) => {
+    const body = (await c.req.json<{ cards?: unknown }>().catch(() => ({}))) as { cards?: unknown };
+    if (!Array.isArray(body.cards)) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "cards array is required" }, next_actions: [] }, 400);
+    }
+    try {
+      const saved = await saveSessionCanvas(c.env, c.get("identity"), c.req.param("id"), body.cards);
+      if (!saved) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+      return c.json<ApiResponse>({ ok: true, command: c.req.path, result: saved, next_actions: [] });
+    } catch (error) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: error instanceof Error ? error.message : String(error) }, next_actions: [] }, 400);
+    }
   });
 
   app.get("/api/sessions/:id/artifacts", async (c) => {
