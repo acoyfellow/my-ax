@@ -5,7 +5,7 @@
   // Canonical conversation UI and browser runtime: transport recovery,
   // transcript rendering, composer, attachments, voice, and tool results.
 
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
 
   interface Props {
     binding?: SessionBinding;
@@ -1486,6 +1486,9 @@
     piOlderCount = 0;
     piCompacting = false;
     liveLayerBeats = [];
+    pendingCommittedLayerBeats = [];
+    pendingCommittedTurnMetric = null;
+    layerTurnAnchorAssistantId = null;
     layerBeatSeq = 0;
     activeTurnMetric = null;
     turnMetricsByMsg = {};
@@ -1537,6 +1540,9 @@
   let piCompacting = $state(false);
   let liveLayerBeats = $state<LayerBeat[]>([]);
   let layerBeatSeq = 0;
+  let layerTurnAnchorAssistantId: string | null = null;
+  let pendingCommittedLayerBeats: LayerBeat[] = [];
+  let pendingCommittedTurnMetric: TurnLayerMetrics | null = null;
   let layerBeatsByMsg = $state<Record<string, LayerBeat[]>>({});
   let reactionsByMsg = $state<Record<string, { emoji: string; label?: string }>>({});
   let activeUserReaction = $state<{ emoji: string; label?: string } | null>(null);
@@ -1551,16 +1557,76 @@
   );
   const showTurnMetrics = $derived(Boolean(agentSettings?.showMetrics || modelLayersState.showMetrics || effectiveConfiguredLayers.length > 0));
 
+  function lastSettledAssistantId(list: MessageView[]): string | null {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const item = list[i];
+      if (item.role === "assistant" && item.id !== "pi-partial") return item.id;
+    }
+    return null;
+  }
+
+  function mergeLayerBeats(existing: LayerBeat[] | undefined, incoming: LayerBeat[]): LayerBeat[] {
+    let merged = existing ? [...existing] : [];
+    for (const beat of incoming) merged = appendLayerBeat(merged, beat);
+    return merged;
+  }
+
+  function currentTurnAssistantTarget(list: MessageView[]): { settled: MessageView | null; partial: MessageView | null } {
+    let settled: MessageView | null = null;
+    let partial: MessageView | null = null;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const item = list[i];
+      if (item.role !== "assistant") continue;
+      if (item.id === "pi-partial") {
+        if (!partial) partial = item;
+        continue;
+      }
+      if (item.id !== layerTurnAnchorAssistantId) settled = item;
+      break;
+    }
+    return { settled, partial };
+  }
+
   function commitLiveLayerBeats() {
-    if (!liveLayerBeats.length) return;
-    const lastAssistant = [...messages].reverse().find((item) => item.role === "assistant");
-    if (lastAssistant) {
-      const next = { ...layerBeatsByMsg, [lastAssistant.id]: [...liveLayerBeats] };
+    if (!liveLayerBeats.length && !pendingCommittedLayerBeats.length) return;
+    if (piRenderRafId !== null) {
+      cancelScheduledPiRender();
+      renderPiTranscript();
+    }
+    const beatsToCommit = mergeLayerBeats(pendingCommittedLayerBeats, liveLayerBeats);
+    liveLayerBeats = [];
+    if (!beatsToCommit.length) return;
+    const { settled, partial } = currentTurnAssistantTarget(messages);
+    if (settled) {
+      const next = { ...layerBeatsByMsg };
+      delete next["pi-partial"];
+      next[settled.id] = mergeLayerBeats(next[settled.id], beatsToCommit);
       layerBeatsByMsg = next;
+      pendingCommittedLayerBeats = [];
       const sid = currentSessionId();
       if (sid) saveLayerBeats(sid, next);
+      return;
     }
-    liveLayerBeats = [];
+    pendingCommittedLayerBeats = beatsToCommit;
+    if (partial) {
+      layerBeatsByMsg = { ...layerBeatsByMsg, [partial.id]: beatsToCommit };
+    }
+  }
+
+  function bindTurnMetric(metric: TurnLayerMetrics) {
+    const { settled, partial } = currentTurnAssistantTarget(messages);
+    if (settled) {
+      const next = { ...turnMetricsByMsg };
+      delete next["pi-partial"];
+      next[settled.id] = metric;
+      turnMetricsByMsg = next;
+      pendingCommittedTurnMetric = null;
+      return;
+    }
+    pendingCommittedTurnMetric = metric;
+    if (partial) {
+      turnMetricsByMsg = { ...turnMetricsByMsg, [partial.id]: metric };
+    }
   }
 
   let snapshotWriteTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1688,6 +1754,11 @@
           }
         }
       }
+      if (event.type === "run_start") {
+        if (layerTurnAnchorAssistantId === null && !liveLayerBeats.length && !pendingCommittedLayerBeats.length) {
+          layerTurnAnchorAssistantId = lastSettledAssistantId(messages);
+        }
+      }
       if (event.type === "run_end") {
         activeTurnMetric.finishMs = elapsed;
         commitLiveLayerBeats();
@@ -1701,8 +1772,7 @@
           finishMs: activeTurnMetric.finishMs,
           ...(activeTurnMetric.routedModel ? { routedModel: activeTurnMetric.routedModel } : {}),
         };
-        const lastAssistant = [...messages].reverse().find((item) => item.role === "assistant");
-        if (lastAssistant) turnMetricsByMsg = { ...turnMetricsByMsg, [lastAssistant.id]: finished };
+        bindTurnMetric(finished);
         activeTurnMetric = null;
       }
     }
@@ -1870,6 +1940,31 @@
       reactionsByMsg = migratedReactions;
       if (sessionId) saveReactions(sessionId, migratedReactions);
     }
+    const { settled: turnSettledAssistant, partial: turnPartialAssistant } = currentTurnAssistantTarget(messages);
+    const carriedBeats = mergeLayerBeats(
+      layerBeatsByMsg["pi-partial"],
+      pendingCommittedLayerBeats,
+    );
+    if (carriedBeats.length > 0) {
+      if (turnSettledAssistant) {
+        const nextBeats = { ...layerBeatsByMsg };
+        delete nextBeats["pi-partial"];
+        nextBeats[turnSettledAssistant.id] = mergeLayerBeats(nextBeats[turnSettledAssistant.id], carriedBeats);
+        layerBeatsByMsg = nextBeats;
+        pendingCommittedLayerBeats = [];
+        if (sessionId) saveLayerBeats(sessionId, nextBeats);
+      } else if (turnPartialAssistant && !layerBeatsByMsg["pi-partial"]) {
+        layerBeatsByMsg = { ...layerBeatsByMsg, "pi-partial": carriedBeats };
+      }
+    }
+    const carriedMetric = pendingCommittedTurnMetric ?? turnMetricsByMsg["pi-partial"] ?? null;
+    if (carriedMetric && turnSettledAssistant) {
+      const nextMetrics = { ...turnMetricsByMsg };
+      delete nextMetrics["pi-partial"];
+      nextMetrics[turnSettledAssistant.id] = carriedMetric;
+      turnMetricsByMsg = nextMetrics;
+      pendingCommittedTurnMetric = null;
+    }
     if (sessionId && savingSnapshots) {
       if (flushSnapshot || !piTranscript.busy) flushSnapshotWrite(sessionId);
       else scheduleSnapshotWrite(sessionId);
@@ -1934,8 +2029,7 @@
         }
       } else if (frame.kind === "metrics" && frame.metrics && typeof frame.metrics === "object") {
         commitLiveLayerBeats();
-        const lastAssistant = [...messages].reverse().find((item) => item.role === "assistant");
-        if (lastAssistant) turnMetricsByMsg = { ...turnMetricsByMsg, [lastAssistant.id]: frame.metrics as TurnLayerMetrics };
+        bindTurnMetric(frame.metrics as TurnLayerMetrics);
         activeTurnMetric = null;
       }
       return true;
@@ -1973,6 +2067,9 @@
   function sendPiMessage(text: string, attachments: Attachment[], clientMsgId: string) {
     const layers = effectiveConfiguredLayers;
     liveLayerBeats = [];
+    pendingCommittedLayerBeats = [];
+    pendingCommittedTurnMetric = null;
+    layerTurnAnchorAssistantId = lastSettledAssistantId(messages);
     layerBeatSeq = 0;
     activeTurnMetric = { startedAt: Date.now(), layers: [...layers], firstResponseMs: null, firstReasoningMs: null, approvalMs: null, finishMs: null };
     scheduleInitialReaction(text, attachments.length > 0);
@@ -3388,22 +3485,32 @@
       elapsedTickerId = null;
     }
   }
+  const hasPendingTool = $derived(
+    (piBusy || sendStatus === "running" || sendStatus === "thinking") &&
+    messages.some((m) => m.parts.some((p) => p.kind === "tool" && p.tool.state === "pending")),
+  );
   $effect(() => {
-    const hasPending = messages.some((m) =>
-      m.parts.some((p) => p.kind === "tool" && p.tool.state === "pending"),
-    );
-    if (hasPending && !elapsedTickerId) {
-      elapsedTickerId = setInterval(tickElapsed, 1000);
-    } else if (!hasPending && elapsedTickerId) {
-      clearInterval(elapsedTickerId);
-      elapsedTickerId = null;
+    if (!hasPendingTool) {
+      if (elapsedTickerId) {
+        clearInterval(elapsedTickerId);
+        elapsedTickerId = null;
+      }
+      return;
     }
+    if (!elapsedTickerId) elapsedTickerId = setInterval(tickElapsed, 1000);
+    return () => {
+      if (elapsedTickerId) {
+        clearInterval(elapsedTickerId);
+        elapsedTickerId = null;
+      }
+    };
   });
 
   $effect(() => {
     void composerText;
     void pendingAttachments;
-    saveDraft();
+    const timer = setTimeout(saveDraft, 300);
+    return () => clearTimeout(timer);
   });
 
   const taskRunning = $derived(sendStatus === "thinking" || sendStatus === "running");
@@ -3417,8 +3524,10 @@
       if (binding.followsTab) document.title = IDLE_TITLE;
       return;
     }
-    if (taskStartedAt === null) taskStartedAt = Math.min(Date.now(), liveTurnStartedAt ?? Date.now());
-    taskNow = Date.now();
+    untrack(() => {
+      if (taskStartedAt === null) taskStartedAt = Math.min(Date.now(), liveTurnStartedAt ?? Date.now());
+      taskNow = Date.now();
+    });
     const ticker = setInterval(() => { taskNow = Date.now(); }, 1000);
     return () => clearInterval(ticker);
   });
@@ -3966,32 +4075,23 @@
               {:else if m.role === "assistant"}
                 {#if layerBeatsByMsg[m.id]?.length}
                   {@const settledBeats = layerBeatsByMsg[m.id]}
-                  <details class="layer-trace" data-layer-trace>
-                    <summary class="layer-trace__summary">
-                      <span class="layer-trace__chev" aria-hidden="true">▸</span>
-                      <span>{summarizeLayerBeats(settledBeats)}</span>
-                    </summary>
-                    <div class="layer-trace__body">
-                      {#each settledBeats as beat (beat.id)}
-                        <div class="layer-beat" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>
-                          <span class="layer-beat__badge">
-                            {#if beat.icon}{@render reactionIconSvg(beat.icon)}{/if}
-                            <span>{beat.badge}</span>
-                          </span>
-                          <span class="layer-beat__text">
-                            {#if beat.slots}
-                              <span class="layer-slot">{beat.slots.action}</span>
-                              <span class="layer-slot">{beat.slots.thing}</span>
-                              <span> now.</span>
-                            {:else}
-                              {beat.text}
-                            {/if}
-                          </span>
-                          <span class="layer-beat__ms">{beat.ms}ms</span>
-                        </div>
-                      {/each}
-                    </div>
-                  </details>
+                  {@const lastBeatMs = settledBeats[settledBeats.length - 1]?.ms}
+                  <div class="step-group" data-steps={settledBeats.length} data-layer-trace>
+                    <details class="step-row" data-step="thinking" data-state="ok">
+                      {@render stepRow("thinking", "ok", "Layers", summarizeLayerBeats(settledBeats).replace(/^Layers\s*·\s*/, ""), typeof lastBeatMs === "number" ? `${lastBeatMs}ms` : "")}
+                      <div class="step-row__body">
+                        <dl class="step-row__args layer-trace__list">
+                          {#each settledBeats as beat (beat.id)}
+                            <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>{beat.badge}</dt>
+                            <dd class="layer-beat__val">
+                              <span>{#if beat.slots}{beat.slots.action} {beat.slots.thing} now.{:else}{beat.text}{/if}</span>
+                              <span class="layer-beat__ms">{beat.ms}ms</span>
+                            </dd>
+                          {/each}
+                        </dl>
+                      </div>
+                    </details>
+                  </div>
                 {/if}
                 {#if m.parts.length === 0 && !m.streaming}
                   <div class="msg-body" data-empty="1"></div>
@@ -4079,32 +4179,23 @@
         {/each}
 
         {#if liveLayerBeats.length > 0}
-          <div class="msg layer-rail" data-layer-voice role="status" aria-live="polite">
-            {#each liveLayerBeats as beat, beatIdx (beat.id)}
-              <div
-                class="layer-beat"
-                class:layer-beat--live={beatIdx === liveLayerBeats.length - 1}
-                class:layer-beat--superseded={beatIdx < liveLayerBeats.length - 1}
-                data-layer-kind={beat.layerKind ?? beat.kind}
-                data-route={beat.route ?? ""}
-                data-approval={beat.approval ? "1" : "0"}
-              >
-                <span class="layer-beat__badge">
-                  {#if beat.icon}{@render reactionIconSvg(beat.icon)}{/if}
-                  <span>{beat.badge}</span>
-                </span>
-                <span class="layer-beat__text">
-                  {#if beat.slots}
-                    <span class="layer-slot">{beat.slots.action}</span>
-                    <span class="layer-slot">{beat.slots.thing}</span>
-                    <span> now.</span>
-                  {:else}
-                    {beat.text}
-                  {/if}
-                </span>
-                <span class="layer-beat__ms">{beat.ms}ms</span>
+          {@const latestLiveBeat = liveLayerBeats[liveLayerBeats.length - 1]}
+          {@const latestLiveText = latestLiveBeat.slots ? `${latestLiveBeat.slots.action} ${latestLiveBeat.slots.thing} now.` : latestLiveBeat.text}
+          <div class="msg step-group" data-steps={liveLayerBeats.length} data-layer-voice role="status" aria-live="polite">
+            <details class="step-row" data-step="tool" data-state="running" open>
+              {@render stepRow("tool", "running", "Layers", latestLiveText, `${latestLiveBeat.ms}ms`)}
+              <div class="step-row__body">
+                <dl class="step-row__args layer-trace__list">
+                  {#each liveLayerBeats as beat (beat.id)}
+                    <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>{beat.badge}</dt>
+                    <dd class="layer-beat__val">
+                      <span>{#if beat.slots}{beat.slots.action} {beat.slots.thing} now.{:else}{beat.text}{/if}</span>
+                      <span class="layer-beat__ms">{beat.ms}ms</span>
+                    </dd>
+                  {/each}
+                </dl>
               </div>
-            {/each}
+            </details>
           </div>
         {/if}
 
@@ -4455,30 +4546,10 @@
   .msg-reaction-icon[data-msg-reaction-icon="hand-stop"] { color: color-mix(in srgb, #ea580c 84%, var(--fg)); }
   @keyframes reaction-pop { from { opacity: 0; transform: scale(0.55) translateY(3px); } to { opacity: 1; transform: scale(1) translateY(0); } }
   :global(.msg) { content-visibility: auto; contain-intrinsic-size: auto 96px; }
-  .layer-rail { display: flex; flex-direction: column; gap: 6px; border-left: 2px solid var(--line); padding-left: 12px; margin-block: 8px; }
-  .layer-trace { margin-bottom: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--color-surface-1); overflow: hidden; }
-  .layer-trace__summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 8px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--fg-mut); user-select: none; }
-  .layer-trace__summary::-webkit-details-marker { display: none; }
-  .layer-trace[open] .layer-trace__chev { transform: rotate(90deg); }
-  .layer-trace__chev { display: inline-block; transition: transform 140ms ease; }
-  .layer-trace__body { padding: 8px 10px 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
-  .layer-beat { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 7px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 12.5px; color: var(--fg); animation: layer-beat-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-  .layer-beat--superseded { opacity: 0.6; }
-  .layer-beat--live { border-color: color-mix(in srgb, var(--brand, #38bdf8) 55%, var(--line)); }
-  .layer-beat[data-route="fast"] { border-color: color-mix(in srgb, #f59e0b 55%, var(--line)); background: color-mix(in srgb, #f59e0b 8%, var(--bg)); }
-  .layer-beat[data-route="worker"] { border-color: color-mix(in srgb, #8b5cf6 50%, var(--line)); background: color-mix(in srgb, #8b5cf6 7%, var(--bg)); }
-  .layer-beat[data-approval="1"] { border-color: color-mix(in srgb, #f97316 60%, var(--line)); background: color-mix(in srgb, #f97316 10%, var(--bg)); }
-  .layer-beat__badge { display: inline-flex; align-items: center; gap: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
-  .layer-beat__badge :global(svg) { width: 11px; height: 11px; flex-shrink: 0; }
-  .layer-beat[data-layer-kind="fixed"] .layer-beat__badge { background: color-mix(in srgb, #0284c7 14%, transparent); color: color-mix(in srgb, #0284c7 82%, var(--fg)); }
-  .layer-beat[data-layer-kind="clef"] .layer-beat__badge { background: color-mix(in srgb, #059669 14%, transparent); color: color-mix(in srgb, #059669 82%, var(--fg)); }
-  .layer-beat[data-layer-kind="clef-router"] .layer-beat__badge { background: color-mix(in srgb, #d97706 16%, transparent); color: color-mix(in srgb, #b45309 82%, var(--fg)); }
-  .layer-beat[data-layer-kind="clairic"] .layer-beat__badge { background: color-mix(in srgb, #9333ea 14%, transparent); color: color-mix(in srgb, #7e22ce 82%, var(--fg)); }
-  .layer-beat[data-layer-kind="chat"] .layer-beat__badge { background: color-mix(in srgb, #ea580c 14%, transparent); color: color-mix(in srgb, #c2410c 82%, var(--fg)); }
-  .layer-beat__text { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; }
-  .layer-slot { display: inline-block; padding: 1px 6px; border-radius: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; background: color-mix(in srgb, #059669 13%, transparent); color: color-mix(in srgb, #047857 84%, var(--fg)); border: 1px solid color-mix(in srgb, #059669 32%, transparent); }
-  .layer-beat__ms { margin-left: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; }
-  @keyframes layer-beat-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+  .layer-trace__list { margin: 0; }
+  .layer-beat__key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--fg-mut); text-transform: uppercase; letter-spacing: 0.02em; }
+  .layer-beat__val { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fg); }
+  .layer-beat__ms { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; }
   @media (max-width: 360px) {
     .ctx-chat-banner__sub { display: none; }
     .ctx-chat-note, .ctx-chat-banner { padding: 7px 9px; font-size: 12px; }

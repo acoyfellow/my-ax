@@ -1373,7 +1373,9 @@
           <div class="grid gap-3">
             {#each computers as computer (computer.computer_id)}
               <section class="overflow-hidden rounded-lg border border-line bg-elev">
-                <iframe title={computer.computer_id} src={"/api/computers/" + computer.computer_id + "/screen/"} class="h-56 w-full border-0 bg-black"></iframe>
+                {#if open && activeSection === "computers"}
+                  <iframe title={computer.computer_id} src={"/api/computers/" + computer.computer_id + "/screen/"} class="h-56 w-full border-0 bg-black"></iframe>
+                {/if}
                 <div class="flex items-center gap-2 p-3"><div class="min-w-0 flex-1"><strong class="block truncate text-sm text-fg">{computer.title || computer.computer_id}</strong><span class="mt-1 block truncate text-[11px] text-fg-mut">{computer.computer_id} · {computer.backup_id ? "files saved" : "not saved yet"}</span></div>
                   <button type="button" class="job-action-button hover:border-brand/60" onclick={() => snapshotComputer(computer)}>Save files</button>
                   <button type="button" class="job-action-button hover:border-brand/60" onclick={() => renameComputer(computer)}>Rename</button>
@@ -1399,7 +1401,11 @@
             {#each visibleArtifacts as artifact (artifact.id)}
               <article class="overflow-hidden rounded-lg border border-line bg-bg">
                 <button type="button" class="block w-full text-left" onclick={() => openArtifact(artifact)} aria-label={"Open " + artifact.title}>
-                  <iframe title={artifact.title + " preview"} src={"/api/artifacts/" + artifact.id + "/preview"} loading="lazy" tabindex="-1" class="pointer-events-none h-36 w-full border-0 bg-black"></iframe>
+                  {#if open && activeSection === "artifacts"}
+                    <iframe title={artifact.title + " preview"} src={"/api/artifacts/" + artifact.id + "/preview"} loading="lazy" tabindex="-1" class="pointer-events-none h-36 w-full border-0 bg-black"></iframe>
+                  {:else}
+                    <div class="h-36 w-full bg-surface-1"></div>
+                  {/if}
                   <div class="p-3"><strong class="block truncate text-sm text-fg">{artifact.title}</strong><span class="mt-1 block text-[11px] text-fg-mut">{artifact.kind} · {new Date(artifact.updatedAt || artifact.createdAt).toLocaleDateString()}</span></div>
                 </button>
                 <div class="flex flex-wrap justify-end gap-1.5 border-t border-line p-2">

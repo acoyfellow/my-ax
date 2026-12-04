@@ -405,7 +405,7 @@
     lastActiveElement = null;
   }
 
-  $effect(() => {
+  onMount(() => {
     if (typeof document === "undefined") return;
     document.documentElement.style.setProperty("--inspector-dock-width", "0px");
   });

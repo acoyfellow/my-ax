@@ -7,6 +7,7 @@
   //
   // Served at /beta (additive, behind the same Access). Prod / is untouched.
   //
+  import { onMount } from "svelte";
   import AppShell from "./AppShell.svelte";
   import Chat from "./Chat.svelte";
   import Sessions from "./Sessions.svelte";
@@ -22,7 +23,7 @@
   let vpDebug = $state<string>("");
   let vpDebugOn = $state(false);
   let syncViewportDebug: (on: boolean) => void = () => {};
-  $effect(() => {
+  onMount(() => {
     if (typeof window === "undefined") return;
     if (/[?&]vpdebug=1/.test(location.search)) localStorage.setItem("my-ax-vpdebug", "1");
     if (/[?&]vpdebug=0/.test(location.search)) localStorage.removeItem("my-ax-vpdebug");

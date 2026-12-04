@@ -160,7 +160,7 @@
     if (!item?.id) throw new Error("That notification is no longer available");
     items = [item, ...items.filter((candidate) => candidate.id !== item.id)];
   }
-  $effect(() => {
+  onMount(() => {
     document.documentElement.style.setProperty("--attention-dock-width", "0px");
   });
   let lastActiveElement: HTMLElement | null = null;

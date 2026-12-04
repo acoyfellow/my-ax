@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import CodeDiffWidget from "./CodeDiffWidget.svelte";
   import DecisionWidget from "./DecisionWidget.svelte";
   import DelegationGroup from "./DelegationGroup.svelte";
@@ -20,13 +21,31 @@
     return src + (src.includes("?") ? "&" : "?") + "inline=1";
   }
 
+  let savedBodyOverflow: string | null = null;
   function openFullscreen() {
+    if (fullscreen) return;
     fullscreen = true;
+    if (typeof document !== "undefined") {
+      savedBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
   }
 
   function closeFullscreen() {
+    if (!fullscreen) return;
     fullscreen = false;
+    if (typeof document !== "undefined" && savedBodyOverflow !== null) {
+      document.body.style.overflow = savedBodyOverflow;
+      savedBodyOverflow = null;
+    }
   }
+
+  onDestroy(() => {
+    if (typeof document !== "undefined" && savedBodyOverflow !== null) {
+      document.body.style.overflow = savedBodyOverflow;
+      savedBodyOverflow = null;
+    }
+  });
 
   function onKeydown(event: KeyboardEvent) {
     if (event.key === "Escape" && fullscreen) closeFullscreen();
@@ -59,16 +78,6 @@
       reusableToolMessage = error instanceof Error ? error.message : "Could not enable this reusable tool.";
     }
   }
-
-  // Lock body scroll while fullscreen so mobile can't get stuck behind the artifact.
-  $effect(() => {
-    if (typeof document === "undefined") return;
-    const prev = document.body.style.overflow;
-    if (fullscreen) document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  });
 
   let recordingHref = $derived(widget.kind === "browser-run" ? widget.recordingHref : undefined);
 
