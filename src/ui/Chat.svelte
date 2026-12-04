@@ -106,6 +106,7 @@
   import { annotateTurnDurations, formatTurnDuration } from "./turn-duration";
   import { TOOL_ROW_STATUS_LABEL, formatToolResult, toolArgFields, toolArgSummary, toolRowState, unescapeIfEscaped, type ToolRowState } from "./tool-row";
   import { classifyLookup, isOfflineFailure, planResume, type LookupOutcome } from "./bootstrap-resume";
+  import { createChatStreamState, reconcileMessages, reduceChatStream } from "./chat-stream-state";
   import { PiTranscript, type PiCompactionNote, type PiSnapshot } from "./pi-transcript";
   import { activeLayerIds, formatTurnLayerMetrics, reactionAckDelayMs, reactionForPrompt, type TurnLayerMetrics } from "../model-layers";
   import { LocalMessageQueue, shouldRecallQueue, type QueuedMessage } from "./local-queue";
@@ -272,6 +273,14 @@
   }
   let savingSnapshots = false;
   let piOlderCount = $state(0);
+  let streamState = $state(createChatStreamState());
+  function isThinkingDrawerOpen(key: string): boolean {
+    return streamState.openDrawers.has(key);
+  }
+  function onThinkingDrawerToggle(key: string, messageId: string, open: boolean) {
+    streamState = reduceChatStream(streamState, { type: "drawer_toggle", key, open });
+    if (open) void loadFullMessageEntries(messageId);
+  }
   let loadingOlderEntries = $state(false);
   async function loadOlderPiEntries(): Promise<boolean> {
     const transcript = piTranscript;
@@ -1686,7 +1695,7 @@
       const [match] = pendingUsers.splice(index, 1);
       if (match?.attachments?.length && !view.attachments?.length) view.attachments = match.attachments;
     }
-    messages = annotateTurnDurations([...rendered, ...pendingUsers]);
+    messages = reconcileMessages(messages, annotateTurnDurations([...rendered, ...pendingUsers]));
     if (activeUserReaction) {
       const lastUser = [...messages].reverse().find((item) => item.role === "user");
       if (lastUser && reactionsByMsg[lastUser.id]?.emoji !== activeUserReaction.emoji) {
@@ -3731,7 +3740,7 @@
                 {/if}
               </header>
               {#if m.role === "assistant" && m.reasoning && !m.parts.some((part) => part.kind === "thinking")}
-                <details class="step-row" data-step="thinking" data-state="ok" ontoggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) void loadFullMessageEntries(m.id); }}>
+                <details class="step-row" data-step="thinking" data-state="ok" open={isThinkingDrawerOpen(`${m.id}:reasoning`)} ontoggle={(e) => onThinkingDrawerToggle(`${m.id}:reasoning`, m.id, (e.currentTarget as HTMLDetailsElement).open)}>
                   {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
                   <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
                 </details>
@@ -3780,7 +3789,7 @@
                     {#each run.blocks as block, offset (run.start + offset)}
                     {@const blockIdx = run.start + offset}
                     {#if block.kind === "thinking"}
-                      <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} ontoggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) void loadFullMessageEntries(m.id); }}>
+                      <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} open={isThinkingDrawerOpen(`${m.id}:thinking:${blockIdx}`)} ontoggle={(e) => onThinkingDrawerToggle(`${m.id}:thinking:${blockIdx}`, m.id, (e.currentTarget as HTMLDetailsElement).open)}>
                         {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
                         <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
                       </details>
