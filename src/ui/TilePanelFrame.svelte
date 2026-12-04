@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { SeismoPulse } from "../seismograph";
   import type { TileStateObject } from "../tile-panel";
+  import { activeAppDocument, activeAppWindow, PIP_HOST_CHANGE_EVENT } from "./portal";
 
   interface Props {
     sessionId: string;
@@ -21,15 +22,17 @@
 
   const { sessionId, title, artifactId, tileState, running, blocked, size, updatedAt, pulse, dragging = false, onSend, onSelect, onContextMenu }: Props = $props();
 
-  let frameEl = $state<HTMLIFrameElement | null>(null);
-  let theme = $state<"light" | "dark">("dark");
-  let ready = $state(false);
-  let lastPushedJson = "";
-
   function currentTheme(): "light" | "dark" {
     if (typeof document === "undefined") return "dark";
-    return document.documentElement.classList.contains("light") ? "light" : "dark";
+    return activeAppDocument().documentElement.classList.contains("light") ? "light" : "dark";
   }
+
+  let frameEl = $state<HTMLIFrameElement | null>(null);
+  let theme = $state<"light" | "dark">(currentTheme());
+  let ready = $state(false);
+  let lastPushedJson = "";
+  let lastPushedWin: Window | null = null;
+  let lastArtifactId = "";
 
   function pushState(force = false) {
     const win = frameEl?.contentWindow;
@@ -42,7 +45,8 @@
         session: { id: sessionId, title, running, blocked, size, updatedAt, pulse: pulse ? JSON.parse(JSON.stringify(pulse)) : null },
       };
       const serialized = JSON.stringify(payload);
-      if (!force && serialized === lastPushedJson) return;
+      if (!force && win === lastPushedWin && serialized === lastPushedJson) return;
+      lastPushedWin = win;
       lastPushedJson = serialized;
       win.postMessage(payload, "*");
     } catch {}
@@ -54,10 +58,11 @@
       const next = currentTheme();
       if (next !== theme) {
         theme = next;
-        pushState();
+        pushState(true);
       }
     });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    let msgHost: Window = activeAppWindow();
     const onMessage = (event: MessageEvent) => {
       if (!frameEl || event.source !== frameEl.contentWindow) return;
       const data = event.data as { type?: unknown; text?: unknown; x?: unknown; y?: unknown } | null;
@@ -73,15 +78,36 @@
         onContextMenu?.(rect.left + data.x, rect.top + data.y);
       }
     };
-    window.addEventListener("message", onMessage);
+    const onPipHostChange = () => {
+      msgHost.removeEventListener("message", onMessage);
+      msgHost = activeAppWindow();
+      msgHost.addEventListener("message", onMessage);
+      lastPushedJson = "";
+      lastPushedWin = null;
+      theme = currentTheme();
+      pushState(true);
+    };
+    const onVisibilityChange = () => {
+      if (activeAppDocument().visibilityState === "visible") pushState(true);
+    };
+    msgHost.addEventListener("message", onMessage);
+    window.addEventListener(PIP_HOST_CHANGE_EVENT, onPipHostChange);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       observer.disconnect();
-      window.removeEventListener("message", onMessage);
+      msgHost.removeEventListener("message", onMessage);
+      window.removeEventListener(PIP_HOST_CHANGE_EVENT, onPipHostChange);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   });
 
   $effect(() => {
-    void artifactId;
+    const nextArtifact = artifactId;
+    if (nextArtifact !== lastArtifactId) {
+      lastArtifactId = nextArtifact;
+      lastPushedJson = "";
+      lastPushedWin = null;
+    }
     void tileState;
     void running;
     void blocked;
@@ -103,7 +129,6 @@
   src={`/api/artifacts/${encodeURIComponent(artifactId)}/preview?tile=1`}
   title={`${title} panel`}
   sandbox="allow-scripts"
-  loading="lazy"
   referrerpolicy="no-referrer"
   onload={() => { ready = true; pushState(true); }}
 ></iframe>
@@ -117,11 +142,6 @@
     border: 0;
     background: transparent;
     overflow: hidden;
-    opacity: 0;
-    transition: opacity 140ms ease;
-  }
-  .tile-panel-frame[data-ready="1"] {
-    opacity: 1;
   }
   .tile-panel-frame[data-dragging="1"] {
     pointer-events: none;

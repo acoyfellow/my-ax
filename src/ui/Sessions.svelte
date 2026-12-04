@@ -813,7 +813,6 @@
     : "fixed z-50 top-0 bottom-0 left-0 w-[88vw] max-w-[360px] bg-bg-alt border-r border-line shadow-2xl sessions-docked-motion flex flex-col"}
   inert={!shown}
   class:sessions-docked-motion={docked}
-  class:translate-x-0={shown}
   class:-translate-x-full={!shown}
   class:opacity-100={shown}
   class:opacity-0={!shown}
@@ -1118,12 +1117,12 @@
   .session-archive-link { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; color: var(--fg-mut); }
   .session-archive-link:hover { color: var(--fg); background: var(--color-surface-1); }
   .sessions-icon:hover { background: var(--color-surface-1); color: var(--fg); }
-  .sessions-docked-motion { transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease; will-change: transform; }
-  #sessions-panel[data-open="1"] :global(.session-row) { animation: session-row-in 320ms cubic-bezier(0.32, 0.72, 0, 1) backwards; }
-  #sessions-panel[data-open="1"] :global(li.session-row:nth-child(2)) { animation-delay: 20ms; }
-  #sessions-panel[data-open="1"] :global(li.session-row:nth-child(3)) { animation-delay: 40ms; }
-  #sessions-panel[data-open="1"] :global(li.session-row:nth-child(4)) { animation-delay: 60ms; }
-  #sessions-panel[data-open="1"] :global(li.session-row:nth-child(n+5)) { animation-delay: 80ms; }
+  .sessions-docked-motion { transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease; }
+  #sessions-panel[data-open="1"] :global(.session-row:not(.session-tile)) { animation: session-row-in 320ms cubic-bezier(0.32, 0.72, 0, 1) backwards; }
+  #sessions-panel[data-open="1"] :global(li.session-row:not(.session-tile):nth-child(2)) { animation-delay: 20ms; }
+  #sessions-panel[data-open="1"] :global(li.session-row:not(.session-tile):nth-child(3)) { animation-delay: 40ms; }
+  #sessions-panel[data-open="1"] :global(li.session-row:not(.session-tile):nth-child(4)) { animation-delay: 60ms; }
+  #sessions-panel[data-open="1"] :global(li.session-row:not(.session-tile):nth-child(n+5)) { animation-delay: 80ms; }
   @keyframes session-row-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .sessions-docked-motion { transition: none; } #sessions-panel :global(.session-row), #sessions-panel .session-root { animation: none; } }
   .sessions-icon { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); display: grid; place-items: center; color: var(--fg-mut); transition: color 120ms, border-color 120ms, background 120ms; }

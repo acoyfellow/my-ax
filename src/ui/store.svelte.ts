@@ -46,7 +46,10 @@ export function knowsSessionEngine(id: string): boolean {
   return localStorage.getItem(SESSION_ENGINE_KEY_PREFIX + id) !== null;
 }
 export function rememberSessionEngine(id: string, engine: SessionEngine) {
-  try { localStorage.setItem(SESSION_ENGINE_KEY_PREFIX + id, engine); } catch {}
+  try {
+    const key = SESSION_ENGINE_KEY_PREFIX + id;
+    if (localStorage.getItem(key) !== engine) localStorage.setItem(key, engine);
+  } catch {}
   if (sessionState.id === id) sessionState.engine = engine;
 }
 export async function createPiChat(): Promise<string> {

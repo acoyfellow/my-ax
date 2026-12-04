@@ -18,8 +18,9 @@ export function renderScoutExtraObserversSnippet(): string {
     let lastFrameAt = 0;
     let graceFrames = 2;
     let rafActive = false;
+    let rafBudgetUntil = 0;
     const stepRaf = (now) => {
-      if (document.visibilityState !== "visible") {
+      if (document.visibilityState !== "visible" || now > rafBudgetUntil) {
         rafActive = false;
         lastFrameAt = 0;
         graceFrames = 2;
@@ -37,17 +38,21 @@ export function renderScoutExtraObserversSnippet(): string {
       lastFrameAt = now;
       requestAnimationFrame(stepRaf);
     };
-    const startRaf = () => {
-      if (rafActive || document.visibilityState !== "visible") return;
+    const startRafWindow = (durationMs) => {
+      if (document.visibilityState !== "visible") return;
+      rafBudgetUntil = Math.max(rafBudgetUntil, performance.now() + durationMs);
+      if (rafActive) return;
       rafActive = true;
       lastFrameAt = 0;
       graceFrames = 2;
       requestAnimationFrame(stepRaf);
     };
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") startRaf();
+      if (document.visibilityState === "visible") startRafWindow(3000);
     });
-    startRaf();
+    window.addEventListener("pointerdown", () => startRafWindow(2000), { passive: true, capture: true });
+    window.addEventListener("keydown", () => startRafWindow(2000), { passive: true, capture: true });
+    startRafWindow(4000);
   }
 
   const checkLayerTraceTransition = () => {
