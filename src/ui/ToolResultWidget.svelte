@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import { sessionState } from "@my-ax/store";
   import CodeDiffWidget from "./CodeDiffWidget.svelte";
   import DecisionWidget from "./DecisionWidget.svelte";
   import DelegationGroup from "./DelegationGroup.svelte";
@@ -80,6 +81,46 @@
   }
 
   let recordingHref = $derived(widget.kind === "browser-run" ? widget.recordingHref : undefined);
+
+  $effect(() => {
+    if (typeof window === "undefined") return;
+    const sessionId = sessionState.id;
+    if (!sessionId) return;
+    if (widget.kind === "svelte-artifact") {
+      window.dispatchEvent(new CustomEvent("my-ax:session-artifact-seen", {
+        detail: {
+          sessionId,
+          card: { id: `widget:${widget.artifactId}`, kind: "widget", title: widget.title || "Widget", artifactId: widget.artifactId },
+        },
+      }));
+    } else if (widget.kind === "named-computer") {
+      window.dispatchEvent(new CustomEvent("my-ax:session-artifact-seen", {
+        detail: {
+          sessionId,
+          card: { id: `computer:${widget.computerId}`, kind: "computer", title: widget.title || widget.computerId, computerId: widget.computerId },
+        },
+      }));
+    } else if (widget.kind === "browser-run") {
+      const recMatch = widget.replaySrc ? /^\/browser\/replay\/([A-Za-z0-9._~%+-]+)/.exec(widget.replaySrc) : null;
+      const recordingId = recMatch ? decodeURIComponent(recMatch[1]) : undefined;
+      if (recordingId || widget.screenshotSrc || widget.url) {
+        const cardId = recordingId ? `browser:${recordingId}` : `browser:${widget.url || widget.heading}`;
+        window.dispatchEvent(new CustomEvent("my-ax:session-artifact-seen", {
+          detail: {
+            sessionId,
+            card: {
+              id: cardId,
+              kind: "browser",
+              title: widget.title || widget.heading || "Browser run",
+              recordingId,
+              url: widget.url,
+              screenshotSrc: widget.screenshotSrc,
+            },
+          },
+        }));
+      }
+    }
+  });
 
   $effect(() => {
     const href = recordingHref;

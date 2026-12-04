@@ -65,9 +65,20 @@
   }
 
   let hasAgentOverrides = $state(false);
+  let artifactCount = $state(0);
+  let artifactsOpen = $state(false);
   function openAgentSettings() {
     if (!sessionState.id) return;
     window.dispatchEvent(new CustomEvent("my-ax:agent-settings-open", { detail: { sessionId: sessionState.id, title: sessionState.title } }));
+  }
+  function toggleArtifacts() {
+    window.dispatchEvent(new CustomEvent("my-ax:artifacts-toggle"));
+  }
+  function onArtifactsState(event: Event) {
+    const detail = (event as CustomEvent<{ sessionId?: string | null; count?: number; open?: boolean }>).detail;
+    if (detail?.sessionId !== undefined && detail.sessionId !== sessionState.id) return;
+    if (typeof detail?.count === "number") artifactCount = detail.count;
+    if (typeof detail?.open === "boolean") artifactsOpen = detail.open;
   }
   import { invalidateSessionsCache } from "./session-list-cache";
   function onOverrides(event: Event) {
@@ -92,9 +103,11 @@
     startTabLeader();
     window.addEventListener("my-ax:agent-settings-overrides", onOverrides);
     window.addEventListener("my-ax:agent-settings-saved", onSaved);
+    window.addEventListener("my-ax:artifacts-state", onArtifactsState);
     return () => {
       window.removeEventListener("my-ax:agent-settings-overrides", onOverrides);
       window.removeEventListener("my-ax:agent-settings-saved", onSaved);
+      window.removeEventListener("my-ax:artifacts-state", onArtifactsState);
     };
   });
 </script>
@@ -142,6 +155,21 @@
       <circle cx="12" cy="12" r="3" />
       <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
     </svg>
+  </NavIconButton>
+
+  <NavIconButton
+    label="Toggle artifacts drawer"
+    title="Artifacts (⌘.)"
+    data-artifacts-toggle
+    aria-controls="artifacts-panel"
+    aria-expanded={artifactsOpen}
+    class="relative"
+    onclick={toggleArtifacts}
+  >
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></svg>
+    {#if artifactCount > 0}
+      <span class="absolute top-1.5 right-1.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-fg text-bg text-[9px] font-semibold leading-[14px] text-center" aria-hidden="true">{artifactCount}</span>
+    {/if}
   </NavIconButton>
 </header>
 

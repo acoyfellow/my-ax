@@ -26,7 +26,7 @@
   import { captureTitleEpoch, pushError, readTabSession, writeTabSession, FIRST_SEND_SESSION_ONCE_KEY, isTitleEpochCurrent, RESUME_SESSION_ONCE_KEY, SESSION_KEY, sessionState, setActiveSession, wsState, rememberSessionEngine } from "@my-ax/store";
   import { planKeyboardStep, planReorder, reorderAnnouncement, splitPinned } from "./pinned-reorder";
   import { groupByTime, matchesTitle, runStateOf } from "./session-groups";
-  import { PIN_SIZES, PIN_SIZE_LABEL, pinSizeOf, type PinSize } from "../session-pin-size";
+  import { pinSizeOf } from "../session-pin-size";
   import {
     BENTO_GAP_PX,
     BENTO_ROW_PX,
@@ -36,6 +36,7 @@
     formatBentoLabel,
     formatBentoSpec,
     legacyPinSizeForBento,
+    resolvedBentoCols,
     type BentoResizeAxis,
     type BentoSize,
   } from "../bento-tile-size";
@@ -571,10 +572,6 @@
     }
   }
 
-  async function setPinSize(row: SessionRow, size: PinSize) {
-    await setBentoSize(row, bentoSizeOf(size));
-  }
-
   async function setBentoSize(row: SessionRow, nextSize: BentoSize) {
     const spec = formatBentoSpec(nextSize);
     const previous = row.pin_size ?? null;
@@ -609,7 +606,7 @@
     const maxCols = bentoCols;
     const colWidth = Math.max(60, (gridWidth - BENTO_GAP_PX * (maxCols - 1)) / maxCols);
     const raw = bentoSizeOf(row.pin_size);
-    const startSize = clampBentoSize(Math.min(raw.cols, maxCols), raw.rows, maxCols);
+    const startSize = clampBentoSize(resolvedBentoCols(raw, maxCols), raw.rows, maxCols, Boolean(raw.full));
     dispatchTileResize({
       type: "start",
       sessionId: row.id,
@@ -654,12 +651,13 @@
       return;
     }
     const cur = bentoSizeOf(row.pin_size);
+    const curCols = resolvedBentoCols(cur, bentoCols);
     let next: BentoSize | null = null;
-    if (event.key === "ArrowRight") next = clampBentoSize(cur.cols + 1, cur.rows, bentoCols);
-    else if (event.key === "ArrowLeft") next = clampBentoSize(cur.cols - 1, cur.rows, bentoCols);
-    else if (event.key === "ArrowDown") next = clampBentoSize(cur.cols, cur.rows + 1, bentoCols);
-    else if (event.key === "ArrowUp") next = clampBentoSize(cur.cols, cur.rows - 1, bentoCols);
-    else if (event.key === "r" || event.key === "R") next = { cols: 1, rows: 1 };
+    if (event.key === "ArrowRight") next = clampBentoSize(curCols + 1, cur.rows, bentoCols, curCols + 1 >= bentoCols);
+    else if (event.key === "ArrowLeft") next = clampBentoSize(curCols - 1, cur.rows, bentoCols, false);
+    else if (event.key === "ArrowDown") next = clampBentoSize(curCols, cur.rows + 1, bentoCols, Boolean(cur.full));
+    else if (event.key === "ArrowUp") next = clampBentoSize(curCols, cur.rows - 1, bentoCols, Boolean(cur.full));
+    else if (event.key === "r" || event.key === "R") next = { cols: 1, rows: 1, full: false };
     if (!next) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1037,11 +1035,11 @@
               >{@render sessionMenuIcon("sliders")}<span>Agent settings…</span></button>
               {#if row.pinned === 1}
                 {@const curBento = bentoSizeOf(row.pin_size)}
-                <div class="session-menu__sizes" role="group" aria-label={`Tile size for ${title}`}>
-                  {#each PIN_SIZES as size (size)}
-                    <button type="button" role="menuitemradio" aria-checked={legacyPinSizeForBento(curBento) === size} data-size-option={size} aria-label={`${PIN_SIZE_LABEL[size]} tile`} title={`${PIN_SIZE_LABEL[size]} tile`} onclick={(e) => { e.stopPropagation(); closeMenu(); void setPinSize(row, size); }}>{@render pinSizeIcon(size)}</button>
-                  {/each}
-                </div>
+                {#if curBento.full || curBento.cols > 1 || curBento.rows > 1}
+                  <button type="button" role="menuitem" onclick={(e) => { e.stopPropagation(); closeMenu(); void setBentoSize(row, { cols: 1, rows: 1, full: false }); }}>
+                    {@render sessionMenuIcon("size")}<span>Reset size ({formatBentoLabel(curBento)})</span>
+                  </button>
+                {/if}
               {/if}
               <button type="button" role="menuitem" aria-label={`Rename ${title}`} onclick={(e) => { e.stopPropagation(); closeMenu(); rename(row); }}>{@render sessionMenuIcon("rename")}<span>Rename</span></button>
               <a role="menuitem" href={`/api/sessions/${encodeURIComponent(row.id)}/export?format=markdown`} aria-label={`Export ${title}`} onclick={(e) => { e.stopPropagation(); closeMenu(); }}>{@render sessionMenuIcon("export")}<span>Export markdown</span></a>
@@ -1060,7 +1058,7 @@
         {@const fullTime = parseServerTime(row.updated_at)?.toLocaleString() || ""}
         {@const bento = pinnedGroup ? effectiveBentoSize(row) : null}
         {@const legacyTileSize = bento ? legacyPinSizeForBento(bento) : undefined}
-        {@const clampedCols = bento ? Math.min(bento.cols, bentoCols) : 1}
+        {@const clampedCols = bento ? resolvedBentoCols(bento, bentoCols) : 1}
         {@const isResizingThis = tileResize.phase === "dragging" && tileResize.sessionId === row.id}
         <li
           class={pinnedGroup ? "session-row session-tile" : "session-row"}
@@ -1069,7 +1067,7 @@
           data-bento-cols={bento ? clampedCols : undefined}
           data-bento-rows={bento ? bento.rows : undefined}
           data-resizing={isResizingThis ? "1" : "0"}
-          style={bento ? `grid-column: span ${clampedCols}; grid-row: span ${bento.rows};` : undefined}
+          style={bento ? `grid-column: ${bento.full ? "1 / -1" : `span ${clampedCols}`}; grid-row: span ${bento.rows};` : undefined}
           data-custom-panel={pinnedGroup && row.tile_artifact_id ? "1" : "0"}
           data-session-id={row.id}
           data-active={active ? "1" : "0"}
@@ -1292,18 +1290,6 @@
   </svg>
 {/snippet}
 
-{#snippet pinSizeIcon(size: PinSize)}
-  <svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-    {#if size === "small"}
-      <rect x="5.75" y="3.75" width="6.5" height="6.5" rx="1.5" />
-    {:else if size === "medium"}
-      <rect x="1.75" y="3.75" width="14.5" height="6.5" rx="1.5" />
-    {:else}
-      <rect x="1.75" y="0.75" width="14.5" height="12.5" rx="1.5" />
-    {/if}
-  </svg>
-{/snippet}
-
 <style>
   .session-group-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
   .session-group-toggle:hover { color: var(--fg); }
@@ -1363,9 +1349,6 @@
     :global(.bento-handle--right), :global(.bento-handle--bottom) { display: none; }
     :global(.bento-handle--corner) { opacity: 0.45; width: 22px; height: 22px; }
   }
-  :global(.session-menu__sizes) { display: flex; gap: 2px; padding: 2px; margin-bottom: 4px; border: 1px solid var(--line); border-radius: 7px; background: var(--color-surface-1); }
-  :global(.session-menu__sizes > button) { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; height: 26px; border: 1px solid transparent; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--fg-mut); }
-  :global(.session-menu__sizes > button[aria-checked="true"]) { background: var(--bg); color: var(--fg); border-color: var(--line); box-shadow: none; }
   .session-sep { height: 1px; background: var(--line); margin: 2px 8px 2px; }
 
   :global(.session-row) { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; color: var(--fg); cursor: pointer; }

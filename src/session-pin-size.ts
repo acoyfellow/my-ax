@@ -1,7 +1,7 @@
 export const PIN_SIZES = ["small", "medium", "large", "xlarge"] as const;
 export type PinSize = (typeof PIN_SIZES)[number];
 
-const BENTO_SPEC_PATTERN = /^[1-4]x[1-6]$/;
+const BENTO_SPEC_PATTERN = /^(full|[1-4])x[1-6]$/;
 
 export function parsePinSize(value: unknown): PinSize | null {
   return typeof value === "string" && (PIN_SIZES as readonly string[]).includes(value) ? (value as PinSize) : null;

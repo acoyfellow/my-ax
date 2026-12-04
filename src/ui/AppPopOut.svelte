@@ -5,7 +5,7 @@
   import { APP_PIP_OPTIONS, copiedStyles, documentPip, mirroredAttributes } from "./root-pip";
 
   const APP_MOUNT_ID = "svelte-hono-beta-root";
-  const SYNCED_ROOT_PROPERTIES = ["--sessions-dock-width", "--attention-dock-width", "--inspector-dock-width", "--appbar-height"] as const;
+  const SYNCED_ROOT_PROPERTIES = ["--sessions-dock-width", "--attention-dock-width", "--inspector-dock-width", "--artifacts-dock-width", "--appbar-height"] as const;
 
   let supported = $state(false);
   let popped = $state(false);

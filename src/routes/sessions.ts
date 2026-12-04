@@ -19,6 +19,7 @@ import { cancelJobSchedule, type JobRow } from "../jobs";
 import { parsePinSizeValue } from "../session-pin-size";
 import { buildSeismographMap, type SpanSample } from "../seismograph";
 import { clearSessionTilePanel, patchSessionTileState, readSessionTilePanel, saveSessionTilePanel } from "../tile-panel-tools";
+import { listNamedComputers } from "../named-computer";
 import { parseTileState } from "../tile-panel";
 import { requireOwnedSession, SessionOwnershipCheckError } from "../session-ownership";
 import { databaseLayer } from "../effect/database";
@@ -391,6 +392,42 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     const cleared = await clearSessionTilePanel(c.env, c.get("identity"), c.req.param("id"));
     if (!cleared) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { cleared: true }, next_actions: [] });
+  });
+
+  app.get("/api/sessions/:id/artifacts", async (c) => {
+    const id = c.req.param("id");
+    const identity = c.get("identity");
+    const email = identity.email.toLowerCase();
+    const owned = await c.env.DB.prepare("SELECT id FROM sessions WHERE id = ? AND owner_email = ?")
+      .bind(id, email)
+      .first<{ id: string }>();
+    if (!owned) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+    }
+    const [artifactRows, recordingRows, computers] = await Promise.all([
+      c.env.DB.prepare(
+        "SELECT id, kind, title, created_at, updated_at FROM artifacts WHERE session_id = ? AND owner_email = ? ORDER BY updated_at DESC LIMIT 40",
+      )
+        .bind(id, email)
+        .all<{ id: string; kind: string; title: string; created_at: string; updated_at: string }>(),
+      c.env.DB.prepare(
+        "SELECT id, created_at FROM browser_recordings WHERE session_id = ? AND owner_email = ? ORDER BY created_at DESC LIMIT 20",
+      )
+        .bind(id, email)
+        .all<{ id: string; created_at: string }>(),
+      listNamedComputers(c.env, identity),
+    ]);
+    return c.json<ApiResponse>({
+      ok: true,
+      command: c.req.path,
+      result: {
+        sessionId: id,
+        artifacts: artifactRows.results ?? [],
+        recordings: recordingRows.results ?? [],
+        computers,
+      },
+      next_actions: [],
+    });
   });
 
   app.post("/api/sessions/:id/pin", async (c) => {

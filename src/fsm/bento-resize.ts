@@ -2,6 +2,7 @@ import {
   BENTO_GAP_PX,
   BENTO_ROW_PX,
   clampBentoSize,
+  resolvedBentoCols,
   snapBentoDrag,
   type BentoResizeAxis,
   type BentoSize,
@@ -69,7 +70,8 @@ export function stepBentoResize(
   gapPx = BENTO_GAP_PX,
 ): BentoResizeTransition {
   if (event.type === "start") {
-    const startSize = clampBentoSize(event.startSize.cols, event.startSize.rows, event.maxCols);
+    const startCols = resolvedBentoCols(event.startSize, event.maxCols);
+    const startSize = clampBentoSize(startCols, event.startSize.rows, event.maxCols, Boolean(event.startSize.full));
     return {
       state: {
         phase: "dragging",
@@ -117,7 +119,12 @@ export function stepBentoResize(
       rowHeightPx,
       gapPx,
     );
-    if (moved === state.moved && preview.cols === state.preview.cols && preview.rows === state.preview.rows) {
+    if (
+      moved === state.moved &&
+      preview.cols === state.preview.cols &&
+      preview.rows === state.preview.rows &&
+      Boolean(preview.full) === Boolean(state.preview.full)
+    ) {
       return { state, effects: [] };
     }
     return {
@@ -126,7 +133,10 @@ export function stepBentoResize(
     };
   }
 
-  const changed = state.preview.cols !== state.startSize.cols || state.preview.rows !== state.startSize.rows;
+  const changed =
+    state.preview.cols !== state.startSize.cols ||
+    state.preview.rows !== state.startSize.rows ||
+    Boolean(state.preview.full) !== Boolean(state.startSize.full);
   const effects: BentoResizeEffect[] = [];
   if (state.moved || changed) effects.push({ type: "suppress_click" });
   if (changed) effects.push({ type: "commit", sessionId: state.sessionId, size: state.preview });

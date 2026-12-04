@@ -17,6 +17,21 @@ function recordingUrl(env: Cloudflare.Env, sessionId: string): string {
 const REPLAY_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 export function registerBrowserRoutes(app: Hono<AppEnv>) {
+  app.get("/api/browser/recordings", async (c) => {
+    const email = c.get("identity").email.toLowerCase();
+    const rows = await c.env.DB.prepare(
+      "SELECT id, session_id, created_at FROM browser_recordings WHERE owner_email = ? ORDER BY created_at DESC LIMIT 30",
+    )
+      .bind(email)
+      .all<{ id: string; session_id: string; created_at: string }>();
+    return c.json<ApiResponse>({
+      ok: true,
+      command: c.req.path,
+      result: { recordings: rows.results ?? [] },
+      next_actions: [],
+    });
+  });
+
   app.get("/api/browser/recordings/:id", async (c) => {
     const id = c.req.param("id");
     const email = c.get("identity").email.toLowerCase();

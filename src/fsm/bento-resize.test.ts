@@ -20,16 +20,16 @@ test("bento resize FSM commits only when snapped size changes and suppresses tra
   const wrongPointer = stepBentoResize(step.state, { type: "move", pointerId: 99, clientX: 300, clientY: 300 });
   assert.equal(wrongPointer.state, step.state);
 
-  step = stepBentoResize(step.state, { type: "move", pointerId: 7, clientX: 240, clientY: 250 });
+  step = stepBentoResize(step.state, { type: "move", pointerId: 7, clientX: 240, clientY: 255 });
   assert.equal(step.state.phase, "dragging");
-  assert.deepEqual(step.state.preview, { cols: 2, rows: 3 });
+  assert.deepEqual(step.state.preview, { cols: 2, rows: 3, full: true });
   assert.equal(step.state.moved, true);
 
   const done = stepBentoResize(step.state, { type: "end", pointerId: 7 });
   assert.equal(done.state.phase, "idle");
   assert.deepEqual(done.effects, [
     { type: "suppress_click" },
-    { type: "commit", sessionId: "s1", size: { cols: 2, rows: 3 } },
+    { type: "commit", sessionId: "s1", size: { cols: 2, rows: 3, full: true } },
   ]);
 });
 
