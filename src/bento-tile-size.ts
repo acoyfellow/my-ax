@@ -4,7 +4,7 @@ export const BENTO_MIN_COLS = 1;
 export const BENTO_MAX_COLS = 4;
 export const BENTO_MIN_ROWS = 1;
 export const BENTO_MAX_ROWS = 6;
-export const BENTO_ROW_PX = 64;
+export const BENTO_ROW_PX = 68;
 export const BENTO_GAP_PX = 6;
 
 export type BentoSize = {
@@ -16,7 +16,7 @@ const LEGACY_TO_BENTO: Record<PinSize, BentoSize> = {
   small: { cols: 1, rows: 1 },
   medium: { cols: 2, rows: 1 },
   large: { cols: 2, rows: 2 },
-  xlarge: { cols: 2, rows: 4 },
+  xlarge: { cols: 2, rows: 3 },
 };
 
 const BENTO_PATTERN = /^([1-4])x([1-6])$/;
@@ -60,7 +60,7 @@ export function bentoGridColumnsForWidth(sidebarWidthPx: number): number {
 }
 
 export function legacyPinSizeForBento(size: BentoSize): PinSize {
-  if (size.rows >= 4) return "xlarge";
+  if (size.rows >= 3) return "xlarge";
   if (size.rows >= 2) return "large";
   if (size.cols >= 2) return "medium";
   return "small";

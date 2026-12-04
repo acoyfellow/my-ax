@@ -36,10 +36,15 @@
     formatBentoLabel,
     formatBentoSpec,
     legacyPinSizeForBento,
-    snapBentoDrag,
     type BentoResizeAxis,
     type BentoSize,
   } from "../bento-tile-size";
+  import {
+    INITIAL_BENTO_RESIZE_STATE,
+    stepBentoResize,
+    type BentoResizeEvent,
+    type BentoResizeState,
+  } from "../fsm/bento-resize";
   import type { SeismoPulse } from "../seismograph";
   import Seismograph from "./Seismograph.svelte";
   import ContextMenu from "./ContextMenu.svelte";
@@ -440,6 +445,7 @@
 
   // ── actions ───────────────────────────────────────────────────────
   function switchTo(id: string) {
+    if (Date.now() < suppressTileClickUntil) return;
     // localStorage is updated synchronously by Chat.svelte's switch handler;
     // unlike the sidebar's previous refresh-time snapshot, it cannot lag across
     // rapid in-place switches.
@@ -541,23 +547,28 @@
     void refresh({ force: true });
   }
 
-  type ActiveBentoResize = {
-    row: SessionRow;
-    axis: BentoResizeAxis;
-    startX: number;
-    startY: number;
-    startSize: BentoSize;
-    preview: BentoSize;
-    colWidth: number;
-    maxCols: number;
-  };
   let tilesGridEl = $state<HTMLUListElement | null>(null);
-  let activeTileResize = $state<ActiveBentoResize | null>(null);
+  let tileResize = $state<BentoResizeState>(INITIAL_BENTO_RESIZE_STATE);
+  let suppressTileClickUntil = 0;
+  const sizeSaveSeq = new Map<string, number>();
   let bentoCols = $derived(bentoGridColumnsForWidth(docked ? panelWidth : Math.min(viewportWidth * 0.88, 360)));
 
   function effectiveBentoSize(row: SessionRow): BentoSize {
-    if (activeTileResize && activeTileResize.row.id === row.id) return activeTileResize.preview;
+    if (tileResize.phase === "dragging" && tileResize.sessionId === row.id) return tileResize.preview;
     return bentoSizeOf(row.pin_size);
+  }
+
+  function dispatchTileResize(event: BentoResizeEvent) {
+    const next = stepBentoResize(tileResize, event, BENTO_ROW_PX, BENTO_GAP_PX);
+    tileResize = next.state;
+    for (const effect of next.effects) {
+      if (effect.type === "suppress_click") {
+        suppressTileClickUntil = Date.now() + 260;
+      } else if (effect.type === "commit") {
+        const targetRow = sessions.find((item) => item.id === effect.sessionId);
+        if (targetRow) void setBentoSize(targetRow, effect.size);
+      }
+    }
   }
 
   async function setPinSize(row: SessionRow, size: PinSize) {
@@ -568,6 +579,8 @@
     const spec = formatBentoSpec(nextSize);
     const previous = row.pin_size ?? null;
     if (previous === spec) return;
+    const seq = (sizeSaveSeq.get(row.id) ?? 0) + 1;
+    sizeSaveSeq.set(row.id, seq);
     row.pin_size = spec;
     sessions = [...sessions];
     const response = await fetch(`/api/sessions/${encodeURIComponent(row.id)}/pin-size`, {
@@ -576,6 +589,7 @@
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ size: spec }),
     }).catch(() => null);
+    if (sizeSaveSeq.get(row.id) !== seq) return;
     if (!response?.ok) {
       row.pin_size = previous;
       sessions = [...sessions];
@@ -596,54 +610,49 @@
     const colWidth = Math.max(60, (gridWidth - BENTO_GAP_PX * (maxCols - 1)) / maxCols);
     const raw = bentoSizeOf(row.pin_size);
     const startSize = clampBentoSize(Math.min(raw.cols, maxCols), raw.rows, maxCols);
-    activeTileResize = {
-      row,
+    dispatchTileResize({
+      type: "start",
+      sessionId: row.id,
+      pointerId: event.pointerId,
       axis,
-      startX: event.clientX,
-      startY: event.clientY,
+      clientX: event.clientX,
+      clientY: event.clientY,
       startSize,
-      preview: startSize,
       colWidth,
       maxCols,
-    };
+    });
   }
 
   function moveTileResize(event: PointerEvent) {
-    if (!activeTileResize) return;
+    if (tileResize.phase !== "dragging") return;
     event.preventDefault();
     event.stopPropagation();
-    const dx = event.clientX - activeTileResize.startX;
-    const dy = event.clientY - activeTileResize.startY;
-    const next = snapBentoDrag(
-      activeTileResize.startSize,
-      dx,
-      dy,
-      activeTileResize.colWidth,
-      activeTileResize.maxCols,
-      activeTileResize.axis,
-      BENTO_ROW_PX,
-      BENTO_GAP_PX,
-    );
-    if (next.cols !== activeTileResize.preview.cols || next.rows !== activeTileResize.preview.rows) {
-      activeTileResize = { ...activeTileResize, preview: next };
-    }
+    dispatchTileResize({
+      type: "move",
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
   }
 
   function endTileResize(event: PointerEvent) {
-    if (!activeTileResize) return;
+    if (tileResize.phase !== "dragging") return;
     event.stopPropagation();
-    const finished = activeTileResize;
-    activeTileResize = null;
-    if (finished.preview.cols !== finished.startSize.cols || finished.preview.rows !== finished.startSize.rows) {
-      void setBentoSize(finished.row, finished.preview);
-    }
+    dispatchTileResize({ type: "end", pointerId: event.pointerId });
   }
 
   function cancelTileResize() {
-    activeTileResize = null;
+    if (tileResize.phase !== "dragging") return;
+    dispatchTileResize({ type: "cancel" });
   }
 
   function onTileResizeKeydown(event: KeyboardEvent, row: SessionRow) {
+    if (event.key === "Escape" && tileResize.phase === "dragging") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelTileResize();
+      return;
+    }
     const cur = bentoSizeOf(row.pin_size);
     let next: BentoSize | null = null;
     if (event.key === "ArrowRight") next = clampBentoSize(cur.cols + 1, cur.rows, bentoCols);
@@ -885,9 +894,19 @@
       if (!matched) void refreshQuietly();
     });
     const statusPoll = setInterval(() => { if (shown && document.visibilityState === "visible") void refreshQuietly(); }, 4000);
+    const onResizeEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && tileResize.phase === "dragging") {
+        event.preventDefault();
+        cancelTileResize();
+      }
+    };
+    window.addEventListener("blur", cancelTileResize);
+    window.addEventListener("keydown", onResizeEscape, true);
     document.addEventListener("keydown", handleKeydown);
     return () => {
       stopTileLive();
+      window.removeEventListener("blur", cancelTileResize);
+      window.removeEventListener("keydown", onResizeEscape, true);
       window.removeEventListener("my-ax:tile-edit", onTileEdit);
       window.removeEventListener("my-ax:tile-reset", onTileReset);
       window.removeEventListener("my-ax:sessions-open", openSidebar);
@@ -1018,9 +1037,11 @@
               >{@render sessionMenuIcon("sliders")}<span>Agent settings…</span></button>
               {#if row.pinned === 1}
                 {@const curBento = bentoSizeOf(row.pin_size)}
-                <button type="button" role="menuitem" onclick={(e) => { e.stopPropagation(); closeMenu(); void setBentoSize(row, { cols: 1, rows: 1 }); }}>
-                  {@render sessionMenuIcon("size")}<span>Reset size ({formatBentoLabel(curBento)})</span>
-                </button>
+                <div class="session-menu__sizes" role="group" aria-label={`Tile size for ${title}`}>
+                  {#each PIN_SIZES as size (size)}
+                    <button type="button" role="menuitemradio" aria-checked={legacyPinSizeForBento(curBento) === size} data-size-option={size} aria-label={`${PIN_SIZE_LABEL[size]} tile`} title={`${PIN_SIZE_LABEL[size]} tile`} onclick={(e) => { e.stopPropagation(); closeMenu(); void setPinSize(row, size); }}>{@render pinSizeIcon(size)}</button>
+                  {/each}
+                </div>
               {/if}
               <button type="button" role="menuitem" aria-label={`Rename ${title}`} onclick={(e) => { e.stopPropagation(); closeMenu(); rename(row); }}>{@render sessionMenuIcon("rename")}<span>Rename</span></button>
               <a role="menuitem" href={`/api/sessions/${encodeURIComponent(row.id)}/export?format=markdown`} aria-label={`Export ${title}`} onclick={(e) => { e.stopPropagation(); closeMenu(); }}>{@render sessionMenuIcon("export")}<span>Export markdown</span></a>
@@ -1040,7 +1061,7 @@
         {@const bento = pinnedGroup ? effectiveBentoSize(row) : null}
         {@const legacyTileSize = bento ? legacyPinSizeForBento(bento) : undefined}
         {@const clampedCols = bento ? Math.min(bento.cols, bentoCols) : 1}
-        {@const isResizingThis = Boolean(activeTileResize && activeTileResize.row.id === row.id)}
+        {@const isResizingThis = tileResize.phase === "dragging" && tileResize.sessionId === row.id}
         <li
           class={pinnedGroup ? "session-row session-tile" : "session-row"}
           data-size={pinnedGroup ? (legacyTileSize ?? pinSizeOf(row.pin_size)) : undefined}
@@ -1056,9 +1077,9 @@
           data-menu-open={menuFor === row.id || (contextMenu.open && contextMenu.row?.id === row.id) ? "1" : "0"}
           data-drag-over={pinnedGroup && dragOverId === row.id ? "1" : "0"}
           data-dragging={pinnedGroup && dragId === row.id ? "1" : "0"}
-          draggable={pinnedGroup && !activeTileResize ? true : undefined}
+          draggable={pinnedGroup && tileResize.phase !== "dragging" ? true : undefined}
           oncontextmenu={(e) => openRowContextMenu(e, row)}
-          ondragstart={pinnedGroup ? (e) => { if (activeTileResize) { e.preventDefault(); return; } onPinDragStart(e, row); } : undefined}
+          ondragstart={pinnedGroup ? (e) => { if (tileResize.phase === "dragging") { e.preventDefault(); return; } onPinDragStart(e, row); } : undefined}
           ondragover={pinnedGroup ? (e) => onPinDragOver(e, row) : undefined}
           ondrop={pinnedGroup ? (e) => onPinDrop(e, row) : undefined}
           ondragend={pinnedGroup ? onPinDragEnd : undefined}
@@ -1097,7 +1118,7 @@
                     size={legacyTileSize}
                     updatedAt={shortSessionTime(row.updated_at)}
                     pulse={row.pulse ?? null}
-                    dragging={dragId !== null || activeTileResize !== null}
+                    dragging={dragId !== null || tileResize.phase === "dragging"}
                     onSend={(text) => { void sendToSession(row.id, text); }}
                     onSelect={() => switchTo(row.id)}
                     onContextMenu={(x, y) => { closeMenu(); contextMenu = { open: true, x, y, row }; }}
@@ -1166,7 +1187,7 @@
           class="session-tiles"
           data-bento-grid="1"
           data-bento-cols={bentoCols}
-          data-bento-resizing={activeTileResize ? "1" : "0"}
+          data-bento-resizing={tileResize.phase === "dragging" ? "1" : "0"}
           style={`--bento-cols: ${bentoCols}; --bento-row-px: ${BENTO_ROW_PX}px;`}
           aria-label="Pinned conversations"
         >
@@ -1338,6 +1359,10 @@
   :global(.bento-handle--corner:hover),
   :global(.bento-handle--corner:focus-visible),
   :global(.session-tile[data-resizing="1"] .bento-handle--corner) { opacity: 1; color: var(--fg); background: var(--color-surface-1); outline: none; }
+  @media (pointer: coarse) {
+    :global(.bento-handle--right), :global(.bento-handle--bottom) { display: none; }
+    :global(.bento-handle--corner) { opacity: 0.45; width: 22px; height: 22px; }
+  }
   :global(.session-menu__sizes) { display: flex; gap: 2px; padding: 2px; margin-bottom: 4px; border: 1px solid var(--line); border-radius: 7px; background: var(--color-surface-1); }
   :global(.session-menu__sizes > button) { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; height: 26px; border: 1px solid transparent; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--fg-mut); }
   :global(.session-menu__sizes > button[aria-checked="true"]) { background: var(--bg); color: var(--fg); border-color: var(--line); box-shadow: none; }
