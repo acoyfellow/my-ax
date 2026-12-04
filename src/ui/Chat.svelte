@@ -195,39 +195,70 @@
     if (toolOpen[id] !== open) toolOpen[id] = open;
     if (open) void loadFullToolEntries(id);
   }
-  function sublayerIsOpen(msgId: string, streaming: boolean): boolean {
-    if (streaming) return liveSublayerOpen;
-    return sublayerOpen[msgId] ?? false;
+  function sublayerIsOpen(msgId: string): boolean {
+    if (msgId in sublayerOpen) return sublayerOpen[msgId];
+    return msgId === "pi-partial" ? liveSublayerOpen : false;
   }
-  function setSublayerOpen(msgId: string, streaming: boolean, open: boolean) {
-    if (streaming) {
-      if (liveSublayerOpen !== open) liveSublayerOpen = open;
-      if (sublayerOpen["pi-partial"] !== open) sublayerOpen["pi-partial"] = open;
-    } else if (sublayerOpen[msgId] !== open) {
-      sublayerOpen[msgId] = open;
-    }
+  function setSublayerOpen(msgId: string, open: boolean) {
+    if (sublayerOpen[msgId] !== open) sublayerOpen[msgId] = open;
+    if (msgId === "pi-partial" && liveSublayerOpen !== open) liveSublayerOpen = open;
   }
-  function thinkingKey(msgId: string, streaming: boolean, slot: string | number): string {
-    return `${streaming ? "pi-partial" : msgId}:${slot}`;
+  function thinkingKey(msgId: string, slot: string | number): string {
+    return `${msgId}:${slot}`;
   }
-  function thinkingIsOpen(msgId: string, streaming: boolean, slot: string | number): boolean {
-    return thinkingOpen[thinkingKey(msgId, streaming, slot)] ?? false;
+  function thinkingIsOpen(msgId: string, slot: string | number): boolean {
+    return thinkingOpen[thinkingKey(msgId, slot)] ?? false;
   }
-  function setThinkingOpen(msgId: string, streaming: boolean, slot: string | number, open: boolean) {
-    const key = thinkingKey(msgId, streaming, slot);
+  function setThinkingOpen(msgId: string, slot: string | number, open: boolean) {
+    const key = thinkingKey(msgId, slot);
     if (thinkingOpen[key] !== open) thinkingOpen[key] = open;
+  }
+  type StickyDetailsParams = {
+    key: string;
+    open: boolean;
+    hasManualState: boolean;
+    onToggle: (open: boolean) => void;
+  };
+  function stickyDetails(node: HTMLDetailsElement, initial: StickyDetailsParams) {
+    let current = initial;
+    let lastSyncedOpen = node.open;
+    if (node.open !== current.open) {
+      lastSyncedOpen = current.open;
+      node.open = current.open;
+    }
+    const handleToggle = () => {
+      if (node.open === lastSyncedOpen) return;
+      lastSyncedOpen = node.open;
+      current.onToggle(node.open);
+    };
+    node.addEventListener("toggle", handleToggle);
+    return {
+      update(next: StickyDetailsParams) {
+        const keyChanged = next.key !== current.key;
+        const autoOpened = !next.hasManualState && !current.open && next.open;
+        current = next;
+        if ((keyChanged || autoOpened) && node.open !== next.open) {
+          lastSyncedOpen = next.open;
+          node.open = next.open;
+        }
+      },
+      destroy() {
+        node.removeEventListener("toggle", handleToggle);
+      },
+    };
   }
   function migrateLiveOpenState(settledId: string) {
     if (!settledId || settledId === "pi-partial") return;
     if (liveSublayerOpen || sublayerOpen["pi-partial"]) {
-      sublayerOpen[settledId] = true;
+      if (!(settledId in sublayerOpen)) sublayerOpen[settledId] = true;
       delete sublayerOpen["pi-partial"];
       liveSublayerOpen = false;
     }
     for (const key of Object.keys(thinkingOpen)) {
       if (!key.startsWith("pi-partial:")) continue;
       const suffix = key.slice("pi-partial:".length);
-      thinkingOpen[`${settledId}:${suffix}`] = thinkingOpen[key];
+      const targetKey = `${settledId}:${suffix}`;
+      if (!(targetKey in thinkingOpen)) thinkingOpen[targetKey] = thinkingOpen[key];
       delete thinkingOpen[key];
     }
   }
@@ -4134,7 +4165,7 @@
                 {/if}
               </header>
               {#if m.role === "assistant" && m.reasoning && !m.parts.some((part) => part.kind === "thinking") && !(layerBeatsByMsg[m.id]?.length || (m.streaming && liveLayerBeats.length > 0))}
-                <details class="step-row" data-step="thinking" data-state="ok" open={thinkingIsOpen(m.id, Boolean(m.streaming), "reasoning")} ontoggle={(e) => { const next = (e.currentTarget as HTMLDetailsElement).open; setThinkingOpen(m.id, Boolean(m.streaming), "reasoning", next); if (next) void loadFullMessageEntries(m.id); }}>
+                <details class="step-row" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, "reasoning", next); if (next) void loadFullMessageEntries(m.id); } }}>
                   {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
                   <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
                 </details>
@@ -4180,7 +4211,7 @@
                   {@const lastBeatMs = messageBeats[messageBeats.length - 1]?.ms}
                   {@const sublayerSteps = messageBeats.length + split.sublayer.length}
                   <div class="step-group" data-steps={sublayerSteps} data-layer-trace data-sublayer-drawer>
-                    <details class="step-row" data-step={m.streaming ? "tool" : "thinking"} data-state={m.streaming ? "running" : "ok"} open={sublayerIsOpen(m.id, Boolean(m.streaming))} ontoggle={(e) => setSublayerOpen(m.id, Boolean(m.streaming), (e.currentTarget as HTMLDetailsElement).open)}>
+                    <details class="step-row" data-step={m.streaming ? "tool" : "thinking"} data-state={m.streaming ? "running" : "ok"} use:stickyDetails={{ key: `sublayer:${m.id}`, open: sublayerIsOpen(m.id), hasManualState: m.id in sublayerOpen || (m.id === "pi-partial" && liveSublayerOpen), onToggle: (next) => setSublayerOpen(m.id, next) }}>
                       {@render stepRow(m.streaming ? "tool" : "thinking", m.streaming ? "running" : "ok", "Sublayer", summarizeSublayer(messageBeats, split.sublayer), typeof lastBeatMs === "number" ? `${lastBeatMs}ms` : "")}
                       <div class="step-row__body sublayer-drawer__body">
                         <dl class="step-row__args layer-trace__list">
@@ -4193,7 +4224,7 @@
                           {/each}
                         </dl>
                         {#if m.reasoning && !m.parts.some((part) => part.kind === "thinking")}
-                          <details class="step-row sublayer-drawer__item" data-step="thinking" data-state="ok" open={thinkingIsOpen(m.id, Boolean(m.streaming), "reasoning")} ontoggle={(e) => { const next = (e.currentTarget as HTMLDetailsElement).open; setThinkingOpen(m.id, Boolean(m.streaming), "reasoning", next); if (next) void loadFullMessageEntries(m.id); }}>
+                          <details class="step-row sublayer-drawer__item" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, "reasoning", next); if (next) void loadFullMessageEntries(m.id); } }}>
                             {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
                             <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
                           </details>
@@ -4204,7 +4235,7 @@
                               {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
                                 {@const blockIdx = run.start + offset}
                                 {#if block.kind === "thinking"}
-                                  <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} open={thinkingIsOpen(m.id, Boolean(m.streaming), blockIdx)} ontoggle={(e) => { const next = (e.currentTarget as HTMLDetailsElement).open; setThinkingOpen(m.id, Boolean(m.streaming), blockIdx, next); if (next) void loadFullMessageEntries(m.id); }}>
+                                  <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
                                     {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
                                     <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
                                   </details>
@@ -4214,7 +4245,7 @@
                                       {@const resolved = cachedToolWidget(tool.id, tool.result, tool.name)}
                                       {@const isSuppressedCandidate = resolved.kind === "reusable-tool-candidate" && !visibleReusableCandidateIds.has(tool.id)}
                                       {@const effectiveKind = isSuppressedCandidate ? "raw-text" : resolved.kind}
-                                      <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} open={!isSuppressedCandidate && sublayerToolIsOpen(tool)} ontoggle={(e) => setToolOpen(tool.id, (e.currentTarget as HTMLDetailsElement).open)}>
+                                      <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} use:stickyDetails={{ key: `subtool:${tool.id}`, open: !isSuppressedCandidate && sublayerToolIsOpen(tool), hasManualState: tool.id in toolOpen, onToggle: (next) => setToolOpen(tool.id, next) }}>
                                         {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
                                         <div class="step-row__body">
                                           {#if effectiveKind !== "decision"}{@render toolArgs(tool.arguments)}{/if}
@@ -4256,7 +4287,7 @@
                               <div class="msg-tools" data-count={block.tools.length}>
                                 {#each block.tools as tool, toolIdx (tool.id || `${m.id}-fronttool-${offset}-${toolIdx}`)}
                                   {@const resolved = cachedToolWidget(tool.id, tool.result, tool.name)}
-                                  <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={resolved.kind} open={toolIsOpen(tool, resolved.kind)} ontoggle={(e) => setToolOpen(tool.id, (e.currentTarget as HTMLDetailsElement).open)}>
+                                  <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={resolved.kind} use:stickyDetails={{ key: `fronttool:${tool.id}`, open: toolIsOpen(tool, resolved.kind), hasManualState: tool.id in toolOpen, onToggle: (next) => setToolOpen(tool.id, next) }}>
                                     {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
                                     <div class="step-row__body">
                                       <ToolResultWidget result={tool.result} toolName={tool.name} />
@@ -4281,7 +4312,7 @@
                     {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
                     {@const blockIdx = run.start + offset}
                     {#if block.kind === "thinking"}
-                      <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} open={thinkingIsOpen(m.id, Boolean(m.streaming), blockIdx)} ontoggle={(e) => { const next = (e.currentTarget as HTMLDetailsElement).open; setThinkingOpen(m.id, Boolean(m.streaming), blockIdx, next); if (next) void loadFullMessageEntries(m.id); }}>
+                      <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
                         {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
                         <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
                       </details>
@@ -4298,7 +4329,7 @@
                           -->
                           {@const isSuppressedCandidate = resolved.kind === "reusable-tool-candidate" && !visibleReusableCandidateIds.has(tool.id)}
                           {@const effectiveKind = isSuppressedCandidate ? "raw-text" : resolved.kind}
-                          <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} open={!isSuppressedCandidate && toolIsOpen(tool, effectiveKind)} ontoggle={(e) => setToolOpen(tool.id, (e.currentTarget as HTMLDetailsElement).open)}>
+                          <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} use:stickyDetails={{ key: `tool:${tool.id}`, open: !isSuppressedCandidate && toolIsOpen(tool, effectiveKind), hasManualState: tool.id in toolOpen, onToggle: (next) => setToolOpen(tool.id, next) }}>
                             {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
                             <div class="step-row__body">
                               {#if effectiveKind !== "decision"}{@render toolArgs(tool.arguments)}{/if}
@@ -4363,7 +4394,7 @@
               <span class="msg-head__role">Agent</span>
             </header>
             <div class="step-group" data-steps={liveLayerBeats.length} data-sublayer-drawer>
-              <details class="step-row" data-step="tool" data-state="running" open={liveSublayerOpen} ontoggle={(e) => setSublayerOpen("pi-partial", true, (e.currentTarget as HTMLDetailsElement).open)}>
+              <details class="step-row" data-step="tool" data-state="running" use:stickyDetails={{ key: "sublayer:pi-partial", open: liveSublayerOpen, hasManualState: liveSublayerOpen, onToggle: (next) => setSublayerOpen("pi-partial", next) }}>
                 {@render stepRow("tool", "running", "Sublayer", summarizeLayerBeats(liveLayerBeats).replace(/^Layers\s*·\s*/, ""), `${latestLiveBeat.ms}ms`)}
                 <div class="step-row__body">
                   <dl class="step-row__args layer-trace__list">
