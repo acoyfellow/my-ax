@@ -106,7 +106,9 @@ function slimMessage(message: ModelMessage): { message: ModelMessage; clipped: b
 }
 
 export function slimEntry<T extends SlimmableEntry>(entry: T): T & { clipped?: true } {
-  if (!entry.model) return { id: entry.id, kind: entry.kind } as T;
+  if (!entry.model) {
+    return (entry.data !== undefined ? { id: entry.id, kind: entry.kind, data: entry.data } : { id: entry.id, kind: entry.kind }) as T;
+  }
   let clipped = false;
   const model = entry.model.map((message) => {
     const result = slimMessage(message);

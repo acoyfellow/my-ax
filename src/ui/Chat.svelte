@@ -1182,6 +1182,13 @@
     });
     return wrapper.innerHTML;
   }
+  function formatLedgerTimestamp(ts: number | undefined): string {
+    if (!ts || !Number.isFinite(ts)) return "";
+    const d = new Date(ts);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
   function isDecisionToolPart(part: Part): boolean {
     if (part.kind !== "tool") return false;
     return cachedToolWidget(part.tool.id, part.tool.result, part.tool.name).kind === "decision";
@@ -4102,17 +4109,26 @@
             {@const cTime = m.timestamp ? formatMsgTime(new Date(m.timestamp)) : ""}
             <article class="msg ctx-chat-note" data-id={m.id} data-compaction-note={c.kind}>
               <div class="ctx-chat-note__row">
-                <span class="ctx-chat-note__icon" aria-hidden="true">{c.kind === "compacted" ? "✓" : "↺"}</span>
-                <span class="ctx-chat-note__label">
-                  {#if c.kind === "compacted"}
-                    Compacted earlier history{c.summaryTokens > 0 ? ` to ~${c.summaryTokens >= 1000 ? `${+(c.summaryTokens / 1000).toFixed(1)}K` : c.summaryTokens} tok` : ""}{cTime ? ` at ${cTime}` : ""}
-                  {:else}
-                    Started fresh context{cTime ? ` at ${cTime}` : ""}
-                  {/if}
-                </span>
-                <button type="button" class="ctx-chat-banner__link" onclick={() => { const id = currentSessionId(); if (id) window.dispatchEvent(new CustomEvent("my-ax:agent-settings-open", { detail: { sessionId: id, title: sessionState.title, section: "context" } })); }}>
-                  Inspect
-                </button>
+                {#if c.kind === "stopped"}
+                  <span class="ctx-chat-note__icon inline-flex items-center justify-center" aria-hidden="true">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+                  </span>
+                  <span class="ctx-chat-note__label font-mono text-[12px]" data-user-stopped>
+                    User Stopped # {formatLedgerTimestamp(m.timestamp) || m.content.replace(/^User Stopped\s*#\s*/, "")}
+                  </span>
+                {:else}
+                  <span class="ctx-chat-note__icon" aria-hidden="true">{c.kind === "compacted" ? "✓" : "↺"}</span>
+                  <span class="ctx-chat-note__label">
+                    {#if c.kind === "compacted"}
+                      Compacted earlier history{c.summaryTokens > 0 ? ` to ~${c.summaryTokens >= 1000 ? `${+(c.summaryTokens / 1000).toFixed(1)}K` : c.summaryTokens} tok` : ""}{cTime ? ` at ${cTime}` : ""}
+                    {:else}
+                      Started fresh context{cTime ? ` at ${cTime}` : ""}
+                    {/if}
+                  </span>
+                  <button type="button" class="ctx-chat-banner__link" onclick={() => { const id = currentSessionId(); if (id) window.dispatchEvent(new CustomEvent("my-ax:agent-settings-open", { detail: { sessionId: id, title: sessionState.title, section: "context" } })); }}>
+                    Inspect
+                  </button>
+                {/if}
               </div>
               {#if c.summaryText}
                 <details class="ctx-chat-note__details">
