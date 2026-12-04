@@ -11,7 +11,9 @@ import { createDecision } from "../routes/decisions";
 import { classifierGateExtension, runCustomClassifier, type PersistedWardenState } from "./custom-classifier-runner";
 import { decodeBase64Bytes, defaultWardenPackBytes, parseWardenPack } from "./warden-engine";
 import { sanitizeThinkingLevel, type ThinkingLevel } from "./thinking-level";
-import { LayerTurnController, runClefJointRouter, type LayerAiBinding, type LayerFrame } from "./model-layers-runner";
+import { generateText } from "ai";
+import { resolveMyAxModel } from "../llm";
+import { LayerTurnController, runClefJointRouter, type LayerAiBinding, type LayerFrame, type LayerModelCompleter } from "./model-layers-runner";
 import { readUploadBytes } from "../uploads";
 import { judgeTurn, turnLimitsFromEnv, nextProgressSample, STUCK_TURN_NOTE, TURN_WATCHDOG_INTERVAL_SECONDS, type ProgressSample } from "../turn-watchdog";
 import type { Attachment } from "../types";
@@ -376,7 +378,18 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
             controller.recordPrecomputedOpener(routerIdx + 1, "clef-router", routerDecision.opener, routerDecision.reaction, routerDecision.ms, routerDecision.fellBack, this.emitLayerFrame, routerDecision.topic);
           }
           const skip = routerDecision ? new Set([routerIdx + 1]) : undefined;
-          this.ctx.waitUntil(controller.start(aiBinding, frame.text ?? "", this.emitLayerFrame, undefined, skip).catch(() => {}));
+          const completeModel: LayerModelCompleter = async (modelId, systemPrompt, userPrompt, maxTokens) => {
+            const { model } = resolveMyAxModel(this.env, modelId);
+            const result = await generateText({
+              model,
+              system: systemPrompt,
+              prompt: userPrompt,
+              maxOutputTokens: maxTokens,
+              maxRetries: 0,
+            });
+            return result.text ?? "";
+          };
+          this.ctx.waitUntil(controller.start(aiBinding, frame.text ?? "", this.emitLayerFrame, undefined, skip, completeModel).catch(() => {}));
         } else {
           this.activeLayerTurn = null;
         }

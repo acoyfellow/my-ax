@@ -104,6 +104,10 @@ test("Scout auto-injects on authenticated prod requests and reports longtask per
   assert.match(await injected.text(), /\/__scout\/auto\.js/);
   const script = renderScoutPreviewScript("app.example.dev", "local-sha");
   assert.match(script, /no_severe_long_tasks/);
+  assert.match(script, /no_hidden_iframes/);
+  assert.match(script, /no_storage_write_storm/);
+  assert.match(script, /no_raf_stalls/);
+  assert.match(script, /layer_traces_preserved/);
   assert.match(script, /PerformanceObserver/);
   assert.match(script, /domNodeCount/);
 });

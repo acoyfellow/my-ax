@@ -1,5 +1,6 @@
 import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "./app-env";
+import { renderScoutExtraInvariantsSnippet, renderScoutExtraObserversSnippet } from "./scout-extra-invariants";
 
 export const SCOUT_SCRIPT_PATH = "/__scout/auto.js";
 
@@ -70,6 +71,14 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
   const faults = [];
   const longTasks = [];
   let maxLongTaskMs = 0;
+  const storageWriteTimes = [];
+  let maxStorageBurst = 0;
+  let lastStorageBurstKey = "";
+  let maxRafGapMs = 0;
+  let rafStallCount = 0;
+  let sawLiveLayerVoice = false;
+  let layerTraceLost = false;
+  let layerTrackSession = location.search;
   const customInvariants = [];
   const customActions = [];
 
@@ -86,6 +95,7 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
       po.observe({ entryTypes: ["longtask"] });
     } catch {}
   }
+${renderScoutExtraObserversSnippet()}
 
   const origErr = console.error.bind(console);
   console.error = (...args) => {
@@ -245,6 +255,7 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
     const domNodeCount = document.getElementsByTagName("*").length;
     const msgCount = document.querySelectorAll(".msg").length;
     const iframeCount = document.querySelectorAll("iframe").length;
+    const hiddenIframeCount = findHiddenIframes().length;
     return redact({
       pathname: location.pathname,
       search: location.search,
@@ -257,6 +268,11 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
       domNodeCount,
       msgCount,
       iframeCount,
+      hiddenIframeCount,
+      maxStorageBurst,
+      rafStallCount,
+      maxRafGapMs,
+      layerTraceLost,
       longTaskCount: longTasks.length,
       maxLongTaskMs,
       errorCount: errors.length,
@@ -341,6 +357,7 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
       actual: "maxLongTaskMs=" + maxLongTaskMs + "ms (" + longTasks.length + " long tasks)",
       detail: maxLongTaskMs < 250 ? "No severe main-thread stalls observed." : "Observed main-thread stall up to " + maxLongTaskMs + "ms across " + state.domNodeCount + " DOM nodes."
     });
+${renderScoutExtraInvariantsSnippet()}
     return checks;
   };
 
@@ -363,6 +380,12 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
         activeFaultCount: faults.length,
         domNodeCount: document.getElementsByTagName("*").length,
         msgCount: document.querySelectorAll(".msg").length,
+        iframeCount: document.querySelectorAll("iframe").length,
+        hiddenIframeCount: findHiddenIframes().length,
+        maxStorageBurst,
+        rafStallCount,
+        maxRafGapMs,
+        layerTraceLost,
         longTaskCount: longTasks.length,
         maxLongTaskMs,
         recentLongTasks: longTasks.slice(-10),

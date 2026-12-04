@@ -3,7 +3,7 @@
   import { portal } from "./portal";
   import { modelState, sessionState } from "@my-ax/store";
   import { PI_ENGINE_MODEL_CHOICES } from "../pi-engine/pi-model-choices";
-  import { VERIFIED_LAYER_OPTIONS, MAX_MODEL_LAYERS, DEFAULT_LAYER_IDS } from "../model-layers";
+  import { VERIFIED_LAYER_OPTIONS, MODEL_LAYER_GATEWAY_OPTIONS, MAX_MODEL_LAYERS, DEFAULT_LAYER_IDS } from "../model-layers";
   import { MAX_AGENT_INSTRUCTIONS_LENGTH } from "../agent-settings-limits";
   import {
     CLASSIFIER_PRESETS,
@@ -788,11 +788,19 @@
         {/each}
       </div>
       {#if layerMode !== "default" && layerMode !== "0"}
+        <p class="text-[11px] text-fg-mut m-0">Layer 1 speaks in the main thread; sublayer work folds into a closed drawer.</p>
         {#each layerIds.slice(0, Number(layerMode)) as _, index (index)}
           <select aria-label={`Layer ${index + 1}`} bind:value={layerIds[index]}>
-            {#each VERIFIED_LAYER_OPTIONS as option (option.id)}
-              <option value={option.id}>{option.label}</option>
-            {/each}
+            <optgroup label="Fast layers">
+              {#each VERIFIED_LAYER_OPTIONS as option (option.id)}
+                <option value={option.id}>{option.label}</option>
+              {/each}
+            </optgroup>
+            <optgroup label="Any model">
+              {#each MODEL_LAYER_GATEWAY_OPTIONS as option (option.id)}
+                <option value={option.id}>{option.label}</option>
+              {/each}
+            </optgroup>
           </select>
         {/each}
       {/if}

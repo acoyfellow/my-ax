@@ -112,6 +112,7 @@
     activeLayerIds,
     appendLayerBeat,
     formatTurnLayerMetrics,
+    frontLayerVoiceText,
     layerBeatFromFrame,
     reactionAckDelayMs,
     reactionForPrompt,
@@ -1089,6 +1090,29 @@
       if (fixed !== text.replace(/\n$/, "")) codeEl.textContent = fixed;
     });
     return wrapper.innerHTML;
+  }
+  function isDecisionToolPart(part: Part): boolean {
+    if (part.kind !== "tool") return false;
+    return cachedToolWidget(part.tool.id, part.tool.result, part.tool.name).kind === "decision";
+  }
+  function splitSublayerParts(parts: Part[]): { front: Part[]; sublayer: Part[] } {
+    const front: Part[] = [];
+    const sublayer: Part[] = [];
+    for (const part of parts) {
+      if (part.kind === "text" || isDecisionToolPart(part)) front.push(part);
+      else sublayer.push(part);
+    }
+    return { front, sublayer };
+  }
+  function summarizeSublayer(beats: readonly LayerBeat[], sublayerParts: readonly Part[]): string {
+    const toolCount = sublayerParts.filter((p) => p.kind === "tool").length;
+    const thinkCount = sublayerParts.filter((p) => p.kind === "thinking").length;
+    const pieces: string[] = [];
+    if (toolCount > 0) pieces.push(toolCount === 1 ? "1 tool" : `${toolCount} tools`);
+    if (thinkCount > 0) pieces.push("thinking");
+    const beatSummary = summarizeLayerBeats(beats).replace(/^Layers\s*·\s*/, "");
+    if (beatSummary) pieces.push(beatSummary);
+    return pieces.join(" · ") || "sublayer";
   }
   const MARKDOWN_CACHE_LIMIT = 400;
   const markdownRenderCache = new Map<string, string>();
@@ -4033,7 +4057,7 @@
                   </button>
                 {/if}
               </header>
-              {#if m.role === "assistant" && m.reasoning && !m.parts.some((part) => part.kind === "thinking")}
+              {#if m.role === "assistant" && m.reasoning && !m.parts.some((part) => part.kind === "thinking") && !(layerBeatsByMsg[m.id]?.length || (m.streaming && liveLayerBeats.length > 0))}
                 <details class="step-row" data-step="thinking" data-state="ok" ontoggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) void loadFullMessageEntries(m.id); }}>
                   {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
                   <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
@@ -4073,15 +4097,18 @@
                   </div>
                 {/if}
               {:else if m.role === "assistant"}
-                {#if layerBeatsByMsg[m.id]?.length}
-                  {@const settledBeats = layerBeatsByMsg[m.id]}
-                  {@const lastBeatMs = settledBeats[settledBeats.length - 1]?.ms}
-                  <div class="step-group" data-steps={settledBeats.length} data-layer-trace>
-                    <details class="step-row" data-step="thinking" data-state="ok">
-                      {@render stepRow("thinking", "ok", "Layers", summarizeLayerBeats(settledBeats).replace(/^Layers\s*·\s*/, ""), typeof lastBeatMs === "number" ? `${lastBeatMs}ms` : "")}
-                      <div class="step-row__body">
+                {@const messageBeats = m.streaming && liveLayerBeats.length > 0 ? liveLayerBeats : (layerBeatsByMsg[m.id] ?? [])}
+                {@const isLayered = messageBeats.length > 0}
+                {#if isLayered}
+                  {@const split = splitSublayerParts(m.parts)}
+                  {@const lastBeatMs = messageBeats[messageBeats.length - 1]?.ms}
+                  {@const sublayerSteps = messageBeats.length + split.sublayer.length}
+                  <div class="step-group" data-steps={sublayerSteps} data-layer-trace data-sublayer-drawer>
+                    <details class="step-row" data-step={m.streaming ? "tool" : "thinking"} data-state={m.streaming ? "running" : "ok"}>
+                      {@render stepRow(m.streaming ? "tool" : "thinking", m.streaming ? "running" : "ok", "Sublayer", summarizeSublayer(messageBeats, split.sublayer), typeof lastBeatMs === "number" ? `${lastBeatMs}ms` : "")}
+                      <div class="step-row__body sublayer-drawer__body">
                         <dl class="step-row__args layer-trace__list">
-                          {#each settledBeats as beat (beat.id)}
+                          {#each messageBeats as beat (beat.id)}
                             <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>{beat.badge}</dt>
                             <dd class="layer-beat__val">
                               <span>{#if beat.slots}{beat.slots.action} {beat.slots.thing} now.{:else}{beat.text}{/if}</span>
@@ -4089,11 +4116,85 @@
                             </dd>
                           {/each}
                         </dl>
+                        {#if m.reasoning && !m.parts.some((part) => part.kind === "thinking")}
+                          <details class="step-row sublayer-drawer__item" data-step="thinking" data-state="ok" ontoggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) void loadFullMessageEntries(m.id); }}>
+                            {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
+                            <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
+                          </details>
+                        {/if}
+                        {#each groupStepRuns(groupParts(split.sublayer)) as run, runIdx (runIdx)}
+                          {#if run.kind !== "text"}
+                            <div class="step-group sublayer-drawer__group" data-steps={run.blocks.length}>
+                              {#each run.blocks as block, offset (run.start + offset)}
+                                {@const blockIdx = run.start + offset}
+                                {#if block.kind === "thinking"}
+                                  <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} ontoggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) void loadFullMessageEntries(m.id); }}>
+                                    {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
+                                    <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
+                                  </details>
+                                {:else if block.kind === "tools"}
+                                  <div class="msg-tools" data-count={block.tools.length}>
+                                    {#each block.tools as tool (tool.id)}
+                                      {@const resolved = cachedToolWidget(tool.id, tool.result, tool.name)}
+                                      {@const isSuppressedCandidate = resolved.kind === "reusable-tool-candidate" && !visibleReusableCandidateIds.has(tool.id)}
+                                      {@const effectiveKind = isSuppressedCandidate ? "raw-text" : resolved.kind}
+                                      <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} ontoggle={(e) => setToolOpen(tool.id, (e.currentTarget as HTMLDetailsElement).open)}>
+                                        {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
+                                        <div class="step-row__body">
+                                          {#if effectiveKind !== "decision"}{@render toolArgs(tool.arguments)}{/if}
+                                          <div class="step-row__section-label">Result</div>
+                                          {#if tool.state === "pending"}
+                                            <pre class="tool-call__result step-row__waiting">Waiting for the result…</pre>
+                                          {:else if isSuppressedCandidate}
+                                            <pre class="tool-call__result" data-tool-widget="raw-text">{formatToolResult(tool.result)}</pre>
+                                          {:else}
+                                            <ToolResultWidget result={tool.result} toolName={tool.name} />
+                                          {/if}
+                                        </div>
+                                      </details>
+                                    {/each}
+                                  </div>
+                                {/if}
+                              {/each}
+                            </div>
+                          {/if}
+                        {/each}
                       </div>
                     </details>
                   </div>
-                {/if}
-                {#if m.parts.length === 0 && !m.streaming}
+                  {#if split.front.length === 0}
+                    {@const frontVoice = frontLayerVoiceText(messageBeats)}
+                    {#if frontVoice}
+                      <div class="msg-body layer-front-voice" data-layer-voice={m.streaming ? "1" : undefined}>{frontVoice}</div>
+                    {:else if !m.streaming}
+                      <div class="msg-body" data-empty="1"></div>
+                    {/if}
+                  {:else}
+                    {#each groupStepRuns(groupParts(split.front)) as run, runIdx (runIdx)}
+                      {#if run.kind === "text"}
+                        <div class="msg-body">{@render textBlock(run.block)}</div>
+                      {:else}
+                        <div class="step-group" data-steps={run.blocks.length}>
+                          {#each run.blocks as block, offset (run.start + offset)}
+                            {#if block.kind === "tools"}
+                              <div class="msg-tools" data-count={block.tools.length}>
+                                {#each block.tools as tool (tool.id)}
+                                  {@const resolved = cachedToolWidget(tool.id, tool.result, tool.name)}
+                                  <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={resolved.kind} open={toolIsOpen(tool, resolved.kind)} ontoggle={(e) => setToolOpen(tool.id, (e.currentTarget as HTMLDetailsElement).open)}>
+                                    {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
+                                    <div class="step-row__body">
+                                      <ToolResultWidget result={tool.result} toolName={tool.name} />
+                                    </div>
+                                  </details>
+                                {/each}
+                              </div>
+                            {/if}
+                          {/each}
+                        </div>
+                      {/if}
+                    {/each}
+                  {/if}
+                {:else if m.parts.length === 0 && !m.streaming}
                   <div class="msg-body" data-empty="1"></div>
                 {:else}
                   {#each groupStepRuns(groupParts(m.parts)) as run, runIdx (runIdx)}
@@ -4178,25 +4279,33 @@
           </article>
         {/each}
 
-        {#if liveLayerBeats.length > 0}
+        {#if liveLayerBeats.length > 0 && !messages.some((item) => item.role === "assistant" && item.streaming)}
           {@const latestLiveBeat = liveLayerBeats[liveLayerBeats.length - 1]}
-          {@const latestLiveText = latestLiveBeat.slots ? `${latestLiveBeat.slots.action} ${latestLiveBeat.slots.thing} now.` : latestLiveBeat.text}
-          <div class="msg step-group" data-steps={liveLayerBeats.length} data-layer-voice role="status" aria-live="polite">
-            <details class="step-row" data-step="tool" data-state="running" open>
-              {@render stepRow("tool", "running", "Layers", latestLiveText, `${latestLiveBeat.ms}ms`)}
-              <div class="step-row__body">
-                <dl class="step-row__args layer-trace__list">
-                  {#each liveLayerBeats as beat (beat.id)}
-                    <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>{beat.badge}</dt>
-                    <dd class="layer-beat__val">
-                      <span>{#if beat.slots}{beat.slots.action} {beat.slots.thing} now.{:else}{beat.text}{/if}</span>
-                      <span class="layer-beat__ms">{beat.ms}ms</span>
-                    </dd>
-                  {/each}
-                </dl>
-              </div>
-            </details>
-          </div>
+          {@const frontVoice = frontLayerVoiceText(liveLayerBeats)}
+          <article class="msg msg-assistant min-w-0 overflow-x-hidden" data-layer-voice role="status" aria-live="polite">
+            <header class="msg-head">
+              <span class="msg-head__role">Agent</span>
+            </header>
+            <div class="step-group" data-steps={liveLayerBeats.length} data-sublayer-drawer>
+              <details class="step-row" data-step="tool" data-state="running">
+                {@render stepRow("tool", "running", "Sublayer", summarizeLayerBeats(liveLayerBeats).replace(/^Layers\s*·\s*/, ""), `${latestLiveBeat.ms}ms`)}
+                <div class="step-row__body">
+                  <dl class="step-row__args layer-trace__list">
+                    {#each liveLayerBeats as beat (beat.id)}
+                      <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>{beat.badge}</dt>
+                      <dd class="layer-beat__val">
+                        <span>{#if beat.slots}{beat.slots.action} {beat.slots.thing} now.{:else}{beat.text}{/if}</span>
+                        <span class="layer-beat__ms">{beat.ms}ms</span>
+                      </dd>
+                    {/each}
+                  </dl>
+                </div>
+              </details>
+            </div>
+            {#if frontVoice}
+              <div class="msg-body layer-front-voice">{frontVoice}</div>
+            {/if}
+          </article>
         {/if}
 
         {#if piCompacting}
@@ -4550,6 +4659,9 @@
   .layer-beat__key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--fg-mut); text-transform: uppercase; letter-spacing: 0.02em; }
   .layer-beat__val { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fg); }
   .layer-beat__ms { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; }
+  .sublayer-drawer__body { display: flex; flex-direction: column; gap: 8px; }
+  .sublayer-drawer__group, .sublayer-drawer__item { margin: 0; }
+  .layer-front-voice { color: var(--fg); }
   @media (max-width: 360px) {
     .ctx-chat-banner__sub { display: none; }
     .ctx-chat-note, .ctx-chat-banner { padding: 7px 9px; font-size: 12px; }

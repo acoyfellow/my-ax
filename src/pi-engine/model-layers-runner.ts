@@ -5,6 +5,7 @@ import {
   findModelLayerOption,
   isSafeOpenerText,
   isSlowFlagshipModel,
+  LAYER_MODEL_DEADLINE_MS,
   LAYER_OPENER_DEADLINE_MS,
   LAYER_ROUTER_DEADLINE_MS,
   MYAX_OPENER_TOPICS,
@@ -21,6 +22,13 @@ import type { ViewEvent } from "./view-events";
 export type LayerAiBinding = {
   run(model: string, input: Record<string, unknown>): Promise<unknown>;
 };
+
+export type LayerModelCompleter = (
+  modelId: string,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number,
+) => Promise<string>;
 
 export type LayerFrame =
   | {
@@ -138,8 +146,14 @@ async function callLayerOption(
   ai: LayerAiBinding | undefined,
   option: ModelLayerOption,
   userText: string,
+  completeModel?: LayerModelCompleter,
 ): Promise<{ text: string; reaction?: string; topic?: string; slots?: { action: string; thing: string } }> {
   if (option.kind === "fixed") return { text: MYAX_OPENER_TOPICS.other, reaction: "👀" };
+  if (option.kind === "model") {
+    if (!completeModel) return { text: "" };
+    const text = await completeModel(option.providerModel, OPENER_SYSTEM_PROMPT, userText.slice(0, 600), option.maxTokens ?? 48);
+    return { text: String(text ?? "").trim() };
+  }
   if (!ai) return { text: "" };
   if (option.kind === "clef" || option.kind === "clef-router") {
     const reply = (await ai.run(option.providerModel, {
@@ -183,7 +197,7 @@ export async function runFrontLayerOpener(
   ai: LayerAiBinding | undefined,
   layerId: string,
   userText: string,
-  options?: { deadlineMs?: number; now?: () => number },
+  options?: { deadlineMs?: number; now?: () => number; completeModel?: LayerModelCompleter },
 ): Promise<{
   text: string;
   reaction?: string;
@@ -201,17 +215,18 @@ export async function runFrontLayerOpener(
   if (option.kind === "fixed") {
     return { text: MYAX_OPENER_TOPICS.other, reaction: "👀", layerKind: "fixed", ms: Math.max(0, now() - started), fellBack: false, layerId };
   }
-  const deadlineMs = options?.deadlineMs ?? LAYER_OPENER_DEADLINE_MS;
+  const defaultDeadline = option.kind === "model" ? LAYER_MODEL_DEADLINE_MS : LAYER_OPENER_DEADLINE_MS;
+  const deadlineMs = options?.deadlineMs ?? defaultDeadline;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const raw: { text: string; reaction?: string; topic?: string; slots?: { action: string; thing: string } } = await Promise.race([
-      callLayerOption(ai, option, userText).catch((): { text: string; reaction?: string } => ({ text: "" })),
+      callLayerOption(ai, option, userText, options?.completeModel).catch((): { text: string; reaction?: string } => ({ text: "" })),
       new Promise<{ text: string; reaction?: string }>((resolve) => {
         timer = setTimeout(() => resolve({ text: "" }), deadlineMs);
       }),
     ]);
     const sanitized = sanitizeOpenerText(raw.text);
-    const safe = option.kind === "chat" ? isSafeOpenerText(sanitized) : sanitized.length > 0;
+    const safe = option.kind === "chat" || option.kind === "model" ? isSafeOpenerText(sanitized) : sanitized.length > 0;
     const ms = Math.max(0, now() - started);
     if (!safe) return { text: FALLBACK_LAYER_OPENER, reaction: raw.reaction, layerKind: option.kind, ms, fellBack: true, layerId };
     return {
@@ -306,15 +321,16 @@ export class LayerTurnController {
     ai: LayerAiBinding | undefined,
     userText: string,
     emit: (frame: LayerFrame) => void,
-    deadlineMs = LAYER_OPENER_DEADLINE_MS,
+    deadlineMs?: number,
     skipIndexes?: ReadonlySet<number>,
+    completeModel?: LayerModelCompleter,
   ): Promise<void> {
     if (!this.layers.length) return;
     await Promise.all(
       this.layers.map(async (layerId, index) => {
         const layerIndex = index + 1;
         if (skipIndexes?.has(layerIndex)) return;
-        const result = await runFrontLayerOpener(ai, layerId, userText, { deadlineMs, now: this.clock });
+        const result = await runFrontLayerOpener(ai, layerId, userText, { deadlineMs, now: this.clock, completeModel });
         if (this.stopped || this.workerResponded) return;
         if (result.fellBack && this.highestEmittedLayer > 0) return;
         this.highestEmittedLayer = Math.max(this.highestEmittedLayer, layerIndex);

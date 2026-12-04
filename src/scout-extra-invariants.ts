@@ -1,0 +1,162 @@
+export function renderScoutExtraObserversSnippet(): string {
+  return `
+  if (typeof Storage !== "undefined" && Storage.prototype && typeof Storage.prototype.setItem === "function") {
+    const origSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      const now = performance.now();
+      storageWriteTimes.push(now);
+      while (storageWriteTimes.length && now - storageWriteTimes[0] > 2000) storageWriteTimes.shift();
+      if (storageWriteTimes.length > maxStorageBurst) {
+        maxStorageBurst = storageWriteTimes.length;
+        lastStorageBurstKey = String(k || "").slice(0, 48);
+      }
+      return origSetItem.call(this, k, v);
+    };
+  }
+
+  if (typeof requestAnimationFrame === "function") {
+    let lastFrameAt = 0;
+    let graceFrames = 2;
+    let rafActive = false;
+    const stepRaf = (now) => {
+      if (document.visibilityState !== "visible") {
+        rafActive = false;
+        lastFrameAt = 0;
+        graceFrames = 2;
+        return;
+      }
+      if (graceFrames > 0) {
+        graceFrames -= 1;
+      } else if (lastFrameAt > 0) {
+        const gap = Math.round(now - lastFrameAt);
+        if (gap >= 150) {
+          rafStallCount += 1;
+          if (gap > maxRafGapMs) maxRafGapMs = gap;
+        }
+      }
+      lastFrameAt = now;
+      requestAnimationFrame(stepRaf);
+    };
+    const startRaf = () => {
+      if (rafActive || document.visibilityState !== "visible") return;
+      rafActive = true;
+      lastFrameAt = 0;
+      graceFrames = 2;
+      requestAnimationFrame(stepRaf);
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") startRaf();
+    });
+    startRaf();
+  }
+
+  const checkLayerTraceTransition = () => {
+    if (location.search !== layerTrackSession) {
+      layerTrackSession = location.search;
+      sawLiveLayerVoice = false;
+      layerTraceLost = false;
+    }
+    const liveVoice = document.querySelector("[data-layer-voice]");
+    if (liveVoice) {
+      sawLiveLayerVoice = true;
+      layerTraceLost = false;
+      return;
+    }
+    if (!sawLiveLayerVoice) return;
+    const hasStop = Boolean(document.querySelector("button[aria-label*='Stop' i], [data-turn-active='true']"));
+    const hasPartial = Boolean(document.querySelector('article[data-id="pi-partial"]'));
+    if (hasStop || hasPartial) return;
+    const assistants = Array.from(document.querySelectorAll("article.msg-assistant[data-id]")).filter((el) => el.getAttribute("data-id") !== "pi-partial");
+    const last = assistants.length ? assistants[assistants.length - 1] : null;
+    if (last && last.querySelector("[data-layer-trace].step-group")) {
+      sawLiveLayerVoice = false;
+      layerTraceLost = false;
+    } else if (last) {
+      layerTraceLost = true;
+    }
+  };
+
+  if (typeof MutationObserver === "function" && typeof document !== "undefined") {
+    let layerCheckTimer = null;
+    const scheduleLayerCheck = () => {
+      if (layerCheckTimer !== null) return;
+      layerCheckTimer = setTimeout(() => {
+        layerCheckTimer = null;
+        checkLayerTraceTransition();
+      }, 250);
+    };
+    const startLayerObserver = () => {
+      if (!document.body) return;
+      new MutationObserver(scheduleLayerCheck).observe(document.body, { childList: true, subtree: true });
+    };
+    if (document.body) startLayerObserver();
+    else document.addEventListener("DOMContentLoaded", startLayerObserver, { once: true });
+  }
+
+  const findHiddenIframes = () => {
+    const hidden = [];
+    for (const frame of Array.from(document.querySelectorAll("iframe"))) {
+      let node = frame;
+      let isHidden = false;
+      while (node && node !== document.documentElement) {
+        if (node.hasAttribute("hidden") || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true") {
+          isHidden = true;
+          break;
+        }
+        const st = getComputedStyle(node);
+        if (st.display === "none" || st.visibility === "hidden") {
+          isHidden = true;
+          break;
+        }
+        node = node.parentElement;
+      }
+      if (isHidden) hidden.push((frame.getAttribute("title") || frame.getAttribute("src") || "iframe").slice(0, 48));
+    }
+    return hidden;
+  };
+`;
+}
+
+export function renderScoutExtraInvariantsSnippet(): string {
+  return `
+    const hiddenIframes = findHiddenIframes();
+    checks.push({
+      id: "no_hidden_iframes",
+      title: "No iframes stay mounted inside hidden or closed panels",
+      severity: "high",
+      ok: hiddenIframes.length === 0,
+      expected: "0 hidden mounted iframes",
+      actual: hiddenIframes.length + " hidden iframe(s) (total=" + state.iframeCount + ")",
+      detail: hiddenIframes.length === 0 ? "All mounted iframes are in visible surfaces." : "Hidden iframes mounted: " + hiddenIframes.slice(0, 5).join(", ")
+    });
+    checks.push({
+      id: "no_storage_write_storm",
+      title: "No synchronous localStorage/sessionStorage write storms (>15 writes / 2s)",
+      severity: "high",
+      ok: maxStorageBurst <= 15,
+      expected: "<= 15 storage writes per 2s window",
+      actual: "maxStorageBurst=" + maxStorageBurst + (lastStorageBurstKey ? " (" + lastStorageBurstKey + ")" : ""),
+      detail: maxStorageBurst <= 15 ? "Storage write rate stays bounded." : "Storage write burst of " + maxStorageBurst + " writes in 2s (last key: " + lastStorageBurstKey + ")."
+    });
+    checks.push({
+      id: "no_raf_stalls",
+      title: "UI animation frames stay free of >=250ms main-thread gaps (cross-browser)",
+      severity: "medium",
+      ok: maxRafGapMs < 250,
+      expected: "maxRafGapMs < 250ms",
+      actual: "maxRafGapMs=" + maxRafGapMs + "ms (" + rafStallCount + " stalls >=150ms)",
+      detail: maxRafGapMs < 250 ? "Frame pacing is healthy." : "Observed rAF stall up to " + maxRafGapMs + "ms."
+    });
+    checkLayerTraceTransition();
+    const unstyledLayerTraces = Array.from(document.querySelectorAll("[data-layer-trace]")).filter((el) => !el.classList.contains("step-group")).length;
+    checks.push({
+      id: "layer_traces_preserved",
+      title: "Layer traces persist post-stream and match step-group tool-call styling",
+      severity: "high",
+      ok: !layerTraceLost && unstyledLayerTraces === 0,
+      expected: "layerTraceLost=false and all [data-layer-trace] use .step-group",
+      actual: "layerTraceLost=" + layerTraceLost + ", unstyledLayerTraces=" + unstyledLayerTraces,
+      detail: layerTraceLost ? "Live layer trace disappeared after the turn settled." : unstyledLayerTraces > 0 ? unstyledLayerTraces + " layer trace(s) do not use .step-group styling." : "Layer trace lifecycle and styling are consistent."
+    });
+`;
+}

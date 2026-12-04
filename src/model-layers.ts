@@ -1,5 +1,9 @@
+import { MODELS } from "./models";
+import { PI_ENGINE_MODEL_CHOICES } from "./pi-engine/pi-model-choices";
+
 export const MAX_MODEL_LAYERS = 3;
 export const LAYER_OPENER_DEADLINE_MS = 1_200;
+export const LAYER_MODEL_DEADLINE_MS = 12_000;
 export const LAYER_ROUTER_DEADLINE_MS = 600;
 export const FALLBACK_LAYER_OPENER = "On it.";
 export const MODEL_LAYERS_STORAGE_KEY = "my-ax-model-layers";
@@ -21,7 +25,7 @@ export function isSlowFlagshipModel(modelId: string | null | undefined): boolean
   return /^(claude-(opus|sonnet|fable)|gemini-[\d.]+-(pro|neon|carbon)|gpt-[56]|o[134])/i.test(bare);
 }
 
-export type ModelLayerKind = "fixed" | "clef" | "clef-router" | "clairic" | "chat";
+export type ModelLayerKind = "fixed" | "clef" | "clef-router" | "clairic" | "chat" | "model";
 
 export type ModelLayerOption = {
   readonly id: string;
@@ -54,9 +58,29 @@ export const MODEL_LAYER_OPTIONS: readonly ModelLayerOption[] = [
 
 export const VERIFIED_LAYER_OPTIONS: readonly ModelLayerOption[] = MODEL_LAYER_OPTIONS.filter((option) => option.fast);
 
+const SEEN_CATALOG_MODEL_IDS = new Set<string>(MODEL_LAYER_OPTIONS.map((option) => option.id));
+export const MODEL_LAYER_GATEWAY_OPTIONS: readonly ModelLayerOption[] = (() => {
+  const out: ModelLayerOption[] = [];
+  const pushModel = (id: string, label: string) => {
+    if (!id || SEEN_CATALOG_MODEL_IDS.has(id)) return;
+    SEEN_CATALOG_MODEL_IDS.add(id);
+    out.push({ id, label, providerModel: id, kind: "model", p50Ms: 1200, fast: false, maxTokens: 48 });
+  };
+  for (const choice of PI_ENGINE_MODEL_CHOICES) pushModel(choice.id, choice.label);
+  for (const model of MODELS) pushModel(model.id, model.label);
+  return out;
+})();
+
+export const ALL_MODEL_LAYER_OPTIONS: readonly ModelLayerOption[] = [
+  ...VERIFIED_LAYER_OPTIONS,
+  ...MODEL_LAYER_GATEWAY_OPTIONS,
+];
+
 export const DEFAULT_LAYER_IDS: readonly string[] = ["clef-flash", "clairic-flash", "llama-3.1-8b"];
 
-const OPTIONS_BY_ID = new Map(MODEL_LAYER_OPTIONS.map((option) => [option.id, option]));
+const OPTIONS_BY_ID = new Map(
+  [...MODEL_LAYER_OPTIONS, ...MODEL_LAYER_GATEWAY_OPTIONS].map((option) => [option.id, option]),
+);
 
 export function findModelLayerOption(id: string | undefined): ModelLayerOption | undefined {
   return id ? OPTIONS_BY_ID.get(id) : undefined;
@@ -325,7 +349,9 @@ export function layerBeatFromFrame(
           ? `L${layerIndex} CLEF${topic ? ` · ${topic.toUpperCase()}` : ""}`
           : layerKind === "clairic"
             ? `L${layerIndex} CLAIRIC`
-            : `L${layerIndex} ${layerId.toUpperCase()}`;
+            : layerKind === "model"
+              ? `L${layerIndex} ${(opt?.label ?? layerId).toUpperCase()}`
+              : `L${layerIndex} ${layerId.toUpperCase()}`;
     return {
       id: `opener-${layerIndex}-${layerId}`,
       kind: "opener",
@@ -371,6 +397,18 @@ export function appendLayerBeat(beats: readonly LayerBeat[], next: LayerBeat): L
     copy.push(next);
   }
   return copy.slice(-16);
+}
+
+export function frontLayerVoiceText(beats: readonly LayerBeat[]): string {
+  for (let i = beats.length - 1; i >= 0; i--) {
+    const beat = beats[i];
+    if (beat.kind === "opener" || beat.kind === "status") {
+      if (beat.slots) return `${beat.slots.action} ${beat.slots.thing} now.`;
+      if (beat.text.trim()) return beat.text.trim();
+    }
+  }
+  const last = beats[beats.length - 1];
+  return last?.text?.trim() ?? "";
 }
 
 export function summarizeLayerBeats(beats: readonly LayerBeat[]): string {
