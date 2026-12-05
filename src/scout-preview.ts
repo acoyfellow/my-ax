@@ -107,7 +107,9 @@ ${renderScoutExtraObserversSnippet()}
     errors.push({ id: ++seq, source: "window", message: String(e.message || "Unhandled error").slice(0, 400), timestamp: new Date().toISOString() });
   });
   window.addEventListener("unhandledrejection", (e) => {
-    errors.push({ id: ++seq, source: "rejection", message: String(e.reason || "Unhandled rejection").slice(0, 400), timestamp: new Date().toISOString() });
+    const msg = String(e.reason || "Unhandled rejection").slice(0, 400);
+    if (/ViewTransition|Transition was aborted|Skipping view transition/i.test(msg)) return;
+    errors.push({ id: ++seq, source: "rejection", message: msg, timestamp: new Date().toISOString() });
   });
 
   const rawOrigFetch = typeof window.fetch === "function" ? window.fetch.bind(window) : null;

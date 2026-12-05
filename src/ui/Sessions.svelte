@@ -1105,7 +1105,7 @@
             <span class="session-row__title">{title}</span>
             {#if pinnedGroup && legacyTileSize}
               <span class="session-tile__trace" data-size={legacyTileSize} data-custom-panel={row.tile_artifact_id ? "1" : "0"}>
-                {#if row.tile_artifact_id}
+                {#if shown && row.tile_artifact_id}
                   <TilePanelFrame
                     sessionId={row.id}
                     {title}

@@ -1255,7 +1255,7 @@
               </div>
             {/if}
 
-            {#if !card.collapsed}
+            {#if open && !card.collapsed}
               <div class="artifact-card__body">
                 {@render cardBody(card, false)}
               </div>
