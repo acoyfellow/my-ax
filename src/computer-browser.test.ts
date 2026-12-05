@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildComputerBrowserCommand,
+  isBrowserOnlyComputer,
   normalizeBrowserUrl,
   parseComputerBrowserAction,
   VOXL_COMMAND,
@@ -34,5 +35,12 @@ describe("computer-browser", () => {
   it("disables voxl dynamic resize so multi-viewer streams never ping-pong Xvfb", () => {
     assert.ok(VOXL_COMMAND.includes("--enable-resize=false"));
     assert.ok(!VOXL_COMMAND.includes("--enable-resize=true"));
+  });
+
+  it("identifies dedicated browser containers even on subresource paths without mode query", () => {
+    assert.equal(isBrowserOnlyComputer("browser"), true);
+    assert.equal(isBrowserOnlyComputer("browser-1234"), true);
+    assert.equal(isBrowserOnlyComputer("desk"), false);
+    assert.equal(isBrowserOnlyComputer("desk", new URLSearchParams("mode=browser")), true);
   });
 });

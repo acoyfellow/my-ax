@@ -33,6 +33,11 @@ async function latestSnapshot(env: Env, identity: AccessIdentity, computerId: st
   return row ? { backupId: row.backup_id, backupDir: row.backup_dir } : null;
 }
 
+export function getNamedComputerStub(env: Env, identity: AccessIdentity, rawId: string) {
+  const computerId = normalizeComputerId(rawId);
+  return { sandbox: handle(env, identity, computerId), computerId };
+}
+
 export function getNamedComputer(env: Env, identity: AccessIdentity, rawId: string, options?: { restoreLatest?: boolean }) {
   return rpc.command("NamedComputer.open", () => openNamedComputer(env, identity, rawId, options), NAMED_COMPUTER_OPEN_TIMEOUT_MS);
 }
@@ -46,8 +51,17 @@ async function openNamedComputer(env: Env, identity: AccessIdentity, rawId: stri
     ? await latestSnapshot(env, identity, computerId)
     : null;
   if (snapshot) {
-    const receipt = verifyWorkspaceRestore(snapshot, await sandbox.restoreBackup({ id: snapshot.backupId, dir: snapshot.backupDir }));
-    console.info("named_computer.restore_verified", { computerId, ...receipt });
+    try {
+      const receipt = verifyWorkspaceRestore(snapshot, await sandbox.restoreBackup({ id: snapshot.backupId, dir: snapshot.backupDir }));
+      console.info("named_computer.restore_verified", { computerId, ...receipt });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/squashfs|fuse|bad mount point/i.test(message)) {
+        console.warn("named_computer.restore_skipped", { computerId, error: message });
+      } else {
+        throw error;
+      }
+    }
   }
   const initialized = await sandbox.exec(`mkdir -p ${WORKSPACE_HOME} && touch ${READY_MARKER}`, { cwd: "/", timeout: 30_000, origin: "internal" });
   if (initialized.exitCode !== 0) throw new Error(initialized.stderr || "computer initialization failed");
@@ -142,6 +156,7 @@ export async function ensureComputerDisplay(sandbox: Sandbox) {
 
 export async function ensureBrowserDisplay(sandbox: Sandbox) {
   if (!(await processRunning(sandbox, "Xvfb"))) await startDisplayServer(sandbox);
+  await sandbox.exec("pkill -f 'xfce4-panel|xfdesktop|xfce4-session|xfsettingsd' >/dev/null 2>&1 || true", { cwd: "/", timeout: 5_000, origin: "internal" }).catch(() => null);
   if (!(await processRunning(sandbox, "xfwm4"))) {
     await sandbox.startProcess("xfwm4", { cwd: "/", env: { DISPLAY } });
   }

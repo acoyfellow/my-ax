@@ -1,6 +1,12 @@
 export const COMPUTER_SCREEN_PORT = 6080;
 export const VOXL_COMMAND = `voxl --addr=0.0.0.0 --port=${COMPUTER_SCREEN_PORT} --enable-basic-auth=false --allowed-hosts=* --allowed-origins=* --enable-resize=false --audio-enabled=false --files-root=/home/user --title=my-ax-computer`;
 
+export function isBrowserOnlyComputer(computerId: string, searchParams?: URLSearchParams): boolean {
+  const id = computerId.trim().toLowerCase();
+  if (id === "browser" || id.startsWith("browser-")) return true;
+  return searchParams?.get("mode") === "browser";
+}
+
 export type ComputerBrowserAction =
   | { readonly action: "open"; readonly url: string }
   | { readonly action: "new_tab"; readonly url?: string }

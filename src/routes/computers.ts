@@ -3,8 +3,8 @@ import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import type { ApiResponse } from "../types";
 import { normalizeComputerId, screenContainerPath } from "../computer-id";
-import { buildComputerBrowserCommand, parseComputerBrowserAction } from "../computer-browser";
-import { COMPUTER_SCREEN_PORT, deleteComputer, ensureBrowserDisplay, ensureComputerDisplay, getComputerRow, getNamedComputer, listNamedComputers, recordComputer, renameComputer, snapshotNamedComputer } from "../named-computer";
+import { buildComputerBrowserCommand, isBrowserOnlyComputer, parseComputerBrowserAction } from "../computer-browser";
+import { COMPUTER_SCREEN_PORT, deleteComputer, ensureBrowserDisplay, ensureComputerDisplay, getComputerRow, getNamedComputer, getNamedComputerStub, listNamedComputers, recordComputer, renameComputer, snapshotNamedComputer } from "../named-computer";
 
 export function screenUpstreamUrl(requestUrl: string, containerPath: string): string {
   return `http://localhost:${COMPUTER_SCREEN_PORT}${containerPath}${new URL(requestUrl).search}`;
@@ -25,17 +25,35 @@ async function proxyScreen(c: Context<AppEnv>) {
     }, 400);
   }
   try {
-    const { sandbox } = await getNamedComputer(c.env, c.get("identity"), computerId);
-    const isBrowserMode = new URL(c.req.url).searchParams.get("mode") === "browser";
-    if (isBrowserMode) {
-      await ensureBrowserDisplay(sandbox);
-    } else {
-      await ensureComputerDisplay(sandbox);
-    }
+    const reqUrl = new URL(c.req.url);
+    const browserMode = isBrowserOnlyComputer(computerId, reqUrl.searchParams);
+    const isWs = (c.req.header("Upgrade") ?? "").toLowerCase() === "websocket";
+    const isSubresource = rest !== "/" || isWs;
+
+    const ensureReady = async () => {
+      const { sandbox } = await getNamedComputer(c.env, c.get("identity"), computerId, { restoreLatest: !browserMode });
+      if (browserMode) {
+        await ensureBrowserDisplay(sandbox);
+      } else {
+        await ensureComputerDisplay(sandbox);
+      }
+      return sandbox;
+    };
+
     const upstream = new Request(screenUpstreamUrl(c.req.url, rest), c.req.raw);
-    if ((c.req.header("Upgrade") ?? "").toLowerCase() === "websocket") {
-      return sandbox.wsConnect(upstream, COMPUTER_SCREEN_PORT);
+    if (isSubresource) {
+      const { sandbox } = getNamedComputerStub(c.env, c.get("identity"), computerId);
+      try {
+        if (isWs) return sandbox.wsConnect(upstream, COMPUTER_SCREEN_PORT);
+        return await sandbox.containerFetch(upstream, COMPUTER_SCREEN_PORT);
+      } catch {
+        const booted = await ensureReady();
+        if (isWs) return booted.wsConnect(new Request(screenUpstreamUrl(c.req.url, rest), c.req.raw), COMPUTER_SCREEN_PORT);
+        return await booted.containerFetch(new Request(screenUpstreamUrl(c.req.url, rest), c.req.raw), COMPUTER_SCREEN_PORT);
+      }
     }
+
+    const sandbox = await ensureReady();
     return await sandbox.containerFetch(upstream, COMPUTER_SCREEN_PORT);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -112,7 +130,7 @@ export function registerComputerRoutes(app: Hono<AppEnv>) {
       const action = parseComputerBrowserAction(body);
       const computerId = normalizeComputerId(c.req.param("id"));
       await recordComputer(c.env, c.get("identity"), computerId, computerId);
-      const { sandbox } = await getNamedComputer(c.env, c.get("identity"), computerId);
+      const { sandbox } = await getNamedComputer(c.env, c.get("identity"), computerId, { restoreLatest: false });
       await ensureBrowserDisplay(sandbox);
       const cmd = buildComputerBrowserCommand(action);
       const out = await sandbox.exec(cmd, { cwd: "/", timeout: 20_000, env: { DISPLAY: ":1" } });
