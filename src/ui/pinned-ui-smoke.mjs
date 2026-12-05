@@ -10,7 +10,7 @@ function has(needle, label) { if (!s.includes(needle)) throw new Error(`${label}
 
 // Grouping
 has('splitPinned(visibleSessions).pinned', "pinned group derived from the searched session list");
-has('<ul class="session-tiles" aria-label="Pinned conversations">', "pinned conversations render as their own tile group");
+if (!/<ul\b[^>]*class="session-tiles"[^>]*aria-label="Pinned conversations"[^>]*>/.test(s)) throw new Error('pinned conversations render as their own tile group: missing <ul class="session-tiles" ... aria-label="Pinned conversations">');
 has('data-pinned={row.pinned === 1 ? "1" : "0"}', "rows expose their pinned state for styling/tests");
 // Pin/unpin action -> server
 has('/api/sessions/${encodeURIComponent(row.id)}/pin', "pin menu action posts to the pin endpoint");
