@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { computeFlipDelta } from "./step-motion";
+import { computeFlipDelta, stepRowFingerprint } from "./step-motion";
 import { computePointerAnchorDelta } from "./scroll-follow";
 
 describe("step-motion and pointer anchor", () => {
@@ -18,5 +18,14 @@ describe("step-motion and pointer anchor", () => {
     assert.equal(computePointerAnchorDelta(200, 200.2), 0);
     assert.equal(computePointerAnchorDelta(200, 236), 36);
     assert.equal(computePointerAnchorDelta(200, 164), -36);
+  });
+
+  it("produces stable fingerprints across settle re-mounts for tools and layer beats", () => {
+    assert.equal(stepRowFingerprint({ toolId: "call_123", stepKind: "tool", summaryText: "exec ls" }), "tool:call_123");
+    assert.equal(stepRowFingerprint({ beatId: "beat_7", stepKind: "layer", summaryText: "fast" }), "beat:beat_7");
+    assert.equal(
+      stepRowFingerprint({ stepKind: "thinking", summaryText: "Thinking  Checking files\n" }),
+      "thinking:Thinking Checking files",
+    );
   });
 });

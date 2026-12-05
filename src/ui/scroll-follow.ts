@@ -1,5 +1,8 @@
 export const FOLLOW_THRESHOLD_PX = 80;
 export const POINTER_HOLD_RESUME_MS = 380;
+export const SMOOTH_SCROLL_INSTANT_GAP_PX = 640;
+export const SMOOTH_SCROLL_SNAP_EPSILON_PX = 0.75;
+export const SMOOTH_SCROLL_DECAY_PER_MS = 0.018;
 
 export type ScrollGeometry = { scrollHeight: number; clientHeight: number; scrollTop: number };
 
@@ -19,6 +22,35 @@ export function computePointerAnchorDelta(anchorTop: number | null, currentTop: 
   return Math.abs(delta) >= 0.5 ? delta : 0;
 }
 
+export function computeSmoothScrollStep(
+  currentTop: number,
+  targetTop: number,
+  dtMs: number,
+  reducedMotion = false,
+): { nextTop: number; done: boolean } {
+  if (!Number.isFinite(currentTop) || !Number.isFinite(targetTop)) {
+    return { nextTop: Math.max(0, Number.isFinite(targetTop) ? targetTop : 0), done: true };
+  }
+  const gap = targetTop - currentTop;
+  if (reducedMotion || gap <= SMOOTH_SCROLL_SNAP_EPSILON_PX || gap > SMOOTH_SCROLL_INSTANT_GAP_PX) {
+    return { nextTop: targetTop, done: true };
+  }
+  const clampedDt = Math.max(4, Math.min(50, Number.isFinite(dtMs) ? dtMs : 16));
+  const factor = 1 - Math.exp(-clampedDt * SMOOTH_SCROLL_DECAY_PER_MS);
+  const advance = Math.max(0.5, gap * factor);
+  const nextTop = currentTop + advance;
+  if (targetTop - nextTop <= SMOOTH_SCROLL_SNAP_EPSILON_PX) {
+    return { nextTop: targetTop, done: true };
+  }
+  return { nextTop, done: false };
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    : false;
+}
+
 export type ScrollFollower = {
   following(): boolean;
   holdingPointer(): boolean;
@@ -34,6 +66,7 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
   let programmatic = false;
   let jumpRaf: number | null = null;
   let settleRaf: number | null = null;
+  let lastChaseAt = 0;
   let pointerHoldTarget: HTMLElement | null = null;
   let pointerAnchorTop: number | null = null;
   let pointerResumeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -62,21 +95,58 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
       cancelAnimationFrame(settleRaf);
       settleRaf = null;
     }
+    lastChaseAt = 0;
   };
 
-  const jump = () => {
+  const finishProgrammatic = () => {
+    if (settleRaf !== null) cancelAnimationFrame(settleRaf);
+    settleRaf = requestAnimationFrame(() => {
+      settleRaf = null;
+      programmatic = false;
+    });
+  };
+
+  const stepChase = (now: number) => {
+    jumpRaf = null;
+    if (!following || pointerHoldTarget) {
+      lastChaseAt = 0;
+      finishProgrammatic();
+      return;
+    }
+    const targetTop = Math.max(0, element.scrollHeight - element.clientHeight);
+    const dtMs = lastChaseAt > 0 ? now - lastChaseAt : 16;
+    lastChaseAt = now;
+    const { nextTop, done } = computeSmoothScrollStep(
+      element.scrollTop,
+      targetTop,
+      dtMs,
+      prefersReducedMotion(),
+    );
+    programmatic = true;
+    element.scrollTop = nextTop;
+    if (!done) {
+      jumpRaf = requestAnimationFrame(stepChase);
+      return;
+    }
+    lastChaseAt = 0;
+    finishProgrammatic();
+  };
+
+  const jump = (instant = false) => {
     if (pointerHoldTarget) return;
+    if (instant) {
+      cancelPendingJump();
+      programmatic = true;
+      jumpRaf = requestAnimationFrame(() => {
+        jumpRaf = null;
+        if (following && !pointerHoldTarget) element.scrollTop = element.scrollHeight;
+        finishProgrammatic();
+      });
+      return;
+    }
     if (jumpRaf !== null) return;
     programmatic = true;
-    jumpRaf = requestAnimationFrame(() => {
-      jumpRaf = null;
-      if (following && !pointerHoldTarget) element.scrollTop = element.scrollHeight;
-      if (settleRaf !== null) cancelAnimationFrame(settleRaf);
-      settleRaf = requestAnimationFrame(() => {
-        settleRaf = null;
-        programmatic = false;
-      });
-    });
+    jumpRaf = requestAnimationFrame(stepChase);
   };
 
   const anchorHoveredStep = () => {
@@ -90,11 +160,7 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
       programmatic = true;
       element.scrollTop += delta;
       pointerAnchorTop = pointerHoldTarget.getBoundingClientRect().top;
-      if (settleRaf !== null) cancelAnimationFrame(settleRaf);
-      settleRaf = requestAnimationFrame(() => {
-        settleRaf = null;
-        programmatic = false;
-      });
+      finishProgrammatic();
     }
     return true;
   };
@@ -198,7 +264,7 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
       clearPointerHold();
       following = true;
       unread = 0;
-      jump();
+      jump(true);
       publish();
     },
     noteArrival() {

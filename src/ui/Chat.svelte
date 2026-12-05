@@ -1745,6 +1745,13 @@
     return { settled, partial };
   }
 
+  const liveLayerHostId = $derived.by(() => {
+    if (liveLayerBeats.length === 0) return null;
+    const { settled, partial } = currentTurnAssistantTarget(messages);
+    return settled?.id ?? partial?.id ?? null;
+  });
+  const liveFrontVoice = $derived(liveLayerBeats.length > 0 ? frontLayerVoiceText(liveLayerBeats) : "");
+
   function commitLiveLayerBeats() {
     if (!liveLayerBeats.length && !pendingCommittedLayerBeats.length) return;
     if (piRenderRafId !== null) {
@@ -4337,21 +4344,25 @@
                   </div>
                 {/if}
               {:else if m.role === "assistant"}
-                {@const messageBeats = m.streaming && liveLayerBeats.length > 0 ? liveLayerBeats : (layerBeatsByMsg[m.id] ?? [])}
+                {@const isLiveLayerHost = liveLayerHostId === m.id && liveLayerBeats.length > 0}
+                {@const messageBeats = isLiveLayerHost ? mergeLayerBeats(layerBeatsByMsg[m.id], liveLayerBeats) : (layerBeatsByMsg[m.id] ?? [])}
                 {@const isLayered = messageBeats.length > 0}
                 {#if isLayered}
                   {@const lastBeatMs = messageBeats[messageBeats.length - 1]?.ms}
+                  {@const sublayerActive = m.streaming || (isLiveLayerHost && turnIsLive)}
                   <div class="step-group" data-steps={messageBeats.length} data-layer-trace data-sublayer-drawer>
-                    <details class="step-row" data-step={m.streaming ? "tool" : "thinking"} data-state={m.streaming ? "running" : "ok"} use:stickyDetails={{ key: `sublayer:${m.id}`, open: sublayerIsOpen(m.id), hasManualState: m.id in sublayerOpen || (m.id === "pi-partial" && liveSublayerOpen), onToggle: (next) => setSublayerOpen(m.id, next) }}>
-                      {@render stepRow(m.streaming ? "tool" : "thinking", m.streaming ? "running" : "ok", "Sublayer", summarizeLayerBeats(messageBeats).replace(/^Layers\s*·\s*/, ""), typeof lastBeatMs === "number" ? `${lastBeatMs}ms` : "")}
+                    <details class="step-row" data-step={sublayerActive ? "tool" : "thinking"} data-state={sublayerActive ? "running" : "ok"} use:stickyDetails={{ key: `sublayer:${m.id}`, open: sublayerIsOpen(m.id), hasManualState: m.id in sublayerOpen || (m.id === "pi-partial" && liveSublayerOpen), onToggle: (next) => setSublayerOpen(m.id, next) }}>
+                      {@render stepRow(sublayerActive ? "tool" : "thinking", sublayerActive ? "running" : "ok", "Sublayer", summarizeLayerBeats(messageBeats).replace(/^Layers\s*·\s*/, ""), typeof lastBeatMs === "number" ? `${lastBeatMs}ms` : "")}
                       <div class="step-row__body sublayer-drawer__body">
                         <dl class="step-row__args layer-trace__list">
                           {#each messageBeats as beat (beat.id)}
-                            <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>{beat.badge}</dt>
-                            <dd class="layer-beat__val">
-                              <span>{#if beat.slots}{beat.slots.action} {beat.slots.thing} now.{:else}{beat.text}{/if}</span>
-                              <span class="layer-beat__ms">{beat.ms}ms</span>
-                            </dd>
+                            <div class="layer-beat" data-beat-id={beat.id}>
+                              <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>{beat.badge}</dt>
+                              <dd class="layer-beat__val">
+                                <span>{#if beat.slots}{beat.slots.action} {beat.slots.thing} now.{:else}{beat.text}{/if}</span>
+                                <span class="layer-beat__ms">{beat.ms}ms</span>
+                              </dd>
+                            </div>
                           {/each}
                         </dl>
                       </div>
@@ -4460,9 +4471,8 @@
           </article>
         {/each}
 
-        {#if liveLayerBeats.length > 0 && !messages.some((item) => item.role === "assistant" && item.streaming)}
+        {#if liveLayerBeats.length > 0 && liveLayerHostId === null}
           {@const latestLiveBeat = liveLayerBeats[liveLayerBeats.length - 1]}
-          {@const frontVoice = frontLayerVoiceText(liveLayerBeats)}
           <article class="msg msg-assistant min-w-0 overflow-x-hidden" data-layer-voice role="status" aria-live="polite">
             <header class="msg-head">
               <span class="msg-head__role">Agent</span>
@@ -4473,18 +4483,22 @@
                 <div class="step-row__body">
                   <dl class="step-row__args layer-trace__list">
                     {#each liveLayerBeats as beat (beat.id)}
-                      <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>{beat.badge}</dt>
-                      <dd class="layer-beat__val">
-                        <span>{#if beat.slots}{beat.slots.action} {beat.slots.thing} now.{:else}{beat.text}{/if}</span>
-                        <span class="layer-beat__ms">{beat.ms}ms</span>
-                      </dd>
+                      <div class="layer-beat" data-beat-id={beat.id}>
+                        <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>{beat.badge}</dt>
+                        <dd class="layer-beat__val">
+                          <span>{#if beat.slots}{beat.slots.action} {beat.slots.thing} now.{:else}{beat.text}{/if}</span>
+                          <span class="layer-beat__ms">{beat.ms}ms</span>
+                        </dd>
+                      </div>
                     {/each}
                   </dl>
                 </div>
               </details>
             </div>
-            {#if frontVoice}
-              <div class="msg-body layer-front-voice">{frontVoice}</div>
+            {#if liveFrontVoice}
+              {#key liveFrontVoice}
+                <div class="msg-body layer-front-voice layer-voice-swap">{liveFrontVoice}</div>
+              {/key}
             {/if}
           </article>
         {/if}
@@ -4504,6 +4518,12 @@
           <div class="msg msg-duration msg-duration--running" data-task-timer role="status" aria-label={piCompacting ? (taskElapsedText ? `Compacting conversation for ${taskElapsedText}` : "Compacting conversation") : (taskElapsedText ? `Running for ${taskElapsedText}` : "Agent is thinking")} aria-live="off">
             <span class="agent-thinking" aria-hidden="true"><span class="agent-thinking__dot"></span><span class="agent-thinking__dot"></span><span class="agent-thinking__dot"></span></span>
             {#if piCompacting}<span>{taskElapsedText ? `Compacting conversation · ${taskElapsedText}` : "Compacting conversation…"}</span>{:else if taskElapsedText}<span>Running for {taskElapsedText}</span>{/if}
+            {#if liveLayerHostId !== null && liveFrontVoice}
+              <span class="layer-voice-sep" aria-hidden="true">·</span>
+              {#key liveFrontVoice}
+                <span class="layer-voice-ticker" data-layer-voice="1">{liveFrontVoice}</span>
+              {/key}
+            {/if}
             {#if turnIsLive && sendStatus !== "running" && sendStatus !== "thinking"}<button type="button" class="msg-duration__stop" data-stop-turn onclick={confirmStopTurn}>Stop</button>{/if}
           </div>
         {/if}
@@ -4841,14 +4861,30 @@
   .msg-reaction-icon[data-msg-reaction-icon="alert"] { color: color-mix(in srgb, #dc2626 84%, var(--fg)); }
   .msg-reaction-icon[data-msg-reaction-icon="hand-stop"] { color: color-mix(in srgb, #ea580c 84%, var(--fg)); }
   @keyframes reaction-pop { from { opacity: 0; transform: scale(0.55) translateY(3px); } to { opacity: 1; transform: scale(1) translateY(0); } }
-  :global(.msg) { content-visibility: auto; contain-intrinsic-size: auto 96px; }
-  .layer-trace__list { margin: 0; }
-  .layer-beat__key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--fg-mut); text-transform: uppercase; letter-spacing: 0.02em; }
-  .layer-beat__val { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fg); }
+  :global(.msg:not([data-streaming]):not(.msg-duration--running)) { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+  .layer-trace__list { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+  .layer-beat { display: grid; grid-template-columns: minmax(4.5rem, auto) 1fr; gap: 10px; align-items: baseline; }
+  .layer-beat__key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--fg-mut); text-transform: uppercase; letter-spacing: 0.02em; margin: 0; }
+  .layer-beat__val { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fg); margin: 0; }
   .layer-beat__ms { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; }
   .sublayer-drawer__body { display: flex; flex-direction: column; gap: 8px; }
   .sublayer-drawer__group, .sublayer-drawer__item { margin: 0; }
   .layer-front-voice { color: var(--fg); }
+  .layer-voice-sep { opacity: 0.45; }
+  .layer-voice-ticker,
+  .layer-voice-swap {
+    display: inline-block;
+    color: var(--fg);
+    animation: layer-voice-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes layer-voice-in {
+    from { opacity: 0; transform: translateY(5px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .layer-voice-ticker,
+    .layer-voice-swap { animation: none; }
+  }
   @media (max-width: 360px) {
     .ctx-chat-banner__sub { display: none; }
     .ctx-chat-note, .ctx-chat-banner { padding: 7px 9px; font-size: 12px; }
