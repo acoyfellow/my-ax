@@ -69,7 +69,7 @@ const DISPLAY = ":1";
 const XVFB_ARGS = `${DISPLAY} -screen 0 1280x800x24 -nolisten tcp`;
 const XVFB_COMMANDS = [`Xvfb ${XVFB_ARGS} -shmem`, `Xvfb ${XVFB_ARGS}`];
 const CLEAR_STALE_DISPLAY = "rm -f /tmp/.X1-lock /tmp/.X11-unix/X1";
-const VOXL_COMMAND = `voxl --addr=0.0.0.0 --port=${COMPUTER_SCREEN_PORT} --enable-basic-auth=false --allowed-hosts=* --allowed-origins=* --enable-resize=true --audio-enabled=false --files-root=/home/user --title=my-ax-computer`;
+export const VOXL_COMMAND = `voxl --addr=0.0.0.0 --port=${COMPUTER_SCREEN_PORT} --enable-basic-auth=false --allowed-hosts=* --allowed-origins=* --enable-resize=false --audio-enabled=false --files-root=/home/user --title=my-ax-computer`;
 
 async function processOutput(sandbox: Sandbox, id: string): Promise<string> {
   const logs = await sandbox.getProcessLogs(id).catch(() => null);
@@ -107,7 +107,16 @@ async function waitForScreenPort(sandbox: Sandbox, timeoutMs = 8_000): Promise<b
   return isScreenPortListening(sandbox);
 }
 
+async function stopLegacyResizableVoxl(sandbox: Sandbox): Promise<void> {
+  const legacy = await sandbox.exec(
+    "pgrep -af 'voxl.*--enable-resize=true' >/dev/null 2>&1 && pkill -x voxl && sleep 0.4 || true",
+    { cwd: "/", timeout: 8_000, origin: "internal" },
+  ).catch(() => null);
+  void legacy;
+}
+
 async function ensureVoxl(sandbox: Sandbox) {
+  await stopLegacyResizableVoxl(sandbox);
   if (await isScreenPortListening(sandbox)) return;
   if (await processRunning(sandbox, "voxl")) {
     if (await waitForScreenPort(sandbox, 8_000)) return;

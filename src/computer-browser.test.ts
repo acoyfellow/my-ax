@@ -5,6 +5,7 @@ import {
   normalizeBrowserUrl,
   parseComputerBrowserAction,
 } from "./computer-browser";
+import { VOXL_COMMAND } from "./named-computer";
 
 describe("computer-browser", () => {
   it("normalizes localhost and bare domain URLs while rejecting unsafe schemes", () => {
@@ -28,5 +29,10 @@ describe("computer-browser", () => {
     assert.ok(buildComputerBrowserCommand(parseComputerBrowserAction({ action: "forward" })).includes("alt+Right"));
     assert.ok(buildComputerBrowserCommand(parseComputerBrowserAction({ action: "reload" })).includes("ctrl+r"));
     assert.ok(buildComputerBrowserCommand(parseComputerBrowserAction({ action: "new_tab" })).includes("ctrl+t"));
+  });
+
+  it("disables voxl dynamic resize so multi-viewer streams never ping-pong Xvfb", () => {
+    assert.ok(VOXL_COMMAND.includes("--enable-resize=false"));
+    assert.ok(!VOXL_COMMAND.includes("--enable-resize=true"));
   });
 });
