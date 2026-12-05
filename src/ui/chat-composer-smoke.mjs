@@ -20,7 +20,9 @@ function assertNotIncludes(haystack, needle, label) {
 assertIncludes(chat, 'm.role === "user" && isScheduledJobRunMessage(m.content) ? "Job"', "scheduled job injects are labeled Job, not You");
 assertIncludes(chat, 'if (composerLocked && wsState.status !== "done") return wsState.status;', "composer collapses completed turns back to Send");
 assertIncludes(chat, 'return "idle";', "composer falls back to Send after completed turns");
-assertIncludes(chat, 'aria-label={wsState.conn === "offline" ? "Offline — tap to retry" : sendStatus === "thinking" || sendStatus === "running" ? "Cancel message" : composerEmptyIdle ? "Message requires text" : "Send message"}', "composer action is Send, Cancel message while running, says why it is disabled when empty, and offers Retry when terminally offline");
+assertIncludes(chat, 'aria-label={wsState.conn === "offline" ? "Offline — tap to retry" : sendStatus === "thinking" || sendStatus === "running" ? "Cancel message" : primaryAction === "voice" ? (voiceEnabled ? "End voice conversation" : "Start voice conversation") : "Send message"}', "composer action is Voice when empty, Send when typing, Cancel message while running, and Retry when terminally offline");
+assertIncludes(chat, 'data-composer-state={composerVisualState}', "composer exposes explicit empty, single, and multiline states");
+assertIncludes(chat, 'data-primary-action={primaryAction}', "composer exposes primary button action");
 // Voice mode (#1 C1): hands-free & server-driven. The client input is disabled
 // and NO client-side transcript is shown while voice is active.
 assertIncludes(chat, '{#if voiceEnabled}', "voice mode renders a distinct hands-free state");
