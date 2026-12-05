@@ -106,6 +106,6 @@
 </div>
 
 <style>
-  .sessions-content-motion { transition: padding-left 300ms cubic-bezier(0.32, 0.72, 0, 1), padding-right 300ms cubic-bezier(0.32, 0.72, 0, 1); }
+  .sessions-content-motion { transition: none; }
   @media (prefers-reduced-motion: reduce) { .sessions-content-motion { transition: none; } }
 </style>

@@ -24,7 +24,7 @@ const recordingChecks = new Map<string, Promise<boolean>>();
 export function recordingAvailable(href: string, load: typeof fetch = (input, init) => fetch(input, init)): Promise<boolean> {
   const known = recordingChecks.get(href);
   if (known) return known;
-  const check = load(href, { credentials: "include", headers: { accept: "application/json" } })
+  const check = load(href, { method: "HEAD", credentials: "include", headers: { accept: "application/json" } })
     .then((response) => response.ok)
     .catch(() => false);
   recordingChecks.set(href, check);

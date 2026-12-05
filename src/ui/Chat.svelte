@@ -363,25 +363,31 @@
     queueScrollToBottom();
     return true;
   }
-  const PREFETCH_CHAT_LIMIT = 6;
+  const PREFETCH_CHAT_LIMIT = 3;
   let prefetchStarted = false;
   function whenIdle(task: () => void) {
-    const idle = (window as unknown as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
-    if (idle) idle(task, { timeout: 10_000 });
-    else setTimeout(task, 5_000);
+    setTimeout(() => {
+      const idle = (window as unknown as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
+      if (idle) idle(task, { timeout: 10_000 });
+      else task();
+    }, 4_500);
   }
   async function prefetchRecentChats() {
     if (prefetchStarted) return;
     prefetchStarted = true;
     const body = await fetchSessionsShared(PREFETCH_CHAT_LIMIT);
     const rows = body?.result?.sessions ?? [];
-    for (const row of rows.slice(0, PREFETCH_CHAT_LIMIT)) {
-      if (row.engine !== "pi" || row.id === readTabSession() || savedSnapshots.read(row.id)) continue;
-      if (document.visibilityState !== "visible") return;
-      rememberSessionEngine(row.id, "pi");
-      const live = await fetchPiLive(row.id);
-      if (live?.entries) savedSnapshots.write(row.id, { ...live, busy: false, partial: null, tools: [] });
-    }
+    const targets = rows
+      .slice(0, PREFETCH_CHAT_LIMIT)
+      .filter((row) => row.engine === "pi" && row.id !== readTabSession() && !savedSnapshots.read(row.id));
+    if (!targets.length || document.visibilityState !== "visible") return;
+    await Promise.allSettled(
+      targets.map(async (row) => {
+        rememberSessionEngine(row.id, "pi");
+        const live = await fetchPiLive(row.id);
+        if (live?.entries) savedSnapshots.write(row.id, { ...live, busy: false, partial: null, tools: [] });
+      })
+    );
   }
   let savingSnapshots = false;
   let piOlderCount = $state(0);

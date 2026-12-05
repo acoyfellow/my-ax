@@ -32,6 +32,15 @@ export function registerBrowserRoutes(app: Hono<AppEnv>) {
     });
   });
 
+  app.on("HEAD", "/api/browser/recordings/:id", async (c) => {
+    const id = c.req.param("id");
+    const email = c.get("identity").email.toLowerCase();
+    const owned = await c.env.DB.prepare("SELECT id FROM browser_recordings WHERE id = ? AND owner_email = ?").bind(id, email).first<{ id: string }>();
+    if (!owned) return new Response(null, { status: 404 });
+    if (!c.env.BROWSER_API_TOKEN) return new Response(null, { status: 503 });
+    return new Response(null, { status: 200, headers: { "Cache-Control": "private, max-age=300" } });
+  });
+
   app.get("/api/browser/recordings/:id", async (c) => {
     const id = c.req.param("id");
     const email = c.get("identity").email.toLowerCase();
