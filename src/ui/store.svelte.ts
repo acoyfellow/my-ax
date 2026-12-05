@@ -36,20 +36,58 @@ function storedSessionTitle(id: string | null): string | null {
 }
 const initialActiveSessionId = initialSessionId();
 export const SESSION_ENGINE_KEY_PREFIX = "my-ax-session-engine:";
+const SESSION_ENGINES_MAP_KEY = "my-ax-session-engines";
 export type SessionEngine = "think" | "pi";
+let sessionEngineCache: Record<string, SessionEngine> | null = null;
+let sessionEngineFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function loadSessionEngineCache(): Record<string, SessionEngine> {
+  if (sessionEngineCache) return sessionEngineCache;
+  sessionEngineCache = {};
+  if (typeof localStorage === "undefined") return sessionEngineCache;
+  try {
+    const raw = localStorage.getItem(SESSION_ENGINES_MAP_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === "object") {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (v === "pi" || v === "think") sessionEngineCache[k] = v;
+        }
+      }
+    }
+  } catch {}
+  return sessionEngineCache;
+}
+
+function scheduleSessionEngineFlush() {
+  if (sessionEngineFlushTimer !== null || typeof localStorage === "undefined") return;
+  sessionEngineFlushTimer = setTimeout(() => {
+    sessionEngineFlushTimer = null;
+    if (!sessionEngineCache) return;
+    try {
+      const entries = Object.entries(sessionEngineCache).slice(-120);
+      localStorage.setItem(SESSION_ENGINES_MAP_KEY, JSON.stringify(Object.fromEntries(entries)));
+    } catch {}
+  }, 250);
+}
+
 export function storedSessionEngine(id: string | null): SessionEngine {
   if (!id || typeof localStorage === "undefined") return "think";
+  const cached = loadSessionEngineCache()[id];
+  if (cached) return cached;
   return localStorage.getItem(SESSION_ENGINE_KEY_PREFIX + id) === "pi" ? "pi" : "think";
 }
 export function knowsSessionEngine(id: string): boolean {
   if (typeof localStorage === "undefined") return false;
+  if (id in loadSessionEngineCache()) return true;
   return localStorage.getItem(SESSION_ENGINE_KEY_PREFIX + id) !== null;
 }
 export function rememberSessionEngine(id: string, engine: SessionEngine) {
-  try {
-    const key = SESSION_ENGINE_KEY_PREFIX + id;
-    if (localStorage.getItem(key) !== engine) localStorage.setItem(key, engine);
-  } catch {}
+  const cache = loadSessionEngineCache();
+  if (cache[id] !== engine) {
+    cache[id] = engine;
+    scheduleSessionEngineFlush();
+  }
   if (sessionState.id === id) sessionState.engine = engine;
 }
 export async function createPiChat(): Promise<string> {
