@@ -66,6 +66,7 @@ import { registerWorkspaceDirectoryRoutes } from "./routes/workspaces";
 import { scoutPreviewMiddleware } from "./scout-preview";
 import { bridgeOrigins, requestOriginGuard } from "./request-origin-guard";
 import { registerErrorRoutes } from "./routes/errors";
+import { registerScoutRoutes } from "./routes/scout";
 import { registerCapabilityRoutes } from "./routes/capabilities";
 import { registerRecipeRoutes } from "./routes/recipes";
 import { registerCostSeriesRoutes } from "./routes/cost-series";
@@ -354,6 +355,7 @@ registerVoiceRoutes(app);
 registerTerminalRoutes(app);
 registerWorkspaceDirectoryRoutes(app);
 registerErrorRoutes(app);
+registerScoutRoutes(app);
 registerCapabilityRoutes(app);
 registerSvelteServe(app);
 

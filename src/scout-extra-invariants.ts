@@ -119,11 +119,58 @@ export function renderScoutExtraObserversSnippet(): string {
     }
     return hidden;
   };
+  const findBrokenCanvasIframes = () => {
+    const broken = [];
+    for (const frame of Array.from(document.querySelectorAll("iframe.artifact-card__frame"))) {
+      if (frame.closest("[hidden], [inert], [aria-hidden='true']")) continue;
+      const st = getComputedStyle(frame);
+      if (st.display === "none" || st.visibility === "hidden") continue;
+      const rect = frame.getBoundingClientRect();
+      if (rect.width < 20 || rect.height < 20) {
+        broken.push((frame.getAttribute("title") || frame.getAttribute("src") || "iframe").slice(0, 48) + " (" + Math.round(rect.width) + "x" + Math.round(rect.height) + ")");
+      }
+    }
+    return broken;
+  };
+
+  const findBrowserErrors = () => {
+    const msgs = [];
+    for (const el of Array.from(document.querySelectorAll(".artifact-browser__err"))) {
+      const text = (el.textContent || "").trim();
+      if (text) msgs.push(text.slice(0, 140));
+    }
+    return msgs;
+  };
 `;
 }
 
 export function renderScoutExtraInvariantsSnippet(): string {
   return `
+    const browserBannerErrors = findBrowserErrors();
+    const browserNetErrors = network.filter((n) => !n.ok && /\\/api\\/computers\\/[^/]+\\/(browser|screen)/.test(n.url));
+    checks.push({
+      id: "no_browser_errors",
+      title: "Live sidebar browser has no error banners or failed container calls",
+      severity: "high",
+      ok: browserBannerErrors.length === 0 && browserNetErrors.length === 0,
+      expected: "0 browser error banners and 0 failed computer browser/screen requests",
+      actual: browserBannerErrors.length + " banner(s), " + browserNetErrors.length + " failed call(s)",
+      detail: browserBannerErrors.length > 0
+        ? browserBannerErrors[0]
+        : browserNetErrors.length > 0
+          ? browserNetErrors.slice(-2).map((n) => n.method + " " + n.url + " -> " + (n.status || "ERR")).join("; ")
+          : "Live browser panels are healthy."
+    });
+    const brokenCanvasIframes = findBrokenCanvasIframes();
+    checks.push({
+      id: "no_broken_canvas_iframes",
+      title: "Visible canvas panel iframes have non-zero rendered dimensions",
+      severity: "high",
+      ok: brokenCanvasIframes.length === 0,
+      expected: "0 collapsed visible canvas iframes",
+      actual: brokenCanvasIframes.length + " collapsed iframe(s)",
+      detail: brokenCanvasIframes.length === 0 ? "Visible canvas iframes have valid dimensions." : "Collapsed iframes: " + brokenCanvasIframes.slice(0, 4).join(", ")
+    });
     const hiddenIframes = findHiddenIframes();
     checks.push({
       id: "no_hidden_iframes",

@@ -110,8 +110,9 @@ ${renderScoutExtraObserversSnippet()}
     errors.push({ id: ++seq, source: "rejection", message: String(e.reason || "Unhandled rejection").slice(0, 400), timestamp: new Date().toISOString() });
   });
 
-  if (typeof window.fetch === "function") {
-    const origFetch = window.fetch.bind(window);
+  const rawOrigFetch = typeof window.fetch === "function" ? window.fetch.bind(window) : null;
+  if (rawOrigFetch) {
+    const origFetch = rawOrigFetch;
     window.fetch = async (input, init) => {
       const started = performance.now();
       const method = ((init && init.method) || "GET").toUpperCase();
@@ -464,6 +465,67 @@ ${renderScoutExtraInvariantsSnippet()}
   };
   registerHost(document.modelContext);
   registerHost(navigator.modelContext);
+
+  const isLocalHost = /^(localhost|127\\.0\\.0\\.1|::1)$/i.test(location.hostname);
+  const autoReportEnabled = !isLocalHost && !/[?&](scout=silent|scout_sweep=1)(?:&|$)/.test(location.search);
+  if (autoReportEnabled && rawOrigFetch) {
+    const sentKeys = new Set();
+    const storageKey = "myax:scout-sent:" + String(${shaJson}).slice(0, 12);
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey) || "[]");
+      if (Array.isArray(saved)) saved.forEach((k) => sentKeys.add(String(k)));
+    } catch {}
+    let reportsThisPage = 0;
+    let watchTimer = null;
+    const runProactiveWatchdog = () => {
+      watchTimer = null;
+      if (reportsThisPage >= 5 || document.visibilityState === "hidden") return;
+      const checks = evaluateInvariants();
+      const freshHigh = checks.filter((c) => {
+        if (c.ok || c.severity !== "high") return false;
+        const key = c.id + ":" + String(c.detail || "").slice(0, 80);
+        return !sentKeys.has(key);
+      });
+      if (freshHigh.length === 0) return;
+      for (const item of freshHigh) {
+        sentKeys.add(item.id + ":" + String(item.detail || "").slice(0, 80));
+      }
+      try { sessionStorage.setItem(storageKey, JSON.stringify(Array.from(sentKeys).slice(-40))); } catch {}
+      reportsThisPage += 1;
+      const state = getState();
+      const payload = JSON.stringify({
+        gitSha: ${shaJson},
+        pathname: location.pathname,
+        search: location.search,
+        stateHash: hashState(state),
+        findings: freshHigh.slice(0, 5).map((c) => ({
+          id: c.id,
+          title: c.title,
+          severity: c.severity,
+          detail: c.detail,
+          actual: c.actual,
+          expected: c.expected,
+        })),
+      });
+      rawOrigFetch("/api/scout/report", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: payload,
+        keepalive: true,
+      }).catch(() => {});
+    };
+    const scheduleWatchdog = (delayMs) => {
+      if (watchTimer !== null || reportsThisPage >= 5) return;
+      watchTimer = setTimeout(runProactiveWatchdog, delayMs);
+    };
+    window.addEventListener("error", () => scheduleWatchdog(3500));
+    window.addEventListener("unhandledrejection", () => scheduleWatchdog(3500));
+    setInterval(() => {
+      if (document.visibilityState === "visible") scheduleWatchdog(250);
+    }, 20000);
+    setTimeout(() => scheduleWatchdog(250), 6000);
+  }
 })();
 `;
 }
