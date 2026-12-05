@@ -1,0 +1,94 @@
+export type ComputerBrowserAction =
+  | { readonly action: "open"; readonly url: string }
+  | { readonly action: "new_tab"; readonly url?: string }
+  | { readonly action: "back" }
+  | { readonly action: "forward" }
+  | { readonly action: "reload" };
+
+const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(\/.*)?$/i;
+const FORBIDDEN_SCHEME_RE = /^(javascript|data|file|vbscript|blob):/i;
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+export function normalizeBrowserUrl(raw: unknown): string {
+  if (typeof raw !== "string") throw new Error("url must be a string");
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) throw new Error("url must be 1 to 2048 characters");
+  if (/[\r\n\0]/.test(trimmed)) throw new Error("url contains invalid control characters");
+  if (FORBIDDEN_SCHEME_RE.test(trimmed)) throw new Error("unsupported url scheme");
+
+  const withScheme = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : LOCAL_HOST_RE.test(trimmed)
+      ? `http://${trimmed}`
+      : `https://${trimmed}`;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    throw new Error("invalid url");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("only http and https urls are allowed");
+  }
+  return parsed.toString();
+}
+
+export function parseComputerBrowserAction(raw: Record<string, unknown>): ComputerBrowserAction {
+  switch (raw.action) {
+    case "open":
+      return { action: "open", url: normalizeBrowserUrl(raw.url) };
+    case "new_tab":
+      return raw.url != null && String(raw.url).trim() !== ""
+        ? { action: "new_tab", url: normalizeBrowserUrl(raw.url) }
+        : { action: "new_tab" };
+    case "back":
+      return { action: "back" };
+    case "forward":
+      return { action: "forward" };
+    case "reload":
+      return { action: "reload" };
+    default:
+      throw new Error("action must be open, new_tab, back, forward, or reload");
+  }
+}
+
+const FOCUS_FIREFOX = "win=$(DISPLAY=:1 xdotool search --onlyvisible --class firefox 2>/dev/null | tail -n 1); if [ -n \"$win\" ]; then DISPLAY=:1 xdotool windowactivate --sync \"$win\"; fi";
+
+export function buildComputerBrowserCommand(action: ComputerBrowserAction): string {
+  switch (action.action) {
+    case "open": {
+      const q = shellQuote(action.url);
+      return [
+        "if pgrep -x firefox >/dev/null 2>&1 || pgrep -f 'firefox-bin' >/dev/null 2>&1; then",
+        `  DISPLAY=:1 setsid firefox --new-tab ${q} </dev/null >/dev/null 2>&1 &`,
+        `  sleep 0.2; ${FOCUS_FIREFOX}`,
+        "else",
+        `  DISPLAY=:1 setsid firefox --width 1280 --height 800 ${q} </dev/null >/dev/null 2>&1 &`,
+        "fi",
+      ].join("\n");
+    }
+    case "new_tab": {
+      if (action.url) {
+        const q = shellQuote(action.url);
+        return `DISPLAY=:1 setsid firefox --new-tab ${q} </dev/null >/dev/null 2>&1 &`;
+      }
+      return [
+        "if pgrep -x firefox >/dev/null 2>&1 || pgrep -f 'firefox-bin' >/dev/null 2>&1; then",
+        `  ${FOCUS_FIREFOX}; DISPLAY=:1 xdotool key ctrl+t`,
+        "else",
+        "  DISPLAY=:1 setsid firefox --width 1280 --height 800 about:blank </dev/null >/dev/null 2>&1 &",
+        "fi",
+      ].join("\n");
+    }
+    case "back":
+      return `${FOCUS_FIREFOX}; DISPLAY=:1 xdotool key alt+Left`;
+    case "forward":
+      return `${FOCUS_FIREFOX}; DISPLAY=:1 xdotool key alt+Right`;
+    case "reload":
+      return `${FOCUS_FIREFOX}; DISPLAY=:1 xdotool key ctrl+r`;
+  }
+}

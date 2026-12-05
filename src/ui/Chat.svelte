@@ -55,12 +55,14 @@
   import { ownerVisibleTranscript } from "../compaction-summary";
   import { createReconnectingSocket } from "./reconnecting-socket";
   import { createScrollFollower, type ScrollFollower } from "./scroll-follow";
+  import { stepFlip } from "./step-motion";
   import { isTransientClientError } from "../transient-client-errors";
   import { createPendingSendQueue, RECONNECTING_SEND_ERROR } from "./pending-send";
   import { accessReauthenticationHref, responseRequiresAuthentication } from "./auth-recovery";
   import { handlePageCall, setArtifactBridge, type PageCallFrame } from "./page-registry";
   import { ArtifactToolRegistry } from "./artifact-tools";
   import { ArtifactOutboundBridge, type OutboundVerb } from "./artifact-outbound";
+  import { formatShareDraft, installLaunchQueueConsumer, parseShareTargetQuery, stripShareQueryFromUrl } from "./pwa-launch";
   import { activeTurnIsRestorable, pendingFirstBelongsHere } from "./session-latch";
   import { captureConfig, frameDimensions, frameFilename } from "./webcam-frame";
   import { sessionTurnLocksComposer, type SessionTurnState } from "../session-turn";
@@ -68,6 +70,12 @@
   import { createSessionAsyncGuard, fetchSessionsShared, primeSharedGet } from "./session-list-cache";
   import { isScheduledJobRunMessage } from "../jobs-prompt";
   import { decideComposerKey, isMobileComposer } from "./composer-keys";
+  import {
+    composerPlaceholder,
+    deriveComposerVisualState,
+    derivePrimaryAction,
+    shouldStayMultiline,
+  } from "./composer-layout";
   import {
     agentStatusFor,
     chunkMessageId,
@@ -1033,14 +1041,35 @@
     if (sessionTurnLocksComposer(remoteTurn)) scheduleThinking();
   });
   const wsDown = $derived(wsState.conn !== "live");
-  const composerEmptyIdle = $derived(!composerText.trim() && pendingAttachments.length === 0 && !piBusy && !(composerLocked && wsState.status !== "done") && wsState.conn !== "offline");
+  const composerEmptyIdle = $derived(!composerText.trim() && pendingAttachments.length === 0 && pendingFiles.length === 0 && !piBusy && !(composerLocked && wsState.status !== "done") && wsState.conn !== "offline");
   const sendStatus = $derived.by(() => {
-    if (piBusy && !wsDown) return composerText.trim() || pendingAttachments.length ? "idle" : "running";
+    if (piBusy && !wsDown) return composerText.trim() || pendingAttachments.length || pendingFiles.length ? "idle" : "running";
     if (wsDown && !composerLocked) return "offline";
     if (composerLocked && wsState.status !== "done" && composerText.trim()) return "idle";
     if (composerLocked && wsState.status !== "done") return wsState.status;
     return "idle";
   });
+  let composerWrapped = $state(false);
+  let composerSingleLineWidthPx = $state<number | null>(null);
+  let composerMeasureCanvas: CanvasRenderingContext2D | null = null;
+  const composerVisualState = $derived(
+    deriveComposerVisualState({
+      text: composerText,
+      wrapped: composerWrapped,
+      hasAttachments: pendingAttachments.length > 0,
+      hasFiles: pendingFiles.length > 0 || uploadingCount > 0,
+      cameraOn,
+    }),
+  );
+  const primaryAction = $derived(
+    derivePrimaryAction({
+      conn: wsState.conn,
+      sendStatus,
+      composerEmptyIdle,
+      voiceActive: voiceEnabled || voiceStarting,
+    }),
+  );
+  const composerPromptPlaceholder = $derived(composerPlaceholder("My AX"));
 
   // Keep the phone display awake only while the user is actively watching a
   // foreground turn. This is display polish, not a background execution
@@ -1128,9 +1157,9 @@
     scrollToBottomVisible = !isLogPinned();
   }
   function queueScrollToBottom() {
-    if (!logEl || !isLogPinned()) return;
+    if (!logEl || !isLogPinned() || scrollFollower?.holdingPointer()) return;
     requestAnimationFrame(() => {
-      if (logEl && isLogPinned()) logEl.scrollTop = logEl.scrollHeight;
+      if (logEl && isLogPinned() && !scrollFollower?.holdingPointer()) logEl.scrollTop = logEl.scrollHeight;
     });
   }
   function pinToLatest() {
@@ -3095,9 +3124,23 @@
   });
 
   $effect(() => {
-    if (!binding.followsTab || !composerEl || typeof ResizeObserver === "undefined") return;
+    if (!composerEl || typeof ResizeObserver === "undefined") return;
     const root = document.documentElement;
-    const observer = new ResizeObserver(() => root.style.setProperty("--page-composer-height", `${composerEl?.getBoundingClientRect().height ?? 0}px`));
+    let prevHeight = composerEl.getBoundingClientRect().height;
+    const observer = new ResizeObserver(() => {
+      const nextHeight = composerEl?.getBoundingClientRect().height ?? 0;
+      if (binding.followsTab) {
+        root.style.setProperty("--page-composer-height", `${nextHeight}px`);
+      }
+      const delta = nextHeight - prevHeight;
+      prevHeight = nextHeight;
+      if (delta !== 0 && logEl) {
+        const distFromBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight;
+        if (distFromBottom <= Math.max(80, Math.abs(delta) + 24)) {
+          logEl.scrollTop += delta;
+        }
+      }
+    });
     observer.observe(composerEl);
     return () => observer.disconnect();
   });
@@ -3170,10 +3213,48 @@
   });
   let pendingFirstReady = $state(false);
 
+  function measureSingleLineTextWidth(text: string): number | null {
+    if (!inputEl || typeof document === "undefined") return null;
+    if (!composerMeasureCanvas) {
+      const canvas = document.createElement("canvas");
+      composerMeasureCanvas = canvas.getContext("2d");
+    }
+    if (!composerMeasureCanvas) return null;
+    const cs = getComputedStyle(inputEl);
+    composerMeasureCanvas.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    return composerMeasureCanvas.measureText(text).width;
+  }
+
   function autoGrow() {
     if (!inputEl) return;
+    if (!composerWrapped && !composerText.includes("\n")) {
+      const w = inputEl.clientWidth;
+      if (w > 40) composerSingleLineWidthPx = w;
+    }
+    const cs = getComputedStyle(inputEl);
+    const lineHeight = parseFloat(cs.lineHeight) || 24;
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const singleLineHeight = lineHeight + padY;
     inputEl.style.height = "auto";
-    inputEl.style.height = Math.min(inputEl.scrollHeight, 160) + "px";
+    const measuredScrollHeight = inputEl.scrollHeight;
+    const nextWrapped = shouldStayMultiline({
+      text: composerText,
+      currentlyMultiline: composerWrapped,
+      scrollHeight: measuredScrollHeight,
+      singleLineHeight,
+      measuredTextWidthPx: composerText && !composerText.includes("\n") ? measureSingleLineTextWidth(composerText) : null,
+      singleLineSlotWidthPx: composerSingleLineWidthPx,
+    });
+    if (nextWrapped !== composerWrapped) {
+      composerWrapped = nextWrapped;
+      void tick().then(() => {
+        if (!inputEl) return;
+        inputEl.style.height = "auto";
+        inputEl.style.height = `${Math.min(Math.max(inputEl.scrollHeight, singleLineHeight), 168)}px`;
+      });
+      return;
+    }
+    inputEl.style.height = `${Math.min(Math.max(measuredScrollHeight, singleLineHeight), 168)}px`;
   }
   function onInputInput() {
     autoGrow();
@@ -3490,6 +3571,20 @@
     );
   }
 
+  function onPrimaryButtonClick(e: MouseEvent) {
+    if (wsState.conn === "offline") {
+      e.preventDefault();
+      retryConnection();
+      return;
+    }
+    if (primaryAction === "voice") {
+      e.preventDefault();
+      toggleVoiceMode();
+      return;
+    }
+    onSendClick(e);
+  }
+
   function onSendClick(e: MouseEvent) {
     if (sendStatus === "idle") return;
     const cancellable = piBusy || turnIsLive || (wsState.status !== "idle" && wsState.status !== "done");
@@ -3690,6 +3785,21 @@
       history.replaceState(history.state, "", url.pathname + url.search + url.hash);
       void focusDecision(launchDecisionId, decisionFocusEnv());
     }
+    const shareLaunch = parseShareTargetQuery(location.search);
+    if (shareLaunch) {
+      const draft = formatShareDraft(shareLaunch);
+      if (draft) {
+        composerText = composerText ? `${composerText}\n\n${draft}` : draft;
+        void tick().then(() => {
+          autoGrow();
+          inputEl?.focus();
+        });
+      }
+      history.replaceState(history.state, "", stripShareQueryFromUrl(location.href));
+    }
+    installLaunchQueueConsumer(window as unknown as { launchQueue?: { setConsumer(fn: (params: { files?: ReadonlyArray<{ getFile(): Promise<File> }> }) => void | Promise<void>): void } }, (files) => {
+      void attachDroppedFiles(files);
+    });
     const removeLocationBridge = typeof window === "undefined" ? () => {} : installLocationBridge(window, { enabled: () => webFeatures.location, pushSystem, receipt: (text) => recordWebReceipt("location", text) });
     ensureMarkedHljs().then(async () => {
       // Re-render completed text once lazy syntax highlighting is ready so
@@ -4065,6 +4175,7 @@
       {/if}
       <main
         bind:this={logEl}
+        use:stepFlip
         class="relative flex-1 min-w-0 overflow-x-hidden overflow-y-auto overscroll-x-none touch-pan-y px-3 sm:px-6 lg:px-8 py-4 sm:py-6"
         tabindex={-1}
         aria-live="polite"
@@ -4468,11 +4579,11 @@
       {/if}
 
       <!-- Composer -->
-      <div bind:this={composerEl} class="flex-none border-t border-line bg-bg-alt" class:hidden={composerHidden} inert={bootstrapPending || sessionResumeVisible} data-composer-target={binding.followsTab ? composerRoute.target : "embedded"}>
+      <div bind:this={composerEl} class="flex-none bg-bg" class:hidden={composerHidden} inert={bootstrapPending || sessionResumeVisible} data-composer-target={binding.followsTab ? composerRoute.target : "embedded"}>
         {#if queuedMessages.length > 0}
-          <div class="w-full max-w-5xl mx-auto px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
+          <div class="w-full max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
             {#each queuedMessages as queued (queued.id)}
-              <div class="flex items-start gap-2 rounded-md ring ring-line bg-bg px-2.5 py-1.5 text-sm">
+              <div class="flex items-start gap-2 rounded-xl ring ring-line bg-bg-alt px-3 py-1.5 text-sm">
                 <span class="flex-none text-[11px] uppercase tracking-wide text-fg-mut pt-0.5">Queued</span>
                 <span class="flex-1 min-w-0 whitespace-pre-wrap break-words text-fg">{queued.text}</span>
                 <button type="button" class="flex-none text-fg-mut hover:text-fg" aria-label="Remove queued message" onclick={() => removeQueued(queued.id)}>×</button>
@@ -4484,100 +4595,9 @@
         <form
           bind:this={formEl}
           onsubmit={onSubmit}
-          class="safe-area-composer w-full max-w-5xl mx-auto flex gap-2 items-end px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3"
+          class="safe-area-composer w-full max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-1.5 pb-2.5 sm:pb-3"
           autocomplete="off"
         >
-          <button
-            type="button"
-            onclick={toggleVoiceMode}
-            class="voice-mode-button flex-none flex items-center justify-center rounded-lg w-11 h-11 border border-line bg-bg text-fg-mut hover:text-fg hover:border-brand/60 data-[active='1']:border-brand/60 data-[active='1']:text-brand data-[active='1']:bg-brand/10"
-            data-active={voiceEnabled || voiceStarting ? "1" : "0"}
-            data-status={voiceStatus}
-            style={voiceEnabled ? `--voice-level: ${Math.max(0.16, Math.min(1, voiceOutputLevel * 8))}` : undefined}
-            aria-label={voiceEnabled ? "End voice conversation" : voiceReady ? "Start voice conversation, audio ready" : "Prepare voice conversation"}
-            title={voiceEnabled ? `Voice mode · ${voiceStarting ? "starting" : voiceStatus}` : voiceStarting ? voicePreparationLabel() : "Voice mode"}
-          >
-            {#if voiceEnabled}
-              <span class="voice-mode-button__live" aria-hidden="true"></span>
-            {:else}
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="9" y="2" width="6" height="11" rx="3" />
-                <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-                <path d="M12 18v3" />
-                <path d="M8 21h8" />
-              </svg>
-            {/if}
-          </button>
-          <div class="flex-1 min-w-0 relative">
-            {#if !voiceEnabled}
-              <SlashMenu bind:this={slashMenu} input={inputEl} text={composerText} sessionId={readTabSession() || null} onReplace={applySlashReplacement} onRun={runSlashCommand} />
-            {/if}
-            {#if cameraOn}
-              <div class="webcam-preview" data-camera-preview="1">
-                <!-- svelte-ignore a11y_media_has_caption -->
-                <video bind:this={cameraEl} class="webcam-preview__video" muted playsinline autoplay aria-label="Your webcam preview"></video>
-                <div class="webcam-preview__hint">Camera on — tap the camera button to capture a frame for the agent.</div>
-                <button type="button" class="webcam-preview__stop" onclick={stopCamera} aria-label="Turn off webcam" title="Turn off camera">×</button>
-              </div>
-            {/if}
-            {#if voiceEnabled}
-              <!-- Voice mode is hands-free and server-driven: the client input is
-                   disabled and NO client-side transcript is shown. This is an
-                   "audio active" state indicating the mic stream is going to the
-                   server, not a live transcript. See
-                   .context/loops/myax-10-loop-drive/designs/1-audio-agent-overhaul.md -->
-              <div class="voice-mode-active" data-voice-status={voiceStatus} aria-live="polite" role="status">
-                <span class="voice-mode-active__pulse" aria-hidden="true"></span>
-                <span class="voice-mode-active__label">{voiceActiveLabel(voiceStatus, voiceStarting)}</span>
-              </div>
-            {:else if voiceStarting}
-              <div class="voice-mode-active" data-voice-status="idle" aria-live="polite" role="status">
-                <span class="voice-mode-active__pulse" aria-hidden="true"></span>
-                <span class="voice-mode-active__label">{voicePreparationLabel()}</span>
-              </div>
-            {/if}
-            {#if !voiceEnabled && (pendingFiles.length > 0 || uploadingCount > 0)}
-              <div class="mb-2 flex flex-wrap gap-2" data-pending-files="1">
-                {#each pendingFiles as f, idx (`${f.path}-${idx}`)}
-                  <span class="inline-flex items-center gap-2 rounded-md border border-line bg-bg px-2 py-1 text-xs text-fg" title={f.path}>
-                    📎 {f.name}
-                    <button type="button" onclick={() => removePendingFile(idx)} aria-label={`Remove ${f.name}`}>×</button>
-                  </span>
-                {/each}
-                {#if uploadingCount > 0}
-                  <span class="inline-flex items-center rounded-md border border-line px-2 py-1 text-xs text-fg-mut" data-uploading="1">Uploading {uploadingCount}…</span>
-                {/if}
-              </div>
-            {/if}
-            {#if !voiceEnabled && pendingAttachments.length > 0}
-              <div class="mb-2 flex flex-wrap gap-2">
-                {#each pendingAttachments as a, idx (`${a.key}-${idx}`)}
-                  <span class="inline-flex items-center gap-2 rounded-md border border-line bg-bg px-2 py-1 text-xs text-fg">
-                    {a.name || "image"}
-                    <button
-                      type="button"
-                      onclick={() => removeAttachment(idx)}
-                      aria-label="Remove image"
-                    >×</button>
-                  </span>
-                {/each}
-              </div>
-            {/if}
-            {#if !voiceEnabled}
-              <textarea
-                bind:this={inputEl}
-                bind:value={composerText}
-                oninput={onInputInput}
-                onkeydown={onInputKeydown}
-                onpaste={onInputPaste}
-                rows={1}
-                placeholder="Message"
-                aria-describedby={composerShortcutId}
-                class="w-full resize-none rounded-lg bg-bg border border-line text-fg placeholder:text-fg-mut/70 px-3.5 py-2.5 text-base sm:text-sm leading-snug focus:outline-none focus:border-brand/60 focus:ring-1 focus:ring-brand/40 min-h-[44px] max-h-40 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]"
-                aria-label="Message"
-              ></textarea>
-            {/if}
-          </div>
           <input
             bind:this={imageFileEl}
             type="file"
@@ -4585,82 +4605,179 @@
             class="hidden"
             onchange={onImageInputChange}
           />
-          {#if cameraOn}
-            <!-- Camera active: the button becomes a direct "capture frame" action. -->
-            <button
-              type="button"
-              onclick={captureFrame}
-              class="flex-none flex items-center justify-center rounded-lg w-11 h-11 border border-brand/60 bg-brand/10 text-brand"
-              data-camera-button="1"
-              aria-label="Capture a webcam frame for the agent"
-              title="Capture frame"
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M23 7l-7 5 7 5V7z" /><rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-              </svg>
-            </button>
-          {:else}
-            <!-- Consolidated "+" menu: Add File / Camera (one entry point for all media). -->
-            <div class="relative flex-none">
-              {#if plusMenuOpen}
-                <!-- click-away backdrop -->
-                <button type="button" class="fixed inset-0 z-10 cursor-default" aria-label="Close menu" onclick={closePlusMenu}></button>
-                <div
-                  class="absolute bottom-full right-0 z-20 mb-2 min-w-[10rem] overflow-hidden rounded-lg ring ring-line bg-bg shadow-lg"
-                  role="menu"
-                  aria-label="Add to message"
+          <div class="grok-composer" data-composer-state={composerVisualState}>
+            <div class="grok-composer__left">
+              {#if cameraOn}
+                <button
+                  type="button"
+                  onclick={captureFrame}
+                  class="grok-composer__circle grok-composer__circle--active"
+                  data-camera-button="1"
+                  aria-label="Capture a webcam frame for the agent"
+                  title="Capture frame"
                 >
-                  <button type="button" role="menuitem" onclick={plusAddFile}
-                    class="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-fg hover:bg-bg-alt">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                    Add file
-                  </button>
-                  <button type="button" role="menuitem" onclick={plusCamera}
-                    class="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-fg hover:bg-bg-alt">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
-                    Camera
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M23 7l-7 5 7 5V7z" /><rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+                  </svg>
+                </button>
+              {:else}
+                <div class="relative flex-none">
+                  {#if plusMenuOpen}
+                    <button type="button" class="fixed inset-0 z-10 cursor-default" aria-label="Close menu" onclick={closePlusMenu}></button>
+                    <div
+                      class="absolute bottom-full left-0 z-20 mb-2.5 min-w-[10.5rem] overflow-hidden rounded-xl ring ring-line bg-bg shadow-lg"
+                      role="menu"
+                      aria-label="Add to message"
+                    >
+                      <button type="button" role="menuitem" onclick={plusAddFile}
+                        class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sm text-fg hover:bg-bg-alt">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                        Add file
+                      </button>
+                      <button type="button" role="menuitem" onclick={plusCamera}
+                        class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sm text-fg hover:bg-bg-alt">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+                        Camera
+                      </button>
+                    </div>
+                  {/if}
+                  <button
+                    type="button"
+                    onclick={togglePlusMenu}
+                    class="grok-composer__circle"
+                    data-open={plusMenuOpen ? "1" : "0"}
+                    data-plus-button="1"
+                    aria-haspopup="menu"
+                    aria-expanded={plusMenuOpen}
+                    aria-label="Add file or camera"
+                    title="Add…"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                   </button>
                 </div>
               {/if}
+            </div>
+
+            <div class="grok-composer__input relative min-w-0">
+              {#if !voiceEnabled}
+                <SlashMenu bind:this={slashMenu} input={inputEl} text={composerText} sessionId={readTabSession() || null} onReplace={applySlashReplacement} onRun={runSlashCommand} />
+              {/if}
+              {#if cameraOn}
+                <div class="webcam-preview" data-camera-preview="1">
+                  <!-- svelte-ignore a11y_media_has_caption -->
+                  <video bind:this={cameraEl} class="webcam-preview__video" muted playsinline autoplay aria-label="Your webcam preview"></video>
+                  <div class="webcam-preview__hint">Camera on — tap the camera button to capture a frame for the agent.</div>
+                  <button type="button" class="webcam-preview__stop" onclick={stopCamera} aria-label="Turn off webcam" title="Turn off camera">×</button>
+                </div>
+              {/if}
+              {#if voiceEnabled}
+                <div class="voice-mode-active" data-voice-status={voiceStatus} aria-live="polite" role="status">
+                  <span class="voice-mode-active__pulse" aria-hidden="true"></span>
+                  <span class="voice-mode-active__label">{voiceActiveLabel(voiceStatus, voiceStarting)}</span>
+                </div>
+              {:else if voiceStarting}
+                <div class="voice-mode-active" data-voice-status="idle" aria-live="polite" role="status">
+                  <span class="voice-mode-active__pulse" aria-hidden="true"></span>
+                  <span class="voice-mode-active__label">{voicePreparationLabel()}</span>
+                </div>
+              {/if}
+              {#if !voiceEnabled && (pendingFiles.length > 0 || uploadingCount > 0)}
+                <div class="grok-composer__chips" data-pending-files="1">
+                  {#each pendingFiles as f, idx (`${f.path}-${idx}`)}
+                    <span class="grok-composer__chip" title={f.path}>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                      <span class="truncate max-w-[14rem]">{f.name}</span>
+                      <button type="button" onclick={() => removePendingFile(idx)} aria-label={`Remove ${f.name}`}>×</button>
+                    </span>
+                  {/each}
+                  {#if uploadingCount > 0}
+                    <span class="grok-composer__chip grok-composer__chip--mut" data-uploading="1">Uploading {uploadingCount}…</span>
+                  {/if}
+                </div>
+              {/if}
+              {#if !voiceEnabled && pendingAttachments.length > 0}
+                <div class="grok-composer__chips">
+                  {#each pendingAttachments as a, idx (`${a.key}-${idx}`)}
+                    <span class="grok-composer__chip">
+                      <span class="truncate max-w-[14rem]">{a.name || "image"}</span>
+                      <button
+                        type="button"
+                        onclick={() => removeAttachment(idx)}
+                        aria-label="Remove image"
+                      >×</button>
+                    </span>
+                  {/each}
+                </div>
+              {/if}
+              {#if !voiceEnabled}
+              <textarea
+                bind:this={inputEl}
+                bind:value={composerText}
+                oninput={onInputInput}
+                onkeydown={onInputKeydown}
+                onpaste={onInputPaste}
+                rows={1}
+                placeholder={composerPromptPlaceholder}
+                aria-describedby={composerShortcutId}
+                class="grok-composer__textarea text-base sm:text-[15px]"
+                aria-label="Message"
+              ></textarea>
+              {/if}
+            </div>
+
+            <div class="grok-composer__right">
               <button
                 type="button"
-                onclick={togglePlusMenu}
-                class="flex items-center justify-center rounded-lg w-11 h-11 border border-line bg-bg text-fg hover:border-brand/60 data-[open='1']:border-brand/60 data-[open='1']:text-brand"
-                data-open={plusMenuOpen ? "1" : "0"}
-                data-plus-button="1"
-                aria-haspopup="menu"
-                aria-expanded={plusMenuOpen}
-                aria-label="Add file or camera"
-                title="Add…"
+                onclick={toggleVoiceMode}
+                class="voice-mode-button grok-composer__circle"
+                data-active={voiceEnabled || voiceStarting ? "1" : "0"}
+                data-status={voiceStatus}
+                style={voiceEnabled ? `--voice-level: ${Math.max(0.16, Math.min(1, voiceOutputLevel * 8))}` : undefined}
+                aria-label={voiceEnabled ? "End voice conversation" : voiceReady ? "Start voice conversation, audio ready" : "Prepare voice conversation"}
+                title={voiceEnabled ? `Voice mode · ${voiceStarting ? "starting" : voiceStatus}` : voiceStarting ? voicePreparationLabel() : "Voice mode"}
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                {#if voiceEnabled}
+                  <span class="voice-mode-button__live" aria-hidden="true"></span>
+                {:else}
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="2" width="6" height="11" rx="3" />
+                    <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+                    <path d="M12 18v3" />
+                    <path d="M8 21h8" />
+                  </svg>
+                {/if}
+              </button>
+              <button
+                type={primaryAction === "send" ? "submit" : "button"}
+                onclick={onPrimaryButtonClick}
+                data-status={sendStatus}
+                data-primary-action={primaryAction}
+                disabled={wsState.conn === "reconnecting" || (sendStatus === "offline" && wsState.conn !== "offline")}
+                class="grok-composer__primary"
+                aria-label={wsState.conn === "offline" ? "Offline — tap to retry" : sendStatus === "thinking" || sendStatus === "running" ? "Cancel message" : primaryAction === "voice" ? (voiceEnabled ? "End voice conversation" : "Start voice conversation") : "Send message"}
+                title={sendStatus === "offline" ? (wsState.conn === "reconnecting" ? "Reconnecting…" : "Offline — tap to retry") : sendStatus === "thinking" || sendStatus === "running" ? "Cancel message (Esc)" : primaryAction === "voice" ? (voiceEnabled ? "End voice mode" : "Start voice mode") : "Send (Enter)"}
+              >
+                {#if primaryAction === "stop"}
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="6" y="6" width="12" height="12" rx="2.5" />
+                  </svg>
+                {:else if primaryAction === "send"}
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 19V5" />
+                    <path d="m6 11 6-6 6 6" />
+                  </svg>
+                {:else}
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                    <line x1="4" y1="10" x2="4" y2="14" />
+                    <line x1="8" y1="7" x2="8" y2="17" />
+                    <line x1="12" y1="4" x2="12" y2="20" />
+                    <line x1="16" y1="7" x2="16" y2="17" />
+                    <line x1="20" y1="10" x2="20" y2="14" />
+                  </svg>
+                {/if}
               </button>
             </div>
-          {/if}
-          <button
-            type="submit"
-            onclick={wsState.conn === "offline" ? retryConnection : onSendClick}
-            data-status={sendStatus}
-            disabled={composerEmptyIdle || wsState.conn === "reconnecting" || (sendStatus === "offline" && wsState.conn !== "offline")}
-            class="flex-none flex items-center justify-center rounded-lg w-11 h-11 transition-all duration-150 border border-transparent
-              data-[status=idle]:bg-brand/10 data-[status=idle]:text-brand data-[status=idle]:border-brand/25 data-[status=idle]:hover:bg-brand/20 data-[status=idle]:hover:border-brand/40 data-[status=idle]:active:bg-brand/25
-              data-[status=thinking]:bg-brand data-[status=thinking]:text-white data-[status=thinking]:hover:bg-brand/90
-              data-[status=running]:bg-brand data-[status=running]:text-white data-[status=running]:hover:bg-brand/90
-              data-[status=offline]:bg-surface-1 data-[status=offline]:text-fg-mut/50 data-[status=offline]:cursor-not-allowed"
-            aria-label={wsState.conn === "offline" ? "Offline — tap to retry" : sendStatus === "thinking" || sendStatus === "running" ? "Cancel message" : composerEmptyIdle ? "Message requires text" : "Send message"}
-            title={sendStatus === "offline" ? (wsState.conn === "reconnecting" ? "Reconnecting…" : "Offline — tap to retry") : sendStatus === "thinking" || sendStatus === "running" ? "Cancel message (Esc)" : composerEmptyIdle ? "Message requires text" : "Send (Enter)"}
-          >
-            {#if sendStatus === "idle" || sendStatus === "offline"}
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="22" y1="2" x2="11" y2="13" />
-                <polygon points="22 2 15 22 11 13 2 9 22 2" />
-              </svg>
-            {:else}
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <rect x="6" y="6" width="12" height="12" rx="2" />
-              </svg>
-            {/if}
-          </button>
+          </div>
           <p id={composerShortcutId} class="sr-only">{isMobileComposer() ? "Return for new line, tap Send to send" : "Enter to send, Shift + Enter for new line"}</p>
         </form>
       </div>
@@ -4789,11 +4906,188 @@
     .ctx-chat-banner__sub { display: none; }
     .ctx-chat-note, .ctx-chat-banner { padding: 7px 9px; font-size: 12px; }
   }
+  .grok-composer {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    grid-template-areas: "left input right";
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 0;
+    min-height: 56px;
+    padding: 7px 8px;
+    border-radius: 28px;
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--fg) 4.5%, var(--bg));
+    transition:
+      border-radius 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      padding 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 150ms ease,
+      background-color 150ms ease,
+      box-shadow 150ms ease;
+  }
+  .grok-composer:focus-within {
+    border-color: color-mix(in srgb, var(--fg) 22%, var(--line));
+    box-shadow: 0 2px 14px color-mix(in srgb, #000 12%, transparent);
+  }
+  .grok-composer[data-composer-state="multiline"] {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "input input input"
+      "left  .     right";
+    align-items: end;
+    row-gap: 8px;
+    border-radius: 24px;
+    padding: 12px 10px 8px;
+  }
+  .grok-composer__left {
+    grid-area: left;
+    display: flex;
+    align-items: center;
+  }
+  .grok-composer__input {
+    grid-area: input;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+  }
+  .grok-composer__right {
+    grid-area: right;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .grok-composer__textarea {
+    width: 100%;
+    resize: none;
+    border: 0;
+    outline: none;
+    box-shadow: none;
+    background: transparent;
+    color: var(--fg);
+    padding: 8px 4px;
+    line-height: 24px;
+    min-height: 40px;
+    max-height: 168px;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .grok-composer__textarea:focus {
+    outline: none;
+    box-shadow: none;
+  }
+  .grok-composer__textarea::-webkit-scrollbar {
+    display: none;
+  }
+  .grok-composer__textarea::placeholder {
+    color: color-mix(in srgb, var(--fg-mut) 78%, transparent);
+  }
+  .grok-composer[data-composer-state="multiline"] .grok-composer__textarea {
+    padding: 2px 6px 4px;
+    min-height: 28px;
+  }
+  .grok-composer__circle {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 9999px;
+    border: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--fg) 7.5%, transparent);
+    color: var(--fg-mut);
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+  }
+  .grok-composer__circle:hover {
+    background: color-mix(in srgb, var(--fg) 13%, transparent);
+    color: var(--fg);
+  }
+  .grok-composer__circle:active {
+    transform: scale(0.95);
+  }
+  .grok-composer__circle[data-open="1"],
+  .grok-composer__circle[data-active="1"],
+  .grok-composer__circle--active {
+    background: color-mix(in srgb, var(--brand) 16%, transparent);
+    color: var(--brand);
+  }
+  .grok-composer__primary {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 9999px;
+    border: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--brand);
+    color: #ffffff;
+    cursor: pointer;
+    transition:
+      background-color 150ms ease,
+      color 150ms ease,
+      opacity 150ms ease,
+      transform 120ms ease;
+  }
+  .grok-composer__primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--brand) 88%, #000);
+  }
+  .grok-composer__primary:active:not(:disabled) {
+    transform: scale(0.94);
+  }
+  .grok-composer__primary[data-primary-action="offline"] {
+    background: color-mix(in srgb, var(--fg) 12%, transparent);
+    color: var(--fg-mut);
+  }
+  .grok-composer__primary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .grok-composer__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 6px 6px;
+  }
+  .grok-composer__chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 9999px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 12px;
+  }
+  .grok-composer__chip--mut {
+    color: var(--fg-mut);
+  }
+  .grok-composer__chip button {
+    border: 0;
+    background: transparent;
+    color: var(--fg-mut);
+    cursor: pointer;
+    padding: 0 2px;
+  }
+  .grok-composer__chip button:hover {
+    color: var(--fg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .grok-composer,
+    .grok-composer__circle,
+    .grok-composer__primary {
+      transition: none;
+    }
+  }
   @media (max-width: 280px), (max-height: 260px) {
-    :global(.safe-area-composer) { padding: 4px 6px !important; gap: 4px !important; }
+    :global(.safe-area-composer) { padding: 4px 6px !important; }
+    .grok-composer { min-height: 40px; padding: 4px 6px; border-radius: 20px; grid-template-columns: 30px minmax(0, 1fr) auto; }
     :global(.safe-area-composer .voice-mode-button) { display: none !important; }
-    :global(.safe-area-composer textarea) { min-height: 30px !important; padding: 5px 8px !important; font-size: 12.5px !important; }
-    :global(.safe-area-composer button) { width: 30px !important; height: 30px !important; min-width: 30px !important; min-height: 30px !important; }
+    .grok-composer__textarea { min-height: 28px !important; padding: 3px 4px !important; font-size: 12.5px !important; line-height: 20px !important; }
+    .grok-composer__circle, .grok-composer__primary { width: 30px !important; height: 30px !important; }
     :global(.msg-head__ts) { display: none; }
   }
 </style>

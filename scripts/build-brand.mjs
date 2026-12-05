@@ -207,7 +207,11 @@ const manifest = {
   start_url: "/",
   scope: "/",
   display: "standalone",
-  display_override: ["window-controls-overlay", "standalone", "minimal-ui"],
+  display_override: ["tabbed", "window-controls-overlay", "standalone", "minimal-ui"],
+  tab_strip: {
+    home_tab: { url: "/" },
+    new_tab_button: { url: "/?action=new" },
+  },
   orientation: "any",
   background_color: BG,
   theme_color: BG,
@@ -216,6 +220,29 @@ const manifest = {
   protocol_handlers: [
     { protocol: "web+myax", url: "/?launch=%s" },
   ],
+  file_handlers: [
+    {
+      action: "/?action=open-file",
+      accept: {
+        "text/plain": [".txt", ".log", ".md"],
+        "text/csv": [".csv"],
+        "application/json": [".json", ".har"],
+        "application/pdf": [".pdf"],
+        "image/png": [".png"],
+        "image/jpeg": [".jpg", ".jpeg"],
+        "image/webp": [".webp"],
+      },
+    },
+  ],
+  share_target: {
+    action: "/?action=share",
+    method: "GET",
+    params: {
+      title: "title",
+      text: "text",
+      url: "url",
+    },
+  },
   shortcuts: [
     {
       name: "New chat",

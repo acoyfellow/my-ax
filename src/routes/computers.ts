@@ -3,6 +3,7 @@ import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import type { ApiResponse } from "../types";
 import { normalizeComputerId, screenContainerPath } from "../computer-id";
+import { buildComputerBrowserCommand, parseComputerBrowserAction } from "../computer-browser";
 import { COMPUTER_SCREEN_PORT, deleteComputer, ensureComputerDisplay, getComputerRow, getNamedComputer, listNamedComputers, recordComputer, renameComputer, snapshotNamedComputer } from "../named-computer";
 
 export function screenUpstreamUrl(requestUrl: string, containerPath: string): string {
@@ -99,6 +100,27 @@ export function registerComputerRoutes(app: Hono<AppEnv>) {
     const snap = await snapshotNamedComputer(c.env, c.get("identity"), c.req.param("id"));
     return { computerId: snap.computerId, backupId: snap.backup.id };
   }));
+
+  app.post("/api/computers/:id/browser", async (c) => {
+    const body = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
+    return computerResult(c, async () => {
+      const action = parseComputerBrowserAction(body);
+      const computerId = normalizeComputerId(c.req.param("id"));
+      await recordComputer(c.env, c.get("identity"), computerId, computerId);
+      const { sandbox } = await getNamedComputer(c.env, c.get("identity"), computerId);
+      await ensureComputerDisplay(sandbox);
+      const cmd = buildComputerBrowserCommand(action);
+      const out = await sandbox.exec(cmd, { cwd: "/", timeout: 20_000, env: { DISPLAY: ":1" } });
+      if (out.exitCode !== 0) {
+        throw new Error(out.stderr || out.stdout || `browser ${action.action} failed`);
+      }
+      return {
+        computerId,
+        action: action.action,
+        ...("url" in action && action.url ? { url: action.url } : {}),
+      };
+    });
+  });
 
   app.all("/api/computers/:id/screen", (c) => c.redirect(`${c.req.path}/`, 301));
   app.all("/api/computers/:id/screen/*", proxyScreen);

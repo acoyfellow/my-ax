@@ -3,6 +3,8 @@
   import { sessionState } from "@my-ax/store";
   import Terminal from "./Terminal.svelte";
   import { onOwnerEvent, SESSION_CANVAS_CHANGED } from "./owner-live";
+  import { cardPopOutTarget, listExternalScreens, popOutCanvasCard, supportsMultiScreenPlacement, type ScreenOption } from "./card-popout";
+  import { installWidgetPwa } from "./pwa-launch";
   import {
     ARTIFACT_PANEL_DEFAULT_WIDTH,
     ARTIFACT_PANEL_LAYOUT_KEY,
@@ -82,9 +84,15 @@
   let addMenuOpen = $state(false);
   let newComputerName = $state("");
   let creatingComputer = $state(false);
+  let newBrowserUrl = $state("");
+  let browserUrlDrafts = $state<Record<string, string>>({});
+  let browserBusy = $state<Record<string, boolean>>({});
+  let browserErrors = $state<Record<string, string | null>>({});
   let pickerError = $state<string | null>(null);
 
   let fullscreenCardId = $state<string | null>(null);
+  let screenPickerFor = $state<string | null>(null);
+  let availableScreens = $state<ScreenOption[]>([]);
   let dragId = $state<string | null>(null);
   let dragOverId = $state<string | null>(null);
   let cardResize = $state<BentoResizeState>(INITIAL_BENTO_RESIZE_STATE);
@@ -323,17 +331,63 @@
     }
   }
 
-  function attachBrowserCard(rec: RecordingOption) {
+  async function sendBrowserCommand(
+    card: CanvasCard,
+    payload: { action: "open" | "new_tab" | "back" | "forward" | "reload"; url?: string },
+  ) {
+    if (!card.computerId) return;
+    browserBusy = { ...browserBusy, [card.id]: true };
+    browserErrors = { ...browserErrors, [card.id]: null };
+    try {
+      const res = await fetch(`/api/computers/${encodeURIComponent(card.computerId)}/browser`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        result?: { url?: string };
+        error?: { message?: string };
+      } | null;
+      if (!res.ok || !body?.ok) {
+        browserErrors = { ...browserErrors, [card.id]: body?.error?.message || `Browser command failed (HTTP ${res.status})` };
+        return;
+      }
+      const nextUrl = body.result?.url;
+      if (nextUrl && activeSessionId) {
+        browserUrlDrafts = { ...browserUrlDrafts, [card.id]: nextUrl };
+        const nextCards = cards.map((c) => (c.id === card.id ? { ...c, url: nextUrl } : c));
+        void commitCards(activeSessionId, nextCards);
+      }
+    } catch (err) {
+      browserErrors = { ...browserErrors, [card.id]: err instanceof Error ? err.message : String(err) };
+    } finally {
+      browserBusy = { ...browserBusy, [card.id]: false };
+    }
+  }
+
+  async function attachLiveBrowserCard(computerId: string, initialUrl = "") {
     if (!activeSessionId) return;
+    const slug = computerId.trim() || "desk";
+    const trimmedUrl = initialUrl.trim();
     const card: CanvasCard = {
-      id: `browser:${rec.id}`,
+      id: `browser:${slug}`,
       kind: "browser",
-      title: "Browser replay",
-      recordingId: rec.id,
+      title: `Browser (${slug})`,
+      computerId: slug,
+      ...(trimmedUrl ? { url: trimmedUrl } : {}),
       size: defaultCanvasCardSize("browser"),
     };
+    if (trimmedUrl) {
+      browserUrlDrafts = { ...browserUrlDrafts, [card.id]: trimmedUrl };
+    }
     void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
+    newBrowserUrl = "";
     picker = null;
+    if (trimmedUrl) {
+      void sendBrowserCommand(card, { action: "open", url: trimmedUrl });
+    }
   }
 
   function attachWidgetCard(art: WidgetOption) {
@@ -361,6 +415,31 @@
     picker = null;
     fullscreenCardId = null;
     void commitCards(activeSessionId, []);
+  }
+
+  async function handleCardPopOut(card: CanvasCard, event: MouseEvent) {
+    event.stopPropagation();
+    if (event.shiftKey && supportsMultiScreenPlacement()) {
+      const screens = await listExternalScreens();
+      if (screens.length > 1) {
+        availableScreens = screens;
+        screenPickerFor = screenPickerFor === card.id ? null : card.id;
+        return;
+      }
+    }
+    screenPickerFor = null;
+    await popOutCanvasCard(card);
+  }
+
+  async function sendCardToScreen(card: CanvasCard, screen: ScreenOption) {
+    screenPickerFor = null;
+    await popOutCanvasCard(card, { screen });
+  }
+
+  function handleWidgetInstall(artifactId: string, event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    void installWidgetPwa(artifactId, typeof location !== "undefined" ? location.origin : "");
   }
 
   function toggleCollapse(card: CanvasCard) {
@@ -642,7 +721,84 @@
       allow="clipboard-read; clipboard-write"
     ></iframe>
   {:else if card.kind === "browser"}
-    {#if card.recordingId}
+    {#if card.computerId}
+      <div class="artifact-browser" data-live-browser={card.computerId}>
+        <div class="artifact-browser__bar">
+          <button
+            type="button"
+            class="artifact-browser__btn"
+            title="Back"
+            aria-label="Back"
+            disabled={Boolean(browserBusy[card.id])}
+            onclick={() => void sendBrowserCommand(card, { action: "back" })}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <button
+            type="button"
+            class="artifact-browser__btn"
+            title="Forward"
+            aria-label="Forward"
+            disabled={Boolean(browserBusy[card.id])}
+            onclick={() => void sendBrowserCommand(card, { action: "forward" })}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+          <button
+            type="button"
+            class="artifact-browser__btn"
+            title="Reload"
+            aria-label="Reload"
+            disabled={Boolean(browserBusy[card.id])}
+            onclick={() => void sendBrowserCommand(card, { action: "reload" })}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <form
+            class="artifact-browser__form"
+            onsubmit={(e) => {
+              e.preventDefault();
+              const target = (browserUrlDrafts[card.id] ?? card.url ?? "").trim();
+              if (target) void sendBrowserCommand(card, { action: "open", url: target });
+            }}
+          >
+            <input
+              type="text"
+              class="artifact-browser__url"
+              value={browserUrlDrafts[card.id] ?? card.url ?? ""}
+              oninput={(e) => {
+                browserUrlDrafts = { ...browserUrlDrafts, [card.id]: (e.currentTarget as HTMLInputElement).value };
+              }}
+              placeholder="localhost:3000 or a URL"
+              aria-label="Browser address"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </form>
+          <button
+            type="button"
+            class="artifact-browser__btn"
+            title="New tab"
+            aria-label="New tab"
+            disabled={Boolean(browserBusy[card.id])}
+            onclick={() => void sendBrowserCommand(card, { action: "new_tab" })}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+        {#if browserErrors[card.id]}
+          <div class="artifact-browser__err">{browserErrors[card.id]}</div>
+        {/if}
+        <iframe
+          class="artifact-card__frame"
+          data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+          src={`/api/computers/${encodeURIComponent(card.computerId)}/screen/`}
+          title={card.title}
+          loading="lazy"
+          allow="clipboard-read; clipboard-write"
+        ></iframe>
+      </div>
+    {:else if card.recordingId}
       <iframe
         class="artifact-card__frame"
         data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
@@ -657,7 +813,7 @@
         <img src={card.screenshotSrc} alt={card.title} />
       </div>
     {:else}
-      <div class="artifact-card__fallback">{card.url || "Browser run"}</div>
+      <div class="artifact-card__fallback">{card.url || "Browser"}</div>
     {/if}
   {:else if card.kind === "widget" && card.artifactId}
     <iframe
@@ -830,24 +986,40 @@
   {:else if picker === "browser"}
     <div class="artifact-picker" data-picker="browser">
       <div class="artifact-picker__head">
-        <span>Browser</span>
+        <span>Live browser</span>
         <button type="button" class="artifact-drawer__icon-btn" aria-label="Close picker" onclick={() => { picker = null; }}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
-      {#if libraryRecordings.length > 0}
+      <form
+        class="artifact-picker__create"
+        onsubmit={(e) => {
+          e.preventDefault();
+          const targetComputer = computers[0]?.computer_id || "desk";
+          void attachLiveBrowserCard(targetComputer, newBrowserUrl);
+        }}
+      >
+        <input
+          type="text"
+          bind:value={newBrowserUrl}
+          placeholder="https://… or leave blank"
+          aria-label="Initial URL"
+        />
+        <button type="submit">Open</button>
+      </form>
+      {#if computers.length > 0}
         <ul class="artifact-picker__list">
-          {#each libraryRecordings as rec (rec.id)}
+          {#each computers as comp (comp.computer_id)}
             <li>
-              <button type="button" onclick={() => attachBrowserCard(rec)}>
-                <span class="truncate">Replay {rec.id.slice(0, 12)}</span>
-                <span class="artifact-picker__meta">{rec.session_id === activeSessionId ? "this chat" : (rec.created_at ? rec.created_at.slice(0, 16) : "replay")}</span>
+              <button type="button" onclick={() => void attachLiveBrowserCard(comp.computer_id, newBrowserUrl)}>
+                <span class="truncate">{comp.title || comp.computer_id}</span>
+                <span class="artifact-picker__meta">live browser</span>
               </button>
             </li>
           {/each}
         </ul>
       {:else}
-        <p class="artifact-picker__empty">No browser replays recorded yet.</p>
+        <p class="artifact-picker__empty">Opens a live browser on computer <code>desk</code>.</p>
       {/if}
     </div>
   {:else if picker === "widget"}
@@ -937,17 +1109,28 @@
               <span class="artifact-card__kind">{card.kind}</span>
               <div class="artifact-card__actions">
                 {#if card.kind === "widget" && card.artifactId}
-                  <a
+                  <button
+                    type="button"
                     class="artifact-card__btn"
-                    href={`/apps/${encodeURIComponent(card.artifactId)}`}
-                    target="_blank"
-                    rel="noopener"
-                    title="Open standalone app"
-                    aria-label={`Open ${card.title} standalone`}
-                    onclick={(e) => e.stopPropagation()}
+                    data-card-install
+                    title="Install as standalone app"
+                    aria-label={`Install ${card.title} as app`}
+                    onclick={(e) => handleWidgetInstall(card.artifactId!, e)}
                   >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-                  </a>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  </button>
+                {/if}
+                {#if cardPopOutTarget(card)}
+                  <button
+                    type="button"
+                    class="artifact-card__btn"
+                    data-card-popout
+                    title={supportsMultiScreenPlacement() ? "Pop out (Shift-click to pick monitor)" : "Pop out window"}
+                    aria-label={`Pop out ${card.title}`}
+                    onclick={(e) => void handleCardPopOut(card, e)}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg>
+                  </button>
                 {/if}
                 <button
                   type="button"
@@ -982,6 +1165,17 @@
                 </button>
               </div>
             </header>
+
+            {#if screenPickerFor === card.id && availableScreens.length > 0}
+              <div class="artifact-screen-picker" role="menu">
+                {#each availableScreens as screen (screen.id)}
+                  <button type="button" role="menuitem" onclick={() => void sendCardToScreen(card, screen)}>
+                    <span>{screen.label}</span>
+                    <span class="artifact-picker__meta">{screen.width}×{screen.height}</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
 
             {#if !card.collapsed}
               <div class="artifact-card__body">
@@ -1502,6 +1696,32 @@
     background: var(--bg);
     color: var(--fg);
   }
+  .artifact-screen-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-alt);
+  }
+  .artifact-screen-picker button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 7px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg);
+    font-size: 11.5px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .artifact-screen-picker button:hover {
+    background: var(--bg);
+    border-color: var(--line);
+  }
   .artifact-card__body {
     flex: 1;
     min-height: 0;
@@ -1518,6 +1738,70 @@
   }
   .artifact-card__frame[data-dragging="1"] {
     pointer-events: none;
+  }
+  .artifact-browser {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+  .artifact-browser__bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 6px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-alt);
+  }
+  .artifact-browser__btn {
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--fg-mut);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex: none;
+  }
+  .artifact-browser__btn:hover:not(:disabled) {
+    background: var(--bg);
+    color: var(--fg);
+  }
+  .artifact-browser__btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .artifact-browser__form {
+    flex: 1;
+    min-width: 0;
+  }
+  .artifact-browser__url {
+    width: 100%;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 11.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    outline: none;
+  }
+  .artifact-browser__url:focus {
+    border-color: var(--fg-mut);
+  }
+  .artifact-browser__err {
+    flex: none;
+    padding: 4px 8px;
+    font-size: 11px;
+    color: var(--danger, #e5484d);
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-alt);
   }
   .artifact-card__terminal {
     width: 100%;

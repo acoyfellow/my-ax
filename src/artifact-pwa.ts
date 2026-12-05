@@ -57,10 +57,26 @@ export function artifactWebManifest(input: ArtifactPwaInput) {
     start_url: `${origin}${appPath}`,
     scope: `${origin}${appPath}`,
     display: "standalone",
-    display_override: ["standalone", "minimal-ui"],
+    display_override: ["window-controls-overlay", "standalone", "minimal-ui"],
     orientation: "any",
     background_color: "#0b1118",
     theme_color: "#0b1118",
+    launch_handler: { client_mode: "focus-existing" },
+    file_handlers: [
+      {
+        action: `${origin}${appPath}?launch=file`,
+        accept: {
+          "text/plain": [".txt", ".log", ".md"],
+          "text/csv": [".csv"],
+          "application/json": [".json", ".har"],
+        },
+      },
+    ],
+    share_target: {
+      action: `${origin}${appPath}?share=1`,
+      method: "GET",
+      params: { title: "title", text: "text", url: "url" },
+    },
     icons: [
       { src: `${origin}${appPath}/icon.svg`, sizes: "any", type: "image/svg+xml", purpose: "any" },
       { src: `${origin}/static/brand/icon-192.png`, sizes: "192x192", type: "image/png", purpose: "any" },
@@ -111,7 +127,34 @@ export function artifactPwaShellHtml(input: ArtifactPwaInput): string {
     var swCtrl=Boolean(navigator.serviceWorker&&navigator.serviceWorker.controller);
     frame.contentWindow.postMessage({type:'my-ax:app-env',appId:appId,standalone:isStandalone,displayMode:dm,online:Boolean(navigator.onLine),swControlled:swCtrl,origin:location.origin},'*');
   }
-  if(frame){frame.addEventListener('load',pushEnv);}
+  if(frame){frame.addEventListener('load',function(){pushEnv();flushLaunch();});}
+  var pendingLaunch=null;
+  function flushLaunch(){
+    if(!pendingLaunch||!frame||!frame.contentWindow)return;
+    frame.contentWindow.postMessage({type:'my-ax:app-launch',appId:appId,files:pendingLaunch.files||[],share:pendingLaunch.share||null},'*');
+    pendingLaunch=null;
+  }
+  try{
+    var sp=new URLSearchParams(location.search);
+    if(sp.get('share')==='1'){
+      var shareObj={title:sp.get('title')||'',text:sp.get('text')||'',url:sp.get('url')||''};
+      if(shareObj.title||shareObj.text||shareObj.url){pendingLaunch={files:[],share:shareObj};flushLaunch();}
+    }
+  }catch(_){}
+  if(window.launchQueue&&typeof window.launchQueue.setConsumer==='function'){
+    window.launchQueue.setConsumer(async function(lp){
+      var hs=(lp&&lp.files)||[];if(!hs.length)return;
+      var out=[];
+      for(var fi=0;fi<hs.length;fi++){
+        try{
+          var f=await hs[fi].getFile();
+          var text=f.size<=262144?await f.text():'';
+          out.push({name:f.name,type:f.type,size:f.size,text:text});
+        }catch(_){}
+      }
+      if(out.length){pendingLaunch={files:out,share:null};flushLaunch();}
+    });
+  }
   window.addEventListener('online',pushEnv);
   window.addEventListener('offline',pushEnv);
   window.addEventListener('message',function(e){
@@ -203,10 +246,15 @@ body{display:flex;flex-direction:column;height:100dvh;padding-top:env(safe-area-
 #pwa-help[hidden]{display:none}
 #pwa-help-actions{margin-top:8px;display:flex;gap:8px}
 #pwa-copy{appearance:none;border:1px solid rgba(255,255,255,0.2);background:transparent;color:#fff;border-radius:8px;padding:4px 10px;font:inherit;cursor:pointer}
+#pwa-wco-bar{display:none;flex:none;align-items:center;gap:8px;height:env(titlebar-area-height,36px);padding-left:max(12px,env(titlebar-area-x,12px));padding-right:max(12px,calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw)));background:#0b1118;border-bottom:1px solid rgba(255,255,255,0.1);font-size:12px;font-weight:600;color:#dbe4ee;-webkit-app-region:drag;app-region:drag;user-select:none}
+#pwa-wco-bar a{-webkit-app-region:no-drag;app-region:no-drag;margin-left:auto;color:#9baaba;text-decoration:none;font-weight:500;padding:2px 6px;border-radius:6px}
+#pwa-wco-bar a:hover{color:#fff;background:rgba(255,255,255,0.08)}
+@media (display-mode: window-controls-overlay){#pwa-wco-bar{display:flex}}
 iframe{flex:1;width:100%;height:100%;border:0;display:block;background:#0b1118}
 </style>
 </head>
 <body>
+<header id="pwa-wco-bar" data-pwa-wco-bar><span>${shortTitle}</span><a href="/" title="Back to My AX">my·ax</a></header>
 <div id="pwa-bar" data-pwa-install-bar>
   <button id="pwa-install" type="button" data-pwa-install-btn>Install app</button>
   <a href="/" title="Back to My AX">my·ax</a>

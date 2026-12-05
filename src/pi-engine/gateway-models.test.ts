@@ -124,3 +124,14 @@ test("installing gateway models registers a Google provider whose requests go to
   assert.equal(auth.auth.apiKey, "gateway");
   assert.equal(auth.auth.headers?.["cf-access-token"], "t");
 });
+
+test("resolvePiModelChoice falls back to Workers AI when gateway models are unavailable locally", async () => {
+  const { resolvePiModelChoice } = await import("./gateway-models");
+  const fallback = resolvePiModelChoice("claude-opus-5-5", {
+    gatewayAvailable: false,
+    fallbackProvider: "cloudflare-workers-ai",
+    fallbackId: "@cf/zai-org/glm-5.3",
+  });
+  assert.equal(fallback?.provider, "cloudflare-workers-ai");
+  assert.equal(fallback?.id, "@cf/zai-org/glm-5.3");
+});

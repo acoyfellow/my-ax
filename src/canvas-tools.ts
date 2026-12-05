@@ -82,7 +82,7 @@ function targetSessionId(args: Record<string, unknown>, ctx: ToolContext): strin
 export const CANVAS_BOARD_TOOL: ToolDef = {
   name: "canvas_board",
   description:
-    "Inspect and control this conversation's right-hand canvas board (terminals, computers, browser replays, and Svelte widgets). The board is curated per conversation and starts empty until you or the owner places panels on it. Actions: list, add, update, reorder, close, close_all. Every change syncs live to the open drawer.",
+    "Inspect and control this conversation's right-hand canvas board (terminals, computers, live interactive browsers, and Svelte widgets). The board is curated per conversation and starts empty until you or the owner places panels on it. Actions: list, add, update, reorder, close, close_all. Every change syncs live to the open drawer.",
   parameters: {
     type: "object",
     properties: {
@@ -118,15 +118,15 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
       },
       computerId: {
         type: "string",
-        description: "Named computer slug when kind is computer (created if needed).",
+        description: "Named computer slug when kind is computer or live browser (defaults to desk when url is given; created if needed).",
       },
       recordingId: {
         type: "string",
-        description: "Browser recording id when kind is browser.",
+        description: "Optional legacy replay id when kind is browser.",
       },
       url: {
         type: "string",
-        description: "Optional display URL when kind is browser.",
+        description: "Initial URL to open in a live interactive browser panel.",
       },
       artifactId: {
         type: "string",
@@ -225,17 +225,30 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
       } else if (kind === "browser") {
         const recordingId = typeof args.recordingId === "string" ? args.recordingId.trim() : "";
         const url = typeof args.url === "string" ? args.url.trim() : "";
-        if (!recordingId && !url) {
-          return JSON.stringify({ ok: false, error: "recordingId or url is required when kind is browser" });
+        const requestedComputer = typeof args.computerId === "string" ? args.computerId.trim() : "";
+        if (!recordingId && !url && !requestedComputer) {
+          return JSON.stringify({ ok: false, error: "computerId, url, or recordingId is required when kind is browser" });
         }
-        card = {
-          id: recordingId ? `browser:${recordingId}` : `browser:${url}`,
-          kind: "browser",
-          title: explicitTitle ?? (recordingId ? "Browser replay" : url),
-          ...(recordingId ? { recordingId } : {}),
-          ...(url ? { url } : {}),
-          size,
-        };
+        if (recordingId) {
+          card = {
+            id: `browser:${recordingId}`,
+            kind: "browser",
+            title: explicitTitle ?? "Browser replay",
+            recordingId,
+            ...(url ? { url } : {}),
+            size,
+          };
+        } else {
+          const comp = await recordComputer(ctx.env, ctx.identity, requestedComputer || "desk", requestedComputer || "desk");
+          card = {
+            id: `browser:${comp.computer_id}`,
+            kind: "browser",
+            title: explicitTitle ?? (url || `Browser (${comp.computer_id})`),
+            computerId: comp.computer_id,
+            ...(url ? { url } : {}),
+            size,
+          };
+        }
       } else {
         let artifactId = typeof args.artifactId === "string" ? args.artifactId.trim() : "";
         let title = explicitTitle ?? "Widget";

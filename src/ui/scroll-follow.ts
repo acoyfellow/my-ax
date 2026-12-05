@@ -1,4 +1,5 @@
 export const FOLLOW_THRESHOLD_PX = 80;
+export const POINTER_HOLD_RESUME_MS = 380;
 
 export type ScrollGeometry = { scrollHeight: number; clientHeight: number; scrollTop: number };
 
@@ -10,8 +11,17 @@ export function isNearBottom(geometry: ScrollGeometry): boolean {
   return distanceFromBottom(geometry) < FOLLOW_THRESHOLD_PX;
 }
 
+export function computePointerAnchorDelta(anchorTop: number | null, currentTop: number | null): number {
+  if (anchorTop === null || currentTop === null || !Number.isFinite(anchorTop) || !Number.isFinite(currentTop)) {
+    return 0;
+  }
+  const delta = currentTop - anchorTop;
+  return Math.abs(delta) >= 0.5 ? delta : 0;
+}
+
 export type ScrollFollower = {
   following(): boolean;
+  holdingPointer(): boolean;
   unread(): number;
   pin(): void;
   noteArrival(): void;
@@ -24,8 +34,24 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
   let programmatic = false;
   let jumpRaf: number | null = null;
   let settleRaf: number | null = null;
+  let pointerHoldTarget: HTMLElement | null = null;
+  let pointerAnchorTop: number | null = null;
+  let pointerResumeTimer: ReturnType<typeof setTimeout> | null = null;
 
   const publish = () => onChange({ following, unread });
+
+  const clearPointerResume = () => {
+    if (pointerResumeTimer !== null) {
+      clearTimeout(pointerResumeTimer);
+      pointerResumeTimer = null;
+    }
+  };
+
+  const clearPointerHold = () => {
+    clearPointerResume();
+    pointerHoldTarget = null;
+    pointerAnchorTop = null;
+  };
 
   const cancelPendingJump = () => {
     if (jumpRaf !== null) {
@@ -39,17 +65,38 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
   };
 
   const jump = () => {
+    if (pointerHoldTarget) return;
     if (jumpRaf !== null) return;
     programmatic = true;
     jumpRaf = requestAnimationFrame(() => {
       jumpRaf = null;
-      if (following) element.scrollTop = element.scrollHeight;
+      if (following && !pointerHoldTarget) element.scrollTop = element.scrollHeight;
       if (settleRaf !== null) cancelAnimationFrame(settleRaf);
       settleRaf = requestAnimationFrame(() => {
         settleRaf = null;
         programmatic = false;
       });
     });
+  };
+
+  const anchorHoveredStep = () => {
+    if (!pointerHoldTarget) return false;
+    if (!pointerHoldTarget.isConnected) {
+      clearPointerHold();
+      return false;
+    }
+    const delta = computePointerAnchorDelta(pointerAnchorTop, pointerHoldTarget.getBoundingClientRect().top);
+    if (delta !== 0) {
+      programmatic = true;
+      element.scrollTop += delta;
+      pointerAnchorTop = pointerHoldTarget.getBoundingClientRect().top;
+      if (settleRaf !== null) cancelAnimationFrame(settleRaf);
+      settleRaf = requestAnimationFrame(() => {
+        settleRaf = null;
+        programmatic = false;
+      });
+    }
+    return true;
   };
 
   const release = () => {
@@ -72,19 +119,51 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
     if (["PageUp", "ArrowUp", "Home"].includes(event.key)) release();
   };
 
+  const schedulePointerRelease = () => {
+    if (!pointerHoldTarget || pointerResumeTimer !== null) return;
+    pointerResumeTimer = setTimeout(() => {
+      pointerResumeTimer = null;
+      pointerHoldTarget = null;
+      pointerAnchorTop = null;
+      if (following) jump();
+    }, POINTER_HOLD_RESUME_MS);
+  };
+
+  const onPointerOver = (event: PointerEvent) => {
+    if (event.pointerType && event.pointerType !== "mouse" && event.pointerType !== "pen") return;
+    const target = event.target as Element | null;
+    const step = target?.closest?.(".step-row, .step-group") as HTMLElement | null;
+    if (step && element.contains(step)) {
+      clearPointerResume();
+      cancelPendingJump();
+      pointerHoldTarget = step;
+      pointerAnchorTop = step.getBoundingClientRect().top;
+    } else if (pointerHoldTarget) {
+      schedulePointerRelease();
+    }
+  };
+
+  const onPointerLeave = () => {
+    schedulePointerRelease();
+  };
+
   const onScroll = () => {
     if (programmatic) return;
+    if (pointerHoldTarget && pointerHoldTarget.isConnected) {
+      pointerAnchorTop = pointerHoldTarget.getBoundingClientRect().top;
+    }
     const near = isNearBottom(element);
     if (near && !following) {
       following = true;
       unread = 0;
       publish();
-    } else if (!near && following) {
+    } else if (!near && following && !pointerHoldTarget) {
       release();
     }
   };
 
   const follow = () => {
+    if (anchorHoveredStep()) return;
     if (following) jump();
   };
 
@@ -106,13 +185,17 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
   element.addEventListener("touchmove", onTouchMove, { passive: true });
   element.addEventListener("keydown", onKey);
   element.addEventListener("scroll", onScroll, { passive: true });
+  element.addEventListener("pointerover", onPointerOver, { passive: true });
+  element.addEventListener("pointerleave", onPointerLeave, { passive: true });
   mutations.observe(element, { childList: true, subtree: true, characterData: true });
   resizes.observe(element);
 
   return {
     following: () => following,
+    holdingPointer: () => Boolean(pointerHoldTarget),
     unread: () => unread,
     pin() {
+      clearPointerHold();
       following = true;
       unread = 0;
       jump();
@@ -123,6 +206,7 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
       publish();
     },
     dispose() {
+      clearPointerHold();
       cancelPendingJump();
       mutations.disconnect();
       resizes.disconnect();
@@ -130,6 +214,8 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
       element.removeEventListener("touchmove", onTouchMove);
       element.removeEventListener("keydown", onKey);
       element.removeEventListener("scroll", onScroll);
+      element.removeEventListener("pointerover", onPointerOver);
+      element.removeEventListener("pointerleave", onPointerLeave);
     },
   };
 }

@@ -61,7 +61,7 @@ import { forkPiChat, openPiChat } from "./routes";
 import { machineToolsExtension, type MachineToolRunner } from "./machine-tools";
 import { MACHINECTL_CODE_TOOL, MACHINECTL_TOOL } from "../routes/machinectl";
 import type { ToolContext } from "../types";
-import { installGatewayModels, PI_ENGINE_GATEWAY_DEFAULT_MODEL, PI_GATEWAY_PROVIDER_ID, resolvePiModelChoice, gatewayModelWindows } from "./gateway-models";
+import { installGatewayModels, isGatewayProvider, PI_ENGINE_GATEWAY_DEFAULT_MODEL, PI_GATEWAY_PROVIDER_ID, resolvePiModelChoice, gatewayModelWindows } from "./gateway-models";
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -404,14 +404,30 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
   }
 
+  private async ensureAvailableModel(): Promise<void> {
+    if (hasGatewayModels(this.env)) return;
+    const live = await this.live();
+    const currentChoice = live.model ? resolvePiModelChoice(live.model) : undefined;
+    if (currentChoice && isGatewayProvider(currentChoice.provider)) {
+      const fallback = this.ai(PI_ENGINE_DEFAULT_MODEL);
+      await this.setModel(fallback.provider, fallback.id);
+    }
+  }
+
   private async applyModelChoice(modelId: string): Promise<void> {
-    const choice = resolvePiModelChoice(modelId);
+    const fallback = this.ai(PI_ENGINE_DEFAULT_MODEL);
+    const choice = resolvePiModelChoice(modelId, {
+      gatewayAvailable: hasGatewayModels(this.env),
+      fallbackProvider: fallback.provider,
+      fallbackId: fallback.id,
+    });
     if (!choice) return;
     const current = (await this.live()).model;
     if (current !== choice.id) await this.setModel(choice.provider, choice.id);
   }
 
   async submitInput(text: string, attachments: Attachment[], operationId?: string): Promise<PiChatSubmitResult> {
+    await this.ensureAvailableModel();
     const images = await Promise.all(attachments.map(async (attachment) => ({
       type: "image" as const,
       data: bytesToBase64(await readUploadBytes(this.env, this.identity(), attachment)),

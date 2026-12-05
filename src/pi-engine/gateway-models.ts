@@ -155,7 +155,23 @@ const SETTINGS_MODEL_TO_PI: Readonly<Record<string, string>> = {
   "@cf/moonshotai/kimi-k2.7-code": "@cf/zai-org/glm-5.3",
 };
 
-export function resolvePiModelChoice(settingsModelId: string): PiModelChoice | undefined {
+export function isGatewayProvider(provider: string | undefined): boolean {
+  return provider === PI_GATEWAY_PROVIDER_ID || provider === PI_GOOGLE_GATEWAY_PROVIDER_ID;
+}
+
+export function resolvePiModelChoice(
+  settingsModelId: string,
+  options?: { gatewayAvailable?: boolean; fallbackProvider?: string; fallbackId?: string },
+): PiModelChoice | undefined {
   const id = SETTINGS_MODEL_TO_PI[settingsModelId] ?? settingsModelId;
-  return PI_ENGINE_MODEL_CHOICES.find((choice) => choice.id === id);
+  const choice = PI_ENGINE_MODEL_CHOICES.find((candidate) => candidate.id === id);
+  if (!choice) return undefined;
+  if (options?.gatewayAvailable === false && isGatewayProvider(choice.provider)) {
+    return {
+      ...choice,
+      provider: options.fallbackProvider ?? "cloudflare-workers-ai",
+      id: options.fallbackId ?? "@cf/zai-org/glm-5.3",
+    };
+  }
+  return choice;
 }
