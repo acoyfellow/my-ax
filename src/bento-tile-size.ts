@@ -3,7 +3,7 @@ import type { PinSize } from "./session-pin-size";
 export const BENTO_MIN_COLS = 1;
 export const BENTO_MAX_COLS = 4;
 export const BENTO_MIN_ROWS = 1;
-export const BENTO_MAX_ROWS = 6;
+export const BENTO_MAX_ROWS = 32;
 export const BENTO_ROW_PX = 72;
 export const BENTO_GAP_PX = 6;
 
@@ -20,7 +20,7 @@ const LEGACY_TO_BENTO: Record<PinSize, BentoSize> = {
   xlarge: { cols: 2, rows: 3, full: true },
 };
 
-const BENTO_PATTERN = /^(full|[1-4])x([1-6])$/;
+const BENTO_PATTERN = /^(full|[1-4])x([1-9]|[12][0-9]|3[0-2])$/;
 
 export function clampBentoSize(
   cols: number,

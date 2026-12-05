@@ -44,7 +44,7 @@ export function cardPopOutTarget(card: CanvasCard): { src: string; sandbox: stri
     }
   }
   if (card.kind === "app" && card.url) {
-    return { src: card.url, sandbox: "allow-scripts allow-forms" };
+    return { src: card.url, sandbox: "allow-scripts allow-forms allow-same-origin" };
   }
   if (card.kind === "widget" && card.artifactId) {
     return { src: `/api/artifacts/${encodeURIComponent(card.artifactId)}/preview?inline=1`, sandbox: "allow-scripts" };

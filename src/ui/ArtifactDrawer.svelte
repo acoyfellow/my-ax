@@ -97,6 +97,13 @@
   let dragId = $state<string | null>(null);
   let dragOverId = $state<string | null>(null);
   let cardResize = $state<BentoResizeState>(INITIAL_BENTO_RESIZE_STATE);
+  let cardHeightDrag = $state<{
+    cardId: string;
+    pointerId: number;
+    startY: number;
+    startHeightPx: number;
+    currentHeightPx: number;
+  } | null>(null);
 
   const activeSessionId = $derived(sessionState.id);
   const docked = $derived(canDockArtifactPanel(viewportWidth));
@@ -519,6 +526,19 @@
     const listRect = boardEl?.getBoundingClientRect();
     const cols = boardCols;
     const colWidth = listRect ? (listRect.width - BENTO_GAP_PX * Math.max(0, cols - 1)) / cols : 180;
+    const cardEl = target?.closest<HTMLElement>(".artifact-card");
+    const measuredHeight = Math.max(120, Math.round(cardEl?.getBoundingClientRect().height ?? card.heightPx ?? 320));
+    if (axis === "bottom" || axis === "both") {
+      cardHeightDrag = {
+        cardId: card.id,
+        pointerId: event.pointerId,
+        startY: event.clientY,
+        startHeightPx: measuredHeight,
+        currentHeightPx: measuredHeight,
+      };
+    } else {
+      cardHeightDrag = null;
+    }
     const { state } = stepBentoResize(cardResize, {
       type: "start",
       pointerId: event.pointerId,
@@ -535,6 +555,12 @@
 
   function moveCardResize(event: PointerEvent) {
     if (cardResize.phase === "idle") return;
+    if (cardHeightDrag && cardHeightDrag.pointerId === event.pointerId) {
+      const nextHeight = Math.max(120, Math.round(cardHeightDrag.startHeightPx + (event.clientY - cardHeightDrag.startY)));
+      if (nextHeight !== cardHeightDrag.currentHeightPx) {
+        cardHeightDrag = { ...cardHeightDrag, currentHeightPx: nextHeight };
+      }
+    }
     const { state } = stepBentoResize(
       cardResize,
       {
@@ -551,26 +577,39 @@
 
   function endCardResize(event: PointerEvent) {
     if (cardResize.phase === "idle") return;
+    const heightCommit = cardHeightDrag && cardHeightDrag.pointerId === event.pointerId ? cardHeightDrag : null;
+    cardHeightDrag = null;
     const { state, effects } = stepBentoResize(cardResize, {
       type: "end",
       pointerId: event.pointerId,
     });
     cardResize = state;
+    let committed = false;
     for (const effect of effects) {
       if (effect.type === "commit" && activeSessionId) {
+        committed = true;
         const clamped = clampBentoSize(
           effect.size.cols,
           Math.max(2, effect.size.rows),
           boardCols,
           Boolean(effect.size.full),
         );
-        const next = updateCanvasCard({ cards }, effect.sessionId, { size: clamped }).state.cards;
+        const patch: Partial<CanvasCard> = { size: clamped };
+        if (heightCommit && heightCommit.cardId === effect.sessionId) {
+          patch.heightPx = heightCommit.currentHeightPx;
+        }
+        const next = updateCanvasCard({ cards }, effect.sessionId, patch).state.cards;
         void commitCards(activeSessionId, next);
       }
+    }
+    if (!committed && heightCommit && activeSessionId && heightCommit.currentHeightPx !== heightCommit.startHeightPx) {
+      const next = updateCanvasCard({ cards }, heightCommit.cardId, { heightPx: heightCommit.currentHeightPx }).state.cards;
+      void commitCards(activeSessionId, next);
     }
   }
 
   function cancelCardResize() {
+    cardHeightDrag = null;
     if (cardResize.phase === "idle") return;
     const { state } = stepBentoResize(cardResize, { type: "cancel" });
     cardResize = state;
@@ -851,7 +890,7 @@
       src={card.url}
       title={card.title}
       loading="lazy"
-      sandbox="allow-scripts allow-forms"
+      sandbox="allow-scripts allow-forms allow-same-origin"
       referrerpolicy="no-referrer"
     ></iframe>
   {:else if card.kind === "widget" && card.artifactId}
@@ -1116,6 +1155,11 @@
           {@const size = effectiveCardSize(card)}
           {@const clampedCols = resolvedBentoCols(size, boardCols)}
           {@const isResizingThis = cardResize.phase === "dragging" && cardResize.sessionId === card.id}
+          {@const explicitHeightPx = card.collapsed
+            ? undefined
+            : cardHeightDrag && cardHeightDrag.cardId === card.id
+              ? cardHeightDrag.currentHeightPx
+              : card.heightPx}
           <li
             class="artifact-card"
             data-card-id={card.id}
@@ -1125,7 +1169,9 @@
             data-dragging={dragId === card.id ? "1" : "0"}
             data-drag-over={dragOverId === card.id && dragId !== card.id ? "1" : "0"}
             data-bento-size={formatBentoSpec(size)}
-            style={`grid-column: ${size.full ? "1 / -1" : `span ${clampedCols}`}; grid-row: span ${card.collapsed ? 1 : size.rows * 2};`}
+            style={explicitHeightPx !== undefined
+              ? `grid-column: ${size.full ? "1 / -1" : `span ${clampedCols}`}; grid-row: auto; height: ${explicitHeightPx}px;`
+              : `grid-column: ${size.full ? "1 / -1" : `span ${clampedCols}`}; grid-row: span ${card.collapsed ? 1 : size.rows * 2};`}
             draggable={cardResize.phase !== "dragging"}
             ondragstart={(e) => onCardDragStart(e, card)}
             ondragover={(e) => onCardDragOver(e, card)}
@@ -1761,6 +1807,10 @@
     overflow: hidden;
     background: var(--bg);
   }
+  .artifact-card[data-card-kind="app"]:not([style*="height:"]) {
+    min-height: 520px;
+  }
+
   .artifact-card__frame {
     display: block;
     width: 100%;

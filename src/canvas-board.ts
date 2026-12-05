@@ -17,6 +17,7 @@ export type CanvasCard = {
   readonly kind: CanvasCardKind;
   readonly title: string;
   readonly size: BentoSize;
+  readonly heightPx?: number;
   readonly collapsed?: boolean;
   readonly artifactId?: string;
   readonly computerId?: string;
@@ -74,11 +75,15 @@ export function sanitizeCanvasCard(raw: unknown): CanvasCard | null {
   const recordingId = cleanString(o.recordingId, 128);
   const url = cleanString(o.url, 2000);
   const screenshotSrc = cleanString(o.screenshotSrc, 2000);
+  const heightPx = typeof o.heightPx === "number" && Number.isFinite(o.heightPx)
+    ? Math.max(120, Math.round(o.heightPx))
+    : undefined;
   return {
     id,
     kind,
     title,
     size: parseSizeInput(o.size, fallback),
+    ...(heightPx !== undefined ? { heightPx } : {}),
     collapsed: Boolean(o.collapsed),
     ...(artifactId ? { artifactId } : {}),
     ...(computerId ? { computerId } : {}),
@@ -160,20 +165,30 @@ export function findCanvasCardIndex(cards: readonly CanvasCard[], target: string
 export function updateCanvasCard(
   state: CanvasBoardState,
   target: string,
-  patch: { title?: unknown; size?: unknown; collapsed?: unknown },
+  patch: { title?: unknown; size?: unknown; heightPx?: unknown; collapsed?: unknown },
 ): { state: CanvasBoardState; updated: CanvasCard | null } {
   const idx = findCanvasCardIndex(state.cards, target);
   if (idx < 0) return { state, updated: null };
   const current = state.cards[idx]!;
   const nextTitle = cleanString(patch.title, 120) ?? current.title;
   const nextSize = patch.size !== undefined ? parseSizeInput(patch.size, current.size) : current.size;
+  const nextHeightPx =
+    typeof patch.heightPx === "number" && Number.isFinite(patch.heightPx)
+      ? Math.max(120, Math.round(patch.heightPx))
+      : patch.heightPx === null
+        ? undefined
+        : current.heightPx;
   const nextCollapsed = typeof patch.collapsed === "boolean" ? patch.collapsed : current.collapsed;
   const updated: CanvasCard = {
     ...current,
     title: nextTitle,
     size: nextSize,
+    ...(nextHeightPx !== undefined ? { heightPx: nextHeightPx } : {}),
     collapsed: nextCollapsed,
   };
+  if (nextHeightPx === undefined && "heightPx" in updated) {
+    delete (updated as { heightPx?: number }).heightPx;
+  }
   const cards = state.cards.map((c, i) => (i === idx ? updated : c));
   return { state: { cards }, updated };
 }
