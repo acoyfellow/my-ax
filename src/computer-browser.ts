@@ -65,22 +65,32 @@ export function buildComputerBrowserCommand(action: ComputerBrowserAction): stri
       return [
         "if pgrep -x firefox >/dev/null 2>&1 || pgrep -f 'firefox-bin' >/dev/null 2>&1; then",
         `  DISPLAY=:1 setsid firefox --new-tab ${q} </dev/null >/dev/null 2>&1 &`,
-        `  sleep 0.2; ${FOCUS_FIREFOX}`,
+        `  sleep 0.25; ${FOCUS_FIREFOX}`,
         "else",
-        `  DISPLAY=:1 setsid firefox --width 1280 --height 800 ${q} </dev/null >/dev/null 2>&1 &`,
+        `  DISPLAY=:1 setsid firefox --kiosk --width 1280 --height 800 ${q} </dev/null >/dev/null 2>&1 &`,
+        "  sleep 1.2",
         "fi",
       ].join("\n");
     }
     case "new_tab": {
       if (action.url) {
         const q = shellQuote(action.url);
-        return `DISPLAY=:1 setsid firefox --new-tab ${q} </dev/null >/dev/null 2>&1 &`;
+        return [
+          "if pgrep -x firefox >/dev/null 2>&1 || pgrep -f 'firefox-bin' >/dev/null 2>&1; then",
+          `  DISPLAY=:1 setsid firefox --new-tab ${q} </dev/null >/dev/null 2>&1 &`,
+          `  sleep 0.25; ${FOCUS_FIREFOX}`,
+          "else",
+          `  DISPLAY=:1 setsid firefox --kiosk --width 1280 --height 800 ${q} </dev/null >/dev/null 2>&1 &`,
+          "  sleep 1.2",
+          "fi",
+        ].join("\n");
       }
       return [
         "if pgrep -x firefox >/dev/null 2>&1 || pgrep -f 'firefox-bin' >/dev/null 2>&1; then",
         `  ${FOCUS_FIREFOX}; DISPLAY=:1 xdotool key ctrl+t`,
         "else",
-        "  DISPLAY=:1 setsid firefox --width 1280 --height 800 about:blank </dev/null >/dev/null 2>&1 &",
+        "  DISPLAY=:1 setsid firefox --kiosk --width 1280 --height 800 about:blank </dev/null >/dev/null 2>&1 &",
+        "  sleep 1.2",
         "fi",
       ].join("\n");
     }

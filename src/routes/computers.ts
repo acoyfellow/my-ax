@@ -4,7 +4,7 @@ import type { AppEnv } from "../app-env";
 import type { ApiResponse } from "../types";
 import { normalizeComputerId, screenContainerPath } from "../computer-id";
 import { buildComputerBrowserCommand, parseComputerBrowserAction } from "../computer-browser";
-import { COMPUTER_SCREEN_PORT, deleteComputer, ensureComputerDisplay, getComputerRow, getNamedComputer, listNamedComputers, recordComputer, renameComputer, snapshotNamedComputer } from "../named-computer";
+import { COMPUTER_SCREEN_PORT, deleteComputer, ensureBrowserDisplay, ensureComputerDisplay, getComputerRow, getNamedComputer, listNamedComputers, recordComputer, renameComputer, snapshotNamedComputer } from "../named-computer";
 
 export function screenUpstreamUrl(requestUrl: string, containerPath: string): string {
   return `http://localhost:${COMPUTER_SCREEN_PORT}${containerPath}${new URL(requestUrl).search}`;
@@ -26,7 +26,12 @@ async function proxyScreen(c: Context<AppEnv>) {
   }
   try {
     const { sandbox } = await getNamedComputer(c.env, c.get("identity"), computerId);
-    await ensureComputerDisplay(sandbox);
+    const isBrowserMode = new URL(c.req.url).searchParams.get("mode") === "browser";
+    if (isBrowserMode) {
+      await ensureBrowserDisplay(sandbox);
+    } else {
+      await ensureComputerDisplay(sandbox);
+    }
     const upstream = new Request(screenUpstreamUrl(c.req.url, rest), c.req.raw);
     if ((c.req.header("Upgrade") ?? "").toLowerCase() === "websocket") {
       return sandbox.wsConnect(upstream, COMPUTER_SCREEN_PORT);
@@ -108,7 +113,7 @@ export function registerComputerRoutes(app: Hono<AppEnv>) {
       const computerId = normalizeComputerId(c.req.param("id"));
       await recordComputer(c.env, c.get("identity"), computerId, computerId);
       const { sandbox } = await getNamedComputer(c.env, c.get("identity"), computerId);
-      await ensureComputerDisplay(sandbox);
+      await ensureBrowserDisplay(sandbox);
       const cmd = buildComputerBrowserCommand(action);
       const out = await sandbox.exec(cmd, { cwd: "/", timeout: 20_000, env: { DISPLAY: ":1" } });
       if (out.exitCode !== 0) {

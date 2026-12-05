@@ -239,11 +239,12 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
             size,
           };
         } else {
-          const comp = await recordComputer(ctx.env, ctx.identity, requestedComputer || "desk", requestedComputer || "desk");
+          const targetId = requestedComputer || "browser";
+          const comp = await recordComputer(ctx.env, ctx.identity, targetId, targetId === "browser" ? "Browser" : targetId);
           card = {
             id: `browser:${comp.computer_id}`,
             kind: "browser",
-            title: explicitTitle ?? (url || `Browser (${comp.computer_id})`),
+            title: explicitTitle ?? (url || (comp.computer_id === "browser" ? "Browser" : `Browser (${comp.computer_id})`)),
             computerId: comp.computer_id,
             ...(url ? { url } : {}),
             size,

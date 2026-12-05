@@ -28,7 +28,7 @@ describe("card-popout", () => {
         url: "https://cloudflare.com",
         size: defaultCanvasCardSize("browser"),
       }),
-      { src: "/api/computers/desk/screen/", sandbox: null },
+      { src: "/api/computers/desk/screen/?mode=browser", sandbox: null },
     );
     assert.deepEqual(
       cardPopOutTarget({

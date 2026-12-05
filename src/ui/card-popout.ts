@@ -37,7 +37,7 @@ export function cardPopOutTarget(card: CanvasCard): { src: string; sandbox: stri
   }
   if (card.kind === "browser") {
     if (card.computerId) {
-      return { src: `/api/computers/${encodeURIComponent(card.computerId)}/screen/`, sandbox: null };
+      return { src: `/api/computers/${encodeURIComponent(card.computerId)}/screen/?mode=browser`, sandbox: null };
     }
     if (card.recordingId) {
       return { src: `/browser/replay/${encodeURIComponent(card.recordingId)}?embed=1`, sandbox: null };

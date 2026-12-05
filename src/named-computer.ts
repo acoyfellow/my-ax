@@ -90,20 +90,53 @@ async function startDisplayServer(sandbox: Sandbox) {
   throw new Error(`Xvfb did not stay up\n${failures.join("\n")}`);
 }
 
+async function isScreenPortListening(sandbox: Sandbox): Promise<boolean> {
+  const check = await sandbox.exec(
+    `python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",${COMPUTER_SCREEN_PORT}),0.5); s.close()'`,
+    { cwd: "/", timeout: 5_000, origin: "internal" },
+  ).catch(() => null);
+  return check?.exitCode === 0;
+}
+
+async function waitForScreenPort(sandbox: Sandbox, timeoutMs = 8_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await isScreenPortListening(sandbox)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return isScreenPortListening(sandbox);
+}
+
+async function ensureVoxl(sandbox: Sandbox) {
+  if (await isScreenPortListening(sandbox)) return;
+  if (await processRunning(sandbox, "voxl")) {
+    if (await waitForScreenPort(sandbox, 8_000)) return;
+  }
+  const voxl = await sandbox.startProcess(VOXL_COMMAND, { cwd: "/", env: { DISPLAY } });
+  try {
+    await voxl.waitForPort(COMPUTER_SCREEN_PORT, { mode: "tcp" });
+  } catch (error) {
+    if (await isScreenPortListening(sandbox)) return;
+    const output = await processOutput(sandbox, voxl.id);
+    if (output.includes("AddrInUse") && (await waitForScreenPort(sandbox, 3_000))) return;
+    throw new Error(`${error instanceof Error ? error.message : String(error)}${output ? `\nvoxl: ${output}` : ""}`);
+  }
+}
+
 export async function ensureComputerDisplay(sandbox: Sandbox) {
   if (!(await processRunning(sandbox, "Xvfb"))) await startDisplayServer(sandbox);
   if (!(await processRunning(sandbox, "xfce"))) {
     await sandbox.startProcess("startxfce4", { cwd: "/", env: { DISPLAY } });
   }
-  if (!(await processRunning(sandbox, "voxl "))) {
-    const voxl = await sandbox.startProcess(VOXL_COMMAND, { cwd: "/", env: { DISPLAY } });
-    try {
-      await voxl.waitForPort(COMPUTER_SCREEN_PORT, { mode: "tcp" });
-    } catch (error) {
-      const output = await processOutput(sandbox, voxl.id);
-      throw new Error(`${error instanceof Error ? error.message : String(error)}${output ? `\nvoxl: ${output}` : ""}`);
-    }
+  await ensureVoxl(sandbox);
+}
+
+export async function ensureBrowserDisplay(sandbox: Sandbox) {
+  if (!(await processRunning(sandbox, "Xvfb"))) await startDisplayServer(sandbox);
+  if (!(await processRunning(sandbox, "xfwm4"))) {
+    await sandbox.startProcess("xfwm4", { cwd: "/", env: { DISPLAY } });
   }
+  await ensureVoxl(sandbox);
 }
 
 export { getComputerRow, listNamedComputers, recordComputer, renameComputer, type ComputerRow } from "./computer-records";

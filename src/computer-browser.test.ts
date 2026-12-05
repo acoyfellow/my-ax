@@ -22,6 +22,7 @@ describe("computer-browser", () => {
     assert.deepEqual(open, { action: "open", url: "https://example.com/a'b" });
     const cmd = buildComputerBrowserCommand(open);
     assert.ok(cmd.includes("firefox --new-tab 'https://example.com/a'\\''b'"));
+    assert.ok(cmd.includes("firefox --kiosk --width 1280 --height 800 'https://example.com/a'\\''b'"));
 
     assert.ok(buildComputerBrowserCommand(parseComputerBrowserAction({ action: "back" })).includes("alt+Left"));
     assert.ok(buildComputerBrowserCommand(parseComputerBrowserAction({ action: "forward" })).includes("alt+Right"));

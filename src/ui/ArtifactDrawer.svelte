@@ -88,6 +88,7 @@
   let browserUrlDrafts = $state<Record<string, string>>({});
   let browserBusy = $state<Record<string, boolean>>({});
   let browserErrors = $state<Record<string, string | null>>({});
+  let browserPendingBoot = $state<Record<string, boolean>>({});
   let pickerError = $state<string | null>(null);
 
   let fullscreenCardId = $state<string | null>(null);
@@ -369,12 +370,12 @@
 
   async function attachLiveBrowserCard(computerId: string, initialUrl = "") {
     if (!activeSessionId) return;
-    const slug = computerId.trim() || "desk";
+    const slug = computerId.trim() || "browser";
     const trimmedUrl = initialUrl.trim();
     const card: CanvasCard = {
       id: `browser:${slug}`,
       kind: "browser",
-      title: `Browser (${slug})`,
+      title: slug === "browser" ? "Browser" : `Browser (${slug})`,
       computerId: slug,
       ...(trimmedUrl ? { url: trimmedUrl } : {}),
       size: defaultCanvasCardSize("browser"),
@@ -382,11 +383,17 @@
     if (trimmedUrl) {
       browserUrlDrafts = { ...browserUrlDrafts, [card.id]: trimmedUrl };
     }
+    browserPendingBoot = { ...browserPendingBoot, [card.id]: true };
     void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
     newBrowserUrl = "";
     picker = null;
-    if (trimmedUrl) {
-      void sendBrowserCommand(card, { action: "open", url: trimmedUrl });
+    try {
+      await sendBrowserCommand(
+        card,
+        trimmedUrl ? { action: "open", url: trimmedUrl } : { action: "new_tab" },
+      );
+    } finally {
+      browserPendingBoot = { ...browserPendingBoot, [card.id]: false };
     }
   }
 
@@ -789,14 +796,18 @@
         {#if browserErrors[card.id]}
           <div class="artifact-browser__err">{browserErrors[card.id]}</div>
         {/if}
-        <iframe
-          class="artifact-card__frame"
-          data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-          src={`/api/computers/${encodeURIComponent(card.computerId)}/screen/`}
-          title={card.title}
-          loading="lazy"
-          allow="clipboard-read; clipboard-write"
-        ></iframe>
+        {#if browserPendingBoot[card.id]}
+          <div class="artifact-card__fallback">Starting browser…</div>
+        {:else}
+          <iframe
+            class="artifact-card__frame"
+            data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+            src={`/api/computers/${encodeURIComponent(card.computerId)}/screen/?mode=browser`}
+            title={card.title}
+            loading="lazy"
+            allow="clipboard-read; clipboard-write"
+          ></iframe>
+        {/if}
       </div>
     {:else if card.recordingId}
       <iframe
@@ -995,32 +1006,18 @@
         class="artifact-picker__create"
         onsubmit={(e) => {
           e.preventDefault();
-          const targetComputer = computers[0]?.computer_id || "desk";
-          void attachLiveBrowserCard(targetComputer, newBrowserUrl);
+          void attachLiveBrowserCard("browser", newBrowserUrl);
         }}
       >
         <input
           type="text"
           bind:value={newBrowserUrl}
-          placeholder="https://… or leave blank"
+          placeholder="https://… or localhost:3000"
           aria-label="Initial URL"
         />
         <button type="submit">Open</button>
       </form>
-      {#if computers.length > 0}
-        <ul class="artifact-picker__list">
-          {#each computers as comp (comp.computer_id)}
-            <li>
-              <button type="button" onclick={() => void attachLiveBrowserCard(comp.computer_id, newBrowserUrl)}>
-                <span class="truncate">{comp.title || comp.computer_id}</span>
-                <span class="artifact-picker__meta">live browser</span>
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <p class="artifact-picker__empty">Opens a live browser on computer <code>desk</code>.</p>
-      {/if}
+      <p class="artifact-picker__empty">Opens an interactive browser tab in the sidebar.</p>
     </div>
   {:else if picker === "widget"}
     <div class="artifact-picker" data-picker="widget">
