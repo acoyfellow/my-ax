@@ -1,0 +1,1665 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { sessionState } from "@my-ax/store";
+  import Terminal from "./Terminal.svelte";
+  import { onOwnerEvent, SESSION_CANVAS_CHANGED } from "./owner-live";
+  import {
+    ARTIFACT_PANEL_DEFAULT_WIDTH,
+    ARTIFACT_PANEL_LAYOUT_KEY,
+    artifactBoardColumnsForWidth,
+    artifactDockReservation,
+    canDockArtifactPanel,
+    clampArtifactPanelWidth,
+    maxArtifactPanelWidth,
+    parseArtifactPanelLayout,
+  } from "./artifact-board";
+  import {
+    addCanvasCard,
+    defaultCanvasCardSize,
+    nextTerminalCardId,
+    removeCanvasCard,
+    reorderCanvasCards,
+    sanitizeCanvasCards,
+    updateCanvasCard,
+    type CanvasCard,
+    type CanvasCardKind,
+  } from "../canvas-board";
+  import {
+    BENTO_GAP_PX,
+    BENTO_ROW_PX,
+    clampBentoSize,
+    formatBentoLabel,
+    formatBentoSpec,
+    resolvedBentoCols,
+    type BentoResizeAxis,
+    type BentoSize,
+  } from "../bento-tile-size";
+  import {
+    INITIAL_BENTO_RESIZE_STATE,
+    stepBentoResize,
+    type BentoResizeState,
+  } from "../fsm/bento-resize";
+
+  interface ComputerOption {
+    computer_id: string;
+    title: string;
+    updated_at?: string;
+  }
+
+  interface WidgetOption {
+    id: string;
+    kind: string;
+    title: string;
+    session_id?: string;
+    updated_at?: string;
+  }
+
+  interface RecordingOption {
+    id: string;
+    session_id?: string;
+    created_at?: string;
+  }
+
+  const initialLayout =
+    typeof localStorage !== "undefined"
+      ? parseArtifactPanelLayout(localStorage.getItem(ARTIFACT_PANEL_LAYOUT_KEY))
+      : { open: false, width: ARTIFACT_PANEL_DEFAULT_WIDTH, maximized: false };
+
+  let open = $state(initialLayout.open);
+  let width = $state(initialLayout.width);
+  let maximized = $state(initialLayout.maximized);
+  let viewportWidth = $state(typeof window !== "undefined" ? window.innerWidth : 1280);
+  let panelResizing = $state(false);
+  let boardEl = $state<HTMLOListElement | null>(null);
+
+  let cards = $state<CanvasCard[]>([]);
+  let computers = $state<ComputerOption[]>([]);
+  let libraryWidgets = $state<WidgetOption[]>([]);
+  let libraryRecordings = $state<RecordingOption[]>([]);
+  let loading = $state(false);
+
+  let picker = $state<"computer" | "browser" | "widget" | null>(null);
+  let addMenuOpen = $state(false);
+  let newComputerName = $state("");
+  let creatingComputer = $state(false);
+  let pickerError = $state<string | null>(null);
+
+  let fullscreenCardId = $state<string | null>(null);
+  let dragId = $state<string | null>(null);
+  let dragOverId = $state<string | null>(null);
+  let cardResize = $state<BentoResizeState>(INITIAL_BENTO_RESIZE_STATE);
+
+  const activeSessionId = $derived(sessionState.id);
+  const docked = $derived(canDockArtifactPanel(viewportWidth));
+  const leftDockWidth = $derived.by(() => {
+    if (typeof document === "undefined") return 0;
+    const raw = getComputedStyle(document.documentElement).getPropertyValue("--sessions-dock-width").trim();
+    const parsed = Number.parseFloat(raw);
+    return Number.isFinite(parsed) ? parsed : 0;
+  });
+  const effectiveWidth = $derived(
+    maximized ? maxArtifactPanelWidth(viewportWidth) : clampArtifactPanelWidth(width, viewportWidth),
+  );
+  const dockReservation = $derived(
+    open && docked ? artifactDockReservation(effectiveWidth, viewportWidth, leftDockWidth) : 0,
+  );
+  const overlaying = $derived(open && docked && effectiveWidth > dockReservation);
+  const boardCols = $derived(artifactBoardColumnsForWidth(effectiveWidth));
+  const fullscreenCard = $derived(cards.find((c) => c.id === fullscreenCardId) ?? null);
+  const interactionBusy = $derived(panelResizing || dragId !== null || cardResize.phase === "dragging");
+
+  function persistPanelLayout() {
+    try {
+      localStorage.setItem(ARTIFACT_PANEL_LAYOUT_KEY, JSON.stringify({ open, width, maximized }));
+    } catch {}
+  }
+
+  function toggleMaximize() {
+    maximized = !maximized;
+    persistPanelLayout();
+  }
+
+  let saveSeq = 0;
+  async function commitCards(sessionId: string | null, nextCards: readonly CanvasCard[]) {
+    const clean = sanitizeCanvasCards(nextCards);
+    cards = clean;
+    if (!sessionId) return;
+    const seq = ++saveSeq;
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/canvas`, {
+        method: "PUT",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          cards: clean.map((card) => ({
+            ...card,
+            size: formatBentoSpec(card.size),
+          })),
+        }),
+      });
+      if (seq !== saveSeq || sessionId !== activeSessionId) return;
+      if (response.ok) {
+        const body = (await response.json().catch(() => null)) as { result?: { cards?: unknown } } | null;
+        if (Array.isArray(body?.result?.cards)) {
+          cards = sanitizeCanvasCards(body.result.cards);
+        }
+      }
+    } catch {}
+  }
+
+  function effectiveCardSize(card: CanvasCard): BentoSize {
+    if (cardResize.phase === "dragging" && cardResize.sessionId === card.id) {
+      return cardResize.preview;
+    }
+    if (card.collapsed) {
+      return { cols: card.size.cols, rows: 1, full: card.size.full };
+    }
+    return card.size;
+  }
+
+  let fetchEpoch = 0;
+  async function loadSessionCanvas(sessionId: string | null) {
+    const epoch = ++fetchEpoch;
+    picker = null;
+    addMenuOpen = false;
+    pickerError = null;
+    fullscreenCardId = null;
+
+    if (!sessionId) {
+      cards = [];
+      loading = false;
+      return;
+    }
+
+    loading = true;
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/canvas`, {
+        credentials: "include",
+      });
+      if (epoch !== fetchEpoch) return;
+      if (!response.ok) {
+        cards = [];
+        return;
+      }
+      const body = (await response.json().catch(() => null)) as {
+        result?: { cards?: unknown };
+      } | null;
+      if (epoch !== fetchEpoch) return;
+      cards = sanitizeCanvasCards(body?.result?.cards);
+    } catch {
+      if (epoch === fetchEpoch) cards = [];
+    } finally {
+      if (epoch === fetchEpoch) loading = false;
+    }
+  }
+
+  async function openComputerPicker() {
+    addMenuOpen = false;
+    if (picker === "computer") {
+      picker = null;
+      return;
+    }
+    picker = "computer";
+    pickerError = null;
+    try {
+      const res = await fetch("/api/computers", { credentials: "include" });
+      if (res.ok) {
+        const body = (await res.json().catch(() => null)) as { result?: { computers?: ComputerOption[] } } | null;
+        computers = body?.result?.computers ?? [];
+      }
+    } catch {}
+  }
+
+  async function openBrowserPicker() {
+    addMenuOpen = false;
+    if (picker === "browser") {
+      picker = null;
+      return;
+    }
+    picker = "browser";
+    pickerError = null;
+    try {
+      const res = await fetch("/api/browser/recordings", { credentials: "include" });
+      if (res.ok) {
+        const body = (await res.json().catch(() => null)) as { result?: { recordings?: RecordingOption[] } } | null;
+        const rows = body?.result?.recordings ?? [];
+        libraryRecordings = [...rows].sort((a, b) => {
+          const aHere = a.session_id === activeSessionId ? 0 : 1;
+          const bHere = b.session_id === activeSessionId ? 0 : 1;
+          return aHere - bHere;
+        });
+      }
+    } catch {}
+  }
+
+  async function openWidgetPicker() {
+    addMenuOpen = false;
+    if (picker === "widget") {
+      picker = null;
+      return;
+    }
+    picker = "widget";
+    pickerError = null;
+    try {
+      const res = await fetch("/api/artifacts?limit=50", { credentials: "include" });
+      if (res.ok) {
+        const body = (await res.json().catch(() => null)) as { result?: { artifacts?: WidgetOption[] } } | null;
+        const rows = (body?.result?.artifacts ?? []).filter((a) => a.kind === "svelte");
+        libraryWidgets = [...rows].sort((a, b) => {
+          const aHere = a.session_id === activeSessionId ? 0 : 1;
+          const bHere = b.session_id === activeSessionId ? 0 : 1;
+          return aHere - bHere;
+        });
+      }
+    } catch {}
+  }
+
+  function addTerminalCard() {
+    if (!activeSessionId) return;
+    addMenuOpen = false;
+    picker = null;
+    const next = nextTerminalCardId(cards);
+    const card: CanvasCard = {
+      id: next.id,
+      kind: "terminal",
+      title: next.title,
+      size: defaultCanvasCardSize("terminal"),
+    };
+    void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
+    open = true;
+    persistPanelLayout();
+  }
+
+  function attachComputerCard(comp: ComputerOption) {
+    if (!activeSessionId) return;
+    const card: CanvasCard = {
+      id: `computer:${comp.computer_id}`,
+      kind: "computer",
+      title: comp.title || comp.computer_id,
+      computerId: comp.computer_id,
+      size: defaultCanvasCardSize("computer"),
+    };
+    void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
+    picker = null;
+  }
+
+  async function createAndAttachComputer() {
+    const raw = newComputerName.trim();
+    if (!raw || creatingComputer || !activeSessionId) return;
+    const slug = raw
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+    if (!slug) {
+      pickerError = "Use letters, numbers, or dashes.";
+      return;
+    }
+    creatingComputer = true;
+    pickerError = null;
+    try {
+      const res = await fetch("/api/computers", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: slug, title: raw }),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        result?: { computer?: ComputerOption };
+        error?: { message?: string };
+      } | null;
+      if (!res.ok || !body?.result?.computer) {
+        pickerError = body?.error?.message || `Could not create computer (HTTP ${res.status})`;
+        return;
+      }
+      const created = body.result.computer;
+      computers = [created, ...computers.filter((c) => c.computer_id !== created.computer_id)];
+      newComputerName = "";
+      attachComputerCard(created);
+    } catch (err) {
+      pickerError = err instanceof Error ? err.message : String(err);
+    } finally {
+      creatingComputer = false;
+    }
+  }
+
+  function attachBrowserCard(rec: RecordingOption) {
+    if (!activeSessionId) return;
+    const card: CanvasCard = {
+      id: `browser:${rec.id}`,
+      kind: "browser",
+      title: "Browser replay",
+      recordingId: rec.id,
+      size: defaultCanvasCardSize("browser"),
+    };
+    void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
+    picker = null;
+  }
+
+  function attachWidgetCard(art: WidgetOption) {
+    if (!activeSessionId) return;
+    const card: CanvasCard = {
+      id: `widget:${art.id}`,
+      kind: "widget",
+      title: art.title || "Widget",
+      artifactId: art.id,
+      size: defaultCanvasCardSize("widget"),
+    };
+    void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
+    picker = null;
+  }
+
+  function removeCard(card: CanvasCard) {
+    if (!activeSessionId) return;
+    if (fullscreenCardId === card.id) fullscreenCardId = null;
+    void commitCards(activeSessionId, removeCanvasCard({ cards }, card.id).state.cards);
+  }
+
+  function clearAllCards() {
+    if (!activeSessionId) return;
+    addMenuOpen = false;
+    picker = null;
+    fullscreenCardId = null;
+    void commitCards(activeSessionId, []);
+  }
+
+  function toggleCollapse(card: CanvasCard) {
+    if (!activeSessionId) return;
+    const next = updateCanvasCard({ cards }, card.id, { collapsed: !card.collapsed }).state.cards;
+    void commitCards(activeSessionId, next);
+  }
+
+  function onCardDragStart(event: DragEvent, card: CanvasCard) {
+    if (cardResize.phase === "dragging") {
+      event.preventDefault();
+      return;
+    }
+    dragId = card.id;
+    dragOverId = card.id;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", card.id);
+    }
+  }
+
+  function onCardDragOver(event: DragEvent, card: CanvasCard) {
+    if (!dragId || dragId === card.id) return;
+    event.preventDefault();
+    dragOverId = card.id;
+  }
+
+  function onCardDrop(event: DragEvent, target: CanvasCard) {
+    event.preventDefault();
+    const fromId = dragId;
+    dragId = null;
+    dragOverId = null;
+    if (!fromId || fromId === target.id || !activeSessionId) return;
+    const ids = cards.map((c) => c.id);
+    const fromIdx = ids.indexOf(fromId);
+    const toIdx = ids.indexOf(target.id);
+    if (fromIdx < 0 || toIdx < 0) return;
+    ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, fromId);
+    void commitCards(activeSessionId, reorderCanvasCards({ cards }, ids).cards);
+  }
+
+  function onCardDragEnd() {
+    dragId = null;
+    dragOverId = null;
+  }
+
+  function startCardResize(event: PointerEvent, card: CanvasCard, axis: BentoResizeAxis) {
+    if (event.button !== 0 || card.collapsed) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.currentTarget as HTMLElement | null;
+    target?.setPointerCapture?.(event.pointerId);
+    const listRect = boardEl?.getBoundingClientRect();
+    const cols = boardCols;
+    const colWidth = listRect ? (listRect.width - BENTO_GAP_PX * Math.max(0, cols - 1)) / cols : 180;
+    const { state } = stepBentoResize(cardResize, {
+      type: "start",
+      pointerId: event.pointerId,
+      sessionId: card.id,
+      axis,
+      startSize: card.size,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      colWidth,
+      maxCols: cols,
+    });
+    cardResize = state;
+  }
+
+  function moveCardResize(event: PointerEvent) {
+    if (cardResize.phase === "idle") return;
+    const { state } = stepBentoResize(
+      cardResize,
+      {
+        type: "move",
+        pointerId: event.pointerId,
+        clientX: event.clientX,
+        clientY: event.clientY,
+      },
+      BENTO_ROW_PX,
+      BENTO_GAP_PX,
+    );
+    if (state !== cardResize) cardResize = state;
+  }
+
+  function endCardResize(event: PointerEvent) {
+    if (cardResize.phase === "idle") return;
+    const { state, effects } = stepBentoResize(cardResize, {
+      type: "end",
+      pointerId: event.pointerId,
+    });
+    cardResize = state;
+    for (const effect of effects) {
+      if (effect.type === "commit" && activeSessionId) {
+        const clamped = clampBentoSize(
+          effect.size.cols,
+          Math.max(2, effect.size.rows),
+          boardCols,
+          Boolean(effect.size.full),
+        );
+        const next = updateCanvasCard({ cards }, effect.sessionId, { size: clamped }).state.cards;
+        void commitCards(activeSessionId, next);
+      }
+    }
+  }
+
+  function cancelCardResize() {
+    if (cardResize.phase === "idle") return;
+    const { state } = stepBentoResize(cardResize, { type: "cancel" });
+    cardResize = state;
+  }
+
+  function onResizeHandleKeydown(event: KeyboardEvent, card: CanvasCard) {
+    if (!activeSessionId || card.collapsed) return;
+    const cur = card.size;
+    let next: BentoSize | null = null;
+    if (event.key === "ArrowRight") next = clampBentoSize(resolvedBentoCols(cur, boardCols) + 1, cur.rows, boardCols, false);
+    else if (event.key === "ArrowLeft") next = clampBentoSize(resolvedBentoCols(cur, boardCols) - 1, cur.rows, boardCols, false);
+    else if (event.key === "ArrowDown") next = clampBentoSize(cur.cols, cur.rows + 1, boardCols, Boolean(cur.full));
+    else if (event.key === "ArrowUp") next = clampBentoSize(cur.cols, Math.max(2, cur.rows - 1), boardCols, Boolean(cur.full));
+    else if (event.key === "r" || event.key === "R") next = defaultCanvasCardSize(card.kind);
+    if (!next) return;
+    event.preventDefault();
+    const updated = updateCanvasCard({ cards }, card.id, { size: next }).state.cards;
+    void commitCards(activeSessionId, updated);
+  }
+
+  let panelDragStartX = 0;
+  let panelDragStartWidth = ARTIFACT_PANEL_DEFAULT_WIDTH;
+
+  function startPanelResize(event: PointerEvent) {
+    if (event.button !== 0 || !docked) return;
+    event.preventDefault();
+    const target = event.currentTarget as HTMLElement | null;
+    target?.setPointerCapture?.(event.pointerId);
+    panelResizing = true;
+    panelDragStartX = event.clientX;
+    panelDragStartWidth = effectiveWidth;
+    if (maximized) {
+      width = effectiveWidth;
+      maximized = false;
+    }
+  }
+
+  function movePanelResize(event: PointerEvent) {
+    if (!panelResizing) return;
+    const delta = panelDragStartX - event.clientX;
+    width = clampArtifactPanelWidth(panelDragStartWidth + delta, viewportWidth);
+  }
+
+  function endPanelResize() {
+    if (!panelResizing) return;
+    panelResizing = false;
+    persistPanelLayout();
+  }
+
+  function toggleOpen() {
+    open = !open;
+    persistPanelLayout();
+  }
+
+  function closeDrawer() {
+    open = false;
+    picker = null;
+    addMenuOpen = false;
+    persistPanelLayout();
+  }
+
+  function toggleAddMenu() {
+    addMenuOpen = !addMenuOpen;
+    if (addMenuOpen) picker = null;
+  }
+
+  $effect(() => {
+    void loadSessionCanvas(activeSessionId);
+  });
+
+  $effect(() => {
+    if (typeof document === "undefined") return;
+    const dockPx = open && docked ? `${dockReservation}px` : "0px";
+    document.documentElement.style.setProperty("--artifacts-dock-width", dockPx);
+  });
+
+  $effect(() => {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(
+      new CustomEvent("my-ax:artifacts-state", {
+        detail: { sessionId: activeSessionId, count: cards.length, open },
+      }),
+    );
+  });
+
+  onMount(() => {
+    const onResize = () => {
+      viewportWidth = window.innerWidth;
+    };
+    const onToggle = () => toggleOpen();
+    const onOpen = () => {
+      if (!open) {
+        open = true;
+        persistPanelLayout();
+      }
+    };
+    const stopCanvasLive = onOwnerEvent(SESSION_CANVAS_CHANGED, (payload) => {
+      const targetId = typeof payload?.sessionId === "string" ? payload.sessionId : "";
+      if (!targetId || targetId !== activeSessionId) return;
+      if (Array.isArray(payload?.cards)) {
+        cards = sanitizeCanvasCards(payload.cards);
+        if (fullscreenCardId && !cards.some((c) => c.id === fullscreenCardId)) {
+          fullscreenCardId = null;
+        }
+      }
+      if (payload?.open === true && !open) {
+        open = true;
+        persistPanelLayout();
+      } else if (payload?.open === false && open) {
+        open = false;
+        persistPanelLayout();
+      }
+    });
+    const onKeydown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === ".") {
+        event.preventDefault();
+        toggleOpen();
+      } else if (event.key === "Escape") {
+        if (fullscreenCardId) {
+          fullscreenCardId = null;
+        } else if (addMenuOpen) {
+          addMenuOpen = false;
+        } else if (picker) {
+          picker = null;
+        } else if (cardResize.phase !== "idle") {
+          cancelCardResize();
+        } else if (open && !docked) {
+          closeDrawer();
+        }
+      }
+    };
+    window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("my-ax:artifacts-toggle", onToggle);
+    window.addEventListener("my-ax:artifacts-open", onOpen);
+    window.addEventListener("keydown", onKeydown);
+    return () => {
+      stopCanvasLive();
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("my-ax:artifacts-toggle", onToggle);
+      window.removeEventListener("my-ax:artifacts-open", onOpen);
+      window.removeEventListener("keydown", onKeydown);
+      document.documentElement.style.setProperty("--artifacts-dock-width", "0px");
+    };
+  });
+</script>
+
+{#snippet kindIcon(kind: CanvasCardKind)}
+  {#if kind === "terminal"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+  {:else if kind === "computer"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+  {:else if kind === "browser"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+  {:else}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+  {/if}
+{/snippet}
+
+{#snippet cardBody(card: CanvasCard, isFullscreen: boolean)}
+  {#if card.kind === "terminal"}
+    <div class="artifact-card__terminal">
+      <Terminal onClose={() => removeCard(card)} />
+    </div>
+  {:else if card.kind === "computer" && card.computerId}
+    <iframe
+      class="artifact-card__frame"
+      data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+      src={`/api/computers/${encodeURIComponent(card.computerId)}/screen/`}
+      title={card.title}
+      loading="lazy"
+      allow="clipboard-read; clipboard-write"
+    ></iframe>
+  {:else if card.kind === "browser"}
+    {#if card.recordingId}
+      <iframe
+        class="artifact-card__frame"
+        data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+        src={`/browser/replay/${encodeURIComponent(card.recordingId)}?embed=1`}
+        title={card.title}
+        loading="lazy"
+        referrerpolicy="no-referrer"
+      ></iframe>
+    {:else if card.screenshotSrc}
+      <div class="artifact-card__media">
+        {#if card.url}<div class="artifact-card__url">{card.url}</div>{/if}
+        <img src={card.screenshotSrc} alt={card.title} />
+      </div>
+    {:else}
+      <div class="artifact-card__fallback">{card.url || "Browser run"}</div>
+    {/if}
+  {:else if card.kind === "widget" && card.artifactId}
+    <iframe
+      class="artifact-card__frame"
+      data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+      src={`/api/artifacts/${encodeURIComponent(card.artifactId)}/preview?inline=1`}
+      title={card.title}
+      loading="lazy"
+      sandbox="allow-scripts"
+      referrerpolicy="no-referrer"
+    ></iframe>
+  {:else}
+    <div class="artifact-card__fallback">Panel unavailable</div>
+  {/if}
+{/snippet}
+
+{#if open && !docked}
+  <button
+    type="button"
+    class="artifact-drawer__scrim"
+    aria-label="Close right drawer"
+    onclick={closeDrawer}
+  ></button>
+{/if}
+
+<aside
+  id="artifacts-panel"
+  class="artifact-drawer"
+  data-open={open ? "1" : "0"}
+  data-docked={docked ? "1" : "0"}
+  data-maximized={maximized ? "1" : "0"}
+  data-overlaying={overlaying ? "1" : "0"}
+  data-resizing={panelResizing ? "1" : "0"}
+  style={`width: ${docked ? `${effectiveWidth}px` : "min(95vw, 560px)"}; --board-cols: ${boardCols};`}
+  aria-label="Workspace canvas"
+  aria-hidden={!open}
+  inert={!open}
+>
+  {#if docked}
+    <div
+      class="artifact-drawer__edge"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize right drawer"
+      title="Drag to resize (double-click to maximize)"
+      ondblclick={toggleMaximize}
+      onpointerdown={startPanelResize}
+      onpointermove={movePanelResize}
+      onpointerup={endPanelResize}
+      onpointercancel={endPanelResize}
+    ></div>
+  {/if}
+
+  <header class="artifact-drawer__header">
+    <div class="artifact-add-wrap">
+      <button
+        type="button"
+        class="artifact-drawer__plus-btn"
+        data-canvas-add
+        disabled={!activeSessionId}
+        aria-label="Add to canvas"
+        aria-haspopup="menu"
+        aria-expanded={addMenuOpen}
+        title="Add"
+        onclick={toggleAddMenu}
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+      </button>
+
+      {#if addMenuOpen}
+        <div class="artifact-add-menu" role="menu" data-canvas-add-menu>
+          <button type="button" role="menuitem" onclick={addTerminalCard}>
+            <span class="artifact-add-menu__icon">{@render kindIcon("terminal")}</span>
+            <span class="artifact-add-menu__copy">
+              <strong>Terminal</strong>
+              <span>Live workspace shell</span>
+            </span>
+          </button>
+          <button type="button" role="menuitem" onclick={openComputerPicker}>
+            <span class="artifact-add-menu__icon">{@render kindIcon("computer")}</span>
+            <span class="artifact-add-menu__copy">
+              <strong>Computer</strong>
+              <span>Linux desktop display</span>
+            </span>
+          </button>
+          <button type="button" role="menuitem" onclick={openBrowserPicker}>
+            <span class="artifact-add-menu__icon">{@render kindIcon("browser")}</span>
+            <span class="artifact-add-menu__copy">
+              <strong>Browser</strong>
+              <span>Session replays</span>
+            </span>
+          </button>
+          <button type="button" role="menuitem" onclick={openWidgetPicker}>
+            <span class="artifact-add-menu__icon">{@render kindIcon("widget")}</span>
+            <span class="artifact-add-menu__copy">
+              <strong>Widget</strong>
+              <span>Interactive Svelte view</span>
+            </span>
+          </button>
+          {#if cards.length > 0}
+            <hr class="artifact-add-menu__sep" />
+            <button type="button" role="menuitem" data-canvas-clear-all onclick={clearAllCards}>
+              <span class="artifact-add-menu__copy">
+                <strong>Close all</strong>
+                <span>Clear this board</span>
+              </span>
+            </button>
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    <div class="artifact-drawer__head-actions">
+      {#if docked}
+        <button
+          type="button"
+          class="artifact-drawer__icon-btn"
+          data-artifacts-maximize
+          aria-label={maximized ? "Restore drawer width" : "Maximize drawer"}
+          title={maximized ? "Restore width" : "Maximize (95%)"}
+          aria-pressed={maximized}
+          onclick={toggleMaximize}
+        >
+          {#if maximized}
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          {:else}
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          {/if}
+        </button>
+      {/if}
+      <button type="button" class="artifact-drawer__icon-btn" aria-label="Close right drawer" title="Close (⌘.)" onclick={closeDrawer}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+  </header>
+
+  {#if picker === "computer"}
+    <div class="artifact-picker" data-picker="computer">
+      <div class="artifact-picker__head">
+        <span>Computer</span>
+        <button type="button" class="artifact-drawer__icon-btn" aria-label="Close picker" onclick={() => { picker = null; }}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <form class="artifact-picker__create" onsubmit={(e) => { e.preventDefault(); void createAndAttachComputer(); }}>
+        <input
+          type="text"
+          bind:value={newComputerName}
+          placeholder="New computer name (e.g. desk)"
+          aria-label="New computer name"
+        />
+        <button type="submit" disabled={creatingComputer || !newComputerName.trim()}>Add</button>
+      </form>
+      {#if pickerError}<p class="artifact-picker__err">{pickerError}</p>{/if}
+      {#if computers.length > 0}
+        <ul class="artifact-picker__list">
+          {#each computers as comp (comp.computer_id)}
+            <li>
+              <button type="button" onclick={() => attachComputerCard(comp)}>
+                <span class="truncate">{comp.title || comp.computer_id}</span>
+                <span class="artifact-picker__meta">{comp.computer_id}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="artifact-picker__empty">No saved computers yet. Enter a name above to create one.</p>
+      {/if}
+    </div>
+  {:else if picker === "browser"}
+    <div class="artifact-picker" data-picker="browser">
+      <div class="artifact-picker__head">
+        <span>Browser</span>
+        <button type="button" class="artifact-drawer__icon-btn" aria-label="Close picker" onclick={() => { picker = null; }}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      {#if libraryRecordings.length > 0}
+        <ul class="artifact-picker__list">
+          {#each libraryRecordings as rec (rec.id)}
+            <li>
+              <button type="button" onclick={() => attachBrowserCard(rec)}>
+                <span class="truncate">Replay {rec.id.slice(0, 12)}</span>
+                <span class="artifact-picker__meta">{rec.session_id === activeSessionId ? "this chat" : (rec.created_at ? rec.created_at.slice(0, 16) : "replay")}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="artifact-picker__empty">No browser replays recorded yet.</p>
+      {/if}
+    </div>
+  {:else if picker === "widget"}
+    <div class="artifact-picker" data-picker="widget">
+      <div class="artifact-picker__head">
+        <span>Widget</span>
+        <button type="button" class="artifact-drawer__icon-btn" aria-label="Close picker" onclick={() => { picker = null; }}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      {#if libraryWidgets.length > 0}
+        <ul class="artifact-picker__list">
+          {#each libraryWidgets as art (art.id)}
+            <li>
+              <button type="button" onclick={() => attachWidgetCard(art)}>
+                <span class="truncate">{art.title || "Untitled widget"}</span>
+                <span class="artifact-picker__meta">{art.session_id === activeSessionId ? "this chat" : "widget"}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="artifact-picker__empty">No Svelte widgets yet. Ask the agent to build one.</p>
+      {/if}
+    </div>
+  {/if}
+
+  <div class="artifact-drawer__scroll" data-empty={cards.length === 0 ? "1" : "0"} onclick={() => { if (addMenuOpen) addMenuOpen = false; }}>
+    {#if cards.length === 0 && !loading}
+      <div class="canvas-empty" data-testid="artifact-board-empty">
+        <div class="canvas-empty__grid">
+          <button type="button" class="canvas-starter" disabled={!activeSessionId} onclick={addTerminalCard}>
+            <span class="canvas-starter__icon">{@render kindIcon("terminal")}</span>
+            <span class="canvas-starter__title">Terminal</span>
+            <span class="canvas-starter__sub">Live workspace shell</span>
+          </button>
+          <button type="button" class="canvas-starter" disabled={!activeSessionId} onclick={openComputerPicker}>
+            <span class="canvas-starter__icon">{@render kindIcon("computer")}</span>
+            <span class="canvas-starter__title">Computer</span>
+            <span class="canvas-starter__sub">Linux desktop display</span>
+          </button>
+          <button type="button" class="canvas-starter" disabled={!activeSessionId} onclick={openBrowserPicker}>
+            <span class="canvas-starter__icon">{@render kindIcon("browser")}</span>
+            <span class="canvas-starter__title">Browser</span>
+            <span class="canvas-starter__sub">Session replays</span>
+          </button>
+          <button type="button" class="canvas-starter" disabled={!activeSessionId} onclick={openWidgetPicker}>
+            <span class="canvas-starter__icon">{@render kindIcon("widget")}</span>
+            <span class="canvas-starter__title">Widget</span>
+            <span class="canvas-starter__sub">Interactive Svelte view</span>
+          </button>
+        </div>
+      </div>
+    {:else}
+      <ol
+        bind:this={boardEl}
+        class="artifact-board"
+        data-testid="artifact-board"
+        data-board-cols={boardCols}
+      >
+        {#each cards as card (card.id)}
+          {@const size = effectiveCardSize(card)}
+          {@const clampedCols = resolvedBentoCols(size, boardCols)}
+          {@const isResizingThis = cardResize.phase === "dragging" && cardResize.sessionId === card.id}
+          <li
+            class="artifact-card"
+            data-card-id={card.id}
+            data-card-kind={card.kind}
+            data-collapsed={card.collapsed ? "1" : "0"}
+            data-resizing={isResizingThis ? "1" : "0"}
+            data-dragging={dragId === card.id ? "1" : "0"}
+            data-drag-over={dragOverId === card.id && dragId !== card.id ? "1" : "0"}
+            data-bento-size={formatBentoSpec(size)}
+            style={`grid-column: ${size.full ? "1 / -1" : `span ${clampedCols}`}; grid-row: span ${card.collapsed ? 1 : size.rows * 2};`}
+            draggable={cardResize.phase !== "dragging"}
+            ondragstart={(e) => onCardDragStart(e, card)}
+            ondragover={(e) => onCardDragOver(e, card)}
+            ondrop={(e) => onCardDrop(e, card)}
+            ondragend={onCardDragEnd}
+          >
+            <header class="artifact-card__head">
+              <span class="artifact-card__grip" title="Drag to reorder" aria-hidden="true">
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="4" r="1.2"/><circle cx="11" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="11" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="11" cy="12" r="1.2"/></svg>
+              </span>
+              <span class="artifact-card__icon">{@render kindIcon(card.kind)}</span>
+              <span class="artifact-card__name" title={card.title}>{card.title}</span>
+              <span class="artifact-card__kind">{card.kind}</span>
+              <div class="artifact-card__actions">
+                {#if card.kind === "widget" && card.artifactId}
+                  <a
+                    class="artifact-card__btn"
+                    href={`/apps/${encodeURIComponent(card.artifactId)}`}
+                    target="_blank"
+                    rel="noopener"
+                    title="Open standalone app"
+                    aria-label={`Open ${card.title} standalone`}
+                    onclick={(e) => e.stopPropagation()}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                  </a>
+                {/if}
+                <button
+                  type="button"
+                  class="artifact-card__btn"
+                  title={card.collapsed ? "Expand card" : "Collapse card"}
+                  aria-label={card.collapsed ? `Expand ${card.title}` : `Collapse ${card.title}`}
+                  onclick={() => toggleCollapse(card)}
+                >
+                  {#if card.collapsed}
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                  {:else}
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
+                  {/if}
+                </button>
+                <button
+                  type="button"
+                  class="artifact-card__btn"
+                  title="Fullscreen"
+                  aria-label={`Fullscreen ${card.title}`}
+                  onclick={() => { fullscreenCardId = card.id; }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                </button>
+                <button
+                  type="button"
+                  class="artifact-card__btn"
+                  title="Remove from board"
+                  aria-label={`Remove ${card.title}`}
+                  onclick={() => removeCard(card)}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+              </div>
+            </header>
+
+            {#if !card.collapsed}
+              <div class="artifact-card__body">
+                {@render cardBody(card, false)}
+              </div>
+
+              {#if isResizingThis}
+                <span class="artifact-size-pill" aria-live="polite">{formatBentoLabel(size, boardCols)}</span>
+              {/if}
+
+              <button
+                type="button"
+                class="bento-handle bento-handle--right"
+                tabindex={-1}
+                aria-hidden="true"
+                onpointerdown={(e) => startCardResize(e, card, "right")}
+                onpointermove={moveCardResize}
+                onpointerup={endCardResize}
+                onpointercancel={cancelCardResize}
+              ></button>
+              <button
+                type="button"
+                class="bento-handle bento-handle--bottom"
+                tabindex={-1}
+                aria-hidden="true"
+                onpointerdown={(e) => startCardResize(e, card, "bottom")}
+                onpointermove={moveCardResize}
+                onpointerup={endCardResize}
+                onpointercancel={cancelCardResize}
+              ></button>
+              <button
+                type="button"
+                class="bento-handle bento-handle--corner"
+                aria-label={`Resize ${card.title} (${formatBentoLabel(size, boardCols)}). Drag or use arrow keys, press R to reset.`}
+                title={`Drag to resize (${formatBentoLabel(size, boardCols)})`}
+                onpointerdown={(e) => startCardResize(e, card, "both")}
+                onpointermove={moveCardResize}
+                onpointerup={endCardResize}
+                onpointercancel={cancelCardResize}
+                onkeydown={(e) => onResizeHandleKeydown(e, card)}
+              ></button>
+            {/if}
+          </li>
+        {/each}
+      </ol>
+    {/if}
+  </div>
+</aside>
+
+{#if fullscreenCard}
+  <div class="artifact-fullscreen" role="dialog" aria-modal="true" aria-label={fullscreenCard.title}>
+    <header class="artifact-fullscreen__head">
+      <span class="artifact-card__icon">{@render kindIcon(fullscreenCard.kind)}</span>
+      <strong>{fullscreenCard.title}</strong>
+      <span class="artifact-card__kind">{fullscreenCard.kind}</span>
+      <button type="button" class="artifact-add-btn" onclick={() => { fullscreenCardId = null; }}>
+        Close (Esc)
+      </button>
+    </header>
+    <div class="artifact-fullscreen__body">
+      {@render cardBody(fullscreenCard, true)}
+    </div>
+  </div>
+{/if}
+
+<style>
+  .artifact-drawer__scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 46;
+    border: 0;
+    padding: 0;
+    background: rgb(0 0 0 / 0.32);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
+  .artifact-drawer {
+    position: fixed;
+    z-index: 47;
+    top: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-alt);
+    color: var(--fg);
+    border-left: 1px solid var(--line);
+    transform: translateX(100%);
+    transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .artifact-drawer[data-open="1"] {
+    transform: translateX(0);
+  }
+  .artifact-drawer[data-overlaying="1"] {
+    z-index: 48;
+    box-shadow: -12px 0 32px rgb(0 0 0 / 0.16);
+  }
+  .artifact-drawer[data-resizing="1"] {
+    transition: none;
+    user-select: none;
+  }
+  .artifact-drawer__head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .artifact-drawer { transition: none; }
+  }
+  .artifact-drawer__edge {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -4px;
+    width: 8px;
+    cursor: col-resize;
+    z-index: 5;
+  }
+  .artifact-drawer__edge:hover::after,
+  .artifact-drawer[data-resizing="1"] .artifact-drawer__edge::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 2px;
+    background: var(--brand);
+    opacity: 0.7;
+  }
+  .artifact-drawer__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: var(--appbar-height, 52px);
+    padding: 0 10px 0 10px;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+  }
+  .artifact-add-wrap {
+    position: relative;
+  }
+  .artifact-drawer__plus-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg);
+    cursor: pointer;
+  }
+  .artifact-drawer__plus-btn:hover:not(:disabled),
+  .artifact-drawer__plus-btn[aria-expanded="true"] {
+    border-color: var(--fg-mut);
+  }
+  .artifact-drawer__plus-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .artifact-add-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 20;
+    width: 224px;
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .artifact-add-menu button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--fg);
+    text-align: left;
+    cursor: pointer;
+  }
+  .artifact-add-menu button:hover {
+    background: var(--bg-alt);
+  }
+  .artifact-add-menu__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-alt);
+    color: var(--fg-mut);
+    flex: none;
+  }
+  .artifact-add-menu__copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .artifact-add-menu__copy strong {
+    font-size: 12.5px;
+    font-weight: 550;
+    line-height: 1.25;
+  }
+  .artifact-add-menu__copy span {
+    font-size: 11px;
+    color: var(--fg-mut);
+    line-height: 1.25;
+  }
+  .artifact-add-menu__sep {
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: 3px 4px;
+  }
+  .artifact-drawer__icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-mut);
+    cursor: pointer;
+  }
+  .artifact-drawer__icon-btn:hover {
+    background: var(--bg);
+    color: var(--fg);
+  }
+  .artifact-add-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    line-height: 1.3;
+  }
+  .artifact-add-btn:hover:not(:disabled) {
+    border-color: var(--fg-mut);
+  }
+  .artifact-picker {
+    padding: 8px 12px 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: none;
+  }
+  .artifact-picker__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--fg-mut);
+  }
+  .artifact-picker__create {
+    display: flex;
+    gap: 6px;
+  }
+  .artifact-picker__create input {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-alt);
+    color: var(--fg);
+    font-size: 12px;
+  }
+  .artifact-picker__create button {
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-alt);
+    color: var(--fg);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .artifact-picker__err {
+    margin: 0;
+    font-size: 11.5px;
+    color: #ef4444;
+  }
+  .artifact-picker__empty {
+    margin: 0;
+    font-size: 12px;
+    color: var(--fg-mut);
+  }
+  .artifact-picker__list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 168px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .artifact-picker__list button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .artifact-picker__list button:hover {
+    background: var(--bg-alt);
+    border-color: var(--line);
+  }
+  .artifact-picker__meta {
+    font-size: 10.5px;
+    color: var(--fg-mut);
+    flex: none;
+  }
+  .artifact-drawer__scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px;
+  }
+  .artifact-drawer__scroll[data-empty="1"] {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 20px;
+    background-image: radial-gradient(circle, var(--line) 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+  .canvas-empty {
+    width: 100%;
+    max-width: 360px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .canvas-empty__grid {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .canvas-starter {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 14px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 140ms ease, transform 140ms ease;
+  }
+  .canvas-starter:hover:not(:disabled) {
+    border-color: var(--fg-mut);
+    transform: translateY(-1px);
+  }
+  .canvas-starter:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .canvas-starter__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--bg-alt);
+    color: var(--fg);
+    margin-bottom: 6px;
+  }
+  .canvas-starter__title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+    line-height: 1.25;
+  }
+  .canvas-starter__sub {
+    font-size: 11.5px;
+    color: var(--fg-mut);
+    line-height: 1.3;
+  }
+  .artifact-board {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(var(--board-cols, 1), minmax(0, 1fr));
+    grid-auto-rows: 36px;
+    grid-auto-flow: dense;
+    gap: 8px;
+  }
+  .artifact-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  .artifact-card[data-drag-over="1"] {
+    outline: 2px solid var(--brand);
+    outline-offset: -2px;
+  }
+  .artifact-card[data-dragging="1"] {
+    opacity: 0.45;
+  }
+  .artifact-card[data-resizing="1"] {
+    outline: 2px solid var(--brand);
+    outline-offset: -1px;
+    z-index: 4;
+  }
+  .artifact-card__head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-alt);
+    flex: none;
+    min-height: 34px;
+  }
+  .artifact-card[data-collapsed="1"] .artifact-card__head {
+    border-bottom: 0;
+    flex: 1;
+  }
+  .artifact-card__grip {
+    display: inline-flex;
+    color: var(--fg-mut);
+    opacity: 0.55;
+    cursor: grab;
+    flex: none;
+  }
+  .artifact-card__icon {
+    display: inline-flex;
+    color: var(--fg-mut);
+    flex: none;
+  }
+  .artifact-card__name {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+  }
+  .artifact-card__kind {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--fg-mut);
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    flex: none;
+  }
+  .artifact-card__actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+  }
+  .artifact-card__btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--fg-mut);
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .artifact-card__btn:hover {
+    background: var(--bg);
+    color: var(--fg);
+  }
+  .artifact-card__body {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .artifact-card__frame {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: var(--bg);
+  }
+  .artifact-card__frame[data-dragging="1"] {
+    pointer-events: none;
+  }
+  .artifact-card__terminal {
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .artifact-card__terminal :global(.inline-terminal) {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .artifact-card__terminal :global(.term-bar) {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  .artifact-card__terminal :global(.term-bar .term-btn:last-child) {
+    display: none;
+  }
+  .artifact-card__terminal :global(.term-host) {
+    flex: 1;
+    min-width: 0;
+    min-height: 120px;
+  }
+  .artifact-card__media {
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+  }
+  .artifact-card__media img {
+    width: 100%;
+    height: auto;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+  }
+  .artifact-card__url {
+    font-size: 11px;
+    color: var(--fg-mut);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .artifact-card__fallback {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    padding: 12px;
+    font-size: 12px;
+    color: var(--fg-mut);
+    text-align: center;
+  }
+  .artifact-size-pill {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    z-index: 6;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--fg);
+    color: var(--bg);
+    font-size: 10.5px;
+    font-weight: 600;
+    pointer-events: none;
+  }
+  .bento-handle {
+    position: absolute;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    z-index: 4;
+  }
+  .bento-handle--right {
+    top: 34px;
+    right: 0;
+    bottom: 14px;
+    width: 8px;
+    cursor: ew-resize;
+  }
+  .bento-handle--bottom {
+    left: 10px;
+    right: 14px;
+    bottom: 0;
+    height: 8px;
+    cursor: ns-resize;
+  }
+  .bento-handle--corner {
+    right: 0;
+    bottom: 0;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+  }
+  .bento-handle--corner::after {
+    content: "";
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid var(--fg-mut);
+    border-bottom: 1.5px solid var(--fg-mut);
+    opacity: 0.45;
+    border-radius: 0 0 2px 0;
+  }
+  .artifact-card:hover .bento-handle--corner::after,
+  .bento-handle--corner:focus-visible::after {
+    opacity: 0.95;
+  }
+  .artifact-fullscreen {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--fg);
+  }
+  .artifact-fullscreen__head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-alt);
+    flex: none;
+  }
+  .artifact-fullscreen__head strong {
+    font-size: 13px;
+    margin-right: auto;
+  }
+  .artifact-fullscreen__body {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+</style>

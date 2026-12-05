@@ -9,6 +9,7 @@
   //
   import { onMount } from "svelte";
   import AppShell from "./AppShell.svelte";
+  import ArtifactDrawer from "./ArtifactDrawer.svelte";
   import Chat from "./Chat.svelte";
   import Sessions from "./Sessions.svelte";
   import Settings from "./Settings.svelte";
@@ -88,7 +89,7 @@
   </div>
 {/if}
 
-<div class="h-full flex flex-col">
+<div class="h-full flex flex-col sessions-content-motion" style="padding-right: var(--artifacts-dock-width, 0px)">
   <AppShell {identityEmail} />
   <div class="flex-1 min-h-0 flex flex-col" class:sessions-content-motion={true} style="padding-left: var(--sessions-dock-width, 0px); padding-right: calc(var(--attention-dock-width, 0px) + var(--inspector-dock-width, 0px))">
     <Chat />
@@ -96,6 +97,7 @@
 </div>
 
 <Sessions />
+<ArtifactDrawer />
 <Settings {identityEmail} {initialTheme} />
 
 <!-- Panels Settings relocates into its Connections tab (same mechanism as prod). -->

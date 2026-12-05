@@ -23,10 +23,13 @@ test("the empty branch of the conversation list renders the archive toggle", () 
   assert.match(emptyBranch, /emptyListView\(showArchived\)/);
 });
 
-test("tile size options are icons with spoken labels, so long words never overlap", async () => {
+test("tile resize handles carry spoken labels and menu stays wide enough", async () => {
   const { readFileSync } = await import("node:fs");
   const sessions = readFileSync(new URL("./Sessions.svelte", import.meta.url), "utf8");
-  assert.match(sessions, /aria-label=\{`\$\{PIN_SIZE_LABEL\[size\]\} tile`\}.*\{@render pinSizeIcon\(size\)\}<\/button>/);
+  assert.match(sessions, /data-bento-handle="right"/);
+  assert.match(sessions, /data-bento-handle="bottom"/);
+  assert.match(sessions, /data-bento-handle="corner"/);
+  assert.match(sessions, /aria-label=\{`Resize \$\{title\} tile \(\$\{formatBentoLabel\(bento\)\}\)\. Drag or use arrow keys, press R to reset\.`\}/);
   assert.doesNotMatch(sessions, />\{PIN_SIZE_LABEL\[size\]\}<\/button>/);
   assert.match(sessions, /:global\(\.session-menu\) \{[^}]*width: max-content; min-width: 172px/);
 });

@@ -16,9 +16,11 @@ import { forkPiChat } from "../pi-engine/routes";
 import { deleteSessionArtifacts } from "../artifacts";
 import { deleteSessionAudioMessages } from "../audio-messages";
 import { cancelJobSchedule, type JobRow } from "../jobs";
-import { parsePinSize } from "../session-pin-size";
+import { parsePinSizeValue } from "../session-pin-size";
 import { buildSeismographMap, type SpanSample } from "../seismograph";
 import { clearSessionTilePanel, patchSessionTileState, readSessionTilePanel, saveSessionTilePanel } from "../tile-panel-tools";
+import { readSessionCanvas, saveSessionCanvas } from "../canvas-tools";
+import { listNamedComputers } from "../named-computer";
 import { parseTileState } from "../tile-panel";
 import { requireOwnedSession, SessionOwnershipCheckError } from "../session-ownership";
 import { databaseLayer } from "../effect/database";
@@ -393,6 +395,62 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { cleared: true }, next_actions: [] });
   });
 
+  app.get("/api/sessions/:id/canvas", async (c) => {
+    const board = await readSessionCanvas(c.env, c.get("identity"), c.req.param("id"));
+    if (!board) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: board, next_actions: [] });
+  });
+
+  app.put("/api/sessions/:id/canvas", async (c) => {
+    const body = (await c.req.json<{ cards?: unknown }>().catch(() => ({}))) as { cards?: unknown };
+    if (!Array.isArray(body.cards)) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "cards array is required" }, next_actions: [] }, 400);
+    }
+    try {
+      const saved = await saveSessionCanvas(c.env, c.get("identity"), c.req.param("id"), body.cards);
+      if (!saved) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+      return c.json<ApiResponse>({ ok: true, command: c.req.path, result: saved, next_actions: [] });
+    } catch (error) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: error instanceof Error ? error.message : String(error) }, next_actions: [] }, 400);
+    }
+  });
+
+  app.get("/api/sessions/:id/artifacts", async (c) => {
+    const id = c.req.param("id");
+    const identity = c.get("identity");
+    const email = identity.email.toLowerCase();
+    const owned = await c.env.DB.prepare("SELECT id FROM sessions WHERE id = ? AND owner_email = ?")
+      .bind(id, email)
+      .first<{ id: string }>();
+    if (!owned) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+    }
+    const [artifactRows, recordingRows, computers] = await Promise.all([
+      c.env.DB.prepare(
+        "SELECT id, kind, title, created_at, updated_at FROM artifacts WHERE session_id = ? AND owner_email = ? ORDER BY updated_at DESC LIMIT 40",
+      )
+        .bind(id, email)
+        .all<{ id: string; kind: string; title: string; created_at: string; updated_at: string }>(),
+      c.env.DB.prepare(
+        "SELECT id, created_at FROM browser_recordings WHERE session_id = ? AND owner_email = ? ORDER BY created_at DESC LIMIT 20",
+      )
+        .bind(id, email)
+        .all<{ id: string; created_at: string }>(),
+      listNamedComputers(c.env, identity),
+    ]);
+    return c.json<ApiResponse>({
+      ok: true,
+      command: c.req.path,
+      result: {
+        sessionId: id,
+        artifacts: artifactRows.results ?? [],
+        recordings: recordingRows.results ?? [],
+        computers,
+      },
+      next_actions: [],
+    });
+  });
+
   app.post("/api/sessions/:id/pin", async (c) => {
     const id = c.req.param("id");
     const command = `POST /api/sessions/${id}/pin`;
@@ -418,8 +476,8 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     const id = c.req.param("id");
     const command = `POST /api/sessions/${id}/pin-size`;
     const body = (await c.req.json<{ size?: unknown }>().catch(() => ({}))) as { size?: unknown };
-    const size = parsePinSize(body.size);
-    if (!size) return c.json<ApiResponse>({ ok: false, command, error: { code: "InvalidInput", message: "size must be small, medium, large or xlarge" }, next_actions: [] }, 400);
+    const size = parsePinSizeValue(body.size);
+    if (!size) return c.json<ApiResponse>({ ok: false, command, error: { code: "InvalidInput", message: "size must be small, medium, large, xlarge, or CxR (1x1..4x6)" }, next_actions: [] }, 400);
     const result = await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S11_PIN, [size, id, c.get("identity").email]);
     if (!result.meta.changes) return c.json<ApiResponse>({ ok: false, command, error: { code: "NotFound", message: "pinned session not found or not owned" }, next_actions: [] }, 404);
     return c.json<ApiResponse>({ ok: true, command, result: { id, size }, next_actions: [] });

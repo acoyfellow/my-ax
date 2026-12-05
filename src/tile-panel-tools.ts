@@ -3,7 +3,7 @@ import { createSvelteArtifact, readOwnedSvelteArtifact } from "./artifacts";
 import { databaseLayer } from "./effect/database";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import { setSessionPinned } from "./session-pinning-program";
-import { parsePinSize } from "./session-pin-size";
+import { parsePinSizeValue } from "./session-pin-size";
 import { getUserAgent } from "./agent-stub";
 import { mergeTileState, parseTileState, type TileStateObject } from "./tile-panel";
 import type { AccessIdentity } from "./auth";
@@ -67,7 +67,7 @@ export async function saveSessionTilePanel(
     await Effect.runPromise(setSessionPinned(identity.email, sessionId, true).pipe(Effect.provide(databaseLayer(env.DB)))).catch(() => undefined);
   }
   if (input.size) {
-    const parsedSize = parsePinSize(input.size);
+    const parsedSize = parsePinSizeValue(input.size);
     if (parsedSize) {
       await sessionWrite(env.DB as unknown as SessionStoreDb, SESSION_SQL.S11_PIN, [parsedSize, sessionId, identity.email.toLowerCase()]).catch(() => undefined);
     }

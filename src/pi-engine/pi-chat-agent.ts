@@ -887,9 +887,22 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     await this.harness.abort();
     await this.disarmTurnWatchdog().catch(() => undefined);
     this.progressSample = undefined;
+    const stoppedAt = Date.now();
+    try {
+      const conversation = await this.harness.conversation("1");
+      const appended = (await conversation.commit(
+        (tx) => tx.appendEntry(conversation.id, { kind: "pi.stopped", data: { stoppedAt } } as never),
+        BACKGROUND_CONTEXT,
+      )) as { id?: number } | undefined;
+      if (typeof appended?.id === "number") {
+        this.ctx.storage.kv.put(`entry-time:${appended.id}`, stoppedAt);
+      }
+    } catch (error) {
+      console.error("pi_stopped_entry_failed", { err: String(error) });
+    }
     const entries = this.watchedView?.entries ?? [];
     await this.publishRunStatus(false, entries).catch(() => undefined);
-    this.broadcast(JSON.stringify({ type: "pi_aborted" }));
+    this.broadcast(JSON.stringify({ type: "pi_aborted", stoppedAt }));
   }
 
   private progressSample: ProgressSample | undefined;

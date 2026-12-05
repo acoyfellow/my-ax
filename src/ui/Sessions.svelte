@@ -26,7 +26,26 @@
   import { captureTitleEpoch, pushError, readTabSession, writeTabSession, FIRST_SEND_SESSION_ONCE_KEY, isTitleEpochCurrent, RESUME_SESSION_ONCE_KEY, SESSION_KEY, sessionState, setActiveSession, wsState, rememberSessionEngine } from "@my-ax/store";
   import { planKeyboardStep, planReorder, reorderAnnouncement, splitPinned } from "./pinned-reorder";
   import { groupByTime, matchesTitle, runStateOf } from "./session-groups";
-  import { PIN_SIZES, PIN_SIZE_LABEL, pinSizeOf, type PinSize } from "../session-pin-size";
+  import { pinSizeOf } from "../session-pin-size";
+  import {
+    BENTO_GAP_PX,
+    BENTO_ROW_PX,
+    bentoGridColumnsForWidth,
+    bentoSizeOf,
+    clampBentoSize,
+    formatBentoLabel,
+    formatBentoSpec,
+    legacyPinSizeForBento,
+    resolvedBentoCols,
+    type BentoResizeAxis,
+    type BentoSize,
+  } from "../bento-tile-size";
+  import {
+    INITIAL_BENTO_RESIZE_STATE,
+    stepBentoResize,
+    type BentoResizeEvent,
+    type BentoResizeState,
+  } from "../fsm/bento-resize";
   import type { SeismoPulse } from "../seismograph";
   import Seismograph from "./Seismograph.svelte";
   import ContextMenu from "./ContextMenu.svelte";
@@ -128,20 +147,14 @@
       },
     ];
     if (row.pinned === 1) {
-      const currentSize = pinSizeOf(row.pin_size);
+      const bento = bentoSizeOf(row.pin_size);
       items.push({
-        kind: "submenu",
-        id: "tile-size",
+        kind: "action",
+        id: "tile-reset-size",
         icon: "size",
-        label: "Tile size",
-        hint: PIN_SIZE_LABEL[currentSize],
-        items: PIN_SIZES.map((size) => ({
-          kind: "action" as const,
-          id: `size-${size}`,
-          label: PIN_SIZE_LABEL[size],
-          checked: currentSize === size,
-          onSelect: () => { void setPinSize(row, size); },
-        })),
+        label: bento.cols === 1 && bento.rows === 1 ? "Bento size (drag corner)" : "Reset tile size (1 × 1)",
+        hint: formatBentoLabel(bento),
+        onSelect: () => { void setBentoSize(row, { cols: 1, rows: 1 }); },
       });
     }
     items.push({ kind: "action", id: "agent-settings", icon: "sliders", label: "Agent settings…", onSelect: () => openAgentSettings(row) });
@@ -433,6 +446,7 @@
 
   // ── actions ───────────────────────────────────────────────────────
   function switchTo(id: string) {
+    if (Date.now() < suppressTileClickUntil) return;
     // localStorage is updated synchronously by Chat.svelte's switch handler;
     // unlike the sidebar's previous refresh-time snapshot, it cannot lag across
     // rapid in-place switches.
@@ -534,13 +548,120 @@
     void refresh({ force: true });
   }
 
-  async function setPinSize(row: SessionRow, size: PinSize) {
+  let tilesGridEl = $state<HTMLUListElement | null>(null);
+  let tileResize = $state<BentoResizeState>(INITIAL_BENTO_RESIZE_STATE);
+  let suppressTileClickUntil = 0;
+  const sizeSaveSeq = new Map<string, number>();
+  let bentoCols = $derived(bentoGridColumnsForWidth(docked ? panelWidth : Math.min(viewportWidth * 0.88, 360)));
+
+  function effectiveBentoSize(row: SessionRow): BentoSize {
+    if (tileResize.phase === "dragging" && tileResize.sessionId === row.id) return tileResize.preview;
+    return bentoSizeOf(row.pin_size);
+  }
+
+  function dispatchTileResize(event: BentoResizeEvent) {
+    const next = stepBentoResize(tileResize, event, BENTO_ROW_PX, BENTO_GAP_PX);
+    tileResize = next.state;
+    for (const effect of next.effects) {
+      if (effect.type === "suppress_click") {
+        suppressTileClickUntil = Date.now() + 260;
+      } else if (effect.type === "commit") {
+        const targetRow = sessions.find((item) => item.id === effect.sessionId);
+        if (targetRow) void setBentoSize(targetRow, effect.size);
+      }
+    }
+  }
+
+  async function setBentoSize(row: SessionRow, nextSize: BentoSize) {
+    const spec = formatBentoSpec(nextSize);
     const previous = row.pin_size ?? null;
-    row.pin_size = size;
+    if (previous === spec) return;
+    const seq = (sizeSaveSeq.get(row.id) ?? 0) + 1;
+    sizeSaveSeq.set(row.id, seq);
+    row.pin_size = spec;
     sessions = [...sessions];
-    const response = await fetch(`/api/sessions/${encodeURIComponent(row.id)}/pin-size`, { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ size }) }).catch(() => null);
-    if (!response?.ok) { row.pin_size = previous; sessions = [...sessions]; pinAnnounce = "Could not resize the tile."; return; }
-    pinAnnounce = `${row.name || "Conversation"} is now ${PIN_SIZE_LABEL[size].toLowerCase()}.`;
+    const response = await fetch(`/api/sessions/${encodeURIComponent(row.id)}/pin-size`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ size: spec }),
+    }).catch(() => null);
+    if (sizeSaveSeq.get(row.id) !== seq) return;
+    if (!response?.ok) {
+      row.pin_size = previous;
+      sessions = [...sessions];
+      pinAnnounce = "Could not resize the tile.";
+      return;
+    }
+    pinAnnounce = `${row.name || "Conversation"} resized to ${formatBentoLabel(nextSize)}.`;
+  }
+
+  function startTileResize(event: PointerEvent, row: SessionRow, axis: BentoResizeAxis) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.currentTarget as HTMLElement | null;
+    target?.setPointerCapture?.(event.pointerId);
+    const gridWidth = tilesGridEl?.clientWidth || (docked ? panelWidth - 24 : 300);
+    const maxCols = bentoCols;
+    const colWidth = Math.max(60, (gridWidth - BENTO_GAP_PX * (maxCols - 1)) / maxCols);
+    const raw = bentoSizeOf(row.pin_size);
+    const startSize = clampBentoSize(resolvedBentoCols(raw, maxCols), raw.rows, maxCols, Boolean(raw.full));
+    dispatchTileResize({
+      type: "start",
+      sessionId: row.id,
+      pointerId: event.pointerId,
+      axis,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      startSize,
+      colWidth,
+      maxCols,
+    });
+  }
+
+  function moveTileResize(event: PointerEvent) {
+    if (tileResize.phase !== "dragging") return;
+    event.preventDefault();
+    event.stopPropagation();
+    dispatchTileResize({
+      type: "move",
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
+  }
+
+  function endTileResize(event: PointerEvent) {
+    if (tileResize.phase !== "dragging") return;
+    event.stopPropagation();
+    dispatchTileResize({ type: "end", pointerId: event.pointerId });
+  }
+
+  function cancelTileResize() {
+    if (tileResize.phase !== "dragging") return;
+    dispatchTileResize({ type: "cancel" });
+  }
+
+  function onTileResizeKeydown(event: KeyboardEvent, row: SessionRow) {
+    if (event.key === "Escape" && tileResize.phase === "dragging") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelTileResize();
+      return;
+    }
+    const cur = bentoSizeOf(row.pin_size);
+    const curCols = resolvedBentoCols(cur, bentoCols);
+    let next: BentoSize | null = null;
+    if (event.key === "ArrowRight") next = clampBentoSize(curCols + 1, cur.rows, bentoCols, curCols + 1 >= bentoCols);
+    else if (event.key === "ArrowLeft") next = clampBentoSize(curCols - 1, cur.rows, bentoCols, false);
+    else if (event.key === "ArrowDown") next = clampBentoSize(curCols, cur.rows + 1, bentoCols, Boolean(cur.full));
+    else if (event.key === "ArrowUp") next = clampBentoSize(curCols, cur.rows - 1, bentoCols, Boolean(cur.full));
+    else if (event.key === "r" || event.key === "R") next = { cols: 1, rows: 1, full: false };
+    if (!next) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void setBentoSize(row, next);
   }
   async function togglePin(row: SessionRow) {
     const nextPinned = row.pinned === 1 ? false : true;
@@ -771,9 +892,19 @@
       if (!matched) void refreshQuietly();
     });
     const statusPoll = setInterval(() => { if (shown && document.visibilityState === "visible") void refreshQuietly(); }, 4000);
+    const onResizeEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && tileResize.phase === "dragging") {
+        event.preventDefault();
+        cancelTileResize();
+      }
+    };
+    window.addEventListener("blur", cancelTileResize);
+    window.addEventListener("keydown", onResizeEscape, true);
     document.addEventListener("keydown", handleKeydown);
     return () => {
       stopTileLive();
+      window.removeEventListener("blur", cancelTileResize);
+      window.removeEventListener("keydown", onResizeEscape, true);
       window.removeEventListener("my-ax:tile-edit", onTileEdit);
       window.removeEventListener("my-ax:tile-reset", onTileReset);
       window.removeEventListener("my-ax:sessions-open", openSidebar);
@@ -903,11 +1034,12 @@
                 onclick={(e) => { e.stopPropagation(); closeMenu(); openAgentSettings(row); }}
               >{@render sessionMenuIcon("sliders")}<span>Agent settings…</span></button>
               {#if row.pinned === 1}
-                <div class="session-menu__sizes" role="group" aria-label={`Tile size for ${title}`}>
-                  {#each PIN_SIZES as size (size)}
-                    <button type="button" role="menuitemradio" aria-checked={pinSizeOf(row.pin_size) === size} data-size-option={size} aria-label={`${PIN_SIZE_LABEL[size]} tile`} title={`${PIN_SIZE_LABEL[size]} tile`} onclick={(e) => { e.stopPropagation(); closeMenu(); void setPinSize(row, size); }}>{@render pinSizeIcon(size)}</button>
-                  {/each}
-                </div>
+                {@const curBento = bentoSizeOf(row.pin_size)}
+                {#if curBento.full || curBento.cols > 1 || curBento.rows > 1}
+                  <button type="button" role="menuitem" onclick={(e) => { e.stopPropagation(); closeMenu(); void setBentoSize(row, { cols: 1, rows: 1, full: false }); }}>
+                    {@render sessionMenuIcon("size")}<span>Reset size ({formatBentoLabel(curBento)})</span>
+                  </button>
+                {/if}
               {/if}
               <button type="button" role="menuitem" aria-label={`Rename ${title}`} onclick={(e) => { e.stopPropagation(); closeMenu(); rename(row); }}>{@render sessionMenuIcon("rename")}<span>Rename</span></button>
               <a role="menuitem" href={`/api/sessions/${encodeURIComponent(row.id)}/export?format=markdown`} aria-label={`Export ${title}`} onclick={(e) => { e.stopPropagation(); closeMenu(); }}>{@render sessionMenuIcon("export")}<span>Export markdown</span></a>
@@ -924,9 +1056,18 @@
         {@const active = row.id === currentId}
         {@const signal = sessionSignal(row, active)}
         {@const fullTime = parseServerTime(row.updated_at)?.toLocaleString() || ""}
+        {@const bento = pinnedGroup ? effectiveBentoSize(row) : null}
+        {@const legacyTileSize = bento ? legacyPinSizeForBento(bento) : undefined}
+        {@const clampedCols = bento ? resolvedBentoCols(bento, bentoCols) : 1}
+        {@const isResizingThis = tileResize.phase === "dragging" && tileResize.sessionId === row.id}
         <li
           class={pinnedGroup ? "session-row session-tile" : "session-row"}
-          data-size={pinnedGroup ? pinSizeOf(row.pin_size) : undefined}
+          data-size={pinnedGroup ? (legacyTileSize ?? pinSizeOf(row.pin_size)) : undefined}
+          data-bento-size={bento ? formatBentoSpec(bento) : undefined}
+          data-bento-cols={bento ? clampedCols : undefined}
+          data-bento-rows={bento ? bento.rows : undefined}
+          data-resizing={isResizingThis ? "1" : "0"}
+          style={bento ? `grid-column: ${bento.full ? "1 / -1" : `span ${clampedCols}`}; grid-row: span ${bento.rows};` : undefined}
           data-custom-panel={pinnedGroup && row.tile_artifact_id ? "1" : "0"}
           data-session-id={row.id}
           data-active={active ? "1" : "0"}
@@ -934,9 +1075,9 @@
           data-menu-open={menuFor === row.id || (contextMenu.open && contextMenu.row?.id === row.id) ? "1" : "0"}
           data-drag-over={pinnedGroup && dragOverId === row.id ? "1" : "0"}
           data-dragging={pinnedGroup && dragId === row.id ? "1" : "0"}
-          draggable={pinnedGroup ? true : undefined}
+          draggable={pinnedGroup && tileResize.phase !== "dragging" ? true : undefined}
           oncontextmenu={(e) => openRowContextMenu(e, row)}
-          ondragstart={pinnedGroup ? (e) => onPinDragStart(e, row) : undefined}
+          ondragstart={pinnedGroup ? (e) => { if (tileResize.phase === "dragging") { e.preventDefault(); return; } onPinDragStart(e, row); } : undefined}
           ondragover={pinnedGroup ? (e) => onPinDragOver(e, row) : undefined}
           ondrop={pinnedGroup ? (e) => onPinDrop(e, row) : undefined}
           ondragend={pinnedGroup ? onPinDragEnd : undefined}
@@ -962,9 +1103,8 @@
             }}
           >
             <span class="session-row__title">{title}</span>
-            {#if pinnedGroup}
-              {@const tileSize = pinSizeOf(row.pin_size)}
-              <span class="session-tile__trace" data-size={tileSize} data-custom-panel={row.tile_artifact_id ? "1" : "0"}>
+            {#if pinnedGroup && legacyTileSize}
+              <span class="session-tile__trace" data-size={legacyTileSize} data-custom-panel={row.tile_artifact_id ? "1" : "0"}>
                 {#if row.tile_artifact_id}
                   <TilePanelFrame
                     sessionId={row.id}
@@ -973,28 +1113,82 @@
                     tileState={row.tile_state ?? {}}
                     running={signal === "running"}
                     blocked={row.amber === 1}
-                    size={tileSize}
+                    size={legacyTileSize}
                     updatedAt={shortSessionTime(row.updated_at)}
                     pulse={row.pulse ?? null}
-                    dragging={dragId !== null}
+                    dragging={dragId !== null || tileResize.phase === "dragging"}
                     onSend={(text) => { void sendToSession(row.id, text); }}
                     onSelect={() => switchTo(row.id)}
                     onContextMenu={(x, y) => { closeMenu(); contextMenu = { open: true, x, y, row }; }}
                   />
                 {:else}
-                  <Seismograph pulse={row.pulse ?? null} running={signal === "running"} blocked={row.amber === 1} size={tileSize} />
+                  <Seismograph pulse={row.pulse ?? null} running={signal === "running"} blocked={row.amber === 1} size={legacyTileSize} />
                 {/if}
               </span>
             {/if}
             <span class="session-row__meta">{shortSessionTime(row.updated_at)}</span>
           </div>
           {@render rowMenu(row, title, pinnedGroup, indexInGroup, groupTotal)}
+          {#if pinnedGroup && bento}
+            {#if isResizingThis}
+              <span class="bento-size-pill" data-bento-pill aria-live="polite">{formatBentoLabel(bento)}</span>
+            {/if}
+            <button
+              type="button"
+              class="bento-handle bento-handle--right"
+              data-bento-handle="right"
+              tabindex={-1}
+              aria-hidden="true"
+              onpointerdown={(e) => startTileResize(e, row, "right")}
+              onpointermove={moveTileResize}
+              onpointerup={endTileResize}
+              onpointercancel={cancelTileResize}
+              onclick={(e) => e.stopPropagation()}
+            ></button>
+            <button
+              type="button"
+              class="bento-handle bento-handle--bottom"
+              data-bento-handle="bottom"
+              tabindex={-1}
+              aria-hidden="true"
+              onpointerdown={(e) => startTileResize(e, row, "bottom")}
+              onpointermove={moveTileResize}
+              onpointerup={endTileResize}
+              onpointercancel={cancelTileResize}
+              onclick={(e) => e.stopPropagation()}
+            ></button>
+            <button
+              type="button"
+              class="bento-handle bento-handle--corner"
+              data-bento-handle="corner"
+              aria-label={`Resize ${title} tile (${formatBentoLabel(bento)}). Drag or use arrow keys, press R to reset.`}
+              title={`Drag to resize (${formatBentoLabel(bento)})`}
+              onpointerdown={(e) => startTileResize(e, row, "both")}
+              onpointermove={moveTileResize}
+              onpointerup={endTileResize}
+              onpointercancel={cancelTileResize}
+              onkeydown={(e) => onTileResizeKeydown(e, row)}
+              onclick={(e) => e.stopPropagation()}
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true">
+                <path d="M9 4.5L4.5 9M9 8L8 9" />
+              </svg>
+            </button>
+          {/if}
         </li>
       {/snippet}
 
       <div class="sr-only" aria-live="polite" role="status">{pinAnnounce}</div>
       {#if pinnedRows.length > 0}
-        <ul class="session-tiles" aria-label="Pinned conversations">
+        <ul
+          bind:this={tilesGridEl}
+          class="session-tiles"
+          data-bento-grid="1"
+          data-bento-cols={bentoCols}
+          data-bento-resizing={tileResize.phase === "dragging" ? "1" : "0"}
+          style={`--bento-cols: ${bentoCols}; --bento-row-px: ${BENTO_ROW_PX}px;`}
+          aria-label="Pinned conversations"
+        >
           {#each pinnedRows as row, i (row.id)}
             {@render sessionRowItem(row, true, i, pinnedRows.length)}
           {/each}
@@ -1072,7 +1266,7 @@
   onClose={closeContextMenu}
 />
 
-{#snippet sessionMenuIcon(icon: "pin" | "unpin" | "rename" | "export" | "archive" | "unarchive" | "delete" | "sliders")}
+{#snippet sessionMenuIcon(icon: "pin" | "unpin" | "rename" | "export" | "archive" | "unarchive" | "delete" | "sliders" | "size")}
   <svg class="session-menu__icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     {#if icon === "pin"}
       <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
@@ -1080,6 +1274,8 @@
       <path d="M2 2l20 20"/><path d="M12 17v5"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/>
     {:else if icon === "sliders"}
       <path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/>
+    {:else if icon === "size"}
+      <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="M3 12h18"/>
     {:else if icon === "rename"}
       <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/>
     {:else if icon === "export"}
@@ -1090,18 +1286,6 @@
       <rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M12 17v-6"/><path d="m9 14 3-3 3 3"/>
     {:else}
       <path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-    {/if}
-  </svg>
-{/snippet}
-
-{#snippet pinSizeIcon(size: PinSize)}
-  <svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-    {#if size === "small"}
-      <rect x="5.75" y="3.75" width="6.5" height="6.5" rx="1.5" />
-    {:else if size === "medium"}
-      <rect x="1.75" y="3.75" width="14.5" height="6.5" rx="1.5" />
-    {:else}
-      <rect x="1.75" y="0.75" width="14.5" height="12.5" rx="1.5" />
     {/if}
   </svg>
 {/snippet}
@@ -1138,14 +1322,33 @@
   .sessions-search:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 55%, transparent); }
   .sessions-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; font-size: 13px; color: var(--fg); appearance: none; }
   .sessions-search input::placeholder { color: var(--fg-mut); }
-  .session-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; gap: var(--rail-gap); padding: 0 0 8px; }
-  :global(.session-tile[data-size="medium"]) { grid-column: span 2; height: 74px; }
-  :global(.session-tile[data-size="large"]) { grid-column: span 2; height: 128px; padding: 12px 14px; }
-  :global(.session-tile[data-size="xlarge"]) { grid-column: span 2; height: 224px; padding: 12px 14px; }
-  :global(.session-tile[data-size="large"] .session-row__title), :global(.session-tile[data-size="xlarge"] .session-row__title) { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  :global(.session-menu__sizes) { display: flex; gap: 2px; padding: 2px; margin-bottom: 4px; border: 1px solid var(--line); border-radius: 7px; background: var(--color-surface-1); }
-  :global(.session-menu__sizes > button) { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; height: 26px; border: 1px solid transparent; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--fg-mut); }
-  :global(.session-menu__sizes > button[aria-checked="true"]) { background: var(--bg); color: var(--fg); border-color: var(--line); box-shadow: none; }
+  .session-tiles { display: grid; grid-template-columns: repeat(var(--bento-cols, 2), minmax(0, 1fr)); grid-auto-rows: var(--bento-row-px, 64px); grid-auto-flow: row dense; gap: var(--rail-gap); padding: 0 0 8px; }
+  :global(.session-tile[data-bento-rows="2"]),
+  :global(.session-tile[data-bento-rows="3"]),
+  :global(.session-tile[data-bento-rows="4"]),
+  :global(.session-tile[data-bento-rows="5"]),
+  :global(.session-tile[data-bento-rows="6"]) { padding: 12px 14px; }
+  :global(.session-tile[data-bento-rows="2"] .session-row__title),
+  :global(.session-tile[data-bento-rows="3"] .session-row__title),
+  :global(.session-tile[data-bento-rows="4"] .session-row__title),
+  :global(.session-tile[data-bento-rows="5"] .session-row__title),
+  :global(.session-tile[data-bento-rows="6"] .session-row__title) { font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  :global(.session-tile[data-resizing="1"]) { border-color: var(--brand); border-style: dashed; box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 20%, transparent); z-index: 25; }
+  :global(.bento-size-pill) { position: absolute; right: 20px; bottom: 6px; z-index: 26; pointer-events: none; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--bg-alt); color: var(--fg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  :global(.bento-handle) { position: absolute; z-index: 15; padding: 0; border: 0; background: transparent; touch-action: none; }
+  :global(.bento-handle--right) { top: 26px; right: -3px; bottom: 16px; width: 8px; cursor: ew-resize; }
+  :global(.bento-handle--bottom) { left: 12px; right: 18px; bottom: -3px; height: 8px; cursor: ns-resize; }
+  :global(.bento-handle--corner) { right: 2px; bottom: 2px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 4px; color: var(--fg-mut); opacity: 0; cursor: nwse-resize; transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease; }
+  :global(.session-tile:hover .bento-handle--corner),
+  :global(.session-tile:focus-within .bento-handle--corner),
+  :global(.session-tile[data-resizing="1"] .bento-handle--corner) { opacity: 0.75; }
+  :global(.bento-handle--corner:hover),
+  :global(.bento-handle--corner:focus-visible),
+  :global(.session-tile[data-resizing="1"] .bento-handle--corner) { opacity: 1; color: var(--fg); background: var(--color-surface-1); outline: none; }
+  @media (pointer: coarse) {
+    :global(.bento-handle--right), :global(.bento-handle--bottom) { display: none; }
+    :global(.bento-handle--corner) { opacity: 0.45; width: 22px; height: 22px; }
+  }
   .session-sep { height: 1px; background: var(--line); margin: 2px 8px 2px; }
 
   :global(.session-row) { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; color: var(--fg); cursor: pointer; }
@@ -1159,7 +1362,7 @@
   :global(.session-row__meta) { font-size: 11.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
   :global(.session-row__main:focus-visible) { box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 45%, transparent); border-radius: 6px; }
 
-  :global(.session-tile) { min-width: 0; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 0; height: 68px; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); box-shadow: none; }
+  :global(.session-tile) { min-width: 0; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 0; height: 100%; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); box-shadow: none; transition: border-color 140ms ease, box-shadow 140ms ease; }
   :global(.session-tile:hover) { background: var(--bg); border-color: color-mix(in srgb, var(--fg) 20%, transparent); }
   :global(.session-tile[data-active="1"]) { border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 16%, transparent); }
   :global(.session-tile .session-row__main) { flex-direction: column; align-items: stretch; justify-content: space-between; gap: 6px; min-height: 0; overflow: hidden; }

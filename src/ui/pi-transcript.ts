@@ -8,7 +8,7 @@ export type PiChatPart =
   | { kind: "tool"; tool: { id: string; name: string; arguments: Record<string, unknown>; state: PiToolState; result?: string; isError?: boolean } };
 
 export type PiCompactionNote = {
-  kind: "compacted" | "reset";
+  kind: "compacted" | "reset" | "stopped";
   entriesCount: number;
   summaryTokens: number;
   summaryText: string;
@@ -29,7 +29,7 @@ export type PiChatMessage = {
 };
 
 type ModelMessage = Record<string, unknown>;
-export type PiEntry = { id: number; kind: string; model?: ModelMessage[]; clipped?: true };
+export type PiEntry = { id: number; kind: string; model?: ModelMessage[]; data?: unknown; clipped?: true };
 export type PiSnapshot = {
   busy: boolean;
   compacting?: boolean;
@@ -279,6 +279,26 @@ export class PiTranscript {
           },
         });
         entriesSinceBoundary = 0;
+        continue;
+      }
+      if (entry.kind === "pi.stopped") {
+        const data = entry.data as { stoppedAt?: unknown } | undefined;
+        const ts = writtenAt ?? (typeof data?.stoppedAt === "number" ? data.stoppedAt : undefined);
+        const stamp = ts ? new Date(ts).toISOString() : "";
+        out.push({
+          id: `pi-${entry.id}-stopped`,
+          role: "system",
+          content: stamp ? `User Stopped # ${stamp}` : "User Stopped",
+          parts: [],
+          timestamp: ts,
+          streaming: false,
+          compaction: {
+            kind: "stopped",
+            entriesCount: 0,
+            summaryTokens: 0,
+            summaryText: "",
+          },
+        });
         continue;
       }
       entriesSinceBoundary += 1;

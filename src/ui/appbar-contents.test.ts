@@ -25,7 +25,7 @@ test("inside the pop-out the button turns into a return control and the docked s
 test("the sidebar has no Home tile; pins carry a size instead", () => {
   const sessions = readFileSync(new URL("./Sessions.svelte", import.meta.url), "utf8");
   assert.doesNotMatch(sessions, /session-home|HOME_TITLE|\/api\/root/);
-  assert.match(sessions, /data-size=\{pinnedGroup \? pinSizeOf\(row\.pin_size\) : undefined\}/);
+  assert.match(sessions, /data-bento-size=\{bento \? formatBentoSpec\(bento\) : undefined\}/);
   assert.match(sessions, /\/pin-size`/);
 });
 

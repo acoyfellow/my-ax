@@ -65,9 +65,20 @@
   }
 
   let hasAgentOverrides = $state(false);
+  let artifactCount = $state(0);
+  let artifactsOpen = $state(false);
   function openAgentSettings() {
     if (!sessionState.id) return;
     window.dispatchEvent(new CustomEvent("my-ax:agent-settings-open", { detail: { sessionId: sessionState.id, title: sessionState.title } }));
+  }
+  function toggleArtifacts() {
+    window.dispatchEvent(new CustomEvent("my-ax:artifacts-toggle"));
+  }
+  function onArtifactsState(event: Event) {
+    const detail = (event as CustomEvent<{ sessionId?: string | null; count?: number; open?: boolean }>).detail;
+    if (detail?.sessionId !== undefined && detail.sessionId !== sessionState.id) return;
+    if (typeof detail?.count === "number") artifactCount = detail.count;
+    if (typeof detail?.open === "boolean") artifactsOpen = detail.open;
   }
   import { invalidateSessionsCache } from "./session-list-cache";
   function onOverrides(event: Event) {
@@ -92,9 +103,11 @@
     startTabLeader();
     window.addEventListener("my-ax:agent-settings-overrides", onOverrides);
     window.addEventListener("my-ax:agent-settings-saved", onSaved);
+    window.addEventListener("my-ax:artifacts-state", onArtifactsState);
     return () => {
       window.removeEventListener("my-ax:agent-settings-overrides", onOverrides);
       window.removeEventListener("my-ax:agent-settings-saved", onSaved);
+      window.removeEventListener("my-ax:artifacts-state", onArtifactsState);
     };
   });
 </script>
@@ -114,9 +127,8 @@
     {#if editingTitle}
       <input bind:this={titleInput} bind:value={titleDraft} onkeydown={renameKeydown} onblur={saveRename} maxlength={200} class="w-full min-w-0 rounded border border-brand/40 bg-bg px-2 py-1 text-sm text-fg outline-none" aria-label="Rename active conversation" />
     {:else}
-      <button type="button" onclick={beginRename} disabled={!sessionState.id} class="group block w-full max-w-full min-w-0 overflow-hidden rounded-md text-left focus-visible:outline-2 focus-visible:outline-brand/70 focus-visible:-outline-offset-2 disabled:cursor-default" aria-label={sessionState.id ? "Rename active conversation" : "New conversation"} title={sessionState.id ? "Rename active conversation" : "New conversation"}>
+      <button type="button" onclick={beginRename} disabled={!sessionState.id} data-active-session-id={sessionState.id ?? undefined} class="group block w-full max-w-full min-w-0 overflow-hidden rounded-md text-left focus-visible:outline-2 focus-visible:outline-brand/70 focus-visible:-outline-offset-2 disabled:cursor-default" aria-label={sessionState.id ? "Rename active conversation" : "New conversation"} title={sessionState.id ? "Rename active conversation" : "New conversation"}>
         <span class="flex items-center gap-1.5 min-w-0">{#if sessionState.id}<span class="block truncate text-sm font-semibold text-fg">{sessionState.title}</span>{/if}{#if sessionState.id}<span class="hidden sm:inline text-sm text-fg-mut opacity-0 group-hover:opacity-70">✎</span>{/if}</span>
-        {#if sessionState.id}<span data-active-session-id={sessionState.id} class="appbar-session-id block truncate font-mono text-[0.8em] leading-tight text-fg-mut/70">{sessionState.id.slice(0, 8)}</span>{/if}
       </button>
     {/if}
   </div>
@@ -144,6 +156,21 @@
       <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
     </svg>
   </NavIconButton>
+
+  <NavIconButton
+    label="Toggle right drawer"
+    title="Right drawer (⌘.)"
+    data-artifacts-toggle
+    aria-controls="artifacts-panel"
+    aria-expanded={artifactsOpen}
+    class="relative"
+    onclick={toggleArtifacts}
+  >
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></svg>
+    {#if artifactCount > 0}
+      <span class="absolute top-1.5 right-1.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-fg text-bg text-[9px] font-semibold leading-[14px] text-center" aria-hidden="true">{artifactCount}</span>
+    {/if}
+  </NavIconButton>
 </header>
 
 <RunReceiptModal />
@@ -162,14 +189,14 @@
     .safe-area-appbar :global(.appbar-bell > *) { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; }
   }
   @media (max-width: 359px) {
-    .appbar-pip, .appbar-desk, .appbar-session-id { display: none; }
+    .appbar-pip, .appbar-desk { display: none; }
     .safe-area-appbar { min-height: 44px; padding: 4px 6px; gap: 3px; }
     .safe-area-appbar :global(.nav-icon-button),
     .safe-area-appbar :global([data-attention-button]),
     .safe-area-appbar :global(.appbar-bell > *) { width: 30px; height: 30px; }
   }
   @media (max-width: 260px), (max-height: 260px) {
-    .appbar-signal, .appbar-voice, .appbar-pip, .appbar-desk, .appbar-bell, .appbar-session-id { display: none; }
+    .appbar-signal, .appbar-voice, .appbar-pip, .appbar-desk, .appbar-bell { display: none; }
     .safe-area-appbar { min-height: 34px; padding: 2px 4px; gap: 2px; }
     .safe-area-appbar :global(.nav-icon-button) { width: 26px; height: 26px; }
     .safe-area-appbar :global(.nav-icon-button svg) { width: 15px; height: 15px; }
