@@ -252,9 +252,9 @@ ${renderScoutExtraObserversSnippet()}
     const customState = typeof window.__SCOUT_STATE__ === "function" ? window.__SCOUT_STATE__() : {};
     const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
     const dialogs = document.querySelectorAll("[role='dialog'], dialog[open]").length;
-    const bodyText = (document.body && document.body.innerText) || "";
-    const hasRunningTimer = /Running for \\d+/.test(bodyText);
-    const hasStopButton = Boolean(document.querySelector("button[aria-label*='Stop' i], [data-turn-active='true']"));
+    const taskTimerText = Array.from(document.querySelectorAll("[data-task-timer]")).map((el) => el.textContent || "").join(" ");
+    const hasRunningTimer = /Running for \\d+/.test(taskTimerText);
+    const hasStopButton = Boolean(document.querySelector("button[aria-label*='Stop' i], button[aria-label*='Cancel' i], button[data-primary-action='stop'], button[data-stop-turn], [data-turn-active='true']"));
     const domNodeCount = document.getElementsByTagName("*").length;
     const msgCount = document.querySelectorAll(".msg").length;
     const iframeCount = document.querySelectorAll("iframe").length;
