@@ -2,6 +2,7 @@
  * deliberately invisible in the UI: users see model names, while the deploy
  * owner controls access through Workers AI and the configured gateway. */
 
+import { generateText } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { withZdrSafeRequests } from "./zdr-request";
@@ -135,4 +136,22 @@ export function resolveMyAxModel(env: Env, requestedModel?: string) {
   }
 
   return { modelId, meta, model };
+}
+
+export async function completeMyAxModelText(
+  env: Env,
+  modelId: string,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number,
+): Promise<string> {
+  const { model } = resolveMyAxModel(env, modelId);
+  const result = await generateText({
+    model,
+    system: systemPrompt,
+    prompt: userPrompt,
+    maxOutputTokens: maxTokens,
+    maxRetries: 0,
+  });
+  return result.text ?? "";
 }
