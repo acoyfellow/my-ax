@@ -7,6 +7,8 @@ import type { Env } from "./types";
 import { WORKSPACE_HOME } from "./workspace-path";
 import { verifyWorkspaceRestore } from "./workspace-snapshot";
 import * as rpc from "./rpc/contract";
+import { COMPUTER_SCREEN_PORT, VOXL_COMMAND } from "./computer-browser";
+export { COMPUTER_SCREEN_PORT, VOXL_COMMAND };
 import { deleteComputerRecord, saveComputerSnapshot } from "./computer-records";
 
 export const NAMED_COMPUTER_OPEN_TIMEOUT_MS = 5 * 60_000;
@@ -64,12 +66,10 @@ async function processRunning(sandbox: Sandbox, needle: string) {
   return found?.exitCode === 0;
 }
 
-export const COMPUTER_SCREEN_PORT = 6080;
 const DISPLAY = ":1";
 const XVFB_ARGS = `${DISPLAY} -screen 0 1280x800x24 -nolisten tcp`;
 const XVFB_COMMANDS = [`Xvfb ${XVFB_ARGS} -shmem`, `Xvfb ${XVFB_ARGS}`];
 const CLEAR_STALE_DISPLAY = "rm -f /tmp/.X1-lock /tmp/.X11-unix/X1";
-export const VOXL_COMMAND = `voxl --addr=0.0.0.0 --port=${COMPUTER_SCREEN_PORT} --enable-basic-auth=false --allowed-hosts=* --allowed-origins=* --enable-resize=false --audio-enabled=false --files-root=/home/user --title=my-ax-computer`;
 
 async function processOutput(sandbox: Sandbox, id: string): Promise<string> {
   const logs = await sandbox.getProcessLogs(id).catch(() => null);

@@ -4,8 +4,8 @@ import {
   buildComputerBrowserCommand,
   normalizeBrowserUrl,
   parseComputerBrowserAction,
+  VOXL_COMMAND,
 } from "./computer-browser";
-import { VOXL_COMMAND } from "./named-computer";
 
 describe("computer-browser", () => {
   it("normalizes localhost and bare domain URLs while rejecting unsafe schemes", () => {
