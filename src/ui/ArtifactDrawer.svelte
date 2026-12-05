@@ -263,6 +263,22 @@
     } catch {}
   }
 
+  function addLiveAppCard() {
+    if (!activeSessionId) return;
+    addMenuOpen = false;
+    picker = null;
+    const card: CanvasCard = {
+      id: `app:${activeSessionId.slice(0, 8)}`,
+      kind: "app",
+      title: "Live App",
+      url: `/api/sessions/${encodeURIComponent(activeSessionId)}/live/`,
+      size: defaultCanvasCardSize("app"),
+    };
+    void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
+    open = true;
+    persistPanelLayout();
+  }
+
   function addTerminalCard() {
     if (!activeSessionId) return;
     addMenuOpen = false;
@@ -708,6 +724,8 @@
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
   {:else if kind === "browser"}
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+  {:else if kind === "app"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
   {:else}
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
   {/if}
@@ -826,6 +844,16 @@
     {:else}
       <div class="artifact-card__fallback">{card.url || "Browser"}</div>
     {/if}
+  {:else if card.kind === "app" && card.url}
+    <iframe
+      class="artifact-card__frame"
+      data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+      src={card.url}
+      title={card.title}
+      loading="lazy"
+      sandbox="allow-scripts allow-forms"
+      referrerpolicy="no-referrer"
+    ></iframe>
   {:else if card.kind === "widget" && card.artifactId}
     <iframe
       class="artifact-card__frame"
@@ -914,7 +942,7 @@
             <span class="artifact-add-menu__icon">{@render kindIcon("browser")}</span>
             <span class="artifact-add-menu__copy">
               <strong>Browser</strong>
-              <span>Session replays</span>
+              <span>Live interactive browser</span>
             </span>
           </button>
           <button type="button" role="menuitem" onclick={openWidgetPicker}>
@@ -922,6 +950,13 @@
             <span class="artifact-add-menu__copy">
               <strong>Widget</strong>
               <span>Interactive Svelte view</span>
+            </span>
+          </button>
+          <button type="button" role="menuitem" onclick={addLiveAppCard}>
+            <span class="artifact-add-menu__icon">{@render kindIcon("app")}</span>
+            <span class="artifact-add-menu__copy">
+              <strong>Live App</strong>
+              <span>Zero-container Worker preview</span>
             </span>
           </button>
           {#if cards.length > 0}

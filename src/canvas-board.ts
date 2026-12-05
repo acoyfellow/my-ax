@@ -10,7 +10,7 @@ export const SESSION_CANVAS_FRAME = "session.canvas";
 export const MAX_CANVAS_CARDS = 24;
 export const MAX_CANVAS_JSON_BYTES = 64 * 1024;
 
-export type CanvasCardKind = "terminal" | "computer" | "browser" | "widget";
+export type CanvasCardKind = "terminal" | "computer" | "browser" | "widget" | "app";
 
 export type CanvasCard = {
   readonly id: string;
@@ -64,7 +64,7 @@ export function sanitizeCanvasCard(raw: unknown): CanvasCard | null {
   const o = raw as Record<string, unknown>;
   const id = cleanString(o.id, 128);
   const kind = o.kind;
-  if (!id || (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget")) {
+  if (!id || (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget" && kind !== "app")) {
     return null;
   }
   const fallback = defaultCanvasCardSize(kind);

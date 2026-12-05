@@ -200,8 +200,8 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
 
     if (action === "add") {
       const kind = args.kind as CanvasCardKind;
-      if (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget") {
-        return JSON.stringify({ ok: false, error: "kind must be terminal, computer, browser, or widget" });
+      if (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget" && kind !== "app") {
+        return JSON.stringify({ ok: false, error: "kind must be terminal, computer, browser, widget, or app" });
       }
       const parsedSize = typeof args.size === "string" ? parseBentoSpec(args.size) : null;
       const size = parsedSize ?? defaultCanvasCardSize(kind);
@@ -250,6 +250,18 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
             size,
           };
         }
+      } else if (kind === "app") {
+        const liveUrl =
+          typeof args.url === "string" && args.url.trim()
+            ? args.url.trim()
+            : `/api/sessions/${encodeURIComponent(sessionId)}/live/`;
+        card = {
+          id: `app:${sessionId.slice(0, 8)}`,
+          kind: "app",
+          title: explicitTitle ?? "Live App",
+          url: liveUrl,
+          size,
+        };
       } else {
         let artifactId = typeof args.artifactId === "string" ? args.artifactId.trim() : "";
         let title = explicitTitle ?? "Widget";

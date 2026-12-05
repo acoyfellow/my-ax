@@ -26,10 +26,13 @@ export function stepFlip(node: HTMLElement): { destroy(): void } {
   const collectRows = (): HTMLElement[] =>
     Array.from(node.querySelectorAll<HTMLElement>(".step-group > .step-row, .step-group > .msg-tools > .step-row"));
 
+  const contentTop = (row: HTMLElement): number =>
+    row.getBoundingClientRect().top + node.scrollTop;
+
   const snapshot = () => {
     const next = new Map<HTMLElement, number>();
     for (const row of collectRows()) {
-      next.set(row, row.getBoundingClientRect().top);
+      next.set(row, contentTop(row));
     }
     lastTops = next;
   };
@@ -40,7 +43,7 @@ export function stepFlip(node: HTMLElement): { destroy(): void } {
     const reduced = prefersReducedMotion();
     const nextTops = new Map<HTMLElement, number>();
     for (const row of rows) {
-      const currentTop = row.getBoundingClientRect().top;
+      const currentTop = contentTop(row);
       nextTops.set(row, currentTop);
       if (reduced || row.matches(":hover")) continue;
       const dy = computeFlipDelta(lastTops.get(row), currentTop);

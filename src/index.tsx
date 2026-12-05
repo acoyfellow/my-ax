@@ -67,6 +67,7 @@ import { scoutPreviewMiddleware } from "./scout-preview";
 import { bridgeOrigins, requestOriginGuard } from "./request-origin-guard";
 import { registerErrorRoutes } from "./routes/errors";
 import { registerScoutRoutes } from "./routes/scout";
+import { registerSporeRoutes } from "./routes/spore";
 import { registerCapabilityRoutes } from "./routes/capabilities";
 import { registerRecipeRoutes } from "./routes/recipes";
 import { registerCostSeriesRoutes } from "./routes/cost-series";
@@ -356,6 +357,7 @@ registerTerminalRoutes(app);
 registerWorkspaceDirectoryRoutes(app);
 registerErrorRoutes(app);
 registerScoutRoutes(app);
+registerSporeRoutes(app);
 registerCapabilityRoutes(app);
 registerSvelteServe(app);
 

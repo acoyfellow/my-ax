@@ -43,6 +43,9 @@ export function cardPopOutTarget(card: CanvasCard): { src: string; sandbox: stri
       return { src: `/browser/replay/${encodeURIComponent(card.recordingId)}?embed=1`, sandbox: null };
     }
   }
+  if (card.kind === "app" && card.url) {
+    return { src: card.url, sandbox: "allow-scripts allow-forms" };
+  }
   if (card.kind === "widget" && card.artifactId) {
     return { src: `/api/artifacts/${encodeURIComponent(card.artifactId)}/preview?inline=1`, sandbox: "allow-scripts" };
   }

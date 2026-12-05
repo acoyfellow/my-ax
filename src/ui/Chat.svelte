@@ -4334,12 +4334,10 @@
                 {@const messageBeats = m.streaming && liveLayerBeats.length > 0 ? liveLayerBeats : (layerBeatsByMsg[m.id] ?? [])}
                 {@const isLayered = messageBeats.length > 0}
                 {#if isLayered}
-                  {@const split = splitSublayerParts(m.parts)}
                   {@const lastBeatMs = messageBeats[messageBeats.length - 1]?.ms}
-                  {@const sublayerSteps = messageBeats.length + split.sublayer.length}
-                  <div class="step-group" data-steps={sublayerSteps} data-layer-trace data-sublayer-drawer>
+                  <div class="step-group" data-steps={messageBeats.length} data-layer-trace data-sublayer-drawer>
                     <details class="step-row" data-step={m.streaming ? "tool" : "thinking"} data-state={m.streaming ? "running" : "ok"} use:stickyDetails={{ key: `sublayer:${m.id}`, open: sublayerIsOpen(m.id), hasManualState: m.id in sublayerOpen || (m.id === "pi-partial" && liveSublayerOpen), onToggle: (next) => setSublayerOpen(m.id, next) }}>
-                      {@render stepRow(m.streaming ? "tool" : "thinking", m.streaming ? "running" : "ok", "Sublayer", summarizeSublayer(messageBeats, split.sublayer), typeof lastBeatMs === "number" ? `${lastBeatMs}ms` : "")}
+                      {@render stepRow(m.streaming ? "tool" : "thinking", m.streaming ? "running" : "ok", "Sublayer", summarizeLayerBeats(messageBeats).replace(/^Layers\s*·\s*/, ""), typeof lastBeatMs === "number" ? `${lastBeatMs}ms` : "")}
                       <div class="step-row__body sublayer-drawer__body">
                         <dl class="step-row__args layer-trace__list">
                           {#each messageBeats as beat (beat.id)}
@@ -4350,87 +4348,30 @@
                             </dd>
                           {/each}
                         </dl>
-                        {#if m.reasoning && !m.parts.some((part) => part.kind === "thinking")}
-                          <details class="step-row sublayer-drawer__item" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, "reasoning", next); if (next) void loadFullMessageEntries(m.id); } }}>
-                            {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
-                            <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
-                          </details>
-                        {/if}
-                        {#each groupStepRuns(groupParts(split.sublayer)) as run, runIdx (stepRunKey(run, runIdx))}
-                          {#if run.kind !== "text"}
-                            <div class="step-group sublayer-drawer__group" data-steps={run.blocks.length}>
-                              {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
-                                {@const blockIdx = run.start + offset}
-                                {#if block.kind === "thinking"}
-                                  <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
-                                    {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
-                                    <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
-                                  </details>
-                                {:else if block.kind === "tools"}
-                                  <div class="msg-tools" data-count={block.tools.length}>
-                                    {#each block.tools as tool, toolIdx (tool.id || `${m.id}-subtool-${blockIdx}-${toolIdx}`)}
-                                      {@const resolved = cachedToolWidget(tool.id, tool.result, tool.name)}
-                                      {@const isSuppressedCandidate = resolved.kind === "reusable-tool-candidate" && !visibleReusableCandidateIds.has(tool.id)}
-                                      {@const effectiveKind = isSuppressedCandidate ? "raw-text" : resolved.kind}
-                                      <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} use:stickyDetails={{ key: `subtool:${tool.id}`, open: !isSuppressedCandidate && sublayerToolIsOpen(tool), hasManualState: tool.id in toolOpen, onToggle: (next) => setToolOpen(tool.id, next) }}>
-                                        {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
-                                        <div class="step-row__body">
-                                          {#if effectiveKind !== "decision"}{@render toolArgs(tool.arguments)}{/if}
-                                          <div class="step-row__section-label">Result</div>
-                                          {#if tool.state === "pending"}
-                                            <pre class="tool-call__result step-row__waiting">Waiting for the result…</pre>
-                                          {:else if isSuppressedCandidate}
-                                            <pre class="tool-call__result" data-tool-widget="raw-text">{formatToolResult(tool.result)}</pre>
-                                          {:else}
-                                            <ToolResultWidget result={tool.result} toolName={tool.name} />
-                                          {/if}
-                                        </div>
-                                      </details>
-                                    {/each}
-                                  </div>
-                                {/if}
-                              {/each}
-                            </div>
-                          {/if}
-                        {/each}
                       </div>
                     </details>
                   </div>
-                  {#if split.front.length === 0}
+                {/if}
+                {#if m.parts.length === 0}
+                  {#if isLayered}
                     {@const frontVoice = frontLayerVoiceText(messageBeats)}
                     {#if frontVoice}
                       <div class="msg-body layer-front-voice" data-layer-voice={m.streaming ? "1" : undefined}>{frontVoice}</div>
                     {:else if !m.streaming}
                       <div class="msg-body" data-empty="1"></div>
                     {/if}
-                  {:else}
-                    {#each groupStepRuns(groupParts(split.front)) as run, runIdx (stepRunKey(run, runIdx))}
-                      {#if run.kind === "text"}
-                        <div class="msg-body">{@render textBlock(run.block)}</div>
-                      {:else}
-                        <div class="step-group" data-steps={run.blocks.length}>
-                          {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
-                            {#if block.kind === "tools"}
-                              <div class="msg-tools" data-count={block.tools.length}>
-                                {#each block.tools as tool, toolIdx (tool.id || `${m.id}-fronttool-${offset}-${toolIdx}`)}
-                                  {@const resolved = cachedToolWidget(tool.id, tool.result, tool.name)}
-                                  <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={resolved.kind} use:stickyDetails={{ key: `fronttool:${tool.id}`, open: toolIsOpen(tool, resolved.kind), hasManualState: tool.id in toolOpen, onToggle: (next) => setToolOpen(tool.id, next) }}>
-                                    {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
-                                    <div class="step-row__body">
-                                      <ToolResultWidget result={tool.result} toolName={tool.name} />
-                                    </div>
-                                  </details>
-                                {/each}
-                              </div>
-                            {/if}
-                          {/each}
-                        </div>
-                      {/if}
-                    {/each}
+                  {:else if !m.streaming}
+                    <div class="msg-body" data-empty="1"></div>
                   {/if}
-                {:else if m.parts.length === 0 && !m.streaming}
-                  <div class="msg-body" data-empty="1"></div>
                 {:else}
+                  {#if m.reasoning && !m.parts.some((part) => part.kind === "thinking")}
+                    <div class="step-group" data-steps="1">
+                      <details class="step-row" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, "reasoning", next); if (next) void loadFullMessageEntries(m.id); } }}>
+                        {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
+                        <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
+                      </details>
+                    </div>
+                  {/if}
                   {#each groupStepRuns(groupParts(m.parts)) as run, runIdx (stepRunKey(run, runIdx))}
                     {#if run.kind === "text"}
                       <div class="msg-body">{@render textBlock(run.block)}</div>
