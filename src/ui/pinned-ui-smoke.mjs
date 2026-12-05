@@ -26,7 +26,7 @@ has('e.key === "ArrowDown"', "reorder handle moves down with ArrowDown");
 has('aria-live="polite" role="status">{pinAnnounce}', "an aria-live region announces pin/reorder changes");
 has('class="session-row__reorder"', "pinned tiles render a keyboard reorder handle");
 // HTML5 drag-and-drop (C4): pointer parity, reuses planReorder + /rank.
-has('draggable={pinnedGroup ? true : undefined}', "pinned rows are draggable (pointer reorder)");
+if (!/draggable=\{pinnedGroup(?:\s*&&[^?]+)?\s*\?\s*true\s*:\s*undefined\}/.test(s)) throw new Error('pinned rows are draggable (pointer reorder): missing draggable={pinnedGroup ... ? true : undefined}');
 has('ondrop={pinnedGroup ? (e) => onPinDrop(e, row) : undefined}', "pinned rows accept drops");
 has('planReorder(order, moved, toIndex)', "drop maps to a beforeId via the shared pure planner");
 has('void sendReorder(moved, plan.beforeId)', "drop persists the reorder via the same /rank path as keyboard");
