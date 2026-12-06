@@ -48,7 +48,7 @@ test("external links open in a new tab without access to the app window", () => 
 test("the chat renders every markdown block through the sanitizer", async () => {
   const { readFile } = await import("node:fs/promises");
   const chat = await readFile(new URL("./Chat.svelte", import.meta.url), "utf8");
-  assert.match(chat, /let html = sanitizeRenderedMarkdown\(marked\.parse\(md \?\? ""\) as string\);/);
+  assert.match(chat, /let html = sanitizeRenderedMarkdown\(marked\.parse\(source\) as string\);/);
   assert.equal((chat.match(/marked\.parse\(/g) ?? []).length, 1);
   assert.equal((chat.match(/\{@html /g) ?? []).length, 1);
 });

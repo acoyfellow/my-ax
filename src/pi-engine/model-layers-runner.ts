@@ -16,8 +16,25 @@ import {
   type ModelLayerOption,
   type TurnLayerMetrics,
 } from "../model-layers";
+import { generateText } from "ai";
+import { resolveMyAxModel } from "../llm";
+import type { Env } from "../types";
 import { NarrationThrottle } from "../voice-narration";
 import type { ViewEvent } from "./view-events";
+
+export function createLayerModelCompleter(env: Env): LayerModelCompleter {
+  return async (modelId, systemPrompt, userPrompt, maxTokens) => {
+    const { model } = resolveMyAxModel(env, modelId);
+    const result = await generateText({
+      model,
+      system: systemPrompt,
+      prompt: userPrompt,
+      maxOutputTokens: maxTokens,
+      maxRetries: 0,
+    });
+    return result.text ?? "";
+  };
+}
 
 export type LayerAiBinding = {
   run(model: string, input: Record<string, unknown>): Promise<unknown>;

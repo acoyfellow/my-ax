@@ -10,7 +10,7 @@ function has(needle, label) { if (!s.includes(needle)) throw new Error(`${label}
 
 // Grouping
 has('splitPinned(visibleSessions).pinned', "pinned group derived from the searched session list");
-has('<ul class="session-tiles" aria-label="Pinned conversations">', "pinned conversations render as their own tile group");
+if (!/<ul[\s\S]{0,400}class="session-tiles"[\s\S]{0,400}aria-label="Pinned conversations"/.test(s)) throw new Error("pinned conversations render as their own tile group: missing <ul class=\"session-tiles\" ... aria-label=\"Pinned conversations\">");
 has('data-pinned={row.pinned === 1 ? "1" : "0"}', "rows expose their pinned state for styling/tests");
 // Pin/unpin action -> server
 has('/api/sessions/${encodeURIComponent(row.id)}/pin', "pin menu action posts to the pin endpoint");
@@ -26,7 +26,7 @@ has('e.key === "ArrowDown"', "reorder handle moves down with ArrowDown");
 has('aria-live="polite" role="status">{pinAnnounce}', "an aria-live region announces pin/reorder changes");
 has('class="session-row__reorder"', "pinned tiles render a keyboard reorder handle");
 // HTML5 drag-and-drop (C4): pointer parity, reuses planReorder + /rank.
-has('draggable={pinnedGroup ? true : undefined}', "pinned rows are draggable (pointer reorder)");
+has('draggable={pinnedGroup && tileResize.phase !== "dragging" ? true : undefined}', "pinned rows are draggable (pointer reorder)");
 has('ondrop={pinnedGroup ? (e) => onPinDrop(e, row) : undefined}', "pinned rows accept drops");
 has('planReorder(order, moved, toIndex)', "drop maps to a beforeId via the shared pure planner");
 has('void sendReorder(moved, plan.beforeId)', "drop persists the reorder via the same /rank path as keyboard");

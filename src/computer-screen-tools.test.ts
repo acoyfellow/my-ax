@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { COMPUTER_SCREEN_PORT, VOXL_COMMAND } from "./computer-browser";
 import { screenRecordPath, screenWaitPath } from "./computer-screen-tools";
 
 test("wait passes voxl's idle, change, region and since through with bounded timeouts", () => {
@@ -28,5 +29,6 @@ test("the three screen tools are registered agent tools", () => {
 
 test("voxl leaves sign-in to Access through the Worker", () => {
   const named = readFileSync(new URL("./named-computer.ts", import.meta.url), "utf8");
-  assert.match(named, /voxl --addr=0\.0\.0\.0 --port=\$\{COMPUTER_SCREEN_PORT\} --enable-basic-auth=false/);
+  assert.match(VOXL_COMMAND, new RegExp(`voxl --addr=0\\.0\\.0\\.0 --port=${COMPUTER_SCREEN_PORT} --enable-basic-auth=false`));
+  assert.match(named, /startProcess\(VOXL_COMMAND/);
 });

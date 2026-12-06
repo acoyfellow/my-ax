@@ -142,10 +142,14 @@ async function main() {
       const live = await api(`/api/pi/chats/${chatId}/live`);
       assert.equal(live.status, 200, `GET /api/pi/chats/:id/live failed: ${live.status}`);
 
+      const cost = await api("/api/cost-summary");
+      assert.equal(cost.status, 200, `GET /api/cost-summary failed: ${cost.status}`);
+      assert.equal(typeof cost.json?.result?.weekTokens, "number", "Missing weekTokens in /api/cost-summary");
+
       const shell = await api("/");
       assert.equal(shell.status, 200, `GET / failed: ${shell.status}`);
       assert.match(shell.text, /<html\b[^>]*>[\s\S]*<title>My Agent Experience<\/title>/i);
-      return `models=${models.json.result.models.length} pi_live=200 shell=200`;
+      return `models=${models.json.result.models.length} pi_live=200 week_tokens=${cost.json.result.weekTokens} shell=200`;
     });
 
     await step("GP-4", "Decisions & Attention Inbox", async () => {

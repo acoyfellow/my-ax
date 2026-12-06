@@ -21,7 +21,12 @@
   },
   {
     "file": "src/routes/computers.ts",
-    "match": "const { sandbox } = await getNamedComputer(c.env, c.get(\"identity\"), computerId);",
+    "match": "const { sandbox } = await getNamedComputer(c.env, c.get(\"identity\"), computerId, { restoreLatest: !browserMode });",
+    "reason": "getNamedComputer wraps openNamedComputer in rpc.command with NAMED_COMPUTER_OPEN_TIMEOUT_MS, so the open is bounded at the helper."
+  },
+  {
+    "file": "src/routes/computers.ts",
+    "match": "const { sandbox } = await getNamedComputer(c.env, c.get(\"identity\"), computerId, { restoreLatest: false });",
     "reason": "getNamedComputer wraps openNamedComputer in rpc.command with NAMED_COMPUTER_OPEN_TIMEOUT_MS, so the open is bounded at the helper."
   },
   {

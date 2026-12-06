@@ -32,7 +32,7 @@ test("the replay check runs from a derived href, not from every new result objec
 
 test("opening a chat warms only a few recent chats, when the phone is idle and visible", () => {
   const chat = read("./Chat.svelte");
-  assert.match(chat, /const PREFETCH_CHAT_LIMIT = 6;/);
+  assert.match(chat, /const PREFETCH_CHAT_LIMIT = 3;/);
   assert.match(chat, /whenIdle\(\(\) => void prefetchRecentChats\(\)\)/);
   assert.match(chat, /document\.visibilityState !== "visible"\) return;/);
   assert.doesNotMatch(chat, /setTimeout\(\(\) => void prefetchRecentChats\(\), 1500\)/);

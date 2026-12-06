@@ -15,7 +15,7 @@ assert.match(widget, /document\.documentElement\.classList\.contains\("dark"\)/)
 assert.match(widget, /document\.documentElement\.classList\.contains\("light"\)/);
 assert.match(widget, /media\.addEventListener\("change", update\)/);
 assert.match(widget, /media\.removeEventListener\("change", update\)/);
-assert.match(widget, /new ResizeObserver\(update\)/);
+assert.match(widget, /new ResizeObserver\([\s\S]{0,220}update\(\)/);
 assert.match(widget, /new MutationObserver\(update\)/);
 assert.match(widget, /observer\?\.disconnect\(\)/);
 assert.match(widget, /themeObserver\?\.disconnect\(\)/);
