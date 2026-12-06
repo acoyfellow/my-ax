@@ -5,7 +5,7 @@
   // Canonical conversation UI and browser runtime: transport recovery,
   // transcript rendering, composer, attachments, voice, and tool results.
 
-  import { onMount, tick, untrack } from "svelte";
+  import { onMount, tick, untrack, type Component } from "svelte";
 
   interface Props {
     binding?: SessionBinding;
@@ -32,8 +32,8 @@
   import { renderUserMarkdown } from "./user-message-markdown";
   import { initialPhase, messagePhase } from "../fsm/chat-message";
   import { nextVoiceStatus, type VoiceStatus } from "../fsm/voice-status";
-  import { VoiceClient } from "@cloudflare/voice/client";
-  import { TappedVoiceTransport } from "./tapped-voice-transport";
+  import type { VoiceClient } from "@cloudflare/voice/client";
+  import type { TappedVoiceTransport } from "./tapped-voice-transport";
   import { evaluateTurnStall, persistedTurnError, stallFingerprint, stallMessage, stallSurfaceText } from "./turn-stall";
   import { VOICE_CLIENT_OPTIONS } from "./voice-client-options";
   import { initialVoiceGateState, onStatusChange, rearm, withRearmTimer } from "./voice-half-duplex";
@@ -44,7 +44,6 @@
   import ToolResultWidget from "./ToolResultWidget.svelte";
   import { browserDecisionFocusEnv, focusDecision } from "./decision-focus";
   import { decisionIdFromLocation, dismissDecisionOnServer } from "./decision-widget";
-  import Terminal from "./Terminal.svelte";
   import ImageLightbox from "./ImageLightbox.svelte";
   import { resolveToolResultWidget, selectVisibleReusableToolCandidates, type CandidateReceipt } from "./tool-result-widgets";
   import { myAxDeepLinkIntent, parseMyAxDeepLink, type MyAxDeepLink } from "./deep-links";
@@ -131,9 +130,7 @@
     type TurnLayerMetrics,
   } from "../model-layers";
   import { LocalMessageQueue, shouldRecallQueue, type QueuedMessage } from "./local-queue";
-  import AgentSettingsModal from "./AgentSettingsModal.svelte";
   import SlashMenu from "./SlashMenu.svelte";
-  import CommandPalette from "./CommandPalette.svelte";
   import { COMMAND_EVENT, runCommand, type CommandEventDetail } from "./command-runner";
   import { MENTION_PATTERN, parseSlashInput, type Command } from "../commands/registry";
   import type { Replacement } from "./slash-menu-state";
@@ -143,6 +140,76 @@
   marked.setOptions({ gfm: true, breaks: true });
   let hljs: any = null;
   const hljsSpecifier = "@my-ax/hljs";
+  const terminalSpecifier = "@my-ax/lazy-terminal";
+  const agentSettingsSpecifier = "@my-ax/lazy-agent-settings";
+  const paletteSpecifier = "@my-ax/lazy-palette";
+  const voiceSpecifier = "@my-ax/lazy-voice";
+
+  let TerminalComp = $state<Component<{ onClose?: () => void }> | null>(null);
+  let AgentSettingsModal = $state<Component | null>(null);
+  let CommandPaletteComp = $state<Component | null>(null);
+  let terminalLoading: Promise<void> | null = null;
+  let agentSettingsLoading: Promise<void> | null = null;
+  let paletteLoading: Promise<void> | null = null;
+  type VoiceModule = {
+    VoiceClient: typeof import("@cloudflare/voice/client").VoiceClient;
+    TappedVoiceTransport: typeof import("./tapped-voice-transport").TappedVoiceTransport;
+  };
+  let voiceMod: VoiceModule | null = null;
+  let voiceModLoading: Promise<VoiceModule> | null = null;
+
+  function ensureVoiceModule(): Promise<VoiceModule> {
+    if (voiceMod) return Promise.resolve(voiceMod);
+    if (!voiceModLoading) {
+      voiceModLoading = import(voiceSpecifier).then((mod: VoiceModule) => {
+        voiceMod = mod;
+        return mod;
+      });
+    }
+    return voiceModLoading;
+  }
+
+  async function ensureTerminalLoaded() {
+    if (TerminalComp) return;
+    if (!terminalLoading) {
+      terminalLoading = import(terminalSpecifier).then((mod: { default: typeof TerminalComp }) => {
+        TerminalComp = mod.default;
+      });
+    }
+    await terminalLoading;
+  }
+
+  async function ensureAgentSettingsLoaded(replayEvent?: Event) {
+    if (AgentSettingsModal) return;
+    if (!agentSettingsLoading) {
+      agentSettingsLoading = import(agentSettingsSpecifier).then((mod: { default: typeof AgentSettingsModal }) => {
+        AgentSettingsModal = mod.default;
+      });
+    }
+    await agentSettingsLoading;
+    await tick();
+    if (replayEvent) {
+      if (replayEvent instanceof CustomEvent) {
+        window.dispatchEvent(new CustomEvent(replayEvent.type, { detail: replayEvent.detail }));
+      } else {
+        window.dispatchEvent(new Event(replayEvent.type));
+      }
+    }
+  }
+
+  async function ensurePaletteLoaded(replayEvent?: Event) {
+    if (CommandPaletteComp) return;
+    if (!paletteLoading) {
+      paletteLoading = import(paletteSpecifier).then((mod: { default: typeof CommandPaletteComp }) => {
+        CommandPaletteComp = mod.default;
+      });
+    }
+    await paletteLoading;
+    await tick();
+    if (replayEvent) {
+      window.dispatchEvent(new Event(replayEvent.type));
+    }
+  }
   async function ensureMarkedHljs() {
     if (hljs) return;
     hljs = (await import(hljsSpecifier)).default;
@@ -781,14 +848,9 @@
   }
 
   function createVoiceClientForSession(sessionId: string): VoiceClient {
-    // Voice runs on its own DIRECT-routed DO (agent: "voice-think-agent"),
-    // keyed by this session id. The facet socket that backs the chat (agent:
-    // "my-agent") cannot carry the stock voice call lifecycle — see
-    // docs/voice-mode-journey.md. The voice DO delegates each turn back into
-    // the MyAgent facet by RPC, so the reply still lands in this session's
-    // Think transcript and streams into the chat log via cf_agent_* frames.
-    const transport = new TappedVoiceTransport({ agent: "voice-think-agent", name: sessionId, host: location.host });
-    const client = new VoiceClient({ agent: "voice-think-agent", name: sessionId, host: location.host, transport, ...VOICE_CLIENT_OPTIONS });
+    if (!voiceMod) throw new Error("Voice runtime not loaded");
+    const transport = new voiceMod.TappedVoiceTransport({ agent: "voice-think-agent", name: sessionId, host: location.host });
+    const client = new voiceMod.VoiceClient({ agent: "voice-think-agent", name: sessionId, host: location.host, transport, ...VOICE_CLIENT_OPTIONS });
     const eventIsCurrent = () => voiceActivation.acceptsEvent(sessionId, client, readTabSession());
     client.addEventListener("statuschange", (status) => {
       if (!eventIsCurrent()) return;
@@ -858,6 +920,7 @@
     const generation = voiceLifecycleGeneration;
     const preparation = (async () => {
       try {
+        await ensureVoiceModule();
         await createAndPrepareVoiceSession(
           createSession,
           (sessionId) => generation === voiceLifecycleGeneration && readTabSession() === sessionId,
@@ -874,17 +937,21 @@
     void preparation.finally(() => { if (voiceSessionPreparation === preparation) voiceSessionPreparation = null; });
   }
 
-  function toggleVoiceMode() {
+  async function toggleVoiceMode() {
     if (voiceEnabled) {
       void stopVoiceMode();
       return;
     }
-    // Paint immediately before any mic/AudioContext/network awaits. On iOS a
-    // permission prompt or suspended audio call can otherwise make the tap
-    // appear to do nothing until the app is foregrounded again.
     voiceStarting = true;
     voiceStatus = "idle";
     voiceError = null;
+    try {
+      await ensureVoiceModule();
+    } catch (error) {
+      voiceStarting = false;
+      pushError(`Could not load voice client: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
     const sessionId = readTabSession();
     const attempt = voiceActivation.activate(sessionId, createVoiceClientForSession);
     if (attempt.kind === "needs-session") {
@@ -4044,7 +4111,25 @@
       if (!text) return;
       if (d?.kind === "error") pushError(text); else pushSystem(text);
     };
-    const onTerminalOpen = () => { terminalOpen = true; };
+    const onTerminalOpen = () => { terminalOpen = true; void ensureTerminalLoaded(); };
+    const onAgentSettingsTrigger = (event: Event) => {
+      if (AgentSettingsModal) return;
+      void ensureAgentSettingsLoaded(event);
+    };
+    const onPaletteTrigger = (event: Event) => {
+      if (CommandPaletteComp) return;
+      void ensurePaletteLoaded(event);
+    };
+    const onPaletteShortcut = (event: KeyboardEvent) => {
+      if (CommandPaletteComp) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        void ensurePaletteLoaded(new Event("my-ax:palette-open"));
+      }
+    };
+    window.addEventListener("my-ax:agent-settings-open", onAgentSettingsTrigger);
+    window.addEventListener("my-ax:palette-open", onPaletteTrigger);
+    document.addEventListener("keydown", onPaletteShortcut);
     if (binding.followsTab) {
       window.addEventListener("my-ax:switch-session", onSwitch as EventListener);
       window.addEventListener("my-ax:navigate", onNavigate as EventListener);
@@ -4066,6 +4151,9 @@
       window.removeEventListener("my-ax:navigate", onNavigate as EventListener);
       window.removeEventListener("my-ax:toast", onPageToast as EventListener);
       window.removeEventListener("my-ax:terminal-open", onTerminalOpen);
+      window.removeEventListener("my-ax:agent-settings-open", onAgentSettingsTrigger);
+      window.removeEventListener("my-ax:palette-open", onPaletteTrigger);
+      document.removeEventListener("keydown", onPaletteShortcut);
       window.removeEventListener("message", onArtifactMessage);
       if (binding.followsTab) setArtifactBridge(null);
       navigator.serviceWorker?.removeEventListener("message", onServiceWorkerMessage);
@@ -4091,8 +4179,12 @@
   });
 </script>
 
-<CommandPalette />
-<AgentSettingsModal />
+{#if CommandPaletteComp}
+  <CommandPaletteComp />
+{/if}
+{#if AgentSettingsModal}
+  <AgentSettingsModal />
+{/if}
 <div class="h-full flex flex-col">
   {#if authenticationRecovery.accessRequired}
     <div class="connector-banner" data-show="1" data-state="needs-auth" role="alert">
@@ -4528,7 +4620,9 @@
           </div>
         {/if}
         {#if terminalOpen}
-          <Terminal onClose={() => (terminalOpen = false)} />
+          {#if TerminalComp}
+            <TerminalComp onClose={() => (terminalOpen = false)} />
+          {/if}
         {/if}
       </main>
 

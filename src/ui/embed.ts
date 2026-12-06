@@ -59,6 +59,19 @@ export function svelteHeadTags(buildId?: string): string {
     if (!bundles[bundleId]) continue;
     sharedEntries[specifier] = withBuildId(assetUrl(bundleId, "js"), buildId);
   }
+  const lazyMapIds = [
+    "lazy-settings",
+    "lazy-artifact-drawer",
+    "lazy-terminal",
+    "lazy-agent-settings",
+    "lazy-palette",
+    "lazy-voice",
+    "artifact-runtime",
+  ];
+  const lazyEntries: Record<string, string> = {};
+  for (const id of lazyMapIds) {
+    if (bundles[id]) lazyEntries[`@my-ax/${id}`] = withBuildId(assetUrl(id, "js"), buildId);
+  }
   const importMap = JSON.stringify({
     imports: {
       svelte: runtime,
@@ -66,6 +79,7 @@ export function svelteHeadTags(buildId?: string): string {
       "svelte/internal/disclose-version": runtime,
       ...(bundles["pierre-diffs"] ? { "@my-ax/pierre-diffs": withBuildId(assetUrl("pierre-diffs", "js"), buildId) } : {}),
       ...(bundles.hljs ? { "@my-ax/hljs": withBuildId(assetUrl("hljs", "js"), buildId) } : {}),
+      ...lazyEntries,
       ...sharedEntries,
     },
   });

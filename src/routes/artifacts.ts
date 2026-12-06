@@ -20,10 +20,14 @@ function artifactPreview(manifest: { title: string; clientJs: string; css: strin
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="my-ax-svelte-runtime" content="${ARTIFACT_SVELTE_RUNTIME}"><title>${title}</title><script type="importmap">${ARTIFACT_IMPORT_MAP_JSON}</script><style>${ARTIFACT_THEME_CSS}${options.inline ? "html,body{width:100%;overflow:auto}#app{width:100%}" : "html,body{width:100%;min-height:100%;overflow:auto}body{display:flex;align-items:stretch;justify-content:stretch;min-height:100dvh}#app{width:100%;min-height:100dvh}"}${css}</style></head><body><div id="app"></div><script>${ARTIFACT_RUNTIME_JS}</script><script type="module">import Component from ${JSON.stringify(moduleUrl)}; import { mount } from "svelte"; mount(Component,{target:document.getElementById("app")});</script></body></html>`;
 }
 
-function tilePreview(manifest: { title: string; clientJs: string; css: string }): string {
+function tilePreview(manifest: { title: string; clientJs: string; css: string }, options: { shared?: boolean } = {}): string {
   const css = manifest.css.replace(/<\/style/gi, "<\\/style");
   const moduleUrl = `data:application/javascript;charset=utf-8,${encodeURIComponent(manifest.clientJs)}`;
   const title = manifest.title.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char);
+  if (options.shared) {
+    const bootJs = `(function(){var booted=false;window.addEventListener("message",function(e){var d=e.data;if(booted||!d||d.type!=="my-ax:tile-runtime"||!d.map)return;booted=true;var im=document.createElement("script");im.type="importmap";im.textContent=JSON.stringify({imports:d.map});document.head.appendChild(im);var m=document.createElement("script");m.type="module";m.textContent="import Component from "+${JSON.stringify(JSON.stringify(moduleUrl))}+";import { mount } from \\"svelte\\";mount(Component,{target:document.getElementById(\\"app\\")});try{window.parent.postMessage({type:\\"my-ax:tile-ready\\"},\\"*\\");}catch(_){}";document.body.appendChild(m);});try{window.parent.postMessage({type:"my-ax:tile-need-runtime"},"*");}catch(_){}})();`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="my-ax-svelte-runtime" content="${ARTIFACT_SVELTE_RUNTIME}"><title>${title}</title><style>${TILE_BASE_CSS}${css}</style></head><body><div id="app"></div><script>${TILE_RUNTIME_JS}</script><script>${bootJs}</script></body></html>`;
+  }
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="my-ax-svelte-runtime" content="${ARTIFACT_SVELTE_RUNTIME}"><title>${title}</title><script type="importmap">${ARTIFACT_IMPORT_MAP_JSON}</script><style>${TILE_BASE_CSS}${css}</style></head><body><div id="app"></div><script>${TILE_RUNTIME_JS}</script><script type="module">import Component from ${JSON.stringify(moduleUrl)}; import { mount } from "svelte"; mount(Component,{target:document.getElementById("app")});</script></body></html>`;
 }
 
@@ -71,10 +75,12 @@ export function registerArtifactRoutes(app: Hono<AppEnv>) {
     const etag = `"${manifest.sourceHash}"`;
     const cacheHeaders = { "Cache-Control": "private, no-cache", ETag: etag };
     if (c.req.header("If-None-Match") === etag) return c.body(null, 304, cacheHeaders);
-    const html = c.req.query("tile") === "1" ? tilePreview(manifest) : artifactPreview(manifest, { inline: c.req.query("inline") === "1" });
+    const html = c.req.query("tile") === "1"
+      ? tilePreview(manifest, { shared: c.req.query("shared") === "1" })
+      : artifactPreview(manifest, { inline: c.req.query("inline") === "1" });
     return c.html(html, 200, {
       ...cacheHeaders,
-      "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; font-src 'none'; object-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'; navigate-to 'none'",
+      "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; font-src 'none'; object-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
     });

@@ -92,49 +92,6 @@ const hljsJs = new TextDecoder().decode(hljsOutput.outputFiles[0].contents);
 const hljsHash = createHash("sha256").update(hljsJs).digest("hex").slice(0, 8);
 writeFileSync(here(`build/hljs.${hljsHash}.js`), hljsJs);
 
-const pierreBundle = JSON.stringify({ js: pierreJs, css: "", hash: pierreHash });
-const hljsBundle = JSON.stringify({ js: hljsJs, css: "", hash: hljsHash });
-const bundlesPath = here("bundles.generated.ts");
-const generatedBundles = readFileSync(bundlesPath, "utf8");
-const bundleEnd = generatedBundles.lastIndexOf("\n};");
-if (bundleEnd < 0) throw new Error("Svelte bundle registry was not generated");
-writeFileSync(
-  bundlesPath,
-  `${generatedBundles.slice(0, bundleEnd)},\n  "pierre-diffs": ${pierreBundle},\n  "hljs": ${hljsBundle}\n};\n`,
-);
-
-console.log("✓ svelte-hono spike client artifacts");
-for (const [id, sz] of Object.entries(result.bundleSizes)) {
-  console.log(`    ${id.padEnd(10)}  ${(sz.js / 1024).toFixed(1)} KB JS + ${(sz.css / 1024).toFixed(2)} KB CSS`);
-}
-console.log(`    pierre-diffs  ${(pierreJs.length / 1024).toFixed(1)} KB JS lazy`);
-console.log(`    hljs          ${(hljsJs.length / 1024).toFixed(1)} KB JS lazy`);
-
-// ── 2. Pre-compiled <Name>.ssr.mjs modules for each component, imported ──
-// Wrangler's bundler doesn't know how to load .svelte files; we hand it a
-// plain .mjs that imports svelte/server.
-for (const name of ["Connectors", "Sessions", "Settings", "AppShell", "CheckIn", "Chat", "BetaApp"]) {
-  await build({
-    entryPoints: [here(`${name}.svelte`)],
-    bundle: true,
-    format: "esm",
-    platform: "neutral",
-    target: "es2022",
-    outfile: here(`${name}.ssr.mjs`),
-    external: ["svelte", "svelte/server", "svelte/internal/server"],
-    minify: false,
-    // The browser resolves @my-ax/store via the import map at runtime.
-    // For SSR (Node.js), esbuild can't see the import map, so alias the
-    // bare specifier to the on-disk module so it inlines into the SSR bundle.
-    alias: { "@my-ax/store": here("store.svelte.ts") },
-    plugins: [sveltePlugin({
-      compilerOptions: { generate: "server", dev: false, css: "external" },
-    })],
-    logLevel: "silent",
-  });
-  console.log(`✓ ${name}.ssr.mjs ready for worker import`);
-}
-
 const ARTIFACT_SVELTE_SPECS = [
   "svelte",
   "svelte/internal/client",
@@ -177,3 +134,92 @@ writeFileSync(
   `export const ARTIFACT_SVELTE_VERSION = ${JSON.stringify(SVELTE_VERSION)};\nexport const ARTIFACT_SVELTE_IMPORT_MAP: Record<string, string> = ${JSON.stringify(artifactImportMap)};\n`,
 );
 console.log(`✓ artifact-svelte-runtime.generated.ts ready (${Object.keys(artifactImportMap).length} self-hosted modules, svelte@${SVELTE_VERSION})`);
+
+const LAZY_EXTERNAL = [
+  "svelte",
+  "svelte/internal/client",
+  "svelte/internal/disclose-version",
+  "@my-ax/store",
+  "@my-ax/pierre-diffs",
+  "@my-ax/hljs",
+  "@my-ax/artifact-runtime",
+];
+
+const LAZY_BUNDLES = [
+  { id: "lazy-settings", entry: here("lazy-settings-entry.ts"), svelte: true },
+  { id: "lazy-artifact-drawer", entry: here("ArtifactDrawer.svelte"), svelte: true },
+  { id: "lazy-terminal", entry: here("Terminal.svelte"), svelte: true },
+  { id: "lazy-agent-settings", entry: here("AgentSettingsModal.svelte"), svelte: true },
+  { id: "lazy-palette", entry: here("CommandPalette.svelte"), svelte: true },
+  { id: "lazy-voice", entry: here("lazy-voice-entry.ts"), svelte: false },
+  { id: "artifact-runtime", entry: here("artifact-svelte-runtime.generated.ts"), svelte: false },
+];
+
+const extraBundleEntries = [];
+for (const spec of LAZY_BUNDLES) {
+  const out = await build({
+    entryPoints: [spec.entry],
+    bundle: true,
+    format: "esm",
+    platform: "browser",
+    target: "es2022",
+    minify: true,
+    write: false,
+    external: LAZY_EXTERNAL,
+    plugins: spec.svelte ? [sveltePlugin({ compilerOptions: { generate: "client", dev: false, css: "injected" } })] : [],
+    logLevel: "silent",
+  });
+  const js = new TextDecoder().decode(out.outputFiles[0].contents);
+  const hash = createHash("sha256").update(js).digest("hex").slice(0, 8);
+  writeFileSync(here(`build/${spec.id}.${hash}.js`), js);
+  extraBundleEntries.push({ id: spec.id, js, hash });
+}
+
+const pierreBundle = JSON.stringify({ js: pierreJs, css: "", hash: pierreHash });
+const hljsBundle = JSON.stringify({ js: hljsJs, css: "", hash: hljsHash });
+const lazyBundleLines = extraBundleEntries
+  .map((entry) => `  ${JSON.stringify(entry.id)}: ${JSON.stringify({ js: entry.js, css: "", hash: entry.hash })}`)
+  .join(",\n");
+const bundlesPath = here("bundles.generated.ts");
+const generatedBundles = readFileSync(bundlesPath, "utf8");
+const bundleEnd = generatedBundles.lastIndexOf("\n};");
+if (bundleEnd < 0) throw new Error("Svelte bundle registry was not generated");
+writeFileSync(
+  bundlesPath,
+  `${generatedBundles.slice(0, bundleEnd)},\n  "pierre-diffs": ${pierreBundle},\n  "hljs": ${hljsBundle},\n${lazyBundleLines}\n};\n`,
+);
+
+console.log("✓ svelte-hono spike client artifacts");
+for (const [id, sz] of Object.entries(result.bundleSizes)) {
+  console.log(`    ${id.padEnd(10)}  ${(sz.js / 1024).toFixed(1)} KB JS + ${(sz.css / 1024).toFixed(2)} KB CSS`);
+}
+console.log(`    pierre-diffs  ${(pierreJs.length / 1024).toFixed(1)} KB JS lazy`);
+console.log(`    hljs          ${(hljsJs.length / 1024).toFixed(1)} KB JS lazy`);
+for (const entry of extraBundleEntries) {
+  console.log(`    ${entry.id.padEnd(20)}  ${(entry.js.length / 1024).toFixed(1)} KB JS lazy`);
+}
+
+// ── 2. Pre-compiled <Name>.ssr.mjs modules for each component, imported ──
+// Wrangler's bundler doesn't know how to load .svelte files; we hand it a
+// plain .mjs that imports svelte/server.
+for (const name of ["Connectors", "Sessions", "Settings", "AppShell", "CheckIn", "Chat", "BetaApp"]) {
+  await build({
+    entryPoints: [here(`${name}.svelte`)],
+    bundle: true,
+    format: "esm",
+    platform: "neutral",
+    target: "es2022",
+    outfile: here(`${name}.ssr.mjs`),
+    external: ["svelte", "svelte/server", "svelte/internal/server"],
+    minify: false,
+    // The browser resolves @my-ax/store via the import map at runtime.
+    // For SSR (Node.js), esbuild can't see the import map, so alias the
+    // bare specifier to the on-disk module so it inlines into the SSR bundle.
+    alias: { "@my-ax/store": here("store.svelte.ts") },
+    plugins: [sveltePlugin({
+      compilerOptions: { generate: "server", dev: false, css: "external" },
+    })],
+    logLevel: "silent",
+  });
+  console.log(`✓ ${name}.ssr.mjs ready for worker import`);
+}

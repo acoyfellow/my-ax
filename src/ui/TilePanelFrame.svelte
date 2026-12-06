@@ -1,3 +1,17 @@
+<script module lang="ts">
+  const artifactRuntimeSpecifier = "@my-ax/artifact-runtime";
+  let sharedRuntimeMapPromise: Promise<Record<string, string>> | null = null;
+
+  function loadArtifactRuntimeMap(): Promise<Record<string, string>> {
+    if (!sharedRuntimeMapPromise) {
+      sharedRuntimeMapPromise = import(artifactRuntimeSpecifier).then(
+        (mod: { ARTIFACT_SVELTE_IMPORT_MAP: Record<string, string> }) => mod.ARTIFACT_SVELTE_IMPORT_MAP,
+      );
+    }
+    return sharedRuntimeMapPromise;
+  }
+</script>
+
 <script lang="ts">
   import { onMount } from "svelte";
   import type { SeismoPulse } from "../seismograph";
@@ -27,12 +41,26 @@
     return activeAppDocument().documentElement.classList.contains("light") ? "light" : "dark";
   }
 
+  let hostEl = $state<HTMLDivElement | null>(null);
   let frameEl = $state<HTMLIFrameElement | null>(null);
+  let visible = $state(false);
   let theme = $state<"light" | "dark">(currentTheme());
   let ready = $state(false);
   let lastPushedJson = "";
   let lastPushedWin: Window | null = null;
   let lastArtifactId = "";
+
+  function pushRuntime() {
+    const win = frameEl?.contentWindow;
+    if (!win) return;
+    void loadArtifactRuntimeMap()
+      .then((map) => {
+        if (frameEl?.contentWindow === win) {
+          win.postMessage({ type: "my-ax:tile-runtime", map }, "*");
+        }
+      })
+      .catch(() => {});
+  }
 
   function pushState(force = false) {
     const win = frameEl?.contentWindow;
@@ -62,11 +90,29 @@
       }
     });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    let visObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver === "function" && hostEl) {
+      visObserver = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            visible = true;
+            visObserver?.disconnect();
+            visObserver = null;
+          }
+        },
+        { rootMargin: "120px" },
+      );
+      visObserver.observe(hostEl);
+    } else {
+      visible = true;
+    }
     let msgHost: Window = activeAppWindow();
     const onMessage = (event: MessageEvent) => {
       if (!frameEl || event.source !== frameEl.contentWindow) return;
       const data = event.data as { type?: unknown; text?: unknown; x?: unknown; y?: unknown } | null;
-      if (data?.type === "my-ax:tile-ready") {
+      if (data?.type === "my-ax:tile-need-runtime") {
+        pushRuntime();
+      } else if (data?.type === "my-ax:tile-ready") {
         ready = true;
         pushState(true);
       } else if (data?.type === "my-ax:tile-send" && typeof data.text === "string" && data.text.trim()) {
@@ -94,6 +140,7 @@
     window.addEventListener(PIP_HOST_CHANGE_EVENT, onPipHostChange);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
+      visObserver?.disconnect();
       observer.disconnect();
       msgHost.removeEventListener("message", onMessage);
       window.removeEventListener(PIP_HOST_CHANGE_EVENT, onPipHostChange);
@@ -119,21 +166,32 @@
   });
 </script>
 
-<iframe
-  bind:this={frameEl}
-  class="tile-panel-frame"
-  data-size={size}
-  data-ready={ready ? "1" : "0"}
-  data-dragging={dragging ? "1" : "0"}
-  data-tile-panel-id={artifactId}
-  src={`/api/artifacts/${encodeURIComponent(artifactId)}/preview?tile=1`}
-  title={`${title} panel`}
-  sandbox="allow-scripts"
-  referrerpolicy="no-referrer"
-  onload={() => { ready = true; pushState(true); }}
-></iframe>
+<div bind:this={hostEl} class="tile-panel-host">
+  {#if visible}
+    <iframe
+      bind:this={frameEl}
+      class="tile-panel-frame"
+      data-size={size}
+      data-ready={ready ? "1" : "0"}
+      data-dragging={dragging ? "1" : "0"}
+      data-tile-panel-id={artifactId}
+      src={`/api/artifacts/${encodeURIComponent(artifactId)}/preview?tile=1&shared=1`}
+      title={`${title} panel`}
+      loading="lazy"
+      sandbox="allow-scripts"
+      referrerpolicy="no-referrer"
+      onload={() => { pushRuntime(); pushState(true); }}
+    ></iframe>
+  {/if}
+</div>
 
 <style>
+  .tile-panel-host {
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
   .tile-panel-frame {
     display: block;
     width: 100%;

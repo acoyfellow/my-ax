@@ -12,6 +12,7 @@
   // .mov in some browsers) flips to a direct-open link instead of a silent
   // broken/blank player. Keyed by src so multiple widgets don't clobber.
   let mediaError = $state<Record<string, boolean>>({});
+  let replayLoaded = $state(false);
   let replayFailed = $state(false);
   let reusableToolAction = $state<"idle" | "approving" | "enabled" | "error">("idle");
   let reusableToolMessage = $state("");
@@ -83,7 +84,15 @@
 
   $effect(() => {
     const href = recordingHref;
-    if (!href) { replayFailed = false; return; }
+    if (!href) {
+      replayLoaded = false;
+      replayFailed = false;
+      return;
+    }
+    if (!replayLoaded) {
+      replayFailed = false;
+      return;
+    }
     replayFailed = false;
     let cancelled = false;
     void recordingAvailable(href).then((available) => { if (!cancelled) replayFailed = !available; });
@@ -205,13 +214,33 @@
     />
   {/if}
   {#if widget.replaySrc && !replayFailed}
-    <iframe
-      class="browser-replay-frame"
-      src={widget.replaySrc}
-      title="Browser Run replay"
-      loading="lazy"
-      referrerpolicy="no-referrer"
-    ></iframe>
+    {#if replayLoaded}
+      <iframe
+        class="browser-replay-frame"
+        src={widget.replaySrc}
+        title="Browser Run replay"
+        loading="lazy"
+        referrerpolicy="no-referrer"
+      ></iframe>
+    {:else}
+      <div class="mt-2 flex items-center gap-2 rounded-md border border-line bg-bg px-3 py-2 text-xs text-fg-mut" data-tool-widget="browser-run-replay-gate">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded border border-line bg-surface-2 px-2.5 py-1 text-xs font-medium text-fg hover:border-brand/60 transition-colors"
+          data-load-browser-replay
+          onclick={() => (replayLoaded = true)}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          Load replay
+        </button>
+        <a
+          class="ml-auto text-xs text-fg-mut hover:text-fg underline-offset-2 hover:underline"
+          href={widget.replaySrc.replace(/\?embed=1$/, "")}
+          target="_blank"
+          rel="noopener"
+        >Open in new tab</a>
+      </div>
+    {/if}
   {:else if widget.replaySrc && replayFailed}
     <span class="browser-replay-unavailable" data-tool-widget="browser-run-replay-unavailable">Replay unavailable — showing captured screenshot.</span>
   {/if}

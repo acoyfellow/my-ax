@@ -7,19 +7,66 @@
   //
   // Served at /beta (additive, behind the same Access). Prod / is untouched.
   //
-  import { onMount } from "svelte";
+  import { onMount, tick, type Component } from "svelte";
   import AppShell from "./AppShell.svelte";
-  import ArtifactDrawer from "./ArtifactDrawer.svelte";
   import Chat from "./Chat.svelte";
   import Sessions from "./Sessions.svelte";
-  import Settings from "./Settings.svelte";
-  import Connectors from "./Connectors.svelte";
+  import { ARTIFACT_PANEL_LAYOUT_KEY, parseArtifactPanelLayout } from "./artifact-drawer-layout";
+  import { onOwnerEvent, SESSION_CANVAS_CHANGED } from "./owner-live";
 
   interface Props {
     identityEmail?: string | null;
     initialTheme?: "system" | "light" | "dark";
   }
   const { identityEmail = null, initialTheme = "system" }: Props = $props();
+
+  const settingsBundleSpecifier = "@my-ax/lazy-settings";
+  const artifactDrawerSpecifier = "@my-ax/lazy-artifact-drawer";
+
+  let SettingsComp = $state<Component<{ identityEmail?: string | null; initialTheme?: "system" | "light" | "dark" }> | null>(null);
+  let ConnectorsComp = $state<Component | null>(null);
+  let ArtifactDrawerComp = $state<Component | null>(null);
+  let settingsLoading: Promise<void> | null = null;
+  let artifactsLoading: Promise<void> | null = null;
+
+  async function ensureSettingsLoaded(replayEvent?: Event) {
+    if (!SettingsComp) {
+      if (!settingsLoading) {
+        settingsLoading = import(settingsBundleSpecifier).then((mod: { Settings: typeof SettingsComp; Connectors: typeof ConnectorsComp }) => {
+          SettingsComp = mod.Settings;
+          ConnectorsComp = mod.Connectors;
+        });
+      }
+      await settingsLoading;
+      await tick();
+      if (replayEvent) {
+        if (replayEvent instanceof CustomEvent) {
+          window.dispatchEvent(new CustomEvent(replayEvent.type, { detail: replayEvent.detail }));
+        } else {
+          window.dispatchEvent(new Event(replayEvent.type));
+        }
+      }
+    }
+  }
+
+  async function ensureArtifactDrawerLoaded(replayEvent?: Event) {
+    if (!ArtifactDrawerComp) {
+      if (!artifactsLoading) {
+        artifactsLoading = import(artifactDrawerSpecifier).then((mod: { default: typeof ArtifactDrawerComp }) => {
+          ArtifactDrawerComp = mod.default;
+        });
+      }
+      await artifactsLoading;
+      await tick();
+      if (replayEvent) {
+        if (replayEvent instanceof CustomEvent) {
+          window.dispatchEvent(new CustomEvent(replayEvent.type, { detail: replayEvent.detail }));
+        } else {
+          window.dispatchEvent(new Event(replayEvent.type));
+        }
+      }
+    }
+  }
 
   let vpDebug = $state<string>("");
   let vpDebugOn = $state(false);
@@ -76,7 +123,60 @@
     };
     syncViewportDebug = sync;
     sync(startOn);
-    return () => { if (id) clearInterval(id); window.removeEventListener("resize", measure); window.removeEventListener("my-ax:vpdebug", onToggle); };
+
+    const onSettingsTrigger = (event: Event) => {
+      if (SettingsComp) return;
+      void ensureSettingsLoaded(event);
+    };
+    const onSettingsShortcut = (event: KeyboardEvent) => {
+      if (SettingsComp) return;
+      if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+        event.preventDefault();
+        void ensureSettingsLoaded(new Event("my-ax:settings-toggle"));
+      }
+    };
+    const onArtifactTrigger = (event: Event) => {
+      if (ArtifactDrawerComp) return;
+      void ensureArtifactDrawerLoaded(event);
+    };
+    const onArtifactShortcut = (event: KeyboardEvent) => {
+      if (ArtifactDrawerComp) return;
+      if ((event.metaKey || event.ctrlKey) && event.key === ".") {
+        event.preventDefault();
+        void ensureArtifactDrawerLoaded(new Event("my-ax:artifacts-toggle"));
+      }
+    };
+    window.addEventListener("my-ax:settings-open", onSettingsTrigger);
+    window.addEventListener("my-ax:settings-toggle", onSettingsTrigger);
+    window.addEventListener("my-ax:skills-open", onSettingsTrigger);
+    window.addEventListener("keydown", onSettingsShortcut);
+    window.addEventListener("my-ax:artifacts-toggle", onArtifactTrigger);
+    window.addEventListener("my-ax:artifacts-open", onArtifactTrigger);
+    window.addEventListener("keydown", onArtifactShortcut);
+    const stopCanvasWatch = onOwnerEvent(SESSION_CANVAS_CHANGED, (payload) => {
+      if (ArtifactDrawerComp) return;
+      if (payload?.open === true || (Array.isArray(payload?.cards) && payload.cards.length > 0)) {
+        void ensureArtifactDrawerLoaded();
+      }
+    });
+    try {
+      const savedDrawer = parseArtifactPanelLayout(localStorage.getItem(ARTIFACT_PANEL_LAYOUT_KEY));
+      if (savedDrawer.open) void ensureArtifactDrawerLoaded();
+    } catch {}
+
+    return () => {
+      if (id) clearInterval(id);
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("my-ax:vpdebug", onToggle);
+      window.removeEventListener("my-ax:settings-open", onSettingsTrigger);
+      window.removeEventListener("my-ax:settings-toggle", onSettingsTrigger);
+      window.removeEventListener("my-ax:skills-open", onSettingsTrigger);
+      window.removeEventListener("keydown", onSettingsShortcut);
+      window.removeEventListener("my-ax:artifacts-toggle", onArtifactTrigger);
+      window.removeEventListener("my-ax:artifacts-open", onArtifactTrigger);
+      window.removeEventListener("keydown", onArtifactShortcut);
+      stopCanvasWatch();
+    };
   });
 </script>
 
@@ -97,13 +197,17 @@
 </div>
 
 <Sessions />
-<ArtifactDrawer />
-<Settings {identityEmail} {initialTheme} />
-
-<!-- Panels Settings relocates into its Connections tab (same mechanism as prod). -->
-<div id="settings-drawer-extra-mounts" class="hidden" aria-hidden="true">
-  <Connectors />
-</div>
+{#if ArtifactDrawerComp}
+  <ArtifactDrawerComp />
+{/if}
+{#if SettingsComp}
+  <div id="settings-drawer-extra-mounts" class="hidden" aria-hidden="true">
+    {#if ConnectorsComp}
+      <ConnectorsComp />
+    {/if}
+  </div>
+  <SettingsComp {identityEmail} {initialTheme} />
+{/if}
 
 <style>
   .sessions-content-motion { transition: none; }
