@@ -236,4 +236,7 @@ test("personal_app tool creates, steers KV, and resolves a safe inline widget", 
     files: { "index.html": "<!doctype html><html><body>v2</body></html>" },
   });
   assert.equal(saved.title, "Habit Grid v2");
+
+  const indexSource = readFileSync(new URL("./index.tsx", import.meta.url), "utf8");
+  assert.match(indexSource, /app\.use\("\/p\/\*",\s*accessMiddleware\(\)\)/);
 });
