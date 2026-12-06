@@ -67,7 +67,12 @@ export type ToolResultWidget =
       replaySrc?: string;
       recordingHref?: string;
     }
-  | { kind: "inline-raster-image"; src: string; alt: string }
+  | { kind: "inline-raster-image"; src: string; alt: string; caption?: string }
+  | {
+      kind: "generated-images";
+      prompt?: string;
+      images: Array<{ src?: string; alt: string; model: string; caption?: string; error?: string }>;
+    }
   | { kind: "inline-video"; src: string; label: string }
   | { kind: "svelte-artifact"; src: string; title: string; artifactId: string }
   | { kind: "named-computer"; src: string; title: string; computerId: string }
@@ -134,11 +139,61 @@ function rasterArtifactWidget(value: unknown, toolName: string): ToolResultWidge
   const decoded = decodeJsonOnce(value);
   if (typeof decoded !== "object" || decoded === null) return null;
   if ("content" in decoded) return rasterArtifactWidget((decoded as { content?: unknown }).content, toolName);
-  // machinectl_code returns { ok, result: <codemode method return>, logs }.
   if ("result" in decoded) return rasterArtifactWidget((decoded as { result?: unknown }).result, toolName);
   const result = decoded as Record<string, unknown>;
   if (result.kind !== "raster-artifact" || typeof result.src !== "string" || !INTERNAL_RASTER_ARTIFACT_RE.test(result.src)) return null;
-  return { kind: "inline-raster-image", src: result.src, alt: `${toolName} screenshot` };
+  const model = boundedText(result.model, 80);
+  const prompt = boundedText(result.prompt, 160);
+  const dims =
+    typeof result.width === "number" && typeof result.height === "number"
+      ? `${result.width}x${result.height}`
+      : undefined;
+  const seed = typeof result.seed === "number" ? `seed ${result.seed}` : undefined;
+  const captionParts = [model, dims, seed].filter(Boolean);
+  const alt = prompt ?? (model ? `${toolName} (${model})` : `${toolName} screenshot`);
+  return {
+    kind: "inline-raster-image",
+    src: result.src,
+    alt,
+    caption: captionParts.length > 0 ? captionParts.join(" · ") : undefined,
+  };
+}
+
+function generatedImagesWidget(value: unknown): ToolResultWidget | null {
+  const decoded = decodeJsonOnce(value);
+  if (typeof decoded !== "object" || decoded === null) return null;
+  if ("content" in decoded) return generatedImagesWidget((decoded as { content?: unknown }).content);
+  if ("result" in decoded) return generatedImagesWidget((decoded as { result?: unknown }).result);
+  const result = decoded as Record<string, unknown>;
+  if (result.kind !== "generated-images" || !Array.isArray(result.images) || result.images.length === 0) return null;
+  const prompt = boundedText(result.prompt, 160);
+  const images = result.images
+    .slice(0, 6)
+    .map((entry) => {
+      if (!entry || typeof entry !== "object") return null;
+      const item = entry as Record<string, unknown>;
+      const model = boundedText(item.model, 80) ?? boundedText(item.resolvedModel, 80) ?? "image";
+      if (typeof item.src === "string" && INTERNAL_RASTER_ARTIFACT_RE.test(item.src)) {
+        const dims =
+          typeof item.width === "number" && typeof item.height === "number"
+            ? `${item.width}x${item.height}`
+            : undefined;
+        const seed = typeof item.seed === "number" ? `seed ${item.seed}` : undefined;
+        const captionParts = [model, dims, seed].filter(Boolean);
+        return {
+          src: item.src,
+          alt: prompt ? `${prompt} (${model})` : model,
+          model,
+          caption: captionParts.join(" · "),
+        };
+      }
+      const error = boundedText(item.error, 200);
+      if (error) return { alt: model, model, error };
+      return null;
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  if (images.length === 0) return null;
+  return { kind: "generated-images", prompt, images };
 }
 
 function videoArtifactWidget(value: unknown, toolName: string): ToolResultWidget | null {
@@ -429,6 +484,8 @@ export function resolveToolResultWidget(value: unknown, toolName = "tool"): Tool
 
   const rasterArtifact = rasterArtifactWidget(value, toolName);
   if (rasterArtifact) return rasterArtifact;
+  const generatedBatch = generatedImagesWidget(value);
+  if (generatedBatch) return generatedBatch;
 
   const videoArtifact = videoArtifactWidget(value, toolName);
   if (videoArtifact) return videoArtifact;

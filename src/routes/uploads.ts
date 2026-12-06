@@ -3,6 +3,7 @@ import type { AppEnv } from "../app-env";
 import type { ApiResponse } from "../types";
 import { getRasterArtifact, getUploadObject, storeImageUpload } from "../uploads";
 import { getAudioMessageObject } from "../audio-messages";
+import { runGenerateImage, type GenerateImageArgs } from "../image-gen";
 
 export function registerUploadRoutes(app: Hono<AppEnv>) {
   app.post("/api/uploads", async (c) => {
@@ -49,6 +50,26 @@ export function registerUploadRoutes(app: Hono<AppEnv>) {
       return new Response(obj.body, { headers });
     } catch {
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "Audio message not found" }, next_actions: [] }, 404);
+    }
+  });
+
+  app.get("/api/images/models", async (c) => {
+    const catalog = await runGenerateImage(c.env, c.get("identity"), { listModels: true });
+    return c.json<ApiResponse>({ ok: true, command: "GET /api/images/models", result: catalog, next_actions: [] });
+  });
+
+  app.post("/api/images/generate", async (c) => {
+    try {
+      const body = (await c.req.json()) as GenerateImageArgs;
+      const result = await runGenerateImage(c.env, c.get("identity"), body);
+      return c.json<ApiResponse>({ ok: true, command: "POST /api/images/generate", result, next_actions: [] }, 201);
+    } catch (err) {
+      return c.json<ApiResponse>({
+        ok: false,
+        command: "POST /api/images/generate",
+        error: { code: "IMAGE_GEN_FAILED", message: err instanceof Error ? err.message : String(err) },
+        next_actions: [],
+      }, 400);
     }
   });
 

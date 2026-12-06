@@ -3,6 +3,7 @@ import { jsonSchema, tool, type Tool, type ToolSet } from "ai";
 import { parseJobListQuery, queryJobList, type JobListRow } from "./job-list-query";
 import { Effect } from "effect";
 import { coerceToolArguments } from "./tool-arguments";
+import { runGenerateImage, type GenerateImageArgs } from "./image-gen";
 import type { ToolDef, ToolContext } from "./types";
 import { createDecision } from "./routes/decisions";
 import { ownerDeskClear, ownerDeskGet, ownerDeskPromote, ownerDeskPromotionPreview, ownerDeskRemove, ownerDeskUpsert } from "./routes/desk";
@@ -480,6 +481,67 @@ export const TOOLS: ToolDef[] = [
       );
       return JSON.stringify({ ok: true, action: "list", starters });
     },
+  },
+  {
+    name: "generate_image",
+    description:
+      "Generate or transform raster images with ANY model — Cloudflare Workers AI (flux, flux2, flux2-klein, flux2-klein-4b, lucid, phoenix, sdxl, sdxl-base, sd15-img2img, sd15-inpaint, dreamshaper, or any raw '@cf/...' / '@hf/...' id), Google Gemini / Nano Banana (gemini-image, nano-banana, nano-banana-2, or any 'gemini-...' / 'google/...' id via gateway), or OpenAI (gpt-image, gpt-image-1, dall-e-3, or any 'openai/...' id via gateway) — and render them inline in chat as owner-private R2 artifacts. Pass `models` (up to 4) to compare multiple models side by side. Pass `sourceImage` or `sourceImages` (up to 4: owner upload key, /api/artifacts/<id>, or public https:// URL) for img2img, multi-reference editing, or iterative refinement; when source images are passed without a model, defaults to flux2-klein. Pass `listModels: true` to inspect all presets, styles, and aspect ratios.",
+    parameters: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Detailed description of the image to generate or edit." },
+        negative: { type: "string", description: "Optional negative prompt for models that support it." },
+        model: {
+          type: "string",
+          description:
+            "Model alias (flux, flux2, flux2-klein, flux2-klein-4b, lucid, phoenix, sdxl, sdxl-base, sd15-img2img, sd15-inpaint, dreamshaper, gemini-image, nano-banana, nano-banana-2, gpt-image, dall-e-3) or any raw '@cf/...', '@hf/...', 'gemini-...', 'google/...', or 'openai/...' model id.",
+        },
+        models: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional list of up to 4 models to run in parallel and display side by side.",
+        },
+        style: {
+          type: "string",
+          enum: ["photo", "editorial", "minimal-vector", "diagram", "isometric", "lego", "stylized", "cloudflare-lego", "nyc-realistic"],
+          description: "Optional style preset appended to the prompt.",
+        },
+        aspectRatio: {
+          type: "string",
+          enum: ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"],
+          description: "Optional aspect ratio preset (overridden if explicit width and height are supplied).",
+        },
+        width: { type: "number", description: "Optional width in pixels (256-2048, rounded to multiples of 16)." },
+        height: { type: "number", description: "Optional height in pixels (256-2048, rounded to multiples of 16)." },
+        steps: { type: "number", description: "Optional diffusion steps." },
+        guidance: { type: "number", description: "Optional CFG guidance scale." },
+        seed: { type: "number", description: "Optional integer seed for reproducibility." },
+        strength: { type: "number", description: "Optional img2img denoise strength (0-1)." },
+        sourceImage: {
+          type: "string",
+          description: "Optional input reference image (artifact id, /api/artifacts/<id>, uploads/<owner>/..., or https:// URL).",
+        },
+        sourceImages: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional list of up to 4 reference images for Flux 2 multi-reference generation.",
+        },
+        maskImage: {
+          type: "string",
+          description: "Optional mask image reference for sd15-inpaint.",
+        },
+        multipart: {
+          type: "boolean",
+          description: "Optional override to force multipart/form-data envelope for custom raw '@cf/...' models.",
+        },
+        listModels: {
+          type: "boolean",
+          description: "When true, returns the catalog of built-in aliases, styles, and aspect ratios without generating.",
+        },
+      },
+    },
+    execute: async (args, ctx) =>
+      JSON.stringify(await runGenerateImage(ctx.env, ctx.identity, args as GenerateImageArgs)),
   },
 ];
 

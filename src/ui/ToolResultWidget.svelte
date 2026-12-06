@@ -248,8 +248,37 @@
   {#if mediaError[widget.src]}
     <a class="tool-call__media-fallback" href={widget.src} target="_blank" rel="noreferrer" data-tool-widget="inline-raster-image-fallback">Image unavailable — open it directly</a>
   {:else}
-    <img class="tool-call__inline-image" src={widget.src} alt={widget.alt} loading="lazy" data-tool-widget="inline-raster-image" onerror={() => (mediaError[widget.src] = true)} />
+    <figure class="tool-call__image-card">
+      <img class="tool-call__inline-image" src={widget.src} alt={widget.alt} loading="lazy" data-tool-widget="inline-raster-image" onerror={() => (mediaError[widget.src] = true)} />
+      {#if widget.caption}
+        <figcaption class="tool-call__image-meta">
+          <span>{widget.caption}</span>
+          <a href={widget.src} download target="_blank" rel="noreferrer">Open</a>
+        </figcaption>
+      {/if}
+    </figure>
   {/if}
+{:else if widget.kind === "generated-images"}
+  <div class="generated-images-grid" data-tool-widget="generated-images">
+    {#each widget.images as item, idx (`${item.model}-${item.src ?? idx}`)}
+      <figure class="generated-image-card">
+        {#if item.src && !mediaError[item.src]}
+          <img class="tool-call__inline-image" src={item.src} alt={item.alt} loading="lazy" onerror={() => { if (item.src) mediaError[item.src] = true; }} />
+          <figcaption class="tool-call__image-meta">
+            <span>{item.caption ?? item.model}</span>
+            <a href={item.src} download target="_blank" rel="noreferrer">Open</a>
+          </figcaption>
+        {:else if item.src}
+          <a class="tool-call__media-fallback" href={item.src} target="_blank" rel="noreferrer">{item.model} — open image</a>
+        {:else}
+          <div class="generated-image-error">
+            <strong>{item.model}</strong>
+            <span>{item.error ?? "Generation failed"}</span>
+          </div>
+        {/if}
+      </figure>
+    {/each}
+  </div>
 {:else if widget.kind === "inline-video"}
   {#if mediaError[widget.src]}
     <a class="tool-call__media-fallback" href={widget.src} target="_blank" rel="noreferrer" data-tool-widget="inline-video-fallback">Video couldn’t play here — download the recording</a>
