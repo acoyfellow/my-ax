@@ -487,7 +487,7 @@ type LoaderBinding = {
     factory: () => Promise<{
       compatibilityDate: string;
       mainModule: string;
-      modules: Record<string, string | { text?: string; json?: unknown }>;
+      modules: Record<string, string | { js?: string; text?: string; json?: unknown }>;
       env?: Record<string, unknown>;
       globalOutbound: null;
     }>,
@@ -541,9 +541,9 @@ export async function servePersonalAppLive(params: {
   }
 
   const currentKv = await readPersonalAppKv(env.DB, ownerEmail, app.slug);
-  const modules: Record<string, string | { text?: string; json?: unknown }> = {
+  const modules: Record<string, string | { js?: string; text?: string; json?: unknown }> = {
     "__myax_entry__.js": buildWrapperMainModule(workerEntry),
-    "myax:app": buildMyAxAppSdkModule(),
+    "myax:app": { js: buildMyAxAppSdkModule() },
   };
 
   for (const [path, content] of Object.entries(app.files)) {

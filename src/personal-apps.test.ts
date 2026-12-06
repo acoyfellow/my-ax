@@ -43,7 +43,7 @@ function createInProcessLoader() {
       _id: string,
       factory: () => Promise<{
         mainModule: string;
-        modules: Record<string, string | { text?: string; json?: unknown }>;
+        modules: Record<string, string | { js?: string; text?: string; json?: unknown }>;
         env?: Record<string, unknown>;
         globalOutbound: null;
       }>,
@@ -52,7 +52,9 @@ function createInProcessLoader() {
         fetch: async (request: Request) => {
           const spec = await factory();
           assert.equal(spec.globalOutbound, null, "personal app isolate must run with globalOutbound: null");
-          const sdkSource = String(spec.modules["myax:app"] ?? "");
+          const rawSdk = spec.modules["myax:app"];
+          assert.ok(rawSdk && typeof rawSdk === "object" && typeof rawSdk.js === "string", "virtual module myax:app must use explicit { js } descriptor for Cloudflare Worker Loader");
+          const sdkSource = rawSdk.js;
           const workerSource = String(spec.modules["worker.js"] ?? "");
           const sdkUrl = `data:text/javascript;base64,${Buffer.from(sdkSource).toString("base64")}`;
           const rewrittenWorker = workerSource.replaceAll('"myax:app"', JSON.stringify(sdkUrl)).replaceAll("'myax:app'", JSON.stringify(sdkUrl));
