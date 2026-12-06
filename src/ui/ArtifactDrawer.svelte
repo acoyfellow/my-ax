@@ -84,6 +84,36 @@
   let addMenuOpen = $state(false);
   let personalApps = $state<Array<{ slug: string; title: string; description: string; liveUrl: string; pwaUrl: string }>>([]);
   let personalAppsLoaded = false;
+  let missions = $state<Array<{ id: string; title: string; status: string; ticksUsed: number; maxTicks: number; boardUrl: string }>>([]);
+  let missionsLoaded = false;
+
+  async function loadMissions() {
+    try {
+      const res = await fetch("/api/missions", { headers: { accept: "application/json" } });
+      if (!res.ok) return;
+      const body = (await res.json()) as { result?: { missions?: typeof missions } };
+      if (Array.isArray(body?.result?.missions)) {
+        missions = body.result.missions;
+        missionsLoaded = true;
+      }
+    } catch {}
+  }
+
+  function addMissionCard(item: { id: string; title: string; boardUrl: string }) {
+    addMenuOpen = false;
+    const next = addCanvasCard(
+      { cards },
+      {
+        id: `mission:${item.id}`,
+        kind: "app",
+        title: `Mission: ${item.title}`,
+        url: item.boardUrl,
+        size: defaultCanvasCardSize("app"),
+      },
+    );
+    cards = next.cards;
+    void persistCards(next.cards);
+  }
 
   async function loadPersonalApps() {
     try {
@@ -712,6 +742,7 @@
     if (addMenuOpen) {
       picker = null;
       if (!personalAppsLoaded) void loadPersonalApps();
+      if (!missionsLoaded) void loadMissions();
     }
   }
 
@@ -1045,6 +1076,18 @@
                 <span class="artifact-add-menu__copy">
                   <strong>{papp.title}</strong>
                   <span>{papp.description || `/p/${papp.slug}`}</span>
+                </span>
+              </button>
+            {/each}
+          {/if}
+          {#if missions.length > 0}
+            <hr class="artifact-add-menu__sep" />
+            {#each missions.slice(0, 6) as msn (msn.id)}
+              <button type="button" role="menuitem" data-canvas-add-mission={msn.id} onclick={() => addMissionCard(msn)}>
+                <span class="artifact-add-menu__icon">{@render kindIcon("app")}</span>
+                <span class="artifact-add-menu__copy">
+                  <strong>{msn.title}</strong>
+                  <span>{msn.status} · {msn.ticksUsed}/{msn.maxTicks} ticks</span>
                 </span>
               </button>
             {/each}

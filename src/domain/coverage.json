@@ -258,6 +258,24 @@
         "value_json",
         "updated_at"
       ]
+    },
+    "missions": {
+      "kind": "workspace",
+      "aggregate": null,
+      "owner": "src/missions.ts",
+      "state": [
+        "status",
+        "ticks_used",
+        "spent_usd",
+        "next_tick_at",
+        "updated_at"
+      ]
+    },
+    "mission_ticks": {
+      "kind": "log",
+      "aggregate": null,
+      "owner": "src/missions.ts",
+      "state": []
     }
   },
   "durableObjects": {

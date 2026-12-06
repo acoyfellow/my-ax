@@ -271,6 +271,25 @@
       referrerpolicy="no-referrer"
     ></iframe>
   </div>
+{:else if widget.kind === "mission-card"}
+  <div class="personal-app-card" data-tool-widget="mission-card" data-mission-id={widget.id}>
+    <div class="personal-app-card__head">
+      <div class="personal-app-card__meta">
+        <strong class="personal-app-card__title">{widget.title}</strong>
+        <span class="personal-app-card__desc">
+          {widget.status} · {widget.ticksUsed}/{widget.maxTicks} ticks · ${widget.spentUsd.toFixed(2)}/${widget.budgetUsd.toFixed(2)}{widget.goal ? ` · ${widget.goal}` : ""}
+        </span>
+      </div>
+      <div class="personal-app-card__actions">
+        <button
+          type="button"
+          class="personal-app-card__btn"
+          onclick={() => window.dispatchEvent(new Event("my-ax:artifacts-open"))}
+        >Canvas</button>
+        <a class="personal-app-card__btn personal-app-card__btn--primary" href={widget.boardUrl} target="_blank" rel="noopener">Mission Control</a>
+      </div>
+    </div>
+  </div>
 {:else if widget.kind === "inline-raster-image"}
   {#if mediaError[widget.src]}
     <a class="tool-call__media-fallback" href={widget.src} target="_blank" rel="noreferrer" data-tool-widget="inline-raster-image-fallback">Image unavailable — open it directly</a>

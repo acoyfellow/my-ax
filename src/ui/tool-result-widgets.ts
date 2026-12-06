@@ -15,6 +15,7 @@ const MAX_INLINE_IMAGE_URL_CHARS = 32_000_000;
 const INTERNAL_BROWSER_REPLAY_RE = /^\/browser\/replay\/[A-Za-z0-9._~%+-]+$/;
 const INTERNAL_PERSONAL_APP_LIVE_RE = /^\/p\/[a-z0-9][a-z0-9-]{0,62}\/live\/$/i;
 const INTERNAL_PERSONAL_APP_PWA_RE = /^\/p\/[a-z0-9][a-z0-9-]{0,62}$/i;
+const INTERNAL_MISSION_BOARD_RE = /^\/missions\/msn_[a-z0-9]{6,32}\/board$/i;
 
 export function browserReplayRecordingHref(replaySrc: string | undefined): string | undefined {
   if (!replaySrc) return undefined;
@@ -78,6 +79,19 @@ export type ToolResultWidget =
   | { kind: "inline-video"; src: string; label: string }
   | { kind: "svelte-artifact"; src: string; title: string; artifactId: string }
   | { kind: "personal-app"; slug: string; title: string; description?: string; liveUrl: string; pwaUrl: string }
+  | {
+      kind: "mission-card";
+      id: string;
+      title: string;
+      status: string;
+      goal?: string;
+      ticksUsed: number;
+      maxTicks: number;
+      spentUsd: number;
+      budgetUsd: number;
+      boardUrl: string;
+      sessionId?: string;
+    }
   | { kind: "named-computer"; src: string; title: string; computerId: string }
   | { kind: "audio-message"; src: string; title: string; audioId: string; voice: string }
   | CodeDiffReceipt
@@ -221,6 +235,32 @@ function namedComputerWidget(value: unknown): ToolResultWidget | null {
   if (result.kind !== "named-computer" || !match || typeof result.computerId !== "string") return null;
   if (result.computerId !== match[1]) return null;
   return { kind: "named-computer", src: result.src as string, title: boundedText(result.title, 120) ?? result.computerId, computerId: result.computerId };
+}
+
+function missionWidget(value: unknown): ToolResultWidget | null {
+  const decoded = decodeJsonOnce(value);
+  if (typeof decoded !== "object" || decoded === null) return null;
+  if ("content" in decoded) return missionWidget((decoded as { content?: unknown }).content);
+  if ("result" in decoded) return missionWidget((decoded as { result?: unknown }).result);
+  const record = decoded as Record<string, unknown>;
+  if (record.kind !== "mission" || typeof record.mission !== "object" || record.mission === null) return null;
+  const m = record.mission as Record<string, unknown>;
+  const id = boundedText(m.id, 64);
+  const boardUrl = typeof m.boardUrl === "string" ? m.boardUrl : "";
+  if (!id || !INTERNAL_MISSION_BOARD_RE.test(boardUrl)) return null;
+  return {
+    kind: "mission-card",
+    id,
+    title: boundedText(m.title, 140) ?? id,
+    status: boundedText(m.status, 32) ?? "draft",
+    goal: boundedText(m.goal, 240),
+    ticksUsed: typeof m.ticksUsed === "number" ? m.ticksUsed : 0,
+    maxTicks: typeof m.maxTicks === "number" ? m.maxTicks : 40,
+    spentUsd: typeof m.spentUsd === "number" ? m.spentUsd : 0,
+    budgetUsd: typeof m.budgetUsd === "number" ? m.budgetUsd : 5,
+    boardUrl,
+    sessionId: boundedText(m.sessionId, 80),
+  };
 }
 
 function personalAppWidget(value: unknown): ToolResultWidget | null {
@@ -501,6 +541,8 @@ export function resolveToolResultWidget(value: unknown, toolName = "tool"): Tool
   if (svelteArtifact) return svelteArtifact;
   const personalApp = personalAppWidget(value);
   if (personalApp) return personalApp;
+  const missionCard = missionWidget(value);
+  if (missionCard) return missionCard;
 
   const audioMessage = audioMessageWidget(value);
   if (audioMessage) return audioMessage;

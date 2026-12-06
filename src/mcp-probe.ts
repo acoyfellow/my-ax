@@ -212,6 +212,26 @@ export function probeMcp(rawUrl: string): Effect.Effect<ProbeResult | ProbeError
   const origin = `${upstream.protocol}//${upstream.host}`;
   const metadata = yield* fetchOAuthMetadata(origin);
   if (!metadata) {
+    const openServerName = yield* tryInitialize(upstream.toString());
+    if (openServerName) {
+      const id = slugIdFromUrl(rawUrl);
+      const connector: Connector = {
+        id,
+        upstream: upstream.toString(),
+        description: `User-added MCP: ${openServerName} (${origin})`,
+        auth: { kind: "none" },
+        shape: "mcp" as ConnectorShape,
+        userAdded: true,
+        displayName: openServerName,
+      };
+      return {
+        ok: true,
+        connector,
+        dcrAvailable: false,
+        mcpConfirmed: true,
+        serverName: openServerName,
+      } satisfies ProbeResult;
+    }
     return {
       ok: false,
       error: "no_oauth_metadata",

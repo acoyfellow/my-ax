@@ -1,0 +1,922 @@
+import type { AccessIdentity } from "./auth";
+import { getUserAgent } from "./agent-stub";
+import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
+import { notifyOwner } from "./notify";
+import type { Env } from "./types";
+
+export type MissionStatus =
+  | "draft"
+  | "armed"
+  | "running"
+  | "waiting_decision"
+  | "verifying"
+  | "done"
+  | "halted";
+
+export type MissionEvent =
+  | "lock"
+  | "start"
+  | "pause"
+  | "resume"
+  | "request_decision"
+  | "begin_verify"
+  | "verify_pass"
+  | "verify_fail"
+  | "halt";
+
+export type MissionTickStatus =
+  | "running"
+  | "ok"
+  | "waiting_decision"
+  | "verified"
+  | "failed"
+  | "halted";
+
+export interface MissionRow {
+  id: string;
+  owner_email: string;
+  title: string;
+  north_star: string;
+  goal: string;
+  gate: string;
+  proof: string;
+  scope_json: string;
+  status: MissionStatus;
+  cadence_secs: number;
+  max_ticks: number;
+  ticks_used: number;
+  budget_usd: number;
+  spent_usd: number;
+  session_id: string | null;
+  schedule_id: string | null;
+  last_decision_id: string | null;
+  last_receipt: string;
+  last_error: string | null;
+  next_tick_at: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
+export interface MissionTickRow {
+  id: string;
+  mission_id: string;
+  owner_email: string;
+  tick_number: number;
+  trigger: string;
+  status: MissionTickStatus;
+  summary: string;
+  proof_output: string;
+  cost_usd: number;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface MissionView {
+  id: string;
+  title: string;
+  northStar: string;
+  goal: string;
+  gate: string;
+  proof: string;
+  scope: string[];
+  status: MissionStatus;
+  cadenceSecs: number;
+  maxTicks: number;
+  ticksUsed: number;
+  budgetUsd: number;
+  spentUsd: number;
+  sessionId: string | null;
+  scheduleId: string | null;
+  lastDecisionId: string | null;
+  lastReceipt: string;
+  lastError: string | null;
+  nextTickAt: string | null;
+  boardUrl: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+export interface MissionTickView {
+  id: string;
+  missionId: string;
+  tickNumber: number;
+  trigger: string;
+  status: MissionTickStatus;
+  summary: string;
+  proofOutput: string;
+  costUsd: number;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface CreateMissionInput {
+  title: string;
+  northStar?: string;
+  goal?: string;
+  gate?: string;
+  proof?: string;
+  scope?: string[];
+  cadenceSecs?: number;
+  maxTicks?: number;
+  budgetUsd?: number;
+  sessionId?: string | null;
+}
+
+export interface LockMissionInput {
+  goal: string;
+  gate: string;
+  proof: string;
+  scope?: string[];
+  cadenceSecs?: number;
+  maxTicks?: number;
+  budgetUsd?: number;
+}
+
+const MIN_CADENCE_SECS = 30;
+const MAX_CADENCE_SECS = 3600;
+const MIN_TICKS = 1;
+const MAX_TICKS = 200;
+const MIN_BUDGET_USD = 0.05;
+const MAX_BUDGET_USD = 250;
+
+const TRANSITIONS: Record<MissionStatus, Partial<Record<MissionEvent, MissionStatus>>> = {
+  draft: { lock: "armed", halt: "halted" },
+  armed: { lock: "armed", start: "running", halt: "halted" },
+  running: {
+    pause: "halted",
+    halt: "halted",
+    request_decision: "waiting_decision",
+    begin_verify: "verifying",
+    verify_pass: "done",
+  },
+  waiting_decision: {
+    resume: "running",
+    start: "running",
+    halt: "halted",
+  },
+  verifying: {
+    verify_pass: "done",
+    verify_fail: "running",
+    halt: "halted",
+  },
+  halted: {
+    lock: "armed",
+    resume: "running",
+    start: "running",
+  },
+  done: {},
+};
+
+export function nextMissionStatus(from: MissionStatus, event: MissionEvent): MissionStatus | null {
+  return TRANSITIONS[from]?.[event] ?? null;
+}
+
+export function clampCadenceSecs(value: unknown, fallback = 180): number {
+  const n = typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : fallback;
+  return Math.max(MIN_CADENCE_SECS, Math.min(MAX_CADENCE_SECS, n));
+}
+
+export function clampMaxTicks(value: unknown, fallback = 40): number {
+  const n = typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : fallback;
+  return Math.max(MIN_TICKS, Math.min(MAX_TICKS, n));
+}
+
+export function clampBudgetUsd(value: unknown, fallback = 5.0): number {
+  const n = typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  return Math.round(Math.max(MIN_BUDGET_USD, Math.min(MAX_BUDGET_USD, n)) * 100) / 100;
+}
+
+export function normalizeScope(scope: unknown): string[] {
+  if (!Array.isArray(scope)) return [];
+  const out: string[] = [];
+  for (const item of scope) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim().slice(0, 300);
+    if (trimmed && !out.includes(trimmed)) out.push(trimmed);
+    if (out.length >= 24) break;
+  }
+  return out;
+}
+
+export function hasCompleteContract(m: { goal: string; gate: string; proof: string }): boolean {
+  return m.goal.trim().length > 0 && m.gate.trim().length > 0 && m.proof.trim().length > 0;
+}
+
+export function budgetExhaustedReason(m: {
+  ticks_used: number;
+  max_ticks: number;
+  spent_usd: number;
+  budget_usd: number;
+}): string | null {
+  if (m.ticks_used >= m.max_ticks) {
+    return `Tick budget reached (${m.ticks_used}/${m.max_ticks} ticks)`;
+  }
+  if (m.spent_usd >= m.budget_usd) {
+    return `Cost budget reached ($${m.spent_usd.toFixed(2)}/$${m.budget_usd.toFixed(2)})`;
+  }
+  return null;
+}
+
+function parseScopeJson(raw: string): string[] {
+  try {
+    return normalizeScope(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export function missionRowToView(row: MissionRow): MissionView {
+  return {
+    id: row.id,
+    title: row.title,
+    northStar: row.north_star,
+    goal: row.goal,
+    gate: row.gate,
+    proof: row.proof,
+    scope: parseScopeJson(row.scope_json),
+    status: row.status,
+    cadenceSecs: row.cadence_secs,
+    maxTicks: row.max_ticks,
+    ticksUsed: row.ticks_used,
+    budgetUsd: Number(row.budget_usd),
+    spentUsd: Number(row.spent_usd),
+    sessionId: row.session_id,
+    scheduleId: row.schedule_id,
+    lastDecisionId: row.last_decision_id,
+    lastReceipt: row.last_receipt,
+    lastError: row.last_error,
+    nextTickAt: row.next_tick_at,
+    boardUrl: `/missions/${encodeURIComponent(row.id)}/board`,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    completedAt: row.completed_at,
+  };
+}
+
+export function tickRowToView(row: MissionTickRow): MissionTickView {
+  return {
+    id: row.id,
+    missionId: row.mission_id,
+    tickNumber: row.tick_number,
+    trigger: row.trigger,
+    status: row.status,
+    summary: row.summary,
+    proofOutput: row.proof_output,
+    costUsd: Number(row.cost_usd),
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+  };
+}
+
+export async function getMissionRow(env: Env, ownerEmail: string, id: string): Promise<MissionRow | null> {
+  const row = await env.DB.prepare(
+    `SELECT * FROM missions WHERE id = ? AND owner_email = ? LIMIT 1`,
+  ).bind(id, ownerEmail.toLowerCase()).first<MissionRow>();
+  return row ?? null;
+}
+
+export async function listMissions(env: Env, ownerEmail: string, limit = 50): Promise<MissionView[]> {
+  const bounded = Math.max(1, Math.min(100, Math.trunc(limit)));
+  const res = await env.DB.prepare(
+    `SELECT * FROM missions WHERE owner_email = ? ORDER BY updated_at DESC LIMIT ?`,
+  ).bind(ownerEmail.toLowerCase(), bounded).all<MissionRow>();
+  return (res.results ?? []).map(missionRowToView);
+}
+
+export async function listMissionTicks(env: Env, ownerEmail: string, missionId: string, limit = 30): Promise<MissionTickView[]> {
+  const bounded = Math.max(1, Math.min(100, Math.trunc(limit)));
+  const res = await env.DB.prepare(
+    `SELECT * FROM mission_ticks WHERE mission_id = ? AND owner_email = ? ORDER BY tick_number DESC LIMIT ?`,
+  ).bind(missionId, ownerEmail.toLowerCase(), bounded).all<MissionTickRow>();
+  return (res.results ?? []).map(tickRowToView);
+}
+
+export async function getMissionWithTicks(
+  env: Env,
+  ownerEmail: string,
+  id: string,
+): Promise<{ mission: MissionView; ticks: MissionTickView[] } | null> {
+  const row = await getMissionRow(env, ownerEmail, id);
+  if (!row) return null;
+  const ticks = await listMissionTicks(env, ownerEmail, id, 30);
+  return { mission: missionRowToView(row), ticks };
+}
+
+export async function createMission(env: Env, ownerEmail: string, input: CreateMissionInput): Promise<MissionView> {
+  const email = ownerEmail.toLowerCase();
+  const title = (input.title ?? "").trim().slice(0, 140);
+  if (!title) throw new Error("Mission title is required");
+  const northStar = (input.northStar ?? title).trim().slice(0, 1000);
+  const goal = (input.goal ?? "").trim().slice(0, 2000);
+  const gate = (input.gate ?? "").trim().slice(0, 2000);
+  const proof = (input.proof ?? "").trim().slice(0, 2000);
+  const scope = normalizeScope(input.scope);
+  const cadenceSecs = clampCadenceSecs(input.cadenceSecs, 180);
+  const maxTicks = clampMaxTicks(input.maxTicks, 40);
+  const budgetUsd = clampBudgetUsd(input.budgetUsd, 5.0);
+  const status: MissionStatus = hasCompleteContract({ goal, gate, proof }) ? "armed" : "draft";
+  const id = `msn_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const now = new Date().toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO missions (
+      id, owner_email, title, north_star, goal, gate, proof, scope_json,
+      status, cadence_secs, max_ticks, ticks_used, budget_usd, spent_usd,
+      session_id, schedule_id, last_decision_id, last_receipt, last_error,
+      next_tick_at, created_at, updated_at, completed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0.0, ?, NULL, NULL, '', NULL, NULL, ?, ?, NULL)`,
+  ).bind(
+    id,
+    email,
+    title,
+    northStar,
+    goal,
+    gate,
+    proof,
+    JSON.stringify(scope),
+    status,
+    cadenceSecs,
+    maxTicks,
+    budgetUsd,
+    input.sessionId ?? null,
+    now,
+    now,
+  ).run();
+
+  const created = await getMissionRow(env, email, id);
+  if (!created) throw new Error("Failed to read created mission");
+  return missionRowToView(created);
+}
+
+export async function lockMissionContract(
+  env: Env,
+  ownerEmail: string,
+  id: string,
+  input: LockMissionInput,
+): Promise<MissionView> {
+  const email = ownerEmail.toLowerCase();
+  const row = await getMissionRow(env, email, id);
+  if (!row) throw new Error(`Mission ${id} not found`);
+  const nextStatus = nextMissionStatus(row.status, "lock");
+  if (!nextStatus) throw new Error(`Cannot lock contract while mission is ${row.status}`);
+  const goal = (input.goal ?? "").trim().slice(0, 2000);
+  const gate = (input.gate ?? "").trim().slice(0, 2000);
+  const proof = (input.proof ?? "").trim().slice(0, 2000);
+  if (!hasCompleteContract({ goal, gate, proof })) {
+    throw new Error("Contract requires non-empty goal, gate, and proof");
+  }
+  const scope = input.scope ? normalizeScope(input.scope) : parseScopeJson(row.scope_json);
+  const cadenceSecs = clampCadenceSecs(input.cadenceSecs, row.cadence_secs);
+  const maxTicks = clampMaxTicks(input.maxTicks, row.max_ticks);
+  const budgetUsd = clampBudgetUsd(input.budgetUsd, row.budget_usd);
+  const now = new Date().toISOString();
+
+  await env.DB.prepare(
+    `UPDATE missions
+       SET goal = ?, gate = ?, proof = ?, scope_json = ?,
+           cadence_secs = ?, max_ticks = ?, budget_usd = ?,
+           status = ?, last_error = NULL, updated_at = ?
+     WHERE id = ? AND owner_email = ?`,
+  ).bind(
+    goal,
+    gate,
+    proof,
+    JSON.stringify(scope),
+    cadenceSecs,
+    maxTicks,
+    budgetUsd,
+    nextStatus,
+    now,
+    id,
+    email,
+  ).run();
+
+  const updated = await getMissionRow(env, email, id);
+  if (!updated) throw new Error(`Mission ${id} vanished after lock`);
+  return missionRowToView(updated);
+}
+
+async function cancelScheduleBestEffort(env: Env, ownerEmail: string, scheduleId: string | null): Promise<void> {
+  if (!scheduleId || !env.USER_AGENT) return;
+  try {
+    const ua = await getUserAgent(env, ownerEmail);
+    await ua.cancelMissionAlarm(scheduleId);
+  } catch (err) {
+    console.error("mission_alarm_cancel_failed", { ownerEmail, scheduleId, err: String(err) });
+  }
+}
+
+async function ensureMissionSession(env: Env, row: MissionRow): Promise<string> {
+  if (row.session_id) return row.session_id;
+  const sessionId = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  try {
+    await sessionWrite(
+      env.DB as unknown as SessionStoreDb,
+      SESSION_SQL.S06_OPEN,
+      [sessionId, `Mission: ${row.title}`.slice(0, 120), row.owner_email, nowIso, nowIso],
+    );
+  } catch (err) {
+    console.error("mission_session_open_failed", { missionId: row.id, err: String(err) });
+  }
+  await env.DB.prepare(
+    `UPDATE missions SET session_id = ?, updated_at = ? WHERE id = ? AND owner_email = ?`,
+  ).bind(sessionId, nowIso, row.id, row.owner_email).run();
+  return sessionId;
+}
+
+export async function startMission(
+  env: Env,
+  ownerEmail: string,
+  id: string,
+  options: { scheduleAlarm?: boolean } = {},
+): Promise<MissionView> {
+  const email = ownerEmail.toLowerCase();
+  const row = await getMissionRow(env, email, id);
+  if (!row) throw new Error(`Mission ${id} not found`);
+  if (!hasCompleteContract(row)) {
+    throw new Error("Lock mission contract (goal, gate, proof) before starting");
+  }
+  const exhausted = budgetExhaustedReason(row);
+  if (exhausted) throw new Error(exhausted);
+
+  const event: MissionEvent = row.status === "waiting_decision" || row.status === "halted" ? "resume" : "start";
+  const nextStatus = nextMissionStatus(row.status, event);
+  if (!nextStatus) throw new Error(`Cannot start mission from status ${row.status}`);
+
+  await cancelScheduleBestEffort(env, email, row.schedule_id);
+  const sessionId = await ensureMissionSession(env, row);
+
+  let scheduleId: string | null = null;
+  if (options.scheduleAlarm !== false && env.USER_AGENT) {
+    try {
+      const ua = await getUserAgent(env, email);
+      const scheduled = await ua.scheduleMissionAlarm({
+        missionId: row.id,
+        ownerEmail: email,
+        cadenceSecs: row.cadence_secs,
+      });
+      scheduleId = scheduled.id;
+    } catch (err) {
+      console.error("mission_alarm_schedule_failed", { missionId: row.id, err: String(err) });
+    }
+  }
+
+  const now = new Date();
+  const nextTickAt = new Date(now.getTime() + row.cadence_secs * 1000).toISOString();
+  await env.DB.prepare(
+    `UPDATE missions
+       SET status = ?, session_id = ?, schedule_id = ?, last_error = NULL,
+           next_tick_at = ?, updated_at = ?
+     WHERE id = ? AND owner_email = ?`,
+  ).bind(nextStatus, sessionId, scheduleId, nextTickAt, now.toISOString(), id, email).run();
+
+  const updated = await getMissionRow(env, email, id);
+  if (!updated) throw new Error(`Mission ${id} vanished after start`);
+  return missionRowToView(updated);
+}
+
+export async function haltMission(
+  env: Env,
+  ownerEmail: string,
+  id: string,
+  reason = "Paused by owner",
+  options: { notify?: boolean } = {},
+): Promise<MissionView> {
+  const email = ownerEmail.toLowerCase();
+  const row = await getMissionRow(env, email, id);
+  if (!row) throw new Error(`Mission ${id} not found`);
+  if (row.status === "done") throw new Error("Mission is already done");
+
+  await cancelScheduleBestEffort(env, email, row.schedule_id);
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `UPDATE missions
+       SET status = 'halted', schedule_id = NULL, next_tick_at = NULL,
+           last_error = ?, updated_at = ?
+     WHERE id = ? AND owner_email = ?`,
+  ).bind(reason.slice(0, 600), now, id, email).run();
+
+  if (options.notify) {
+    await notifyOwner(env, email, {
+      kind: "job.complete",
+      title: `Mission halted: ${row.title}`,
+      body: reason.slice(0, 240),
+      sessionId: row.session_id ?? undefined,
+      href: row.session_id ? `/sessions/${row.session_id}` : `/missions/${row.id}/board`,
+      dedupeKey: `mission:halt:${row.id}:${row.ticks_used}`,
+    }).catch(() => undefined);
+  }
+
+  const updated = await getMissionRow(env, email, id);
+  if (!updated) throw new Error(`Mission ${id} vanished after halt`);
+  return missionRowToView(updated);
+}
+
+export function buildMissionTickPrompt(row: MissionRow, tickNumber: number, trigger: string): string {
+  const scope = parseScopeJson(row.scope_json);
+  const lines = [
+    `[Cloud Mission Tick ${tickNumber}/${row.max_ticks} · trigger=${trigger} · id=${row.id}]`,
+    `Title: ${row.title}`,
+    `Goal: ${row.goal}`,
+    `Gate: ${row.gate}`,
+    `Proof: ${row.proof}`,
+    scope.length > 0 ? `Scope: ${scope.join(", ")}` : null,
+    `Budget: $${Number(row.spent_usd).toFixed(2)} / $${Number(row.budget_usd).toFixed(2)} spent`,
+    row.last_receipt ? `Previous receipt: ${row.last_receipt}` : null,
+    "",
+    "Instructions:",
+    "1. Advance the mission by one concrete, verifiable step using your tools (including amber, assay, accrete, personal_app, computer, or sandbox tools as needed).",
+    "2. If a real human decision is required, call ask_user AND call mission(action='record_tick', id='" + row.id + "', status='waiting_decision', summary='...').",
+    "3. When the gate is satisfied with real proof output, call mission(action='verify_complete', id='" + row.id + "', passed=true, summary='...', proofOutput='...').",
+    "4. Otherwise call mission(action='record_tick', id='" + row.id + "', status='ok', summary='...', proofOutput='...') with what changed this tick.",
+  ].filter((line): line is string => line !== null);
+  return lines.join("\n");
+}
+
+export async function tickMission(
+  env: Env,
+  ownerEmail: string,
+  id: string,
+  trigger: "alarm" | "manual" | "cron" = "manual",
+  options: { dispatchTurn?: boolean } = {},
+): Promise<{
+  ok: boolean;
+  halted?: boolean;
+  reason?: string;
+  mission: MissionView;
+  tick?: MissionTickView;
+  dispatched?: boolean;
+}> {
+  const email = ownerEmail.toLowerCase();
+  const row = await getMissionRow(env, email, id);
+  if (!row) throw new Error(`Mission ${id} not found`);
+  if (row.status !== "running") {
+    return {
+      ok: false,
+      reason: `Mission is ${row.status}, not running`,
+      mission: missionRowToView(row),
+    };
+  }
+
+  const exhausted = budgetExhaustedReason(row);
+  if (exhausted) {
+    const halted = await haltMission(env, email, id, exhausted, { notify: true });
+    return { ok: false, halted: true, reason: exhausted, mission: halted };
+  }
+
+  const tickNumber = row.ticks_used + 1;
+  const tickId = `mtk_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const now = new Date();
+  const nextTickAt = new Date(now.getTime() + row.cadence_secs * 1000).toISOString();
+  const sessionId = await ensureMissionSession(env, row);
+
+  await env.DB.prepare(
+    `INSERT INTO mission_ticks (
+      id, mission_id, owner_email, tick_number, trigger, status,
+      summary, proof_output, cost_usd, started_at, finished_at
+    ) VALUES (?, ?, ?, ?, ?, 'running', '', '', 0.0, ?, NULL)`,
+  ).bind(tickId, row.id, email, tickNumber, trigger, now.toISOString()).run();
+
+  await env.DB.prepare(
+    `UPDATE missions
+       SET ticks_used = ?, next_tick_at = ?, updated_at = ?
+     WHERE id = ? AND owner_email = ?`,
+  ).bind(tickNumber, nextTickAt, now.toISOString(), row.id, email).run();
+
+  let dispatched = false;
+  if (options.dispatchTurn !== false && env.USER_AGENT) {
+    try {
+      const prompt = buildMissionTickPrompt(row, tickNumber, trigger);
+      const { sessionControl } = await import("./session-control");
+      const control = await sessionControl(env, { email, sub: `mission:${email}` } as AccessIdentity, sessionId);
+      await control.inject(prompt, `mission:${row.id}:${now.getTime()}:${tickNumber}`);
+      dispatched = true;
+      const summary = `Tick ${tickNumber} dispatched to cloud session`;
+      await env.DB.prepare(
+        `UPDATE mission_ticks SET status = 'ok', summary = ?, finished_at = ? WHERE id = ?`,
+      ).bind(summary, new Date().toISOString(), tickId).run();
+      await env.DB.prepare(
+        `UPDATE missions SET last_receipt = ?, updated_at = ? WHERE id = ? AND owner_email = ?`,
+      ).bind(summary, new Date().toISOString(), row.id, email).run();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await env.DB.prepare(
+        `UPDATE mission_ticks SET status = 'failed', summary = ?, finished_at = ? WHERE id = ?`,
+      ).bind(message.slice(0, 600), new Date().toISOString(), tickId).run();
+      await env.DB.prepare(
+        `UPDATE missions SET last_error = ?, updated_at = ? WHERE id = ? AND owner_email = ?`,
+      ).bind(message.slice(0, 600), new Date().toISOString(), row.id, email).run();
+    }
+  }
+
+  const updated = await getMissionRow(env, email, id);
+  const tickRow = await env.DB.prepare(`SELECT * FROM mission_ticks WHERE id = ?`).bind(tickId).first<MissionTickRow>();
+  return {
+    ok: true,
+    mission: missionRowToView(updated ?? row),
+    tick: tickRow ? tickRowToView(tickRow) : undefined,
+    dispatched,
+  };
+}
+
+export async function recordMissionTickOutcome(
+  env: Env,
+  ownerEmail: string,
+  id: string,
+  input: {
+    status: "ok" | "waiting_decision" | "failed";
+    summary: string;
+    proofOutput?: string;
+    costUsd?: number;
+    decisionId?: string | null;
+  },
+): Promise<MissionView> {
+  const email = ownerEmail.toLowerCase();
+  const row = await getMissionRow(env, email, id);
+  if (!row) throw new Error(`Mission ${id} not found`);
+  if (row.status === "done") throw new Error("Mission is already done");
+
+  const deltaCost = typeof input.costUsd === "number" && Number.isFinite(input.costUsd) && input.costUsd > 0 ? input.costUsd : 0;
+  const nextSpent = Math.round((Number(row.spent_usd) + deltaCost) * 10000) / 10000;
+  const summary = (input.summary ?? "").trim().slice(0, 1200);
+  const proofOutput = (input.proofOutput ?? "").trim().slice(0, 2000);
+  const now = new Date().toISOString();
+
+  const latestTick = await env.DB.prepare(
+    `SELECT id FROM mission_ticks WHERE mission_id = ? AND owner_email = ? ORDER BY tick_number DESC LIMIT 1`,
+  ).bind(row.id, email).first<{ id: string }>();
+  if (latestTick) {
+    await env.DB.prepare(
+      `UPDATE mission_ticks
+         SET status = ?, summary = ?, proof_output = ?, cost_usd = cost_usd + ?, finished_at = ?
+       WHERE id = ?`,
+    ).bind(input.status, summary, proofOutput, deltaCost, now, latestTick.id).run();
+  }
+
+  let nextStatus: MissionStatus = row.status;
+  let scheduleId = row.schedule_id;
+  let nextTickAt = row.next_tick_at;
+  if (input.status === "waiting_decision") {
+    nextStatus = "waiting_decision";
+    await cancelScheduleBestEffort(env, email, row.schedule_id);
+    scheduleId = null;
+    nextTickAt = null;
+    await notifyOwner(env, email, {
+      kind: "job.needs_input",
+      title: `Decision needed: ${row.title}`,
+      body: summary.slice(0, 240) || "Mission paused waiting for your decision.",
+      sessionId: row.session_id ?? undefined,
+      href: row.session_id ? `/sessions/${row.session_id}` : `/missions/${row.id}/board`,
+      dedupeKey: `mission:decision:${row.id}:${input.decisionId ?? row.ticks_used}`,
+    }).catch(() => undefined);
+  } else if (nextSpent >= row.budget_usd) {
+    nextStatus = "halted";
+    await cancelScheduleBestEffort(env, email, row.schedule_id);
+    scheduleId = null;
+    nextTickAt = null;
+  }
+
+  await env.DB.prepare(
+    `UPDATE missions
+       SET status = ?, spent_usd = ?, schedule_id = ?, next_tick_at = ?,
+           last_decision_id = COALESCE(?, last_decision_id),
+           last_receipt = CASE WHEN ? != '' THEN ? ELSE last_receipt END,
+           last_error = CASE WHEN ? = 'failed' THEN ? ELSE last_error END,
+           updated_at = ?
+     WHERE id = ? AND owner_email = ?`,
+  ).bind(
+    nextStatus,
+    nextSpent,
+    scheduleId,
+    nextTickAt,
+    input.decisionId ?? null,
+    summary,
+    summary,
+    input.status,
+    summary,
+    now,
+    row.id,
+    email,
+  ).run();
+
+  const updated = await getMissionRow(env, email, id);
+  if (!updated) throw new Error(`Mission ${id} vanished after record`);
+  return missionRowToView(updated);
+}
+
+export async function verifyAndCompleteMission(
+  env: Env,
+  ownerEmail: string,
+  id: string,
+  input: { passed: boolean; summary: string; proofOutput: string },
+): Promise<MissionView> {
+  const email = ownerEmail.toLowerCase();
+  const row = await getMissionRow(env, email, id);
+  if (!row) throw new Error(`Mission ${id} not found`);
+  if (row.status === "done") return missionRowToView(row);
+
+  const summary = (input.summary ?? "").trim().slice(0, 1200);
+  const proofOutput = (input.proofOutput ?? "").trim().slice(0, 4000);
+  const now = new Date().toISOString();
+
+  if (input.passed) {
+    if (!proofOutput) throw new Error("Verified completion requires non-empty proofOutput");
+    await cancelScheduleBestEffort(env, email, row.schedule_id);
+    await env.DB.prepare(
+      `UPDATE missions
+         SET status = 'done', schedule_id = NULL, next_tick_at = NULL,
+             last_receipt = ?, last_error = NULL, completed_at = ?, updated_at = ?
+       WHERE id = ? AND owner_email = ?`,
+    ).bind(summary || proofOutput.slice(0, 600), now, now, id, email).run();
+
+    const latestTick = await env.DB.prepare(
+      `SELECT id FROM mission_ticks WHERE mission_id = ? AND owner_email = ? ORDER BY tick_number DESC LIMIT 1`,
+    ).bind(row.id, email).first<{ id: string }>();
+    if (latestTick) {
+      await env.DB.prepare(
+        `UPDATE mission_ticks SET status = 'verified', summary = ?, proof_output = ?, finished_at = ? WHERE id = ?`,
+      ).bind(summary || "Gate verified", proofOutput, now, latestTick.id).run();
+    }
+
+    await notifyOwner(env, email, {
+      kind: "job.complete",
+      title: `Mission done: ${row.title}`,
+      body: (summary || proofOutput).slice(0, 240),
+      sessionId: row.session_id ?? undefined,
+      href: row.session_id ? `/sessions/${row.session_id}` : `/missions/${row.id}/board`,
+      dedupeKey: `mission:done:${row.id}`,
+    }).catch(() => undefined);
+  } else {
+    await env.DB.prepare(
+      `UPDATE missions
+         SET last_receipt = ?, last_error = ?, updated_at = ?
+       WHERE id = ? AND owner_email = ?`,
+    ).bind(summary || "Verification failed; continuing loop", proofOutput.slice(0, 600) || null, now, id, email).run();
+  }
+
+  const updated = await getMissionRow(env, email, id);
+  if (!updated) throw new Error(`Mission ${id} vanished after verify`);
+  return missionRowToView(updated);
+}
+
+export async function deleteMission(env: Env, ownerEmail: string, id: string): Promise<boolean> {
+  const email = ownerEmail.toLowerCase();
+  const row = await getMissionRow(env, email, id);
+  if (!row) return false;
+  await cancelScheduleBestEffort(env, email, row.schedule_id);
+  await env.DB.prepare(`DELETE FROM mission_ticks WHERE mission_id = ? AND owner_email = ?`).bind(id, email).run();
+  await env.DB.prepare(`DELETE FROM missions WHERE id = ? AND owner_email = ?`).bind(id, email).run();
+  return true;
+}
+
+export async function scanDueMissions(env: Env): Promise<{ checked: number; ticked: number }> {
+  const nowIso = new Date().toISOString();
+  const due = await env.DB.prepare(
+    `SELECT id, owner_email FROM missions
+      WHERE status = 'running' AND next_tick_at IS NOT NULL AND next_tick_at <= ?
+      ORDER BY next_tick_at ASC LIMIT 10`,
+  ).bind(nowIso).all<{ id: string; owner_email: string }>();
+  const rows = due.results ?? [];
+  let ticked = 0;
+  for (const row of rows) {
+    try {
+      const res = await tickMission(env, row.owner_email, row.id, "cron");
+      if (res.ok) ticked += 1;
+    } catch (err) {
+      console.error("mission_cron_tick_failed", { missionId: row.id, err: String(err) });
+    }
+  }
+  return { checked: rows.length, ticked };
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function renderMissionBoardHtml(mission: MissionView, ticks: MissionTickView[]): string {
+  const tickPct = mission.maxTicks > 0 ? Math.min(100, Math.round((mission.ticksUsed / mission.maxTicks) * 100)) : 0;
+  const budgetPct = mission.budgetUsd > 0 ? Math.min(100, Math.round((mission.spentUsd / mission.budgetUsd) * 100)) : 0;
+  const scopeHtml = mission.scope.length
+    ? mission.scope.map((s) => `<li><code>${escapeHtml(s)}</code></li>`).join("")
+    : `<li class="mut">No scope paths locked</li>`;
+  const ticksHtml = ticks.length
+    ? ticks
+        .map(
+          (t) => `<div class="tick">
+            <div class="tick-head">
+              <span class="mono">#${t.tickNumber}</span>
+              <span class="pill" data-status="${escapeHtml(t.status)}">${escapeHtml(t.status)}</span>
+              <span class="mut">${escapeHtml(t.trigger)}</span>
+              <span class="mut mono">${escapeHtml(t.startedAt.slice(11, 19))}Z</span>
+            </div>
+            ${t.summary ? `<div class="tick-body">${escapeHtml(t.summary)}</div>` : ""}
+            ${t.proofOutput ? `<pre class="proof">${escapeHtml(t.proofOutput)}</pre>` : ""}
+          </div>`,
+        )
+        .join("")
+    : `<div class="mut">No ticks recorded yet.</div>`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(mission.title)} · Mission Control</title>
+<style>
+  :root { color-scheme: light dark; --bg:#ffffff; --bg2:#f6f6f7; --fg:#111114; --mut:#666672; --line:#e4e4e7; --accent:#111114; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0d0d10; --bg2:#15151a; --fg:#f4f4f5; --mut:#9494a1; --line:#27272e; --accent:#f4f4f5; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Inter", sans-serif; background: var(--bg); color: var(--fg); padding: 16px; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 16px; font-weight: 600; }
+  .mut { color: var(--mut); font-size: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--line); background: var(--bg2); text-transform: uppercase; letter-spacing: 0.04em; }
+  .pill[data-status="running"] { border-color: #22c55e; color: #16a34a; }
+  .pill[data-status="done"], .pill[data-status="verified"] { border-color: #16a34a; }
+  .pill[data-status="waiting_decision"] { border-color: #f59e0b; color: #d97706; }
+  .pill[data-status="halted"], .pill[data-status="failed"] { border-color: #ef4444; color: #dc2626; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  button, a.btn { appearance: none; border: 1px solid var(--line); background: var(--bg2); color: var(--fg); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 6px; cursor: pointer; text-decoration: none; }
+  button:hover, a.btn:hover { border-color: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg2); }
+  .bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; margin-top: 6px; }
+  .bar > span { display: block; height: 100%; background: var(--accent); }
+  dl { margin: 0; display: grid; grid-template-columns: 72px 1fr; gap: 6px 10px; }
+  dt { color: var(--mut); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; padding-top: 2px; }
+  dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
+  ul { margin: 0; padding-left: 16px; }
+  .ticks { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .tick { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .tick-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .tick-body { white-space: pre-wrap; }
+  pre.proof { margin: 6px 0 0; padding: 8px; background: var(--bg2); border-radius: 6px; overflow-x: auto; font-size: 11px; }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>${escapeHtml(mission.title)}</h1>
+      <div class="mut mono">${escapeHtml(mission.id)} · every ${mission.cadenceSecs}s</div>
+    </div>
+    <span class="pill" data-status="${escapeHtml(mission.status)}">${escapeHtml(mission.status)}</span>
+  </header>
+  <div class="actions">
+    ${mission.status === "running"
+      ? `<button type="button" onclick="act('tick')">Tick Now</button><button type="button" onclick="act('pause')">Pause</button>`
+      : mission.status === "done"
+        ? ""
+        : `<button type="button" onclick="act('start')">Start / Resume</button>`}
+    ${mission.status !== "done" && mission.status !== "halted" ? `<button type="button" onclick="act('halt')">Halt</button>` : ""}
+    ${mission.sessionId ? `<a class="btn" href="/sessions/${encodeURIComponent(mission.sessionId)}" target="_top">Open Thread</a>` : ""}
+    <button type="button" onclick="location.reload()">Refresh</button>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <div class="mut">Ticks</div>
+      <div class="mono"><strong>${mission.ticksUsed}</strong> / ${mission.maxTicks}</div>
+      <div class="bar"><span style="width:${tickPct}%"></span></div>
+    </div>
+    <div class="card">
+      <div class="mut">Budget</div>
+      <div class="mono"><strong>$${mission.spentUsd.toFixed(2)}</strong> / $${mission.budgetUsd.toFixed(2)}</div>
+      <div class="bar"><span style="width:${budgetPct}%"></span></div>
+    </div>
+  </div>
+  <div class="card" style="margin-bottom:14px">
+    <dl>
+      <dt>Goal</dt><dd>${escapeHtml(mission.goal || "—")}</dd>
+      <dt>Gate</dt><dd>${escapeHtml(mission.gate || "—")}</dd>
+      <dt>Proof</dt><dd class="mono">${escapeHtml(mission.proof || "—")}</dd>
+      <dt>Scope</dt><dd><ul>${scopeHtml}</ul></dd>
+      ${mission.lastReceipt ? `<dt>Receipt</dt><dd>${escapeHtml(mission.lastReceipt)}</dd>` : ""}
+      ${mission.lastError ? `<dt>Error</dt><dd>${escapeHtml(mission.lastError)}</dd>` : ""}
+    </dl>
+  </div>
+  <div class="mut" style="text-transform:uppercase;letter-spacing:0.05em">Tick History (${ticks.length})</div>
+  <div class="ticks">${ticksHtml}</div>
+<script>
+async function act(verb) {
+  const res = await fetch('/api/missions/${encodeURIComponent(mission.id)}/' + verb, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}'
+  });
+  if (res.ok) location.reload();
+  else alert('Action failed: ' + (await res.text()));
+}
+</script>
+</body>
+</html>`;
+}

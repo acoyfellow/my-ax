@@ -236,11 +236,11 @@
 
   <!-- Deploy-provided built-ins. Names and endpoints come from the private
        deployment status API; the public client contains no private catalog. -->
-  {#if Object.entries(authStatus).filter(([id, status]: [string, any]) => id !== "machinectl" && !userMcps.some((m) => m.id === id) && status?.kind === "oauth-bearer").length > 0}
+  {#if Object.entries(authStatus).filter(([id, status]: [string, any]) => id !== "machinectl" && !userMcps.some((m) => m.id === id) && (status?.kind === "oauth-bearer" || status?.kind === "none")).length > 0}
     <div class="mb-3 pb-3 border-b border-line/60">
       <h4 class="text-xs font-medium text-fg-mut mb-1.5">Included MCP servers</h4>
       <table class="w-full text-[12px] border-collapse"><tbody>
-        {#each Object.entries(authStatus).filter(([id, status]: [string, any]) => id !== "machinectl" && !userMcps.some((m) => m.id === id) && status?.kind === "oauth-bearer") as [id, status]: [string, any]}
+        {#each Object.entries(authStatus).filter(([id, status]: [string, any]) => id !== "machinectl" && !userMcps.some((m) => m.id === id) && (status?.kind === "oauth-bearer" || status?.kind === "none")) as [id, status]: [string, any]}
           {@const row = connectorRowDisplay(id, status)}
           <tr class="conn-row" data-mcp-id={id} data-connection={row.kind}>
             <td class="conn-row__name">{id}</td>

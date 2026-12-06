@@ -3,7 +3,7 @@ import type { AccessIdentity } from "./auth";
 import type { ConnectorExploreResult } from "./connector-explore";
 import { makeOAuthClientStore } from "./oauth-store";
 import { healthFromDiscovery, summarizeConnectorError, type ConnectorHealth } from "./connector-health";
-import { getBuiltinConnectors } from "./connectors";
+import { getBuiltinConnectors, type Connector } from "./connectors";
 import { resolveBridgeOrigin } from "./bridge-origin";
 import { safePublicHttpUrl } from "./public-url";
 import type { Env } from "./types";
@@ -39,10 +39,13 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
       return;
     }
     const store = makeOAuthClientStore(this.env.OAUTH_CLIENT, workerOrigin);
-    const register = async (id: string, upstream: string) => {
+    const register = async (mcp: Connector) => {
+      const id = mcp.id;
+      const upstream = mcp.upstream;
       const existingEntry = Object.entries(this.getMcpServers().servers).find(([, server]) => server.name === id);
-      const token = await store.getValidAccessToken(identity.email, id).catch(() => null);
-      if (!token) {
+      const isNoAuth = mcp.auth.kind === "none";
+      const token = isNoAuth ? null : await store.getValidAccessToken(identity.email, id).catch(() => null);
+      if (!isNoAuth && !token) {
         if (existingEntry) await this.mcp.removeServer(existingEntry[0]).catch(() => undefined);
         return;
       }
@@ -62,10 +65,10 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
         return;
       }
       try {
-        const result = await this.addMcpServer(id, upstream, {
-          id,
-          transport: { type: "streamable-http", headers: { Authorization: `Bearer ${token}` } },
-        });
+        const transport = isNoAuth
+          ? { type: "streamable-http" as const }
+          : { type: "streamable-http" as const, headers: { Authorization: `Bearer ${token}` } };
+        const result = await this.addMcpServer(id, upstream, { id, transport });
         const checkedAt = new Date().toISOString();
         if (result.state === "authenticating") {
           await recordHealth({ outcome: "failed", error: "upstream asked for a new sign-in", checkedAt });
@@ -85,7 +88,7 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
     for (const [serverId, server] of Object.entries(this.getMcpServers().servers)) {
       if (!configuredIds.has(server.name)) await this.mcp.removeServer(serverId).catch(() => undefined);
     }
-    for (const mcp of configured) await register(mcp.id, mcp.upstream);
+    for (const mcp of configured) await register(mcp);
   }
 
   async connectorCatalog(): Promise<Array<{ name: string; serverId: string; toolName: string; description: string; inputSchema: unknown }>> {

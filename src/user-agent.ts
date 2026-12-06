@@ -11,6 +11,7 @@ export const SCOUT_AUDIT_REQUEST_FRAME = "scout.audit.request";
 export const SCOUT_AUDIT_RESULT_FRAME = "scout.audit.result";
 
 export type JobAlarmPayload = { jobId: string; ownerEmail: string };
+export type MissionAlarmPayload = { missionId: string; ownerEmail: string };
 
 export class UserAgent extends Agent<Env> {
   private pendingScoutAudits = new Map<string, (result: unknown) => void>();
@@ -71,6 +72,20 @@ export class UserAgent extends Agent<Env> {
     if (!row) return;
     const result = await runJobNow(this.env, row);
     if (!result.ok && result.error !== "job is not active or has exhausted its run limit") throw new Error(result.error ?? "recurring job failed");
+  }
+
+  async scheduleMissionAlarm(payload: MissionAlarmPayload & { cadenceSecs: number }): Promise<{ id: string }> {
+    const schedule = await this.scheduleEvery(payload.cadenceSecs, "runMissionAlarm", { missionId: payload.missionId, ownerEmail: payload.ownerEmail });
+    return { id: schedule.id };
+  }
+
+  async cancelMissionAlarm(scheduleId: string): Promise<boolean> {
+    return this.cancelSchedule(scheduleId);
+  }
+
+  async runMissionAlarm(payload: MissionAlarmPayload): Promise<void> {
+    const { tickMission } = await import("./missions");
+    await tickMission(this.env, payload.ownerEmail, payload.missionId, "alarm");
   }
 
   async announceMachinesChanged(): Promise<void> {

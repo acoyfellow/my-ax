@@ -68,6 +68,8 @@ import { bridgeOrigins, requestOriginGuard } from "./request-origin-guard";
 import { registerErrorRoutes } from "./routes/errors";
 import { registerScoutRoutes } from "./routes/scout";
 import { registerPersonalAppRoutes } from "./routes/personal-apps";
+import { registerMissionRoutes } from "./routes/missions";
+import { scanDueMissions } from "./missions";
 import { registerSporeRoutes } from "./routes/spore";
 import { registerCapabilityRoutes } from "./routes/capabilities";
 import { registerRecipeRoutes } from "./routes/recipes";
@@ -240,6 +242,7 @@ app.use("/runs/*", accessMiddleware());
 app.use("/runs", accessMiddleware());
 app.use("/apps/*", accessMiddleware());
 app.use("/p/*", accessMiddleware());
+app.use("/missions/*", accessMiddleware());
 app.use("/jobs", accessMiddleware());
 app.use("/capabilities", accessMiddleware());
 
@@ -252,23 +255,24 @@ app.get("/api", async (c) => {
   const email = c.get("identity").email;
   const connectorStatus: Record<string, unknown> = {};
   const userMcps = await store.listUserMcps(email);
-  const allEntries: Array<[string, { userAdded?: boolean }]> = [
+  const allEntries: Array<[string, { userAdded?: boolean; auth: { kind: string } }]> = [
     ...Object.entries(callableConnectors(c.env)),
-    ...userMcps.map((m) => [m.id, m] as [string, { userAdded?: boolean }]),
+    ...userMcps.map((m) => [m.id, m] as [string, { userAdded?: boolean; auth: { kind: string } }]),
   ];
   const healthById = await store.listConnectorHealth(email).catch(() => ({}));
   for (const [id, def] of allEntries) {
-    const tok = await store.getValidAccessToken(email, id as ConnectorId);
+    const isNoAuth = def.auth.kind === "none";
+    const tok = isNoAuth ? "none" : await store.getValidAccessToken(email, id as ConnectorId);
     const view = connectorStatusView(tok !== null, (healthById as Record<string, ConnectorHealth>)[id]);
     connectorStatus[id] = {
-      kind: "oauth-bearer",
+      kind: def.auth.kind,
       authorized: view.authorized,
       connection: view.connection,
       tool_count: view.toolCount,
       error: view.error,
       checked_at: view.checkedAt,
-      authorize_url: view.connection === "connected" || view.connection === "unchecked" ? null : `/api/connectors/${id}/authorize`,
-      path: view.authorized ? "per-user-oauth" : "none",
+      authorize_url: isNoAuth || view.connection === "connected" || view.connection === "unchecked" ? null : `/api/connectors/${id}/authorize`,
+      path: isNoAuth ? "open-mcp" : (view.authorized ? "per-user-oauth" : "none"),
       userAdded: !!def.userAdded,
     };
   }
@@ -360,6 +364,7 @@ registerWorkspaceDirectoryRoutes(app);
 registerErrorRoutes(app);
 registerScoutRoutes(app);
 registerPersonalAppRoutes(app);
+registerMissionRoutes(app);
 registerSporeRoutes(app);
 registerCapabilityRoutes(app);
 registerSvelteServe(app);
@@ -750,6 +755,7 @@ export default {
   },
   scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(scanDeadSessions(env));
+    ctx.waitUntil(scanDueMissions(env).catch((error) => console.error("mission_scan_failed", { err: String(error) })));
     ctx.waitUntil(pruneObserveEvents(env.DB).catch((error) => console.error("observe_prune_failed", { err: String(error) })));
     ctx.waitUntil(pruneSpans(env.DB).catch((error) => console.error("span_prune_failed", { err: String(error) })));
   },

@@ -19,22 +19,18 @@ import type { Env } from "./types";
  *  adding a BYO MCP doesn't require recompilation. */
 export type ConnectorId = string;
 
-export type ConnectorAuth = {
-  kind: "oauth-bearer";
-  // OAuth 2.0 endpoints (RFC 8414 well-known discovery told us these).
-  authorizationEndpoint: string;
-  tokenEndpoint: string;
-  // RFC 8707 resource indicator.
-  resource: string;
-  // Per-user OAuth client. May be a seed value when the connector
-  // supports Dynamic Client Registration (RFC 7591) — oauth-store.ts
-  // will DCR a fresh client_id on first authorize and persist it.
-  clientId: string;
-  // RFC 7591 Dynamic Client Registration endpoint, discovered via
-  // /.well-known/oauth-authorization-server. Populated for user-added
-  // MCPs whose auth server advertises one; null/undefined otherwise.
-  registrationEndpoint?: string;
-};
+export type ConnectorAuth =
+  | {
+      kind: "none";
+    }
+  | {
+      kind: "oauth-bearer";
+      authorizationEndpoint: string;
+      tokenEndpoint: string;
+      resource: string;
+      clientId: string;
+      registrationEndpoint?: string;
+    };
 
 // "shape" describes the upstream protocol. Native agent MCP registration uses
 // streamable HTTP for "mcp" connectors; "http" is retained for compatible
@@ -91,13 +87,11 @@ export function callableConnectors(env: Env): Record<string, Connector> {
 // is stored on the Connector when probe.ts discovered one via OAuth 2.0
 // Authorization Server Metadata.
 export function shouldAutoDcr(connector: Connector): boolean {
-  return !!connector.auth.registrationEndpoint && !connector.auth.clientId;
+  return connector.auth.kind === "oauth-bearer" && !!connector.auth.registrationEndpoint && !connector.auth.clientId;
 }
 
-// The DCR endpoint for connectors where the Worker auto-registers its own
-// client. Returns null for connectors that don't support deployed-Worker DCR.
 export function dcrRegistrationEndpoint(connector: Connector): string | null {
-  return connector.auth.registrationEndpoint ?? null;
+  return connector.auth.kind === "oauth-bearer" ? (connector.auth.registrationEndpoint ?? null) : null;
 }
 
 /** Merge the built-in registry with a user's BYO MCPs. Caller fetches the
@@ -142,6 +136,7 @@ export async function resolveUpstreamAuth(
   oauthStore: OAuthClientStore,
 ): Promise<Headers> {
   const h = new Headers();
+  if (connector.auth.kind === "none") return h;
   const token = await oauthStore.getValidAccessToken(identity.email, connector.id);
   if (!token) {
     throw new ConnectorError(
