@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "specs": {
+    "auth-origin": {
+      "spec": "verify/tla/AuthOriginGuard.tla",
+      "specSha256": "e86b2e91dfe09183a07ce0b34421e8d13fa6e1a317df09ea53ccd39a6f89242f",
+      "mutant": "verify/tla/mutants/AuthBridgeReplay.tla",
+      "mutantSha256": "d57fdd441dc8ace3777f80fbe4d3fd53b0ce7675f0b269fedf92ca53462d31dd",
+      "bindings": {
+        "src/auth.ts": "ba5ca0a05d562d96e0b8b4e35a558201bca3c400bdd5a19eaa202c5ecaeb5295",
+        "src/request-origin-guard.ts": "d5f37c86b10564c492d95a1cafa4c21612d83e2ed4533232645331dc395d512e",
+        "src/bridge-origin.ts": "3e7fcade9e52b848a131f0703eb30ba51be4296f63ef38387dec918316c2cfc4"
+      }
+    },
+    "session-lifecycle": {
+      "spec": "verify/tla/SessionLifecycle.tla",
+      "specSha256": "55b97216300337b09f50a98cbf135ca745de198f159fecfa12cfef134ca52c9d",
+      "mutant": "verify/tla/mutants/SessionDeadScanKillsLiveTurn.tla",
+      "mutantSha256": "a461ac23c8f4cd2c12eae7897f82d5a354916ff5075df7f15e01f01a616a28b5",
+      "bindings": {
+        "src/fsm/session-status.ts": "f041b74df46e28f4a33869d86bf8a3ce0aec4a8410143b75409cf2195485ca30",
+        "src/domain/Session/Session.aggregate.ts": "5ebabac17a50615e31c32e16dd71e860f7b26ce5e23410de2bb814d4b9ccca2e",
+        "src/domain/Session/Session.store.ts": "036807e873f3efcd43305a5c10a47dbb6bef114a7dfa2cf6621f250355d3222d"
+      }
+    },
+    "chat-streaming-turn": {
+      "spec": "verify/tla/ChatStreamingTurn.tla",
+      "specSha256": "93e962ffb19e6f83e5d9327dd6ffb9be46edff73f77efbdb415189bf9f93b055",
+      "mutant": "verify/tla/mutants/ChatGhostLayerDuplicate.tla",
+      "mutantSha256": "4c9d8b0798707c2c24b637dd3b8a81022c4aeafc03e5acc328e84c0c8a91e7ed",
+      "bindings": {
+        "src/fsm/chat-message.ts": "dc0c86879e28fbe25bb703b9f5656a088e41f05e4cee7bbd08f86b247f1c916a",
+        "src/fsm/socket-connection.ts": "22815d323e8f624490f423c33c9eae1b1a49e16305bacdd594a1fa4895260736",
+        "src/ui/step-motion.ts": "416feb7255191d7196aa58dff21275c834cb7cb7d62b4249811261ecc09af9f8",
+        "src/ui/scroll-follow.ts": "1562da14c5a61e266da11d7751bc0970bb91ee83e1483feebd89b863cfdf4cd7"
+      }
+    },
+    "decisions-attention": {
+      "spec": "verify/tla/DecisionAttention.tla",
+      "specSha256": "cc7d1c3535d8d95634b17619dac6eed1df0328f899faf76842d5b8bcdea6b3bf",
+      "mutant": "verify/tla/mutants/DecisionDoubleAnswer.tla",
+      "mutantSha256": "ef01142b50f699640de15d7f77646c2de4254ff867784161475ad79a55efae9d",
+      "bindings": {
+        "src/fsm/run-status.ts": "49a9207bf82fff52653fab6b0c02150a30cb9728291180c2636f39536d9db565",
+        "src/fsm/attention-item.ts": "8345f903b5b47df63b0f4995e8aca0c487668dc68fb857571a16ca60588c9bf8",
+        "src/domain/Run/Run.aggregate.ts": "99563eb6443c3768a575958c4ea4074f54f7e61562d30633b0a08f1699ea37c0",
+        "src/domain/Attention/Attention.aggregate.ts": "9f22de13799fc709441b2adebc830a1c28374fb27e61428220e4cf2ccd05b58d"
+      }
+    },
+    "jobs-schedules": {
+      "spec": "verify/tla/JobSchedule.tla",
+      "specSha256": "887e2658c7ba5d2fdcd79260e3e8732c39d303e44425aba18e5f741ae1137b1d",
+      "mutant": "verify/tla/mutants/JobPauseNoGuard.tla",
+      "mutantSha256": "1fb832ef5a216dddb260c2e54e0b5a2714bc83779a4819a039686ee07c10ae58",
+      "bindings": {
+        "src/fsm/job-status.ts": "a0142c53b1ac75f88ab234a774b623cec534a213fdb5b54f5d005328bbec4386",
+        "src/domain/Job/Job.aggregate.ts": "1a533c33d9c0627ec702a6640625bdb688502e5f14cd9f30b8644d8374479af7",
+        "src/domain/Job/Job.store.ts": "2f20e5da55da10cee13fccbb05409a5d7c4f4e24abe3ac866037acf1d1b29e60"
+      }
+    },
+    "canvas-widgets": {
+      "spec": "verify/tla/CanvasBoard.tla",
+      "specSha256": "0e0ac7453bec77c82b3c25be8b852431d1d5ae4f45dc92ff8278e5af4ecbda4d",
+      "mutant": "verify/tla/mutants/CanvasWidgetUnsandboxed.tla",
+      "mutantSha256": "c72b9dc5ad3d092d03835dc95ec50f669114913caec3290770c3e965092ff21c",
+      "bindings": {
+        "src/canvas-board.ts": "2b536dd847862870114a9a117b9de63281c36ecb7cd4fae840489af46f2bebbd",
+        "src/ui/card-popout.ts": "89adbae0c093ae8760be2b7a3863dd35cd101c2c50bec1ab9ddd3079c303ec23",
+        "src/bento-tile-size.ts": "dc600b41ea36db0a5688395af395920a323cba1057aa915f278bee3047d5eb5e"
+      }
+    },
+    "spore-runtime": {
+      "spec": "verify/tla/SporeRuntime.tla",
+      "specSha256": "6c73d30455c406177fb7576bef9873bae1b864150188d65c7fdd9923dc284dec",
+      "mutant": "verify/tla/mutants/SporeTaintedEgress.tla",
+      "mutantSha256": "930abe5a9f252a132e4c4a7d8d2e2fa16afff480a9b03f5faa247d179e59d0a3",
+      "bindings": {
+        "src/spore/cell.ts": "ce10632ea3819d16081b73007c0e5383759718db6143b8b95a98da7b6870bc2d",
+        "src/spore/vfs-path.ts": "248c151403b6677f95da0a9d1358a727f9bff2890f19a45f71ec4a0c0e8db96a",
+        "src/spore/vendor/ifc-lattice.mjs": "9305f505fb84c88409d62a648fe9e023d6aecd15543fb7c20822d8dcd9cbc4ac",
+        "src/spore/vendor/browser-engine.mjs": "865c1d66de70e8f9e06411eef1081af7c0042e9c6d5931d007056e7878288769"
+      }
+    },
+    "computers-machines": {
+      "spec": "verify/tla/LaptopConnection.tla",
+      "specSha256": "fb2e9fee8c3a4c31a3e600a35fc2a0041364249d4c23b5309c81dca7add28ec5",
+      "mutant": "verify/tla/mutants/LaptopNoGenCheck.tla",
+      "mutantSha256": "719978cf6d49cc8515f7a24ca55bdb1e9a25812f207acc6df24cc75460610d7f",
+      "bindings": {
+        "src/fsm/machine-connection.ts": "dc23376d50137a2e2a968cab5e14fa28916b8d4b3f7379c79a63e5798caf2621",
+        "src/machine-pairing.ts": "6dff6932598be851175c60dbe2da6092d8249e3615a0069b3a7350a1d1eb7354",
+        "src/computer-browser.ts": "0b7564556027362953897e699f079a6140bb728b3968ea95f77eb21c3dd18e31"
+      }
+    },
+    "recipes-capabilities": {
+      "spec": "verify/tla/RecipeTrust.tla",
+      "specSha256": "8bea5a9dde9c7bf22ebd5bc1f5630898ae1ff5d20a865ee2b84b60c28c84f6db",
+      "mutant": "verify/tla/mutants/RecipeRunPending.tla",
+      "mutantSha256": "707254b99a3a59512ea198c8c0193791639f09769335b4399b18f1f0d9e1d875",
+      "bindings": {
+        "src/fsm/recipe-status.ts": "ef5ec87e386f96c53591c7c87639510bba5f0b0d823d5a8dcc2b8e0cb3acd515",
+        "src/domain/Recipe/Recipe.aggregate.ts": "caafa33b35f1568da7ac3f617fc743c106f690fd707f352b3737ef1face1389d",
+        "src/capability-intersect.ts": "f0f178bb3a0b6480a240b0cbe0cfe0ba991b2440d98c24c3f75b8b565515d9a8",
+        "src/recipe-approval-policy.ts": "bba501d2e827b3e3f050062e2589ac3c73bf51388f859e26848601b6df212057"
+      }
+    }
+  }
+}

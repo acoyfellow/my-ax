@@ -1,0 +1,12 @@
+id: adr-0003-no-direct-eval
+language: typescript
+severity: error
+message: "ADR-0003: Direct eval() is forbidden in application source. Fix: use explicit parsers or Worker Loader isolation."
+rule:
+  pattern: eval($$$)
+files:
+  - "src/**/*.ts"
+  - "src/**/*.tsx"
+ignores:
+  - "src/spore/vendor/**"
+  - "src/**/*.test.ts"

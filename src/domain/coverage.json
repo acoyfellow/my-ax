@@ -200,6 +200,46 @@
         "holder",
         "expires_at"
       ]
+    },
+    "machine_pair_codes": {
+      "kind": "credential",
+      "aggregate": null,
+      "state": [
+        "consumed_at"
+      ]
+    },
+    "machines": {
+      "kind": "cache",
+      "aggregate": null,
+      "state": [
+        "last_seen_at"
+      ]
+    },
+    "pi_spans": {
+      "kind": "log",
+      "aggregate": null,
+      "state": []
+    },
+    "session_spore_files": {
+      "kind": "workspace",
+      "aggregate": null,
+      "owner": "src/spore/cell.ts",
+      "state": [
+        "content_b64",
+        "updated_at"
+      ]
+    },
+    "session_spore_checkpoints": {
+      "kind": "log",
+      "aggregate": null,
+      "owner": "src/spore/cell.ts",
+      "state": []
+    },
+    "session_spore_receipts": {
+      "kind": "log",
+      "aggregate": null,
+      "owner": "src/spore/cell.ts",
+      "state": []
     }
   },
   "durableObjects": {

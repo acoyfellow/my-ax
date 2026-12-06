@@ -1,0 +1,19 @@
+id: adr-0004-no-skipped-or-only-tests
+language: typescript
+severity: error
+message: "ADR-0004: Skipped or focused tests (.skip / .only) are forbidden. Fix: remove .skip/.only and make the test pass."
+rule:
+  any:
+    - pattern: "test.skip($$$)"
+    - pattern: "it.skip($$$)"
+    - pattern: "describe.skip($$$)"
+    - pattern: "test.only($$$)"
+    - pattern: "it.only($$$)"
+    - pattern: "describe.only($$$)"
+    - pattern: "test($NAME, { skip: true }, $$$)"
+    - pattern: "it($NAME, { skip: true }, $$$)"
+    - pattern: "test($NAME, { only: true }, $$$)"
+    - pattern: "it($NAME, { only: true }, $$$)"
+files:
+  - "src/**/*.test.ts"
+  - "verify/**/*.test.ts"

@@ -14,7 +14,7 @@
     clampArtifactPanelWidth,
     maxArtifactPanelWidth,
     parseArtifactPanelLayout,
-  } from "./artifact-board";
+  } from "./artifact-drawer-layout";
   import {
     addCanvasCard,
     defaultCanvasCardSize,

@@ -14,6 +14,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install TLC model checker and ast-grep
+        run: |
+          curl -fsSL -o /tmp/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          npm install -g @ast-grep/cli
       # Use the npm in package.json packageManager; npm 10 resolves optional peers differently and rejects this lockfile.
       - run: npm install -g npm@11.13.0
       - run: npm ci
@@ -23,6 +31,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: npm run verify:public-text
+      - name: Verify 9 golden paths, TLA+ specs & mutants, drift lock, and ADR guards
+        env:
+          TLA2TOOLS: /tmp/tla2tools.jar
+        run: npm run verify:golden-paths
       # Build assets + typecheck + unit/widget smoke tests.
       - run: npm run check
       # Catch stale generated/source surfaces after product/API renames.

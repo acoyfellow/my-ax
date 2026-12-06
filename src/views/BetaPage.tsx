@@ -4,7 +4,6 @@
 import type { FC } from "hono/jsx";
 import { Layout, type ThemePref } from "./Layout";
 import { SvelteEmbed } from "../ui/SvelteEmbed";
-// @ts-expect-error -- pre-compiled Svelte SSR module, no .d.ts.
 import BetaAppComponent from "../ui/BetaApp.ssr.mjs";
 
 interface BetaPageProps {

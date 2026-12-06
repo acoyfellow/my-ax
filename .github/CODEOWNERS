@@ -1,0 +1,14 @@
+# Protected guardrails, formal specs, ADRs, and CI gates (ADR-0004)
+/golden-paths.json @acoyfellow
+/verify/tla/ @acoyfellow
+/scripts/adr-lint.mjs @acoyfellow
+/scripts/verify-spec-drift.mjs @acoyfellow
+/scripts/golden-paths-runner.mjs @acoyfellow
+/scripts/fsm-audit.mjs @acoyfellow
+/scripts/domain-coverage.mjs @acoyfellow
+/scripts/rpc-audit.mjs @acoyfellow
+/scripts/verify-public-clean.mjs @acoyfellow
+/ast-grep/ @acoyfellow
+/docs/adr/ @acoyfellow
+/.github/workflows/check.yml @acoyfellow
+/.github/CODEOWNERS @acoyfellow

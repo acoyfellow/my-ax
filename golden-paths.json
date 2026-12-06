@@ -1,0 +1,414 @@
+{
+  "version": 1,
+  "protectedGuardFiles": [
+    "golden-paths.json",
+    "verify/tla/spec-drift.lock.json",
+    "verify/tla/run.sh",
+    "verify/tla/gen-tables.ts",
+    "scripts/verify-spec-drift.mjs",
+    "scripts/golden-paths-runner.mjs",
+    "scripts/adr-lint.mjs",
+    "scripts/fsm-audit.mjs",
+    "scripts/domain-coverage.mjs",
+    "scripts/rpc-audit.mjs",
+    "scripts/test-inventory.mjs",
+    "scripts/verify-public-clean.mjs",
+    "ast-grep/sgconfig.yml",
+    "ast-grep/rules/*.yml",
+    ".github/workflows/check.yml",
+    "docs/adr/*.md"
+  ],
+  "coreFiles": [
+    "src/index.tsx",
+    "src/types.ts",
+    "src/tools.ts",
+    "src/app-env.ts",
+    "src/domain/decide.ts",
+    "src/domain/write.ts",
+    "src/domain/records.ts",
+    "src/domain/coverage.json",
+    "src/domain/test-db.ts",
+    "migrations/*.sql",
+    "wrangler.jsonc",
+    "package.json"
+  ],
+  "paths": [
+    {
+      "id": "auth-origin",
+      "name": "Auth, Access & Origin Guard",
+      "entryPoints": [
+        "accessMiddleware (src/index.tsx)",
+        "requestOriginGuard (src/index.tsx)",
+        "handleBridgeRequest (src/bridge.ts)"
+      ],
+      "stateChanged": [
+        "bridge_ticket_uses (D1)",
+        "verified AccessIdentity"
+      ],
+      "ownerFiles": [
+        "src/auth.ts",
+        "src/request-origin-guard.ts",
+        "src/bridge.ts",
+        "src/bridge-origin.ts",
+        "src/grant-crypto.ts"
+      ],
+      "spec": "verify/tla/AuthOriginGuard.tla",
+      "mutant": "verify/tla/mutants/AuthBridgeReplay.tla",
+      "specBindings": [
+        "src/auth.ts",
+        "src/request-origin-guard.ts",
+        "src/bridge-origin.ts"
+      ],
+      "unitTests": [
+        "src/auth.test.ts",
+        "src/request-origin-guard.test.ts",
+        "src/bridge-origin.test.ts",
+        "src/grant-crypto.test.ts"
+      ],
+      "e2eTest": "src/golden-paths/golden-paths-e2e.test.ts",
+      "e2eFilter": "GP-1",
+      "fuzzTest": "src/golden-paths/boundary-fuzz.test.ts"
+    },
+    {
+      "id": "session-lifecycle",
+      "name": "Session Lifecycle & Onboarding",
+      "entryPoints": [
+        "GET /",
+        "POST /api/sessions",
+        "PATCH /api/sessions/:id",
+        "DELETE /api/sessions/:id",
+        "POST /api/sessions/:id/pin",
+        "POST /api/sessions/:id/archive"
+      ],
+      "stateChanged": [
+        "sessions (D1)",
+        "owner_preferences (D1)"
+      ],
+      "ownerFiles": [
+        "src/routes/sessions.ts",
+        "src/routes/starters.ts",
+        "src/domain/Session/**",
+        "src/fsm/session-status.ts",
+        "src/root-session.ts",
+        "src/dead-session.ts",
+        "src/session-pinning.ts"
+      ],
+      "spec": "verify/tla/SessionLifecycle.tla",
+      "mutant": "verify/tla/mutants/SessionDeadScanKillsLiveTurn.tla",
+      "specBindings": [
+        "src/fsm/session-status.ts",
+        "src/domain/Session/Session.aggregate.ts",
+        "src/domain/Session/Session.store.ts"
+      ],
+      "unitTests": [
+        "src/fsm/session-status.test.ts",
+        "src/domain/Session/Session.story.test.ts",
+        "src/domain/session-store.test.ts",
+        "src/dead-session-scan.test.ts",
+        "verify/replays/session-scan-live-turn.replay.test.ts"
+      ],
+      "e2eTest": "src/golden-paths/golden-paths-e2e.test.ts",
+      "e2eFilter": "GP-2",
+      "fuzzTest": "src/golden-paths/boundary-fuzz.test.ts"
+    },
+    {
+      "id": "chat-streaming-turn",
+      "name": "Core Chat & Streaming Turn Loop",
+      "entryPoints": [
+        "WS /agents/pi-chat-agent/:id",
+        "POST /api/sessions/:id/stop",
+        "POST /api/pi/chats/import",
+        "src/ui/Chat.svelte"
+      ],
+      "stateChanged": [
+        "sessions.status (D1)",
+        "pi_spans (D1)",
+        "PiChatAgent DO SQLite"
+      ],
+      "ownerFiles": [
+        "src/pi-engine/pi-chat-agent.ts",
+        "src/pi-engine/routes.ts",
+        "src/pi-engine/model-layers-runner.ts",
+        "src/fsm/chat-message.ts",
+        "src/fsm/socket-connection.ts",
+        "src/ui/Chat.svelte",
+        "src/ui/scroll-follow.ts",
+        "src/ui/step-motion.ts",
+        "src/ui/pi-transcript.ts"
+      ],
+      "spec": "verify/tla/ChatStreamingTurn.tla",
+      "mutant": "verify/tla/mutants/ChatGhostLayerDuplicate.tla",
+      "specBindings": [
+        "src/fsm/chat-message.ts",
+        "src/fsm/socket-connection.ts",
+        "src/ui/step-motion.ts",
+        "src/ui/scroll-follow.ts"
+      ],
+      "unitTests": [
+        "src/fsm/chat-message.test.ts",
+        "src/fsm/socket-connection.test.ts",
+        "src/ui/step-motion.test.ts",
+        "src/ui/scroll-follow.test.ts",
+        "src/ui/pi-transcript.test.ts",
+        "src/pi-engine/live-turn-stability.test.ts",
+        "verify/replays/socket-exhaustive.test.ts"
+      ],
+      "e2eTest": "src/golden-paths/golden-paths-e2e.test.ts",
+      "e2eFilter": "GP-3",
+      "fuzzTest": "src/golden-paths/boundary-fuzz.test.ts"
+    },
+    {
+      "id": "decisions-attention",
+      "name": "Decisions & Attention Inbox",
+      "entryPoints": [
+        "ask_user tool",
+        "POST /api/decisions/:id",
+        "GET /api/attention",
+        "POST /api/attention/:id/dismiss",
+        "POST /api/push/subscribe"
+      ],
+      "stateChanged": [
+        "runs (D1)",
+        "attention_items (D1)",
+        "push_subscriptions (D1)"
+      ],
+      "ownerFiles": [
+        "src/routes/decisions.ts",
+        "src/routes/attention.ts",
+        "src/routes/push.ts",
+        "src/domain/Run/**",
+        "src/domain/Attention/**",
+        "src/fsm/run-status.ts",
+        "src/fsm/attention-item.ts"
+      ],
+      "spec": "verify/tla/DecisionAttention.tla",
+      "mutant": "verify/tla/mutants/DecisionDoubleAnswer.tla",
+      "specBindings": [
+        "src/fsm/run-status.ts",
+        "src/fsm/attention-item.ts",
+        "src/domain/Run/Run.aggregate.ts",
+        "src/domain/Attention/Attention.aggregate.ts"
+      ],
+      "unitTests": [
+        "src/fsm/run-status.test.ts",
+        "src/fsm/attention-item.test.ts",
+        "src/domain/Run/Run.story.test.ts",
+        "src/domain/Attention/Attention.story.test.ts",
+        "src/decision-forgery-guard.test.ts",
+        "src/decision-page-xss.test.ts"
+      ],
+      "e2eTest": "src/golden-paths/golden-paths-e2e.test.ts",
+      "e2eFilter": "GP-4",
+      "fuzzTest": "src/golden-paths/boundary-fuzz.test.ts"
+    },
+    {
+      "id": "jobs-schedules",
+      "name": "Scheduled Jobs & Background Runs",
+      "entryPoints": [
+        "POST /api/jobs",
+        "PATCH /api/jobs/:id",
+        "scheduled() cron (src/index.tsx)",
+        "POST /api/hooks/:id",
+        "RigPipeline Workflow"
+      ],
+      "stateChanged": [
+        "jobs (D1)",
+        "runs (D1)",
+        "job_events (D1)"
+      ],
+      "ownerFiles": [
+        "src/routes/jobs.ts",
+        "src/routes/runs.tsx",
+        "src/routes/hooks.ts",
+        "src/job-service.ts",
+        "src/domain/Job/**",
+        "src/fsm/job-status.ts",
+        "src/rig-pipeline.ts"
+      ],
+      "spec": "verify/tla/JobSchedule.tla",
+      "mutant": "verify/tla/mutants/JobPauseNoGuard.tla",
+      "specBindings": [
+        "src/fsm/job-status.ts",
+        "src/domain/Job/Job.aggregate.ts",
+        "src/domain/Job/Job.store.ts"
+      ],
+      "unitTests": [
+        "src/fsm/job-status.test.ts",
+        "src/domain/Job/Job.story.test.ts",
+        "src/domain/job-store.test.ts",
+        "src/job-service.test.ts",
+        "verify/replays/job-pause-exhaust.replay.test.ts"
+      ],
+      "e2eTest": "src/golden-paths/golden-paths-e2e.test.ts",
+      "e2eFilter": "GP-5",
+      "fuzzTest": "src/golden-paths/boundary-fuzz.test.ts"
+    },
+    {
+      "id": "canvas-widgets",
+      "name": "Canvas Board & Interactive Widgets",
+      "entryPoints": [
+        "GET/PUT /api/sessions/:id/canvas",
+        "canvas_board tool",
+        "POST/GET /api/artifacts/*",
+        "src/ui/ArtifactDrawer.svelte"
+      ],
+      "stateChanged": [
+        "sessions.canvas_json (D1)",
+        "artifacts (D1)"
+      ],
+      "ownerFiles": [
+        "src/canvas-board.ts",
+        "src/canvas-tools.ts",
+        "src/routes/artifacts.ts",
+        "src/domain/Widget/**",
+        "src/ui/ArtifactDrawer.svelte",
+        "src/ui/artifact-drawer-layout.ts",
+        "src/ui/card-popout.ts",
+        "src/bento-tile-size.ts",
+        "src/fsm/bento-resize.ts"
+      ],
+      "spec": "verify/tla/CanvasBoard.tla",
+      "mutant": "verify/tla/mutants/CanvasWidgetUnsandboxed.tla",
+      "specBindings": [
+        "src/canvas-board.ts",
+        "src/ui/card-popout.ts",
+        "src/bento-tile-size.ts"
+      ],
+      "unitTests": [
+        "src/canvas-board.test.ts",
+        "src/ui/artifact-drawer-layout.test.ts",
+        "src/ui/card-popout.test.ts",
+        "src/bento-tile-size.test.ts",
+        "src/fsm/bento-resize.test.ts",
+        "src/domain/Widget/Widget.story.test.ts"
+      ],
+      "e2eTest": "src/golden-paths/golden-paths-e2e.test.ts",
+      "e2eFilter": "GP-6",
+      "fuzzTest": "src/golden-paths/boundary-fuzz.test.ts"
+    },
+    {
+      "id": "spore-runtime",
+      "name": "Spore Runtime (env.LOADER, Plan 9 VFS, Git, IFC, Checkpoints)",
+      "entryPoints": [
+        "ALL /api/sessions/:id/live/*",
+        "GET/POST /api/sessions/:id/git/*",
+        "GET/PUT/POST/DELETE /api/sessions/:id/spore/*",
+        "GET /api/rail/gate",
+        "spore tool"
+      ],
+      "stateChanged": [
+        "session_spore_files (D1)",
+        "session_spore_checkpoints (D1)",
+        "session_spore_receipts (D1)"
+      ],
+      "ownerFiles": [
+        "src/spore/**",
+        "src/routes/spore.ts"
+      ],
+      "spec": "verify/tla/SporeRuntime.tla",
+      "mutant": "verify/tla/mutants/SporeTaintedEgress.tla",
+      "specBindings": [
+        "src/spore/cell.ts",
+        "src/spore/vfs-path.ts",
+        "src/spore/vendor/ifc-lattice.mjs",
+        "src/spore/vendor/browser-engine.mjs"
+      ],
+      "unitTests": [
+        "src/spore/spore.test.ts"
+      ],
+      "e2eTest": "src/golden-paths/golden-paths-e2e.test.ts",
+      "e2eFilter": "GP-7",
+      "fuzzTest": "src/golden-paths/boundary-fuzz.test.ts"
+    },
+    {
+      "id": "computers-machines",
+      "name": "Live Computers, Browser & Machine Pairing",
+      "entryPoints": [
+        "/api/computers/:id/*",
+        "/api/machines/*",
+        "/api/machinectl/*"
+      ],
+      "stateChanged": [
+        "computers (D1)",
+        "computer_snapshots (D1)",
+        "computer_leases (D1)",
+        "machines (D1)",
+        "machine_pair_codes (D1)"
+      ],
+      "ownerFiles": [
+        "src/routes/computers.ts",
+        "src/named-computer.ts",
+        "src/computer-browser.ts",
+        "src/routes/machines.ts",
+        "src/routes/machinectl.ts",
+        "src/machinectl-host.ts",
+        "src/machine-pairing.ts",
+        "src/fsm/machine-connection.ts",
+        "src/domain/Computer/**",
+        "src/domain/ComputerLease/**"
+      ],
+      "spec": "verify/tla/LaptopConnection.tla",
+      "mutant": "verify/tla/mutants/LaptopNoGenCheck.tla",
+      "specBindings": [
+        "src/fsm/machine-connection.ts",
+        "src/machine-pairing.ts",
+        "src/computer-browser.ts"
+      ],
+      "unitTests": [
+        "src/fsm/machine-connection.test.ts",
+        "src/machine-pairing.test.ts",
+        "src/computer-browser.test.ts",
+        "src/computer-records.test.ts",
+        "src/domain/Computer/Computer.story.test.ts",
+        "src/domain/ComputerLease/ComputerLease.story.test.ts"
+      ],
+      "e2eTest": "src/golden-paths/golden-paths-e2e.test.ts",
+      "e2eFilter": "GP-8",
+      "fuzzTest": "src/golden-paths/boundary-fuzz.test.ts"
+    },
+    {
+      "id": "recipes-capabilities",
+      "name": "Saved Recipes & Capability / MCP Gating",
+      "entryPoints": [
+        "/api/recipes/*",
+        "/api/mcps/*",
+        "/api/capabilities/*"
+      ],
+      "stateChanged": [
+        "saved_recipes (D1)",
+        "skills (D1)",
+        "cm_snippets (D1)"
+      ],
+      "ownerFiles": [
+        "src/routes/recipes.ts",
+        "src/routes/mcps.ts",
+        "src/routes/capabilities.ts",
+        "src/domain/Recipe/**",
+        "src/fsm/recipe-status.ts",
+        "src/saved-recipe-run.ts",
+        "src/capability-intersect.ts",
+        "src/recipe-approval-policy.ts",
+        "src/mcp-code-mode-policy.ts"
+      ],
+      "spec": "verify/tla/RecipeTrust.tla",
+      "mutant": "verify/tla/mutants/RecipeRunPending.tla",
+      "specBindings": [
+        "src/fsm/recipe-status.ts",
+        "src/domain/Recipe/Recipe.aggregate.ts",
+        "src/capability-intersect.ts",
+        "src/recipe-approval-policy.ts"
+      ],
+      "unitTests": [
+        "src/fsm/recipe-status.test.ts",
+        "src/domain/Recipe/Recipe.story.test.ts",
+        "src/domain/recipe-store.test.ts",
+        "src/saved-recipes-gating.test.ts",
+        "src/capability-intersect.test.ts",
+        "src/recipe-approval-policy.test.ts"
+      ],
+      "e2eTest": "src/golden-paths/golden-paths-e2e.test.ts",
+      "e2eFilter": "GP-9",
+      "fuzzTest": "src/golden-paths/boundary-fuzz.test.ts"
+    }
+  ]
+}

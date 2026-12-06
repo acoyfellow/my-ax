@@ -192,8 +192,14 @@ export function registerPiEngineRoutes(app: Hono<AppEnv>) {
     const email = c.get("identity").email.toLowerCase();
     const existing = await c.env.DB.prepare("SELECT owner_email FROM sessions WHERE id = ?").bind(transfer.id).first<{ owner_email: string }>();
     if (existing) return c.json({ ok: false, error: { code: "EXISTS", message: "a chat with this id already exists" } }, 409);
-    await c.env.DB.prepare("INSERT INTO sessions (id, name, status, owner_email, engine, pinned, created_at, updated_at) VALUES (?, ?, 'active', ?, 'pi', ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))")
-      .bind(transfer.id, transfer.name, email, transfer.pinned ? 1 : 0, transfer.createdAt, transfer.updatedAt).run();
+    await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S20_IMPORT_OPEN, [
+      transfer.id,
+      transfer.name,
+      email,
+      transfer.pinned ? 1 : 0,
+      transfer.createdAt,
+      transfer.updatedAt,
+    ]);
     try {
       const imported = await rpc.command("PiChat.importTransfer", async () => {
         const target = await getAgentByName((c.env as unknown as PiEnv).PI_CHAT, piChatObjectName(email, transfer.id));
@@ -202,7 +208,7 @@ export function registerPiEngineRoutes(app: Hono<AppEnv>) {
       }, IMPORT_TIMEOUT_MS);
       return c.json({ ok: true, result: { chatId: transfer.id, entries: imported } });
     } catch (error) {
-      await c.env.DB.prepare("DELETE FROM sessions WHERE id = ? AND owner_email = ?").bind(transfer.id, email).run().catch(() => undefined);
+      await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S02_DELETE, [transfer.id, email]).catch(() => undefined);
       return c.json({ ok: false, error: { code: "IMPORT_FAILED", message: error instanceof Error ? error.message : String(error) } }, 500);
     }
   });
