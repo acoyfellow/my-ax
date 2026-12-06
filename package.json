@@ -228,7 +228,7 @@
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
     "typescript": "7.0.2",
-    "wrangler": "^4.156.1"
+    "wrangler": "^4.171.0"
   },
   "author": "Jordan Coeyman (https://coey.dev)",
   "license": "MIT",
