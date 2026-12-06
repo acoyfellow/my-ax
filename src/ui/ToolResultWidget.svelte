@@ -244,6 +244,33 @@
   {:else if widget.replaySrc && replayFailed}
     <span class="browser-replay-unavailable" data-tool-widget="browser-run-replay-unavailable">Replay unavailable — showing captured screenshot.</span>
   {/if}
+{:else if widget.kind === "personal-app"}
+  <div class="personal-app-card" data-tool-widget="personal-app" data-personal-app-slug={widget.slug}>
+    <div class="personal-app-card__head">
+      <div class="personal-app-card__meta">
+        <strong class="personal-app-card__title">{widget.title}</strong>
+        {#if widget.description}
+          <span class="personal-app-card__desc">{widget.description}</span>
+        {/if}
+      </div>
+      <div class="personal-app-card__actions">
+        <button
+          type="button"
+          class="personal-app-card__btn"
+          onclick={() => window.dispatchEvent(new Event("my-ax:artifacts-open"))}
+        >Canvas</button>
+        <a class="personal-app-card__btn personal-app-card__btn--primary" href={widget.pwaUrl} target="_blank" rel="noopener">Open PWA</a>
+      </div>
+    </div>
+    <iframe
+      class="personal-app-card__frame"
+      src={widget.liveUrl}
+      title={widget.title}
+      loading="lazy"
+      sandbox="allow-scripts allow-forms allow-same-origin"
+      referrerpolicy="no-referrer"
+    ></iframe>
+  </div>
 {:else if widget.kind === "inline-raster-image"}
   {#if mediaError[widget.src]}
     <a class="tool-call__media-fallback" href={widget.src} target="_blank" rel="noreferrer" data-tool-widget="inline-raster-image-fallback">Image unavailable — open it directly</a>

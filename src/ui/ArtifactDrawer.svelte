@@ -82,6 +82,42 @@
 
   let picker = $state<"computer" | "browser" | "widget" | null>(null);
   let addMenuOpen = $state(false);
+  let personalApps = $state<Array<{ slug: string; title: string; description: string; liveUrl: string; pwaUrl: string }>>([]);
+  let personalAppsLoaded = false;
+
+  async function loadPersonalApps() {
+    try {
+      const res = await fetch("/api/personal-apps", { headers: { accept: "application/json" } });
+      if (!res.ok) return;
+      const body = (await res.json()) as { result?: { apps?: typeof personalApps } };
+      if (Array.isArray(body?.result?.apps)) {
+        personalApps = body.result.apps;
+        personalAppsLoaded = true;
+      }
+    } catch {}
+  }
+
+  function addPersonalAppCard(appItem: { slug: string; title: string; liveUrl: string }) {
+    addMenuOpen = false;
+    const next = addCanvasCard(
+      { cards },
+      {
+        id: `papp:${appItem.slug}`,
+        kind: "app",
+        title: appItem.title,
+        url: appItem.liveUrl,
+        size: defaultCanvasCardSize("app"),
+      },
+    );
+    cards = next.cards;
+    void persistCards(next.cards);
+  }
+
+  function personalAppPwaHref(card: CanvasCard): string | null {
+    if (card.kind !== "app" || typeof card.url !== "string") return null;
+    const match = /^\/p\/([a-z0-9][a-z0-9-]{0,62})\/live\/?$/i.exec(card.url);
+    return match ? `/p/${match[1]}` : null;
+  }
   let newComputerName = $state("");
   let creatingComputer = $state(false);
   let newBrowserUrl = $state("");
@@ -673,7 +709,10 @@
 
   function toggleAddMenu() {
     addMenuOpen = !addMenuOpen;
-    if (addMenuOpen) picker = null;
+    if (addMenuOpen) {
+      picker = null;
+      if (!personalAppsLoaded) void loadPersonalApps();
+    }
   }
 
   $effect(() => {
@@ -998,6 +1037,18 @@
               <span>Zero-container Worker preview</span>
             </span>
           </button>
+          {#if personalApps.length > 0}
+            <hr class="artifact-add-menu__sep" />
+            {#each personalApps.slice(0, 8) as papp (papp.slug)}
+              <button type="button" role="menuitem" data-canvas-add-personal-app={papp.slug} onclick={() => addPersonalAppCard(papp)}>
+                <span class="artifact-add-menu__icon">{@render kindIcon("app")}</span>
+                <span class="artifact-add-menu__copy">
+                  <strong>{papp.title}</strong>
+                  <span>{papp.description || `/p/${papp.slug}`}</span>
+                </span>
+              </button>
+            {/each}
+          {/if}
           {#if cards.length > 0}
             <hr class="artifact-add-menu__sep" />
             <button type="button" role="menuitem" data-canvas-clear-all onclick={clearAllCards}>
@@ -1197,6 +1248,19 @@
                   >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                   </button>
+                {:else if personalAppPwaHref(card)}
+                  <a
+                    class="artifact-card__btn"
+                    data-card-install
+                    href={personalAppPwaHref(card)!}
+                    target="_blank"
+                    rel="noopener"
+                    title="Open & install standalone PWA"
+                    aria-label={`Open ${card.title} PWA`}
+                    onclick={(e) => e.stopPropagation()}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  </a>
                 {/if}
                 {#if cardPopOutTarget(card)}
                   <button

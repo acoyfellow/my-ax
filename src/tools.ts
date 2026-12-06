@@ -4,6 +4,7 @@ import { parseJobListQuery, queryJobList, type JobListRow } from "./job-list-que
 import { Effect } from "effect";
 import { coerceToolArguments } from "./tool-arguments";
 import { runGenerateImage, type GenerateImageArgs } from "./image-gen";
+import { PERSONAL_APP_TOOL } from "./personal-apps-tool";
 import type { ToolDef, ToolContext } from "./types";
 import { createDecision } from "./routes/decisions";
 import { ownerDeskClear, ownerDeskGet, ownerDeskPromote, ownerDeskPromotionPreview, ownerDeskRemove, ownerDeskUpsert } from "./routes/desk";
@@ -543,6 +544,7 @@ export const TOOLS: ToolDef[] = [
     execute: async (args, ctx) =>
       JSON.stringify(await runGenerateImage(ctx.env, ctx.identity, args as GenerateImageArgs)),
   },
+  PERSONAL_APP_TOOL,
 ];
 
 /**

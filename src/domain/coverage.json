@@ -240,6 +240,24 @@
       "aggregate": null,
       "owner": "src/spore/cell.ts",
       "state": []
+    },
+    "personal_apps": {
+      "kind": "workspace",
+      "aggregate": null,
+      "owner": "src/personal-apps.ts",
+      "state": [
+        "files_json",
+        "updated_at"
+      ]
+    },
+    "personal_app_kv": {
+      "kind": "workspace",
+      "aggregate": null,
+      "owner": "src/personal-apps.ts",
+      "state": [
+        "value_json",
+        "updated_at"
+      ]
     }
   },
   "durableObjects": {

@@ -13,6 +13,8 @@ const INLINE_IMAGE_RE = /^data:(image\/(?:png|jpeg|webp|gif));base64,\s*([A-Za-z
 // instead of falling back to a massive raw base64 transcript.
 const MAX_INLINE_IMAGE_URL_CHARS = 32_000_000;
 const INTERNAL_BROWSER_REPLAY_RE = /^\/browser\/replay\/[A-Za-z0-9._~%+-]+$/;
+const INTERNAL_PERSONAL_APP_LIVE_RE = /^\/p\/[a-z0-9][a-z0-9-]{0,62}\/live\/$/i;
+const INTERNAL_PERSONAL_APP_PWA_RE = /^\/p\/[a-z0-9][a-z0-9-]{0,62}$/i;
 
 export function browserReplayRecordingHref(replaySrc: string | undefined): string | undefined {
   if (!replaySrc) return undefined;
@@ -75,6 +77,7 @@ export type ToolResultWidget =
     }
   | { kind: "inline-video"; src: string; label: string }
   | { kind: "svelte-artifact"; src: string; title: string; artifactId: string }
+  | { kind: "personal-app"; slug: string; title: string; description?: string; liveUrl: string; pwaUrl: string }
   | { kind: "named-computer"; src: string; title: string; computerId: string }
   | { kind: "audio-message"; src: string; title: string; audioId: string; voice: string }
   | CodeDiffReceipt
@@ -218,6 +221,27 @@ function namedComputerWidget(value: unknown): ToolResultWidget | null {
   if (result.kind !== "named-computer" || !match || typeof result.computerId !== "string") return null;
   if (result.computerId !== match[1]) return null;
   return { kind: "named-computer", src: result.src as string, title: boundedText(result.title, 120) ?? result.computerId, computerId: result.computerId };
+}
+
+function personalAppWidget(value: unknown): ToolResultWidget | null {
+  const decoded = decodeJsonOnce(value);
+  if (typeof decoded !== "object" || decoded === null) return null;
+  if ("content" in decoded) return personalAppWidget((decoded as { content?: unknown }).content);
+  if ("result" in decoded) return personalAppWidget((decoded as { result?: unknown }).result);
+  const result = decoded as Record<string, unknown>;
+  if (result.kind !== "personal-app") return null;
+  const slug = boundedText(result.slug, 64);
+  const liveUrl = typeof result.liveUrl === "string" ? result.liveUrl : "";
+  const pwaUrl = typeof result.pwaUrl === "string" ? result.pwaUrl : "";
+  if (!slug || !INTERNAL_PERSONAL_APP_LIVE_RE.test(liveUrl) || !INTERNAL_PERSONAL_APP_PWA_RE.test(pwaUrl)) return null;
+  return {
+    kind: "personal-app",
+    slug,
+    title: boundedText(result.title, 120) ?? slug,
+    description: boundedText(result.description, 200),
+    liveUrl,
+    pwaUrl,
+  };
 }
 
 function svelteArtifactWidget(value: unknown): ToolResultWidget | null {
@@ -475,6 +499,8 @@ export function resolveToolResultWidget(value: unknown, toolName = "tool"): Tool
 
   const svelteArtifact = svelteArtifactWidget(value);
   if (svelteArtifact) return svelteArtifact;
+  const personalApp = personalAppWidget(value);
+  if (personalApp) return personalApp;
 
   const audioMessage = audioMessageWidget(value);
   if (audioMessage) return audioMessage;

@@ -1212,6 +1212,80 @@ html {
     font-size: 0.75rem;
     color: var(--fg-mut);
   }
+  .personal-app-card {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: 0.625rem;
+    overflow: hidden;
+    background: var(--surface);
+    margin: 0.375rem 0;
+  }
+  .personal-app-card__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.55rem 0.75rem;
+    border-bottom: 1px solid var(--line);
+    background: var(--color-surface-2);
+  }
+  .personal-app-card__meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .personal-app-card__title {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .personal-app-card__desc {
+    font-size: 0.72rem;
+    color: var(--fg-mut);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .personal-app-card__actions {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-shrink: 0;
+  }
+  .personal-app-card__btn {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--fg);
+    border-radius: 0.375rem;
+    padding: 0.25rem 0.55rem;
+    font-size: 0.72rem;
+    font-weight: 500;
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .personal-app-card__btn:hover {
+    background: var(--color-surface-3);
+  }
+  .personal-app-card__btn--primary {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: #ffffff;
+  }
+  .personal-app-card__btn--primary:hover {
+    filter: brightness(1.06);
+    background: var(--brand);
+  }
+  .personal-app-card__frame {
+    width: 100%;
+    height: 22rem;
+    border: 0;
+    background: var(--surface);
+  }
   .msg-body img[data-image-lightbox="1"] {
     display: inline-block;
     width: auto;
