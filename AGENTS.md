@@ -23,6 +23,7 @@ Read before changing core state, auth, sandboxes, or guardrails:
 
 - **Fast local check (only touched golden paths):** `npm run verify:golden-paths:changed`
 - **Full golden-paths lock (all 9 paths, E2E, fuzz, TLC + mutants, drift lock, ADR lint):** `npm run verify:golden-paths`
+- **Live prod verification (all 9 golden paths + security boundaries, zero-residue cleanup):** `node scripts/verify-prod-golden-paths.mjs --url <url>`
 - **TLA+ specs & broken mutants only:** `npm run verify:tla`
 - **Spec-to-code drift lock update (only after verifying TLA+ specs):** `node scripts/verify-spec-drift.mjs --write`
 - **Typecheck + public safety check:** `npm run typecheck && npm run verify:public`

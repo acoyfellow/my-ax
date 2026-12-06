@@ -7,6 +7,7 @@
     "verify/tla/gen-tables.ts",
     "scripts/verify-spec-drift.mjs",
     "scripts/golden-paths-runner.mjs",
+    "scripts/verify-prod-golden-paths.mjs",
     "scripts/adr-lint.mjs",
     "scripts/fsm-audit.mjs",
     "scripts/domain-coverage.mjs",

@@ -4,6 +4,7 @@
 /scripts/adr-lint.mjs @acoyfellow
 /scripts/verify-spec-drift.mjs @acoyfellow
 /scripts/golden-paths-runner.mjs @acoyfellow
+/scripts/verify-prod-golden-paths.mjs @acoyfellow
 /scripts/fsm-audit.mjs @acoyfellow
 /scripts/domain-coverage.mjs @acoyfellow
 /scripts/rpc-audit.mjs @acoyfellow

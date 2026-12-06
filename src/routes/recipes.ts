@@ -5,6 +5,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { AppEnv } from "../app-env";
 import type { ApiResponse } from "../types";
 import { publicRecipe, SavedRecipeError, SavedRecipeService, validateRecipeRunInput } from "../saved-recipes";
+import { DomainRejected } from "../domain/decide";
 import { projectSavedRecipe } from "../cm-snippets";
 import { autoTrustMode } from "../auto-trust";
 import { databaseLayer } from "../effect/database";
@@ -21,7 +22,7 @@ function service(c: Context<AppEnv>) {
 
 function failure(c: Context<AppEnv>, command: string, error: unknown) {
   const known = error instanceof SavedRecipeError;
-  const code = known ? error.code : "InternalError";
+  const code = known ? error.code : error instanceof DomainRejected ? "Conflict" : "InternalError";
   const status: ContentfulStatusCode = code === "InvalidInput" ? 400 : code === "NotFound" ? 404 : code === "Conflict" ? 409 : 500;
   return c.json<ApiResponse>({ ok: false, command, error: { code, message: error instanceof Error ? error.message : String(error) }, next_actions: [] }, status);
 }

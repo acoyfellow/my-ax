@@ -26,6 +26,7 @@
     "verify:adr": "node scripts/adr-lint.mjs",
     "verify:golden-paths": "node scripts/golden-paths-runner.mjs --all",
     "verify:golden-paths:changed": "node scripts/golden-paths-runner.mjs",
+    "verify:prod-golden-paths": "node scripts/verify-prod-golden-paths.mjs",
     "check": "npm run build:assets && npm run typecheck && npm run test:unit",
     "cf-typegen": "wrangler types",
     "db:migrate": "wrangler d1 migrations apply my-ax-db --remote",
