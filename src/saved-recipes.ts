@@ -242,9 +242,13 @@ export class SavedRecipeService {
     const current = await this.get(id);
     const statusEvent = patch.statusEvent;
     if (statusEvent) safely(() => shadowRecipe(statusEvent, this.owner(), current.status, nextRecipeStatus(current.status, statusEvent) ? "accepted" : "rejected"));
-    const nextStatus = statusEvent ? nextRecipeStatus(current.status, statusEvent) : undefined;
-    if (statusEvent && !nextStatus) {
-      throw new SavedRecipeError("Conflict", `cannot transition saved recipe from ${current.status} via ${statusEvent}`);
+    let nextStatus: SavedRecipeStatus | undefined;
+    if (statusEvent) {
+      try {
+        nextStatus = requireRecipeTransition(current.status, statusEvent);
+      } catch (error) {
+        throw new SavedRecipeError("Conflict", error instanceof Error ? error.message : String(error));
+      }
     }
     const changes: RecipeFieldChange[] = [];
     if (patch.name !== undefined) changes.push({ column: "name", value: patch.name });
