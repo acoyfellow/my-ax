@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { countLabel, formatTokens, loadTokenUsage, type TokenUsageState } from "./token-usage";
 
+  let { open = false }: { open?: boolean } = $props();
   let usage = $state<TokenUsageState>({ kind: "loading" });
   let lastFetchedAt = 0;
 
@@ -10,6 +11,10 @@
     lastFetchedAt = Date.now();
     usage = await loadTokenUsage(fetch);
   }
+
+  $effect(() => {
+    if (open) void refresh();
+  });
 
   onMount(() => {
     const onOpen = () => void refresh();

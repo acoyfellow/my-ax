@@ -1176,7 +1176,7 @@
 
     <div class="settings-content min-h-0 max-h-full overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:thin] p-4 sm:p-5" data-settings-scroll>
       <div class="space-y-4" hidden={activeSection !== "general"}>
-    <TokenUsage />
+    <TokenUsage {open} />
     <WebPlatform />
     {#if identityEmail}
       <div>
