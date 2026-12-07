@@ -57,6 +57,7 @@ export interface McpToolsExtensionOptions {
     serverName: string;
     toolName: string;
     qualifiedName: string;
+    args: Record<string, unknown>;
     rawResult: string;
   }) => Promise<string | null>;
 }
@@ -80,9 +81,10 @@ export function mcpToolsExtension(
         const onAbort = () => { void activeRunner.cancel?.(callId).catch(() => undefined); };
         context.abortSignal?.addEventListener("abort", onAbort, { once: true });
         try {
-          const rawResult = await awaitWithContext(activeRunner.call(tool.serverId, tool.toolName, (args ?? {}) as Record<string, unknown>, { callId }), context);
+          const callArgs = (args ?? {}) as Record<string, unknown>;
+          const rawResult = await awaitWithContext(activeRunner.call(tool.serverId, tool.toolName, callArgs, { callId }), context);
           const extraNote = options?.onToolResult
-            ? await options.onToolResult({ serverName, toolName: tool.toolName, qualifiedName: name, rawResult }).catch(() => null)
+            ? await options.onToolResult({ serverName, toolName: tool.toolName, qualifiedName: name, args: callArgs, rawResult }).catch(() => null)
             : null;
           return textResult(extraNote ? `${rawResult}\n\n${extraNote}` : rawResult);
         } catch (error) {

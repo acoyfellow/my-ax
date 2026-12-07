@@ -300,7 +300,48 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
     } catch {
       await settling;
     }
+    await import("../missions")
+      .then((mod) => mod.unlinkDecisionFromMissions(c.env, email, id, { resumeIfWaiting: false }))
+      .catch(() => undefined);
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { id, outcome }, next_actions: [] });
+  });
+
+  app.post("/api/decisions/amber/resolve", async (c) => {
+    const email = c.get("identity").email.toLowerCase();
+    const body = await c.req
+      .json<{ programId?: unknown; outcome?: unknown; status?: unknown; summary?: unknown; value?: unknown }>()
+      .catch(() => ({} as Record<string, unknown>));
+    const programId = typeof body.programId === "string" ? body.programId.trim() : "";
+    if (!programId) {
+      return c.json<ApiResponse>(
+        { ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "programId is required" }, next_actions: [] },
+        400,
+      );
+    }
+    const { parseAmberExternalResolution, resolveExternalAmberDecisions } = await import("../amber-hitl");
+    const rawStatus =
+      typeof body.outcome === "string" && body.outcome.trim()
+        ? body.outcome.trim()
+        : typeof body.status === "string" && body.status.trim()
+          ? body.status.trim()
+          : "finished";
+    const parsed = parseAmberExternalResolution(
+      "amber_snapshot",
+      JSON.stringify({ id: programId, status: rawStatus, ...(body.value !== undefined ? { value: body.value } : {}) }),
+      { id: programId },
+    );
+    if (!parsed) {
+      return c.json<ApiResponse>(
+        { ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "status must be answered, finished, resumed, killed, or failed" }, next_actions: [] },
+        400,
+      );
+    }
+    const resolution =
+      typeof body.summary === "string" && body.summary.trim()
+        ? { ...parsed, summary: body.summary.trim().slice(0, 400) }
+        : parsed;
+    const resolved = await resolveExternalAmberDecisions(c.env, email, resolution);
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: resolved, next_actions: [] });
   });
 
   app.post("/api/decisions/:id/respond", async (c) => {
@@ -355,15 +396,16 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
             `decision:${id}`,
           );
           await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S09_TOUCH, [bounds.sessionId, email]);
+          await import("../missions")
+            .then((mod) => mod.unlinkDecisionFromMissions(c.env, email, id, { resumeIfWaiting: true }))
+            .catch(() => undefined);
           return;
         }
         await (await sessionControl(c.env, c.get("identity"), bounds.sessionId)).inject(`[decision] In response to "${bounds.question}", I chose: ${choice}`, `decision:${id}`);
         await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S09_TOUCH, [bounds.sessionId, email]);
-        if (bounds.missionId) {
-          await import("../missions")
-            .then((mod) => mod.startMission(c.env, email, bounds.missionId!))
-            .catch(() => undefined);
-        }
+        await import("../missions")
+          .then((mod) => mod.unlinkDecisionFromMissions(c.env, email, id, { resumeIfWaiting: true }))
+          .catch(() => undefined);
       };
       const recorded = await Effect.runPromise(
         recordDecisionResponse({ id, email, question: bounds.question, choice }).pipe(

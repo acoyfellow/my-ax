@@ -1,6 +1,7 @@
 import type { AccessIdentity } from "./auth";
+import { applyRunEvent } from "./fsm/run-status";
 import { notifyOwner } from "./notify";
-import { createDecision } from "./routes/decisions";
+import { createDecision, settleDecisionNotifications } from "./routes/decisions";
 import { ownerDeskRemove, ownerDeskUpsert } from "./routes/desk";
 import { command } from "./rpc/contract";
 import type { Env } from "./types";
@@ -10,6 +11,22 @@ export interface AmberPendingAsk {
   callName: "ask" | "change";
   question: string;
   options: string[];
+}
+
+export type AmberExternalOutcome = "answered" | "finished" | "resumed" | "killed" | "failed";
+
+export interface AmberExternalResolution {
+  programId: string;
+  outcome: AmberExternalOutcome;
+  summary: string;
+}
+
+export interface AmberExternalResolutionResult {
+  programId: string;
+  outcome: AmberExternalOutcome;
+  resolvedDecisionIds: string[];
+  unlinkedMissionIds: string[];
+  deskCleared: boolean;
 }
 
 export interface SurfacedAmberDecision {
@@ -26,7 +43,9 @@ export interface AmberConnectorCaller {
   connectorCallByName(serverName: string, toolName: string, args: Record<string, unknown>): Promise<string>;
 }
 
-const AMBER_TOOL_RE = /amber(?:_(?:start|snapshot|answer))?/i;
+const AMBER_TOOL_RE = /amber(?:_(?:start|snapshot|status|answer|kill|cancel|delete|resume|get))?/i;
+const AMBER_KILL_TOOL_RE = /amber_(?:kill|cancel|delete)|^(?:kill|cancel|delete)$/i;
+const AMBER_ANSWER_TOOL_RE = /amber_answer|^answer$/i;
 
 function unwrapMcpPayload(rawOutput: string): unknown {
   let parsed: unknown;
@@ -58,8 +77,95 @@ function unwrapOutcome(rawOutcome: unknown): Record<string, unknown> | null {
   if (record._tag === "Some" && record.value && typeof record.value === "object") {
     return record.value as Record<string, unknown>;
   }
-  if (record._tag === "Waiting") return record;
+  if (typeof record._tag === "string") return record;
   return null;
+}
+
+function extractProgramIdFromIdempotencyKey(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const match = raw.trim().match(/^amber:([^:]+):/i);
+  return match?.[1]?.trim() ?? "";
+}
+
+function extractAmberProgramId(payload: Record<string, unknown> | null, toolArgs?: Record<string, unknown>): string {
+  const candidates = [
+    payload?.id,
+    payload?.programId,
+    payload?.program_id,
+    toolArgs?.id,
+    toolArgs?.programId,
+    toolArgs?.program_id,
+    extractProgramIdFromIdempotencyKey(toolArgs?.idempotencyKey),
+    extractProgramIdFromIdempotencyKey(payload?.idempotencyKey),
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  }
+  return "";
+}
+
+function normalizeExternalOutcome(raw: unknown): AmberExternalOutcome | null {
+  if (typeof raw !== "string") return null;
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized || normalized === "waiting" || normalized === "pending" || normalized === "open") return null;
+  if (normalized === "finished" || normalized === "completed" || normalized === "done" || normalized === "succeeded") {
+    return "finished";
+  }
+  if (normalized === "answered") return "answered";
+  if (normalized === "running" || normalized === "resumed" || normalized === "active") return "resumed";
+  if (normalized === "killed" || normalized === "cancelled" || normalized === "canceled" || normalized === "aborted" || normalized === "deleted") {
+    return "killed";
+  }
+  if (normalized === "failed" || normalized === "error") return "failed";
+  return null;
+}
+
+export function parseAmberExternalResolution(
+  toolName: string,
+  rawMcpOutput: string,
+  toolArgs?: Record<string, unknown>,
+): AmberExternalResolution | null {
+  if (!AMBER_TOOL_RE.test(toolName)) return null;
+  const payload = unwrapMcpPayload(rawMcpOutput);
+  const record = payload && typeof payload === "object" && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : null;
+
+  const outcomeObj = record ? unwrapOutcome(record.outcome) : null;
+  if (outcomeObj?._tag === "Waiting") return null;
+
+  const programId = extractAmberProgramId(record, toolArgs);
+  if (!programId) return null;
+
+  const rawTag =
+    (typeof outcomeObj?._tag === "string" ? outcomeObj._tag : null) ??
+    (typeof record?.status === "string" ? record.status : null) ??
+    (typeof record?.state === "string" ? record.state : null);
+
+  let outcome = normalizeExternalOutcome(rawTag);
+  if (!outcome && AMBER_KILL_TOOL_RE.test(toolName)) {
+    outcome = "killed";
+  }
+  if (!outcome && AMBER_ANSWER_TOOL_RE.test(toolName)) {
+    if (record && (record.error || record.ok === false)) return null;
+    outcome = "answered";
+  }
+  if (!outcome) return null;
+
+  const valuePreview =
+    outcomeObj && "value" in outcomeObj && outcomeObj.value !== undefined
+      ? JSON.stringify(outcomeObj.value).slice(0, 240)
+      : record && "value" in record && record.value !== undefined
+        ? JSON.stringify(record.value).slice(0, 240)
+        : typeof toolArgs?.answer === "string"
+          ? toolArgs.answer.slice(0, 240)
+          : typeof toolArgs?.value === "string"
+            ? toolArgs.value.slice(0, 240)
+            : "";
+  const summary = valuePreview
+    ? `Amber program ${programId} ${outcome} externally (${valuePreview})`
+    : `Amber program ${programId} ${outcome} externally`;
+  return { programId, outcome, summary };
 }
 
 function parseCallArgs(rawArgs: unknown): Record<string, unknown> {
@@ -210,4 +316,145 @@ export async function resumeAmberProgram(
 
   await ownerDeskRemove(env, identity.email.toLowerCase(), amberDeskCardId(programId)).catch(() => undefined);
   return rawResult;
+}
+
+export async function resolveExternalAmberDecisions(
+  env: Env,
+  ownerEmail: string,
+  resolution: AmberExternalResolution,
+  options: { scheduleAlarm?: boolean } = {},
+): Promise<AmberExternalResolutionResult> {
+  const email = ownerEmail.toLowerCase();
+  const programId = resolution.programId.trim();
+  const result: AmberExternalResolutionResult = {
+    programId,
+    outcome: resolution.outcome,
+    resolvedDecisionIds: [],
+    unlinkedMissionIds: [],
+    deskCleared: false,
+  };
+  if (!programId) return result;
+
+  const isAbort = resolution.outcome === "killed" || resolution.outcome === "failed";
+  const fsmEvent = isAbort ? "owner_aborted" : "decision_answered";
+  const eventType = isAbort ? "decision.dismissed" : "decision.answered";
+
+  const openDecisions = await env.DB.prepare(
+    `SELECT id, bounds_json FROM runs
+      WHERE owner_email = ?
+        AND status = 'open'
+        AND json_extract(bounds_json, '$.surface') = 'decision'
+        AND json_extract(bounds_json, '$.amberProgramId') = ?`,
+  )
+    .bind(email, programId)
+    .all<{ id: string; bounds_json: string }>()
+    .catch(() => ({ results: [] as Array<{ id: string; bounds_json: string }> }));
+
+  const now = new Date().toISOString();
+  const linkedDecisionIds = new Set<string>();
+
+  for (const row of openDecisions.results ?? []) {
+    linkedDecisionIds.add(row.id);
+    const transitioned = await applyRunEvent(env.DB, { id: row.id, ownerEmail: email }, fsmEvent).catch(() => false);
+    if (transitioned) {
+      result.resolvedDecisionIds.push(row.id);
+      let question = "";
+      try {
+        const parsed = JSON.parse(row.bounds_json) as { question?: unknown };
+        if (typeof parsed.question === "string") question = parsed.question;
+      } catch {
+        question = "";
+      }
+      await env.DB.prepare(
+        `INSERT INTO run_events(run_id, event_id, owner_email, ts, actor_json, type, data_json, evidence_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+      )
+        .bind(
+          row.id,
+          crypto.randomUUID(),
+          email,
+          now,
+          JSON.stringify({ id: "amber", kind: "system", source: "amber_external" }),
+          eventType,
+          JSON.stringify({
+            question,
+            choice: resolution.summary,
+            outcome: resolution.outcome,
+            amberProgramId: programId,
+            source: "amber_external",
+          }),
+        )
+        .run()
+        .catch(() => undefined);
+      await settleDecisionNotifications(env, email, row.id).catch(() => undefined);
+    }
+  }
+
+  const allDecisionsForProgram = await env.DB.prepare(
+    `SELECT id FROM runs
+      WHERE owner_email = ?
+        AND json_extract(bounds_json, '$.surface') = 'decision'
+        AND json_extract(bounds_json, '$.amberProgramId') = ?`,
+  )
+    .bind(email, programId)
+    .all<{ id: string }>()
+    .catch(() => ({ results: [] as Array<{ id: string }> }));
+  for (const row of allDecisionsForProgram.results ?? []) {
+    linkedDecisionIds.add(row.id);
+  }
+
+  const removed = await ownerDeskRemove(env, email, amberDeskCardId(programId)).catch(() => false);
+  result.deskCleared = Boolean(removed);
+
+  if (linkedDecisionIds.size > 0) {
+    const missionsMod = await import("./missions");
+    for (const decisionId of linkedDecisionIds) {
+      const unlinked = await missionsMod
+        .unlinkDecisionFromMissions(env, email, decisionId, {
+          resumeIfWaiting: !isAbort,
+          summary: resolution.summary,
+          scheduleAlarm: options.scheduleAlarm,
+        })
+        .catch(() => [] as string[]);
+      for (const mid of unlinked) {
+        if (!result.unlinkedMissionIds.includes(mid)) result.unlinkedMissionIds.push(mid);
+      }
+    }
+  }
+
+  return result;
+}
+
+export function hasConnectorAgentBinding(env: Env): boolean {
+  return Boolean((env as unknown as { CONNECTOR_AGENT?: unknown }).CONNECTOR_AGENT);
+}
+
+export async function reconcileExternalAmberProgram(
+  env: Env,
+  ownerEmail: string,
+  programId: string,
+  connectorOverride?: AmberConnectorCaller,
+): Promise<AmberExternalResolutionResult | null> {
+  const cleanId = programId.trim();
+  if (!cleanId) return null;
+  if (!connectorOverride && !hasConnectorAgentBinding(env)) return null;
+  try {
+    const caller =
+      connectorOverride ??
+      (await (async () => {
+        const { getConnectorAgent } = await import("./agent-stub");
+        return command("Connector.open", () =>
+          getConnectorAgent(env, { email: ownerEmail.toLowerCase(), sub: `mission:${ownerEmail.toLowerCase()}` } as AccessIdentity),
+        );
+      })());
+    const rawResult = await Promise.race([
+      caller.connectorCallByName("amber", "amber_snapshot", { id: cleanId }),
+      new Promise<string>((_, reject) => setTimeout(() => reject(new Error("amber_snapshot timeout")), 3000)),
+    ]);
+    const resolution = parseAmberExternalResolution("amber_snapshot", rawResult, { id: cleanId });
+    if (!resolution) return null;
+    return await resolveExternalAmberDecisions(env, ownerEmail, resolution);
+  } catch {
+    return null;
+  }
 }

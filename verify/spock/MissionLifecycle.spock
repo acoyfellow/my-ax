@@ -1,6 +1,7 @@
 const MAX_TICKS: Int;
 const ENFORCE_CONTRACT: Bool;
 const ENFORCE_PROOF: Bool;
+const UNLINK_ON_EXTERNAL_RESOLVE: Bool;
 
 type Status =
     | Draft
@@ -16,6 +17,7 @@ struct State {
     contract_locked: Bool,
     ticks_used: Int,
     alarm_active: Bool,
+    decision_linked: Bool,
     proof_verified: Bool,
 }
 
@@ -26,6 +28,7 @@ impl State {
             contract_locked: false,
             ticks_used: 0,
             alarm_active: false,
+            decision_linked: false,
             proof_verified: false,
         }
     }
@@ -70,20 +73,43 @@ impl State {
         }
     }
 
+    action link_decision(self) -> State {
+        require self.status == Running;
+        require !self.decision_linked;
+        Self {
+            ..self,
+            decision_linked: true,
+        }
+    }
+
     action request_decision(self) -> State {
         require self.status == Running;
         Self {
             ..self,
             status: WaitingDecision,
             alarm_active: true,
+            decision_linked: true,
         }
     }
 
     action watchdog_heartbeat(self) -> State {
         require self.status == WaitingDecision;
         require self.alarm_active;
+        require self.decision_linked;
         Self {
             ..self,
+        }
+    }
+
+    action resolve_decision_externally(self) -> State {
+        require self.decision_linked;
+        require self.status == WaitingDecision || self.status == Running;
+        require self.contract_locked;
+        Self {
+            ..self,
+            status: Running,
+            alarm_active: true,
+            decision_linked: !UNLINK_ON_EXTERNAL_RESOLVE,
         }
     }
 
@@ -95,6 +121,7 @@ impl State {
             ..self,
             status: Running,
             alarm_active: true,
+            decision_linked: false,
         }
     }
 
@@ -145,6 +172,7 @@ impl State {
             status: Done,
             ticks_used: next_ticks,
             alarm_active: false,
+            decision_linked: false,
             proof_verified: ENFORCE_PROOF,
         }
     }
@@ -155,8 +183,10 @@ impl State {
             self.start(),
             self.tick(),
             self.budget_exhaust(),
+            self.link_decision(),
             self.request_decision(),
             self.watchdog_heartbeat(),
+            self.resolve_decision_externally(),
             self.resume_from_decision(),
             self.halt(),
             self.resume_from_halt(),
@@ -186,6 +216,18 @@ impl State {
         self.status == WaitingDecision ==> self.alarm_active
     }
 
+    fn waiting_decision_has_linked_decision(self) -> Bool {
+        self.status == WaitingDecision ==> self.decision_linked
+    }
+
+    fn done_has_no_linked_decision(self) -> Bool {
+        self.status == Done ==> !self.decision_linked
+    }
+
+    fn external_resolve_clears_link(self, next: State) -> Bool {
+        (self.status == WaitingDecision && next.status == Running) ==> !next.decision_linked
+    }
+
     fn ticks_within_budget(self) -> Bool {
         self.ticks_used >= 0 && self.ticks_used <= MAX_TICKS
     }
@@ -207,6 +249,7 @@ model bounded {
     const MAX_TICKS = 3;
     const ENFORCE_CONTRACT = true;
     const ENFORCE_PROOF = true;
+    const UNLINK_ON_EXTERNAL_RESOLVE = true;
     assumptions = [State::positive_max_ticks];
     init = State::init;
     next = State::next;
@@ -215,11 +258,14 @@ model bounded {
         State::done_requires_verified_proof,
         State::alarm_only_while_active,
         State::waiting_decision_keeps_watchdog_alarm,
+        State::waiting_decision_has_linked_decision,
+        State::done_has_no_linked_decision,
         State::ticks_within_budget,
     ];
     step_properties = [
         State::done_is_terminal,
         State::ticks_monotonic,
+        State::external_resolve_clears_link,
     ];
     terminal = State::is_done;
 }
@@ -227,6 +273,7 @@ model bounded {
 model unbounded_proof {
     const ENFORCE_CONTRACT = true;
     const ENFORCE_PROOF = true;
+    const UNLINK_ON_EXTERNAL_RESOLVE = true;
     assumptions = [State::positive_max_ticks];
     init = State::init;
     next = State::next;
@@ -235,6 +282,8 @@ model unbounded_proof {
         State::done_requires_verified_proof,
         State::alarm_only_while_active,
         State::waiting_decision_keeps_watchdog_alarm,
+        State::waiting_decision_has_linked_decision,
+        State::done_has_no_linked_decision,
         State::ticks_within_budget,
     ];
     deadlock = false;
@@ -250,4 +299,10 @@ model mutant_unverified_done {
     ..bounded;
     const ENFORCE_PROOF = false;
     expect = invariant(State::done_requires_verified_proof);
+}
+
+model mutant_stale_external_decision {
+    ..bounded;
+    const UNLINK_ON_EXTERNAL_RESOLVE = false;
+    expect = step_property(State::external_resolve_clears_link);
 }

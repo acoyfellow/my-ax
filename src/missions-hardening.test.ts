@@ -62,12 +62,16 @@ function spockStatus(status: MissionStatus): string {
   }
 }
 
-function spockStateFromMission(m: MissionView, opts: { alarmActive?: boolean; proofVerified?: boolean } = {}) {
+function spockStateFromMission(
+  m: MissionView,
+  opts: { alarmActive?: boolean; decisionLinked?: boolean; proofVerified?: boolean } = {},
+) {
   return {
     status: spockStatus(m.status),
     contract_locked: Boolean(m.contractLocked),
     ticks_used: m.ticksUsed,
     alarm_active: opts.alarmActive ?? Boolean(m.scheduleId || m.nextTickAt),
+    decision_linked: opts.decisionLinked ?? (m.status === "waiting_decision" || Boolean(m.lastDecisionId)),
     proof_verified: opts.proofVerified ?? m.status === "done",
   };
 }

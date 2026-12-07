@@ -505,21 +505,42 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     serverName: string;
     toolName: string;
     qualifiedName: string;
+    args: Record<string, unknown>;
     rawResult: string;
   }): Promise<string | null> {
     if (event.serverName !== "amber" && !event.toolName.startsWith("amber_")) return null;
-    const { parseAmberWaitingAsk, surfaceAmberDecision } = await import("../amber-hitl");
+    const {
+      parseAmberExternalResolution,
+      parseAmberWaitingAsk,
+      resolveExternalAmberDecisions,
+      surfaceAmberDecision,
+    } = await import("../amber-hitl");
     const pending = parseAmberWaitingAsk(event.toolName, event.rawResult);
-    if (!pending) return null;
-    const surfaced = await surfaceAmberDecision(this.env, this.identity(), this.chatId(), pending);
+    if (pending) {
+      const surfaced = await surfaceAmberDecision(this.env, this.identity(), this.chatId(), pending);
+      return JSON.stringify({
+        amber_hitl: true,
+        awaiting: true,
+        programId: surfaced.programId,
+        decisionId: surfaced.decisionId,
+        href: surfaced.href,
+        options: surfaced.options,
+        note: "Decision card and push alert were surfaced for the paused Amber program. Stop and wait; answering automatically resumes via amber_answer.",
+      });
+    }
+    const external = parseAmberExternalResolution(event.toolName, event.rawResult, event.args);
+    if (!external) return null;
+    const resolved = await resolveExternalAmberDecisions(this.env, this.identity().email, external);
+    if (resolved.resolvedDecisionIds.length === 0 && resolved.unlinkedMissionIds.length === 0 && !resolved.deskCleared) {
+      return null;
+    }
     return JSON.stringify({
-      amber_hitl: true,
-      awaiting: true,
-      programId: surfaced.programId,
-      decisionId: surfaced.decisionId,
-      href: surfaced.href,
-      options: surfaced.options,
-      note: "Decision card, desk entry, and push alert were surfaced for the paused Amber program. Stop and wait; answering automatically resumes via amber_answer.",
+      amber_hitl_resolved: true,
+      programId: resolved.programId,
+      outcome: resolved.outcome,
+      resolvedDecisionIds: resolved.resolvedDecisionIds,
+      unlinkedMissionIds: resolved.unlinkedMissionIds,
+      deskCleared: resolved.deskCleared,
     });
   }
 

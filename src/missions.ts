@@ -110,6 +110,7 @@ export interface MissionPendingDecision {
   href: string;
   pageHref: string;
   open: boolean;
+  amberProgramId?: string | null;
 }
 
 export interface MissionTickView {
@@ -623,7 +624,13 @@ async function readMissionPendingDecision(
         WHERE id = ? AND owner_email = ? LIMIT 1`,
     ).bind(targetId, email).first<{ id: string; session_id: string | null; status: string; bounds_json: string }>();
     if (!row) return null;
-    const parsed = JSON.parse(row.bounds_json) as { question?: unknown; options?: unknown; sessionId?: unknown; parentSessionId?: unknown };
+    const parsed = JSON.parse(row.bounds_json) as {
+      question?: unknown;
+      options?: unknown;
+      sessionId?: unknown;
+      parentSessionId?: unknown;
+      amberProgramId?: unknown;
+    };
     const question = typeof parsed.question === "string" ? parsed.question.trim() : "";
     const options = Array.isArray(parsed.options)
       ? parsed.options.map((opt) => String(opt).trim()).filter(Boolean)
@@ -633,6 +640,10 @@ async function readMissionPendingDecision(
       (typeof parentSessionId === "string" && parentSessionId.trim()) ||
       (typeof parsed.parentSessionId === "string" && parsed.parentSessionId.trim()) ||
       null;
+    const amberProgramId =
+      typeof parsed.amberProgramId === "string" && parsed.amberProgramId.trim()
+        ? parsed.amberProgramId.trim()
+        : null;
     const href = missionDecisionHref(sid, row.id, parentSid) ?? `/api/decisions/${encodeURIComponent(row.id)}?page=1`;
     return {
       id: row.id,
@@ -641,6 +652,7 @@ async function readMissionPendingDecision(
       href,
       pageHref: `/api/decisions/${encodeURIComponent(row.id)}?page=1`,
       open: row.status === "open",
+      ...(amberProgramId ? { amberProgramId } : {}),
     };
   } catch {
     return null;
@@ -747,6 +759,48 @@ export async function linkDecisionToSessionMission(
   }
 }
 
+export async function unlinkDecisionFromMissions(
+  env: Env,
+  ownerEmail: string,
+  decisionId: string,
+  options: { resumeIfWaiting?: boolean; summary?: string; scheduleAlarm?: boolean } = {},
+): Promise<string[]> {
+  const email = ownerEmail.toLowerCase();
+  const did = decisionId.trim();
+  if (!did) return [];
+  const linked = await env.DB.prepare(
+    `SELECT * FROM missions WHERE owner_email = ? AND last_decision_id = ?`,
+  )
+    .bind(email, did)
+    .all<MissionRow>()
+    .catch(() => ({ results: [] as MissionRow[] }));
+  const rows = linked.results ?? [];
+  if (rows.length === 0) return [];
+
+  const now = new Date().toISOString();
+  const summary = (options.summary ?? "").trim().slice(0, 1200);
+  const unlinkedIds: string[] = [];
+
+  for (const row of rows) {
+    await env.DB.prepare(
+      `UPDATE missions
+          SET last_decision_id = NULL,
+              last_receipt = CASE WHEN ? != '' THEN ? ELSE last_receipt END,
+              updated_at = ?
+        WHERE id = ? AND owner_email = ? AND last_decision_id = ?`,
+    )
+      .bind(summary, summary, now, row.id, email, did)
+      .run()
+      .catch(() => undefined);
+    unlinkedIds.push(row.id);
+
+    if (row.status === "waiting_decision" && options.resumeIfWaiting !== false) {
+      await startMission(env, email, row.id, { scheduleAlarm: options.scheduleAlarm }).catch(() => undefined);
+    }
+  }
+  return unlinkedIds;
+}
+
 export async function getMissionWithTicks(
   env: Env,
   ownerEmail: string,
@@ -768,10 +822,33 @@ export async function getMissionWithTicks(
   if (row.status === "waiting_decision" && row.last_decision_id && row.parent_session_id) {
     await attachDecisionToMissionParentSession(env, email, row.last_decision_id, row.parent_session_id, row.id);
   }
-  const pendingDecision =
+  let pendingDecision =
     row.status === "waiting_decision" || row.last_decision_id
       ? await readMissionPendingDecision(env, email, row.last_decision_id, row.session_id, row.parent_session_id ?? null)
       : null;
+
+  if (pendingDecision?.open && pendingDecision.amberProgramId) {
+    const { hasConnectorAgentBinding, reconcileExternalAmberProgram } = await import("./amber-hitl");
+    if (hasConnectorAgentBinding(env)) {
+      const reconciled = await reconcileExternalAmberProgram(env, email, pendingDecision.amberProgramId).catch(() => null);
+      if (reconciled && (reconciled.resolvedDecisionIds.length > 0 || reconciled.unlinkedMissionIds.includes(row.id))) {
+        const refreshed = await getMissionRow(env, email, id);
+        if (refreshed) row = refreshed;
+        pendingDecision = row.last_decision_id
+          ? await readMissionPendingDecision(env, email, row.last_decision_id, row.session_id, row.parent_session_id ?? null)
+          : null;
+      }
+    }
+  }
+
+  if (pendingDecision && !pendingDecision.open && row.last_decision_id === pendingDecision.id) {
+    await env.DB.prepare(
+      `UPDATE missions SET last_decision_id = NULL WHERE id = ? AND owner_email = ? AND last_decision_id = ?`,
+    ).bind(row.id, email, pendingDecision.id).run().catch(() => undefined);
+    row = { ...row, last_decision_id: null };
+    pendingDecision = null;
+  }
+
   const ticks = await listMissionTicks(env, email, id, 30);
   return { mission: missionRowToView(row), ticks, pendingDecision };
 }
@@ -948,6 +1025,7 @@ export async function startMission(
   await env.DB.prepare(
     `UPDATE missions
        SET status = ?, session_id = ?, schedule_id = ?, last_error = NULL,
+           last_decision_id = CASE WHEN status = 'waiting_decision' THEN NULL ELSE last_decision_id END,
            next_tick_at = ?, updated_at = ?
      WHERE id = ? AND owner_email = ?`,
   ).bind(nextStatus, sessionId, scheduleId, nextTickAt, now.toISOString(), id, email).run();
@@ -1046,21 +1124,39 @@ export async function tickMission(
   let row = await syncMissionSpend(env, raw);
 
   if (row.status === "waiting_decision") {
-    const pending = await readMissionPendingDecision(
+    let pending = await readMissionPendingDecision(
       env,
       email,
       row.last_decision_id,
       row.session_id,
       row.parent_session_id ?? null,
     );
-    if (pending && !pending.open) {
+    if (pending?.open && pending.amberProgramId) {
+      const { hasConnectorAgentBinding, reconcileExternalAmberProgram } = await import("./amber-hitl");
+      if (hasConnectorAgentBinding(env)) {
+        const reconciled = await reconcileExternalAmberProgram(env, email, pending.amberProgramId).catch(() => null);
+        if (reconciled && (reconciled.resolvedDecisionIds.length > 0 || reconciled.unlinkedMissionIds.includes(row.id))) {
+          const refreshed = await getMissionRow(env, email, id);
+          if (refreshed) row = refreshed;
+          pending = row.last_decision_id
+            ? await readMissionPendingDecision(env, email, row.last_decision_id, row.session_id, row.parent_session_id ?? null)
+            : null;
+        }
+      }
+    }
+    if (row.status === "waiting_decision" && (!pending || !pending.open)) {
+      if (row.last_decision_id) {
+        await env.DB.prepare(
+          `UPDATE missions SET last_decision_id = NULL WHERE id = ? AND owner_email = ?`,
+        ).bind(row.id, email).run().catch(() => undefined);
+      }
       const resumedView = await startMission(env, email, id, { scheduleAlarm: options.dispatchTurn !== false });
       const fresh = await getMissionRow(env, email, id);
       if (!fresh) {
         return { ok: true, resumed: true, mission: resumedView };
       }
       row = fresh;
-    } else {
+    } else if (row.status === "waiting_decision") {
       const watchdogSecs = missionWatchdogCadenceSecs(row.cadence_secs);
       const now = new Date();
       const nextTickAt = new Date(now.getTime() + watchdogSecs * 1000).toISOString();
@@ -1371,7 +1467,7 @@ export async function verifyAndCompleteMission(
     await env.DB.prepare(
       `UPDATE missions
          SET status = 'done', ticks_used = ?, schedule_id = NULL, next_tick_at = NULL,
-             last_receipt = ?, last_error = NULL, completed_at = ?, updated_at = ?
+             last_decision_id = NULL, last_receipt = ?, last_error = NULL, completed_at = ?, updated_at = ?
        WHERE id = ? AND owner_email = ?`,
     ).bind(nextTicksUsed, summary || recordedProof.slice(0, 600), now, now, id, email).run();
 
