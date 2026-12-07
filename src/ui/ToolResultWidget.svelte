@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import CodeDiffWidget from "./CodeDiffWidget.svelte";
   import DecisionWidget from "./DecisionWidget.svelte";
   import DelegationGroup from "./DelegationGroup.svelte";
   import { recordingAvailable, resolveToolResultWidget } from "./tool-result-widgets";
+  import { installWidgetRuntimeHost } from "./widget-runtime-host";
 
   let { result, toolName = "tool" }: { result: unknown; toolName?: string } = $props();
   let widget = $derived(resolveToolResultWidget(result, toolName));
@@ -17,10 +18,14 @@
   let reusableToolAction = $state<"idle" | "approving" | "enabled" | "error">("idle");
   let reusableToolMessage = $state("");
 
-  // Inline chat embeds ask the preview to size to content (see artifact-runtime).
   function inlineSrc(src: string): string {
-    return src + (src.includes("?") ? "&" : "?") + "inline=1";
+    return src + (src.includes("?") ? "&" : "?") + "inline=1&shared=1";
   }
+
+  onMount(() => {
+    if (typeof window === "undefined") return;
+    installWidgetRuntimeHost(window);
+  });
 
   let savedBodyOverflow: string | null = null;
   function openFullscreen() {

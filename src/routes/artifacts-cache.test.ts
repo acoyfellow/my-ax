@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Hono } from "hono";
 import { VERSION } from "svelte/compiler";
 import type { AppEnv } from "../app-env";
 import type { Env } from "../types";
 import { registerArtifactRoutes } from "./artifacts";
-import { ARTIFACT_SVELTE_STATIC_BASE, ARTIFACT_SVELTE_STATIC_IMPORT_MAP } from "../ui/artifact-svelte-runtime.generated";
 import { resolveToolResultWidget } from "../ui/tool-result-widgets";
 
 const ID = "123e4567-e89b-12d3-a456-426614174000";
@@ -103,36 +101,34 @@ test("304 Not Modified skips R2 object fetch completely", async () => {
   assert.equal(harness.r2ReadCount(), 1, "changed hash must fetch updated bundle from R2");
 });
 
-test("standard and inline previews use compact static Svelte runtime URLs with strict CSP", async () => {
+test("shared inline and tile previews omit the 190KB Svelte runtime and keep strict Access-safe CSP", async () => {
   const harness = makeHarness({ sourceHash: HASH_A });
-  const res = await harness.request(`/api/artifacts/${ID}/preview?inline=1&v=${HASH_A}`);
-  assert.equal(res.status, 200);
-  const html = await res.text();
-  const csp = res.headers.get("Content-Security-Policy") ?? "";
 
-  assert.ok(html.length < 20_000, `preview HTML should be compact without inline base64 Svelte runtime, got ${html.length} bytes`);
+  const standalone = await harness.request(`/api/artifacts/${ID}/preview?v=${HASH_A}`);
+  assert.equal(standalone.status, 200);
+  const standaloneHtml = await standalone.text();
+  assert.ok(standaloneHtml.length > 100_000, "standalone new-tab preview remains self-contained");
+
+  const sharedInline = await harness.request(`/api/artifacts/${ID}/preview?inline=1&shared=1&v=${HASH_A}`);
+  assert.equal(sharedInline.status, 200);
+  assert.equal(sharedInline.headers.get("Cache-Control"), "private, max-age=31536000, immutable");
+  const html = await sharedInline.text();
+  const csp = sharedInline.headers.get("Content-Security-Policy") ?? "";
+
+  assert.ok(html.length < 20_000, `shared inline preview should omit the Svelte runtime, got ${html.length} bytes`);
   assert.doesNotMatch(html, /data:application\/javascript;base64,/);
-  assert.ok(html.includes(`https://my.ax.example.dev${ARTIFACT_SVELTE_STATIC_BASE}/`), "import map must reference same-origin static Svelte runtime");
-  assert.ok(csp.includes(`https://my.ax.example.dev${ARTIFACT_SVELTE_STATIC_BASE}/`), "CSP script-src must allow only the static Svelte runtime prefix");
+  assert.match(html, /my-ax:widget-need-runtime/);
+  assert.match(html, /my-ax:widget-runtime/);
+  assert.match(csp, /script-src 'unsafe-inline' data:;/);
   assert.match(csp, /connect-src 'none'/);
   assert.match(csp, /default-src 'none'/);
 
   const sharedTile = await harness.request(`/api/artifacts/${ID}/preview?tile=1&shared=1&v=${HASH_A}`);
   assert.equal(sharedTile.status, 200);
   assert.equal(sharedTile.headers.get("Cache-Control"), "private, max-age=31536000, immutable");
-  const sharedCsp = sharedTile.headers.get("Content-Security-Policy") ?? "";
-  assert.ok(sharedCsp.includes(`https://my.ax.example.dev${ARTIFACT_SVELTE_STATIC_BASE}/`));
-});
-
-test("every static Svelte runtime entry emitted by build exists under public/static/svelte-rt", () => {
-  const entries = Object.entries(ARTIFACT_SVELTE_STATIC_IMPORT_MAP);
-  assert.ok(entries.length >= 9, "all svelte runtime entrypoints must be mapped");
-  const publicDir = resolve(new URL("../../public", import.meta.url).pathname);
-  for (const [spec, urlPath] of entries) {
-    assert.ok(urlPath.startsWith(`${ARTIFACT_SVELTE_STATIC_BASE}/`), `${spec} must stay under ${ARTIFACT_SVELTE_STATIC_BASE}`);
-    const diskPath = resolve(publicDir, urlPath.slice(1));
-    assert.ok(existsSync(diskPath), `missing built static runtime file for ${spec}: ${diskPath}`);
-  }
+  const tileHtml = await sharedTile.text();
+  assert.ok(tileHtml.length < 20_000);
+  assert.match(tileHtml, /my-ax:tile-need-runtime/);
 });
 
 test("tool-result-widgets appends validated ?v=sourceHash and rejects invalid query values", () => {
@@ -152,12 +148,21 @@ test("tool-result-widgets appends validated ?v=sourceHash and rejects invalid qu
   assert.notEqual(injected.kind, "svelte-artifact");
 });
 
-test("worker entrypoint serves immutable CORS static runtime while service worker stays fetch-free", () => {
+test("in-app widget surfaces wire shared=1 and the single host runtime responder", () => {
+  const host = readFileSync(new URL("../ui/widget-runtime-host.ts", import.meta.url), "utf8");
+  assert.match(host, /my-ax:widget-need-runtime/);
+  assert.match(host, /my-ax:widget-runtime/);
+  assert.match(host, /isLiveChildIframe/);
+
+  const betaApp = readFileSync(new URL("../ui/BetaApp.svelte", import.meta.url), "utf8");
+  assert.match(betaApp, /installWidgetRuntimeHost/);
+
+  const toolWidget = readFileSync(new URL("../ui/ToolResultWidget.svelte", import.meta.url), "utf8");
+  assert.match(toolWidget, /inline=1&shared=1/);
+
+  const drawer = readFileSync(new URL("../ui/ArtifactDrawer.svelte", import.meta.url), "utf8");
+  assert.match(drawer, /inline=1&shared=1/);
+
   const sw = readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8");
   assert.doesNotMatch(sw, /addEventListener\("fetch"/);
-
-  const entry = readFileSync(new URL("../index.tsx", import.meta.url), "utf8");
-  assert.match(entry, /app\.get\("\/static\/svelte-rt\/\*"/);
-  assert.match(entry, /Cache-Control", "public, max-age=31536000, immutable"/);
-  assert.match(entry, /Access-Control-Allow-Origin", "\*"/);
 });

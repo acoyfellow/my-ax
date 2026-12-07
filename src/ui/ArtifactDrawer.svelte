@@ -5,6 +5,7 @@
   import { onOwnerEvent, SESSION_CANVAS_CHANGED } from "./owner-live";
   import { cardPopOutTarget, listExternalScreens, popOutCanvasCard, supportsMultiScreenPlacement, type ScreenOption } from "./card-popout";
   import { installWidgetPwa } from "./pwa-launch";
+  import { installWidgetRuntimeHost } from "./widget-runtime-host";
   import {
     ARTIFACT_PANEL_DEFAULT_WIDTH,
     ARTIFACT_PANEL_LAYOUT_KEY,
@@ -242,8 +243,9 @@
   let fetchEpoch = 0;
   let artifactHashes = $state<Record<string, string>>({});
   function widgetCardPreviewSrc(artifactId: string): string {
+    if (typeof window !== "undefined") installWidgetRuntimeHost(window);
     const hash = artifactHashes[artifactId];
-    return `/api/artifacts/${encodeURIComponent(artifactId)}/preview?inline=1${hash ? `&v=${encodeURIComponent(hash)}` : ""}`;
+    return `/api/artifacts/${encodeURIComponent(artifactId)}/preview?inline=1&shared=1${hash ? `&v=${encodeURIComponent(hash)}` : ""}`;
   }
   async function loadSessionCanvas(sessionId: string | null) {
     const epoch = ++fetchEpoch;

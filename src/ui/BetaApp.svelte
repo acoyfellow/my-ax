@@ -13,6 +13,7 @@
   import Sessions from "./Sessions.svelte";
   import { ARTIFACT_PANEL_LAYOUT_KEY, parseArtifactPanelLayout } from "./artifact-drawer-layout";
   import { onOwnerEvent, SESSION_CANVAS_CHANGED } from "./owner-live";
+  import { installWidgetRuntimeHost } from "./widget-runtime-host";
 
   interface Props {
     identityEmail?: string | null;
@@ -73,6 +74,7 @@
   let syncViewportDebug: (on: boolean) => void = () => {};
   onMount(() => {
     if (typeof window === "undefined") return;
+    const stopWidgetHost = installWidgetRuntimeHost(window);
     if (/[?&]vpdebug=1/.test(location.search)) localStorage.setItem("my-ax-vpdebug", "1");
     if (/[?&]vpdebug=0/.test(location.search)) localStorage.removeItem("my-ax-vpdebug");
     const startOn = localStorage.getItem("my-ax-vpdebug") === "1";
@@ -168,6 +170,7 @@
       if (id) clearInterval(id);
       window.removeEventListener("resize", measure);
       window.removeEventListener("my-ax:vpdebug", onToggle);
+      stopWidgetHost();
       window.removeEventListener("my-ax:settings-open", onSettingsTrigger);
       window.removeEventListener("my-ax:settings-toggle", onSettingsTrigger);
       window.removeEventListener("my-ax:skills-open", onSettingsTrigger);

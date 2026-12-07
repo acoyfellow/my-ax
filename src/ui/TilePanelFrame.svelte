@@ -1,21 +1,5 @@
 <script module lang="ts">
-  const artifactRuntimeSpecifier = "@my-ax/artifact-runtime";
-  let sharedRuntimeMapPromise: Promise<Record<string, string>> | null = null;
-
-  function loadArtifactRuntimeMap(): Promise<Record<string, string>> {
-    if (!sharedRuntimeMapPromise) {
-      sharedRuntimeMapPromise = import(artifactRuntimeSpecifier).then(
-        (mod: { ARTIFACT_SVELTE_STATIC_IMPORT_MAP?: Record<string, string>; ARTIFACT_SVELTE_IMPORT_MAP?: Record<string, string> }) => {
-          const staticEntries = Object.entries(mod.ARTIFACT_SVELTE_STATIC_IMPORT_MAP ?? {});
-          if (staticEntries.length > 0 && typeof window !== "undefined" && window.location?.origin) {
-            return Object.fromEntries(staticEntries.map(([spec, path]) => [spec, `${window.location.origin}${path}`]));
-          }
-          return mod.ARTIFACT_SVELTE_IMPORT_MAP ?? {};
-        },
-      );
-    }
-    return sharedRuntimeMapPromise;
-  }
+  import { loadArtifactRuntimeMap } from "./widget-runtime-host";
 </script>
 
 <script lang="ts">

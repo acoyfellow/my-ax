@@ -9,6 +9,7 @@
   import { ArtifactOutboundBridge, type OutboundVerb } from "./artifact-outbound";
   import { handlePageCall, type PageCallFrame } from "./page-registry";
   import { getSharedGetFresh, primeSharedGet } from "./session-list-cache";
+  import { installWidgetRuntimeHost } from "./widget-runtime-host";
 
   let open = $state(false);
   type DeskDrag = { pointerId: number; startY: number; direction: "open" | "close"; height: number; offset: number; overshoot: number; moved: boolean; samples: Array<{ y: number; t: number }> };
@@ -247,10 +248,10 @@
         class="desk-app-frame"
         title="Desk"
         data-artifact-id={hostedArtifactId}
-        src={`/api/artifacts/${encodeURIComponent(hostedArtifactId)}/preview`}
+        src={`/api/artifacts/${encodeURIComponent(hostedArtifactId)}/preview?shared=1`}
         sandbox="allow-scripts"
         referrerpolicy="no-referrer"
-        onload={pushStateToApp}
+        onload={() => { if (typeof window !== "undefined") installWidgetRuntimeHost(window); pushStateToApp(); }}
       ></iframe>
     {:else if error}
       <p class="notif-empty text-bad">{error}</p>

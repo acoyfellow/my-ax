@@ -227,12 +227,19 @@
     } catch (error) { computerStatus = "Could not load computers: " + (error instanceof Error ? error.message : String(error)); }
     finally { computersLoading = false; }
   }
-  function artifactPreviewUrl(artifact: LibraryArtifact): string {
-    const base = "/api/artifacts/" + encodeURIComponent(artifact.id) + "/preview";
-    return artifact.sourceHash ? base + "?v=" + encodeURIComponent(artifact.sourceHash) : base;
-  }
-  function openArtifact(artifact: LibraryArtifact) { window.open(artifactPreviewUrl(artifact), "_blank", "noopener,noreferrer"); }
   import { fetchJsonShared, invalidateSharedGet } from "./session-list-cache";
+  import { installWidgetRuntimeHost } from "./widget-runtime-host";
+  function artifactPreviewUrl(artifact: LibraryArtifact, shared = false): string {
+    const base = "/api/artifacts/" + encodeURIComponent(artifact.id) + "/preview";
+    const params: string[] = [];
+    if (shared) {
+      if (typeof window !== "undefined") installWidgetRuntimeHost(window);
+      params.push("inline=1", "shared=1");
+    }
+    if (artifact.sourceHash) params.push("v=" + encodeURIComponent(artifact.sourceHash));
+    return params.length ? base + "?" + params.join("&") : base;
+  }
+  function openArtifact(artifact: LibraryArtifact) { window.open(artifactPreviewUrl(artifact, false), "_blank", "noopener,noreferrer"); }
   let deskArtifactId = $state<string | null>(null);
   async function refreshDeskApp(force = false) {
     try {
@@ -1406,7 +1413,7 @@
               <article class="overflow-hidden rounded-lg border border-line bg-bg">
                 <button type="button" class="block w-full text-left" onclick={() => openArtifact(artifact)} aria-label={"Open " + artifact.title}>
                   {#if open && activeSection === "artifacts"}
-                    <iframe title={artifact.title + " preview"} src={artifactPreviewUrl(artifact)} loading="lazy" tabindex="-1" class="pointer-events-none h-36 w-full border-0 bg-black"></iframe>
+                    <iframe title={artifact.title + " preview"} src={artifactPreviewUrl(artifact, true)} loading="lazy" tabindex="-1" class="pointer-events-none h-36 w-full border-0 bg-black"></iframe>
                   {:else}
                     <div class="h-36 w-full bg-surface-1"></div>
                   {/if}

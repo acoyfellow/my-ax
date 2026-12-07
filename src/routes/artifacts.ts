@@ -6,35 +6,28 @@ import { ARTIFACT_RUNTIME_JS } from "../artifact-runtime";
 import { ARTIFACT_THEME_CSS } from "../artifact-theme";
 import { artifactPwaIconSvg, artifactPwaShellHtml, artifactWebManifest } from "../artifact-pwa";
 import { TILE_BASE_CSS, TILE_RUNTIME_JS } from "../tile-panel";
-import {
-  ARTIFACT_SVELTE_IMPORT_MAP,
-  ARTIFACT_SVELTE_STATIC_BASE,
-  ARTIFACT_SVELTE_STATIC_IMPORT_MAP,
-  ARTIFACT_SVELTE_VERSION,
-} from "../ui/artifact-svelte-runtime.generated";
+import { ARTIFACT_SVELTE_IMPORT_MAP, ARTIFACT_SVELTE_VERSION } from "../ui/artifact-svelte-runtime.generated";
 import { VERSION as SVELTE_COMPILER_VERSION } from "svelte/compiler";
 
 export const ARTIFACT_SVELTE_RUNTIME = `self-hosted:svelte@${ARTIFACT_SVELTE_VERSION || SVELTE_COMPILER_VERSION}`;
 
 const ARTIFACT_IMPORT_MAP_JSON = JSON.stringify({ imports: ARTIFACT_SVELTE_IMPORT_MAP });
 
-function staticImportMapJson(origin: string): string {
-  const entries = Object.entries(ARTIFACT_SVELTE_STATIC_IMPORT_MAP);
-  if (entries.length === 0) return ARTIFACT_IMPORT_MAP_JSON;
-  return JSON.stringify({
-    imports: Object.fromEntries(entries.map(([spec, path]) => [spec, `${origin}${path}`])),
-  });
-}
-
 function artifactPreview(
   manifest: { title: string; clientJs: string; css: string },
-  options: { inline?: boolean; origin?: string } = {},
+  options: { inline?: boolean; shared?: boolean } = {},
 ): string {
   const css = manifest.css.replace(/<\/style/gi, "<\\/style");
   const moduleUrl = `data:application/javascript;charset=utf-8,${encodeURIComponent(manifest.clientJs)}`;
   const title = manifest.title.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char);
-  const importMapJson = options.origin ? staticImportMapJson(options.origin) : ARTIFACT_IMPORT_MAP_JSON;
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="my-ax-svelte-runtime" content="${ARTIFACT_SVELTE_RUNTIME}"><title>${title}</title><script type="importmap">${importMapJson}</script><style>${ARTIFACT_THEME_CSS}${options.inline ? "html,body{width:100%;overflow:auto}#app{width:100%}" : "html,body{width:100%;min-height:100%;overflow:auto}body{display:flex;align-items:stretch;justify-content:stretch;min-height:100dvh}#app{width:100%;min-height:100dvh}"}${css}</style></head><body><div id="app"></div><script>${ARTIFACT_RUNTIME_JS}</script><script type="module">import Component from ${JSON.stringify(moduleUrl)}; import { mount } from "svelte"; mount(Component,{target:document.getElementById("app")});</script></body></html>`;
+  const layoutCss = options.inline
+    ? "html,body{width:100%;overflow:auto}#app{width:100%}"
+    : "html,body{width:100%;min-height:100%;overflow:auto}body{display:flex;align-items:stretch;justify-content:stretch;min-height:100dvh}#app{width:100%;min-height:100dvh}";
+  if (options.shared) {
+    const bootJs = `(function(){var booted=false;function ask(){if(booted)return;try{window.parent.postMessage({type:"my-ax:widget-need-runtime"},"*");}catch(_){}}window.addEventListener("message",function(e){var d=e.data;if(booted||!d||d.type!=="my-ax:widget-runtime"||!d.map)return;booted=true;var im=document.createElement("script");im.type="importmap";im.textContent=JSON.stringify({imports:d.map});document.head.appendChild(im);var m=document.createElement("script");m.type="module";m.textContent="import Component from "+${JSON.stringify(JSON.stringify(moduleUrl))}+";import { mount } from \\"svelte\\";mount(Component,{target:document.getElementById(\\"app\\")});";document.body.appendChild(m);});ask();setTimeout(ask,150);})();`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="my-ax-svelte-runtime" content="${ARTIFACT_SVELTE_RUNTIME}"><title>${title}</title><style>${ARTIFACT_THEME_CSS}${layoutCss}${css}</style></head><body><div id="app"></div><script>${ARTIFACT_RUNTIME_JS}</script><script>${bootJs}</script></body></html>`;
+  }
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="my-ax-svelte-runtime" content="${ARTIFACT_SVELTE_RUNTIME}"><title>${title}</title><script type="importmap">${ARTIFACT_IMPORT_MAP_JSON}</script><style>${ARTIFACT_THEME_CSS}${layoutCss}${css}</style></head><body><div id="app"></div><script>${ARTIFACT_RUNTIME_JS}</script><script type="module">import Component from ${JSON.stringify(moduleUrl)}; import { mount } from "svelte"; mount(Component,{target:document.getElementById("app")});</script></body></html>`;
 }
 
 function tilePreview(manifest: { title: string; clientJs: string; css: string }, options: { shared?: boolean } = {}): string {
@@ -105,16 +98,13 @@ export function registerArtifactRoutes(app: Hono<AppEnv>) {
       ETag: etag,
     };
     if (lookup.status === "not-modified") return c.body(null, 304, cacheHeaders);
-    const origin = new URL(c.req.url).origin;
-    const isTile = c.req.query("tile") === "1";
-    const isSharedTile = isTile && c.req.query("shared") === "1";
-    const html = isTile
-      ? tilePreview(lookup.manifest, { shared: isSharedTile })
-      : artifactPreview(lookup.manifest, { inline: c.req.query("inline") === "1", origin });
-    const runtimeScriptSrc = !isTile || isSharedTile ? ` ${origin}${ARTIFACT_SVELTE_STATIC_BASE}/` : "";
+    const shared = c.req.query("shared") === "1";
+    const html = c.req.query("tile") === "1"
+      ? tilePreview(lookup.manifest, { shared })
+      : artifactPreview(lookup.manifest, { inline: c.req.query("inline") === "1", shared });
     return c.html(html, 200, {
       ...cacheHeaders,
-      "Content-Security-Policy": `default-src 'none'; script-src 'unsafe-inline' data:${runtimeScriptSrc}; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; font-src 'none'; object-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'`,
+      "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; font-src 'none'; object-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
     });
