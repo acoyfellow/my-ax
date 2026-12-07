@@ -8,7 +8,8 @@ import { createSaveQueue, type SaveBoundary } from "./workspace-save-policy";
 import { recordObserveEvent } from "./observe-events";
 import { publishWorkspaceChange } from "./workspace-hub-client";
 import { bytesToBase64Chunked } from "./dropped-files";
-import type { BackgroundProcessInfo } from "./types";
+import { buildAssaySandboxEnv } from "./assay-relay";
+import type { BackgroundProcessInfo, Env } from "./types";
 import { workspaceSandboxId, type WorkspaceScope } from "./workspace-policy";
 
 const BINDING_KEY = "workspace-binding";
@@ -111,9 +112,21 @@ export class WorkspaceObject extends DiskSandbox {
     return `[workspace notice: ${last.reason} at ${new Date(last.at).toISOString()}; it was restarted from the last saved disk, and changes made after that save are gone]\n`;
   }
 
+  private async withAssayRelayEnv<T extends { env?: Record<string, string | undefined> }>(options: T): Promise<T> {
+    const ownerEmail = this.binding()?.ownerEmail;
+    if (!ownerEmail) return options;
+    const assayEnv = await buildAssaySandboxEnv(this.env as Partial<Env>, ownerEmail).catch(() => ({}));
+    if (Object.keys(assayEnv).length === 0) return options;
+    return {
+      ...options,
+      env: { ...assayEnv, ...(options.env ?? {}) },
+    };
+  }
+
   async shell(command: string, options: ExecOptions): Promise<WorkspaceExecResult> {
     try {
-      const result = await this.run("side-effecting", () => execTreatingShellExitAsResult(() => this.exec(command, options)));
+      const execOptions = await this.withAssayRelayEnv(options);
+      const result = await this.run("side-effecting", () => execTreatingShellExitAsResult(() => this.exec(command, execOptions)));
       return { stdout: result.stdout ?? "", stderr: `${this.lossNotice()}${result.stderr ?? ""}`, exitCode: result.exitCode ?? -1 };
     } catch (error) {
       if (error instanceof WorkspaceLost) return { stdout: "", stderr: `${this.lossNotice()}[${LOST_MID_COMMAND_NOTE}]\n`, exitCode: -1, workspaceLost: true };
@@ -157,7 +170,8 @@ export class WorkspaceObject extends DiskSandbox {
   }
 
   async spawn(command: string, options: ProcessOptions): Promise<WorkspaceProcess> {
-    return processRecord(await this.run("side-effecting", () => this.startProcess(command, options)) as never);
+    const processOptions = await this.withAssayRelayEnv(options);
+    return processRecord(await this.run("side-effecting", () => this.startProcess(command, processOptions)) as never);
   }
 
   async processInfo(id: string): Promise<WorkspaceProcess | null> {

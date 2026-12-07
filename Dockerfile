@@ -34,6 +34,10 @@ RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends \
       unzip xz-utils zip \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
+RUN apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends \
+      git bubblewrap \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Modern Python/user-tool path. Install uv as a small pair of static binaries;
 # uv-managed tools can live under /home/user and persist with workspace backups.
@@ -70,8 +74,25 @@ RUN rm -rf /home/user && mkdir -p /home/user
 # Point XDG-aware CLIs at /home/user/.config so their state is part of the
 # user workspace and its Sandbox snapshots instead of /root's container layer.
 # /home/user/.local/bin is where uv-managed user tools live (persists via snapshots).
+ENV BUN_INSTALL=/home/user/.local
 ENV PATH=/home/user/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ENV XDG_CONFIG_HOME=/home/user/.config
+
+RUN printf '%s\n' \
+  '#!/bin/sh' \
+  'set -eu' \
+  'mkdir -p /home/user/.local/bin' \
+  'export BUN_INSTALL=/home/user/.local' \
+  'export PATH="/home/user/.local/bin:$PATH"' \
+  'if ! command -v bun >/dev/null 2>&1; then' \
+  '  curl -fsSL https://bun.sh/install | bash >/dev/null' \
+  'fi' \
+  'if ! command -v assay >/dev/null 2>&1 && [ -n "${ASSAY_CLI_PKG:-}" ]; then' \
+  '  bun add -g "$ASSAY_CLI_PKG" >/dev/null' \
+  'fi' \
+  'command -v git >/dev/null 2>&1 && command -v bwrap >/dev/null 2>&1 && command -v bun >/dev/null 2>&1' \
+  > /usr/local/bin/myax-ensure-assay \
+  && chmod 0755 /usr/local/bin/myax-ensure-assay
 
 # Default shell prompt. ENV ACCESS_EMAIL is injected per-session by the Worker
 # (see workspace.ts) so the shell shows the actual authenticated user, e.g.

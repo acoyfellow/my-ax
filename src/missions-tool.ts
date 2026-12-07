@@ -77,6 +77,8 @@ export const MISSION_TOOL: ToolDef = {
       proofCommand: { type: "string", description: "Exact proof command executed for verify_complete." },
       exitCode: { type: "number", description: "Process exit code (must be 0 for passed=true)." },
       evidenceSha256: { type: "string", description: "Optional SHA-256 hex digest of proofOutput for tamper verification." },
+      chainDigest: { type: "string", description: "Optional Assay receipt chainDigest (from assay_status or assay.json) for verifier='assay'." },
+      kilnClean: { type: "boolean", description: "Optional Kiln diff anti-cheat verdict when modifying tests (false rejects completion)." },
       checks: {
         type: "array",
         items: {

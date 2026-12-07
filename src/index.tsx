@@ -37,6 +37,7 @@ import { registerJobRoutes } from "./routes/jobs";
 import { registerMcpRoutes } from "./routes/mcp";
 import { registerBrowserRoutes } from "./routes/browser";
 import { registerHookCallerRoutes, registerHookOwnerRoutes } from "./routes/hooks";
+import { registerAssayRelayRoutes } from "./routes/assay-relay";
 import { registerAttentionRoutes } from "./routes/attention";
 import { registerCheckInRoutes } from "./routes/check-in";
 import { registerSystemRoutes } from "./routes/system";
@@ -217,6 +218,7 @@ app.get("/api/version", (c) => deploymentVersionResponse(
 ));
 
 registerHookCallerRoutes(app);
+registerAssayRelayRoutes(app);
 
 // Cloudflare Access in front of EVERYTHING that matters.
 app.use("/api/*", accessMiddleware());

@@ -10,8 +10,25 @@ import type { Env } from "./types";
 
 type ConnectorAgentState = { identity?: AccessIdentity; tokenDigests?: Record<string, string> };
 
+export const ASSAY_EXPECTED_TOOLS = [
+  "assay_start",
+  "assay_status",
+  "assay_warden_check",
+  "assay_lessons_match",
+  "assay_dispatch_spore",
+] as const;
+
+export const ASSAY_RETIRED_TOOLS = [
+  "terraloop_arm",
+  "terraloop_lock",
+  "terraloop_gate",
+  "terraloop_status",
+  "terraloop_override",
+  "accrete_run",
+] as const;
+
 const TRANSIENT_MCP_DISCONNECT_RE =
-  /\b(not connected|transport closed|connection closed|session expired|econnreset|broken pipe|socket closed|stream closed|server disconnected)\b/i;
+  /\b(not connected|transport closed|connection closed|session expired|session not found|unknown session|invalid session|mcp-session-id|econnreset|broken pipe|socket closed|stream closed|server disconnected)\b/i;
 
 export function isTransientMcpDisconnectError(err: unknown): boolean {
   if (err instanceof DOMException && err.name === "AbortError") return false;

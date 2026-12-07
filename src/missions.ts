@@ -163,6 +163,8 @@ export interface MissionProofReceipt {
   exitCode?: number;
   verifier?: MissionProofVerifier;
   evidenceSha256?: string;
+  chainDigest?: string;
+  kilnClean?: boolean;
   checks?: MissionProofCheck[];
 }
 
@@ -204,6 +206,16 @@ export function parseMissionProofReceipt(raw: Record<string, unknown>): MissionP
     : typeof source.evidenceHash === "string"
       ? source.evidenceHash.trim()
       : undefined;
+  const chainDigest = typeof source.chainDigest === "string"
+    ? source.chainDigest.trim()
+    : typeof source.chain_digest === "string"
+      ? source.chain_digest.trim()
+      : undefined;
+  const kilnClean = typeof source.kilnClean === "boolean"
+    ? source.kilnClean
+    : typeof source.kiln_clean === "boolean"
+      ? source.kiln_clean
+      : undefined;
   const checks = Array.isArray(source.checks)
     ? source.checks
         .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object" && !Array.isArray(item)))
@@ -213,10 +225,18 @@ export function parseMissionProofReceipt(raw: Record<string, unknown>): MissionP
           ...(typeof item.output === "string" ? { output: item.output.slice(0, 400) } : {}),
         }))
     : undefined;
-  if (command === undefined && exitCode === undefined && verifier === undefined && evidenceSha256 === undefined && checks === undefined) {
+  if (
+    command === undefined &&
+    exitCode === undefined &&
+    verifier === undefined &&
+    evidenceSha256 === undefined &&
+    chainDigest === undefined &&
+    kilnClean === undefined &&
+    checks === undefined
+  ) {
     return undefined;
   }
-  return { command, exitCode, verifier, evidenceSha256, checks };
+  return { command, exitCode, verifier, evidenceSha256, chainDigest, kilnClean, checks };
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -281,6 +301,35 @@ export async function evaluateMissionProofReceipt(
     }
   }
 
+  if (receipt?.chainDigest !== undefined) {
+    const cleanChain = receipt.chainDigest.trim().toLowerCase().replace(/^sha256:/, "");
+    if (!/^[0-9a-f]{16,128}$/.test(cleanChain)) {
+      return {
+        ok: false,
+        reason: "Proof receipt chainDigest must be a valid hex digest (at least 16 hex chars)",
+        verifier,
+        digest: fullDigest,
+        exitCode: receipt.exitCode ?? null,
+        checkCount: receipt.checks?.length ?? 0,
+        passedChecks: (receipt.checks ?? []).filter((c) => c.passed).length,
+        formattedOutput: trimmed,
+      };
+    }
+  }
+
+  if (receipt?.kilnClean === false) {
+    return {
+      ok: false,
+      reason: "Proof receipt rejected by Kiln diff anti-cheat (kilnClean=false)",
+      verifier,
+      digest: fullDigest,
+      exitCode: receipt.exitCode ?? null,
+      checkCount: receipt.checks?.length ?? 0,
+      passedChecks: (receipt.checks ?? []).filter((c) => c.passed).length,
+      formattedOutput: trimmed,
+    };
+  }
+
   const checks = Array.isArray(receipt?.checks) ? receipt.checks : [];
   if (receipt?.checks !== undefined) {
     if (checks.length === 0) {
@@ -312,11 +361,15 @@ export async function evaluateMissionProofReceipt(
 
   const machineVerifier = verifier !== "manual";
   const hasMachineSignal =
-    receipt?.exitCode === 0 || checks.length > 0 || Boolean(receipt?.command?.trim()) || Boolean(receipt?.evidenceSha256?.trim());
+    receipt?.exitCode === 0 ||
+    checks.length > 0 ||
+    Boolean(receipt?.command?.trim()) ||
+    Boolean(receipt?.evidenceSha256?.trim()) ||
+    Boolean(receipt?.chainDigest?.trim());
   if (machineVerifier && !hasMachineSignal) {
     return {
       ok: false,
-      reason: `Machine verifier '${verifier}' requires exitCode=0, checks, command, or evidenceSha256`,
+      reason: `Machine verifier '${verifier}' requires exitCode=0, checks, command, evidenceSha256, or chainDigest`,
       verifier,
       digest: fullDigest,
       exitCode: null,
@@ -326,10 +379,13 @@ export async function evaluateMissionProofReceipt(
     };
   }
 
+  const cleanChain = receipt?.chainDigest?.trim().toLowerCase().replace(/^sha256:/, "");
   const metaParts = [
     `sha256=${shortDigest}`,
     `verifier=${verifier}`,
     ...(receipt?.exitCode !== undefined ? [`exit=${receipt.exitCode}`] : []),
+    ...(cleanChain ? [`chain=${cleanChain.slice(0, 16)}`] : []),
+    ...(receipt?.kilnClean === true ? [`kiln=clean`] : []),
     ...(checks.length > 0 ? [`checks=${checks.length}/${checks.length}`] : []),
     ...(receipt?.command?.trim() ? [`cmd=${receipt.command.trim().slice(0, 120)}`] : []),
   ];
@@ -1093,10 +1149,14 @@ export function buildMissionTickPrompt(row: MissionRow, tickNumber: number, trig
     `Budget: $${Number(row.spent_usd).toFixed(2)} / $${Number(row.budget_usd).toFixed(2)} spent`,
     row.last_receipt ? `Previous receipt: ${row.last_receipt}` : null,
     "",
+    "Execution Modes (Mission is the ONLY durable outer loop — NEVER run assay CLI inside a Spore cell):",
+    "- Mode A (zero-container / Worker / JS work): call assay_lessons_match first -> fan out 2-3 spawn_child agents (each gets its own isolated per-session spore cell) -> grade candidate diffs via assay_dispatch_spore (or assay_warden_check + assay_status) -> promote winner.",
+    "- Mode B (full git repo / real toolchain work): run assay CLI inside My AX Workspace Sandbox (workspace.exec; run myax-ensure-assay if needed; metered via ASSAY_UPSTREAM_URL + ASSAY_RELAY_TOKEN) so assay packs N isolated worktree attempts and returns ONE verified branch + assay.json receipt.",
+    "",
     "Instructions:",
-    "1. Advance the mission by one concrete, verifiable step using your tools (including amber, assay, accrete, personal_app, computer, or sandbox tools as needed).",
+    "1. Advance the mission by one concrete, verifiable step using Mode A (Spore + AssayDO MCP) or Mode B (Sandbox + assay CLI), plus amber, accrete, personal_app, or computer tools as needed.",
     "2. If a real human decision is required, call ask_user AND call mission(action='record_tick', id='" + row.id + "', status='waiting_decision', decisionId='<decisionId from ask_user>', summary='...').",
-    "3. When the gate is satisfied with real proof output, call mission(action='verify_complete', id='" + row.id + "', passed=true, summary='...', proofOutput='...').",
+    "3. When the gate is satisfied with real machine proof, call mission(action='verify_complete', id='" + row.id + "', passed=true, verifier='assay'|'spock'|'semguard'|'command'|'test', exitCode=0, evidenceSha256='<sha256>' or chainDigest='<assay chainDigest>', summary='...', proofOutput='...'). Include kilnClean=true when modifying tests.",
     "4. Otherwise call mission(action='record_tick', id='" + row.id + "', status='ok', summary='...', proofOutput='...') with what changed this tick.",
   ].filter((line): line is string => line !== null);
   return lines.join("\n");
