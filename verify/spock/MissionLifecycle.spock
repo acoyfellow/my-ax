@@ -75,7 +75,15 @@ impl State {
         Self {
             ..self,
             status: WaitingDecision,
-            alarm_active: false,
+            alarm_active: true,
+        }
+    }
+
+    action watchdog_heartbeat(self) -> State {
+        require self.status == WaitingDecision;
+        require self.alarm_active;
+        Self {
+            ..self,
         }
     }
 
@@ -148,6 +156,7 @@ impl State {
             self.tick(),
             self.budget_exhaust(),
             self.request_decision(),
+            self.watchdog_heartbeat(),
             self.resume_from_decision(),
             self.halt(),
             self.resume_from_halt(),
@@ -169,8 +178,12 @@ impl State {
         self.status == Done ==> self.proof_verified
     }
 
-    fn alarm_only_while_running(self) -> Bool {
-        self.alarm_active ==> self.status == Running
+    fn alarm_only_while_active(self) -> Bool {
+        self.alarm_active ==> (self.status == Running || self.status == WaitingDecision)
+    }
+
+    fn waiting_decision_keeps_watchdog_alarm(self) -> Bool {
+        self.status == WaitingDecision ==> self.alarm_active
     }
 
     fn ticks_within_budget(self) -> Bool {
@@ -200,7 +213,8 @@ model bounded {
     invariants = [
         State::running_requires_locked_contract,
         State::done_requires_verified_proof,
-        State::alarm_only_while_running,
+        State::alarm_only_while_active,
+        State::waiting_decision_keeps_watchdog_alarm,
         State::ticks_within_budget,
     ];
     step_properties = [
@@ -219,7 +233,8 @@ model unbounded_proof {
     invariants = [
         State::running_requires_locked_contract,
         State::done_requires_verified_proof,
-        State::alarm_only_while_running,
+        State::alarm_only_while_active,
+        State::waiting_decision_keeps_watchdog_alarm,
         State::ticks_within_budget,
     ];
     deadlock = false;

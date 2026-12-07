@@ -59,6 +59,7 @@ export function registerMissionRoutes(app: Hono<AppEnv>) {
         maxTicks: typeof body.maxTicks === "number" ? body.maxTicks : undefined,
         budgetUsd: typeof body.budgetUsd === "number" ? body.budgetUsd : undefined,
         sessionId: typeof body.sessionId === "string" ? body.sessionId : null,
+        parentSessionId: typeof body.parentSessionId === "string" ? body.parentSessionId : null,
       });
       return c.json<ApiResponse>(
         {
@@ -114,6 +115,7 @@ export function registerMissionRoutes(app: Hono<AppEnv>) {
     try {
       const mission = await startMission(c.env, email, c.req.param("id"), {
         scheduleAlarm: body.scheduleAlarm === false ? false : true,
+        parentSessionId: typeof body.parentSessionId === "string" ? body.parentSessionId : null,
       });
       return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { mission }, next_actions: [] });
     } catch (err) {

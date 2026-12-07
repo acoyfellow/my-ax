@@ -1,6 +1,7 @@
 import type { AccessIdentity } from "./auth";
 import { getUserAgent } from "./agent-stub";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
+import { updateRunBoundsJson, type RunStoreDb } from "./domain/Run/Run.store";
 import { notifyOwner } from "./notify";
 import type { Env } from "./types";
 
@@ -48,6 +49,7 @@ export interface MissionRow {
   budget_usd: number;
   spent_usd: number;
   session_id: string | null;
+  parent_session_id?: string | null;
   schedule_id: string | null;
   last_decision_id: string | null;
   last_receipt: string;
@@ -88,6 +90,7 @@ export interface MissionView {
   budgetUsd: number;
   spentUsd: number;
   sessionId: string | null;
+  parentSessionId?: string | null;
   scheduleId: string | null;
   lastDecisionId: string | null;
   decisionHref?: string | null;
@@ -133,6 +136,7 @@ export interface CreateMissionInput {
   maxTicks?: number;
   budgetUsd?: number;
   sessionId?: string | null;
+  parentSessionId?: string | null;
 }
 
 export interface LockMissionInput {
@@ -386,6 +390,11 @@ export function clampCadenceSecs(value: unknown, fallback = 180): number {
   return Math.max(MIN_CADENCE_SECS, Math.min(MAX_CADENCE_SECS, n));
 }
 
+export function missionWatchdogCadenceSecs(cadenceSecs: number): number {
+  const base = clampCadenceSecs(cadenceSecs, 180);
+  return Math.min(MAX_CADENCE_SECS, Math.max(base * 3, 600));
+}
+
 export function clampMaxTicks(value: unknown, fallback = 40): number {
   const n = typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : fallback;
   return Math.max(MIN_TICKS, Math.min(MAX_TICKS, n));
@@ -435,15 +444,20 @@ function parseScopeJson(raw: string): string[] {
   }
 }
 
-export function missionDecisionHref(sessionId: string | null, decisionId: string | null): string | null {
+export function missionDecisionHref(
+  sessionId: string | null,
+  decisionId: string | null,
+  parentSessionId?: string | null,
+): string | null {
   const id = typeof decisionId === "string" ? decisionId.trim() : "";
   if (!id) return null;
-  const sid = typeof sessionId === "string" ? sessionId.trim() : "";
-  if (sid) return `/?session=${encodeURIComponent(sid)}&decision=${encodeURIComponent(id)}`;
+  const preferred = (typeof parentSessionId === "string" ? parentSessionId.trim() : "") || (typeof sessionId === "string" ? sessionId.trim() : "");
+  if (preferred) return `/?session=${encodeURIComponent(preferred)}&decision=${encodeURIComponent(id)}`;
   return `/api/decisions/${encodeURIComponent(id)}?page=1`;
 }
 
 export function missionRowToView(row: MissionRow): MissionView {
+  const parentSessionId = row.parent_session_id ?? null;
   return {
     id: row.id,
     title: row.title,
@@ -460,9 +474,10 @@ export function missionRowToView(row: MissionRow): MissionView {
     budgetUsd: Number(row.budget_usd),
     spentUsd: Number(row.spent_usd),
     sessionId: row.session_id,
+    parentSessionId,
     scheduleId: row.schedule_id,
     lastDecisionId: row.last_decision_id,
-    decisionHref: missionDecisionHref(row.session_id, row.last_decision_id),
+    decisionHref: missionDecisionHref(row.session_id, row.last_decision_id, parentSessionId),
     lastReceipt: row.last_receipt,
     lastError: row.last_error,
     nextTickAt: row.next_tick_at,
@@ -597,9 +612,10 @@ async function readMissionPendingDecision(
   ownerEmail: string,
   decisionId: string | null,
   fallbackSessionId: string | null,
+  parentSessionId: string | null = null,
 ): Promise<MissionPendingDecision | null> {
   const email = ownerEmail.toLowerCase();
-  const targetId = decisionId?.trim() || (await findLatestOpenDecisionId(env, email, [fallbackSessionId]));
+  const targetId = decisionId?.trim() || (await findLatestOpenDecisionId(env, email, [fallbackSessionId, parentSessionId]));
   if (!targetId) return null;
   try {
     const row = await env.DB.prepare(
@@ -607,13 +623,17 @@ async function readMissionPendingDecision(
         WHERE id = ? AND owner_email = ? LIMIT 1`,
     ).bind(targetId, email).first<{ id: string; session_id: string | null; status: string; bounds_json: string }>();
     if (!row) return null;
-    const parsed = JSON.parse(row.bounds_json) as { question?: unknown; options?: unknown; sessionId?: unknown };
+    const parsed = JSON.parse(row.bounds_json) as { question?: unknown; options?: unknown; sessionId?: unknown; parentSessionId?: unknown };
     const question = typeof parsed.question === "string" ? parsed.question.trim() : "";
     const options = Array.isArray(parsed.options)
       ? parsed.options.map((opt) => String(opt).trim()).filter(Boolean)
       : [];
     const sid = (typeof parsed.sessionId === "string" && parsed.sessionId.trim()) || row.session_id || fallbackSessionId;
-    const href = missionDecisionHref(sid, row.id) ?? `/api/decisions/${encodeURIComponent(row.id)}?page=1`;
+    const parentSid =
+      (typeof parentSessionId === "string" && parentSessionId.trim()) ||
+      (typeof parsed.parentSessionId === "string" && parsed.parentSessionId.trim()) ||
+      null;
+    const href = missionDecisionHref(sid, row.id, parentSid) ?? `/api/decisions/${encodeURIComponent(row.id)}?page=1`;
     return {
       id: row.id,
       question,
@@ -624,6 +644,75 @@ async function readMissionPendingDecision(
     };
   } catch {
     return null;
+  }
+}
+
+async function writeMissionParentSession(
+  env: Env,
+  ownerEmail: string,
+  missionId: string,
+  parentSessionId: string | null | undefined,
+): Promise<void> {
+  const parent = typeof parentSessionId === "string" ? parentSessionId.trim() : "";
+  if (!parent) return;
+  try {
+    await env.DB.prepare(
+      `UPDATE missions SET parent_session_id = ? WHERE id = ? AND owner_email = ?`,
+    ).bind(parent, missionId, ownerEmail.toLowerCase()).run();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.includes("no such column")) {
+      console.error("mission_parent_session_update_failed", { missionId, err: msg });
+    }
+  }
+}
+
+async function attachDecisionToMissionParentSession(
+  env: Env,
+  ownerEmail: string,
+  decisionId: string | null,
+  parentSessionId: string | null | undefined,
+  missionId: string,
+): Promise<void> {
+  const did = typeof decisionId === "string" ? decisionId.trim() : "";
+  const parent = typeof parentSessionId === "string" ? parentSessionId.trim() : "";
+  if (!did || !parent) return;
+  const email = ownerEmail.toLowerCase();
+  try {
+    const row = await env.DB.prepare(
+      `SELECT bounds_json FROM runs WHERE id = ? AND owner_email = ? LIMIT 1`,
+    ).bind(did, email).first<{ bounds_json: string }>();
+    if (!row?.bounds_json) return;
+    const parsed = JSON.parse(row.bounds_json) as Record<string, unknown>;
+    if (parsed.parentSessionId === parent && parsed.missionId === missionId) return;
+    const nextBounds = { ...parsed, parentSessionId: parent, missionId };
+    await updateRunBoundsJson(env.DB as unknown as RunStoreDb, did, email, JSON.stringify(nextBounds));
+  } catch {
+    return;
+  }
+}
+
+async function announceToParentSession(
+  env: Env,
+  ownerEmail: string,
+  row: Pick<MissionRow, "id" | "session_id" | "parent_session_id">,
+  message: string,
+  idempotencyKey: string,
+): Promise<boolean> {
+  const parent = typeof row.parent_session_id === "string" ? row.parent_session_id.trim() : "";
+  if (!parent || parent === row.session_id || !env.USER_AGENT) return false;
+  try {
+    const { sessionControl } = await import("./session-control");
+    const control = await sessionControl(
+      env,
+      { email: ownerEmail.toLowerCase(), sub: `mission:${ownerEmail.toLowerCase()}` } as AccessIdentity,
+      parent,
+    );
+    await control.inject(message, idempotencyKey);
+    return true;
+  } catch (err) {
+    console.error("mission_parent_session_announce_failed", { missionId: row.id, parentSessionId: parent, err: String(err) });
+    return false;
   }
 }
 
@@ -639,16 +728,19 @@ export async function linkDecisionToSessionMission(
   if (!sid || !did) return null;
   try {
     const row = await env.DB.prepare(
-      `SELECT id FROM missions
+      `SELECT * FROM missions
         WHERE owner_email = ? AND session_id = ?
           AND status IN ('running', 'waiting_decision', 'verifying', 'armed')
         ORDER BY updated_at DESC LIMIT 1`,
-    ).bind(email, sid).first<{ id: string }>();
+    ).bind(email, sid).first<MissionRow>();
     if (!row?.id) return null;
     const now = new Date().toISOString();
     await env.DB.prepare(
       `UPDATE missions SET last_decision_id = ?, updated_at = ? WHERE id = ? AND owner_email = ?`,
     ).bind(did, now, row.id, email).run();
+    if (row.parent_session_id) {
+      await attachDecisionToMissionParentSession(env, email, did, row.parent_session_id, row.id);
+    }
     return row.id;
   } catch {
     return null;
@@ -664,8 +756,8 @@ export async function getMissionWithTicks(
   const raw = await getMissionRow(env, email, id);
   if (!raw) return null;
   let row = await syncMissionSpend(env, raw);
-  if (row.status === "waiting_decision" && !row.last_decision_id && row.session_id) {
-    const openId = await findLatestOpenDecisionId(env, email, [row.session_id]);
+  if (row.status === "waiting_decision" && !row.last_decision_id && (row.session_id || row.parent_session_id)) {
+    const openId = await findLatestOpenDecisionId(env, email, [row.session_id, row.parent_session_id]);
     if (openId) {
       await env.DB.prepare(
         `UPDATE missions SET last_decision_id = ? WHERE id = ? AND owner_email = ?`,
@@ -673,9 +765,12 @@ export async function getMissionWithTicks(
       row = { ...row, last_decision_id: openId };
     }
   }
+  if (row.status === "waiting_decision" && row.last_decision_id && row.parent_session_id) {
+    await attachDecisionToMissionParentSession(env, email, row.last_decision_id, row.parent_session_id, row.id);
+  }
   const pendingDecision =
     row.status === "waiting_decision" || row.last_decision_id
-      ? await readMissionPendingDecision(env, email, row.last_decision_id, row.session_id)
+      ? await readMissionPendingDecision(env, email, row.last_decision_id, row.session_id, row.parent_session_id ?? null)
       : null;
   const ticks = await listMissionTicks(env, email, id, 30);
   return { mission: missionRowToView(row), ticks, pendingDecision };
@@ -721,6 +816,10 @@ export async function createMission(env: Env, ownerEmail: string, input: CreateM
     now,
     now,
   ).run();
+
+  if (input.parentSessionId) {
+    await writeMissionParentSession(env, email, id, input.parentSessionId);
+  }
 
   const created = await getMissionRow(env, email, id);
   if (!created) throw new Error("Failed to read created mission");
@@ -808,7 +907,7 @@ export async function startMission(
   env: Env,
   ownerEmail: string,
   id: string,
-  options: { scheduleAlarm?: boolean } = {},
+  options: { scheduleAlarm?: boolean; parentSessionId?: string | null } = {},
 ): Promise<MissionView> {
   const email = ownerEmail.toLowerCase();
   const row = await getMissionRow(env, email, id);
@@ -825,6 +924,9 @@ export async function startMission(
 
   await cancelScheduleBestEffort(env, email, row.schedule_id);
   const sessionId = await ensureMissionSession(env, row);
+  if (options.parentSessionId && !row.parent_session_id) {
+    await writeMissionParentSession(env, email, id, options.parentSessionId);
+  }
 
   let scheduleId: string | null = null;
   if (options.scheduleAlarm !== false && env.USER_AGENT) {
@@ -877,12 +979,21 @@ export async function haltMission(
   ).bind(reason.slice(0, 600), now, id, email).run();
 
   if (options.notify) {
+    const targetSessionId = row.parent_session_id || row.session_id;
+    const href = targetSessionId ? `/?session=${encodeURIComponent(targetSessionId)}` : `/missions/${row.id}/board`;
+    await announceToParentSession(
+      env,
+      email,
+      row,
+      `[Mission halted: ${row.title} (${row.id})]\n${reason.slice(0, 400)}\nBoard: /missions/${row.id}/board`,
+      `mission:halt:${row.id}:${row.ticks_used}`,
+    );
     await notifyOwner(env, email, {
       kind: "job.complete",
       title: `Mission halted: ${row.title}`,
       body: reason.slice(0, 240),
-      sessionId: row.session_id ?? undefined,
-      href: row.session_id ? `/sessions/${row.session_id}` : `/missions/${row.id}/board`,
+      sessionId: targetSessionId ?? undefined,
+      href,
       dedupeKey: `mission:halt:${row.id}:${row.ticks_used}`,
     }).catch(() => undefined);
   }
@@ -922,6 +1033,8 @@ export async function tickMission(
 ): Promise<{
   ok: boolean;
   halted?: boolean;
+  watchdog?: boolean;
+  resumed?: boolean;
   reason?: string;
   mission: MissionView;
   tick?: MissionTickView;
@@ -930,7 +1043,55 @@ export async function tickMission(
   const email = ownerEmail.toLowerCase();
   const raw = await getMissionRow(env, email, id);
   if (!raw) throw new Error(`Mission ${id} not found`);
-  const row = await syncMissionSpend(env, raw);
+  let row = await syncMissionSpend(env, raw);
+
+  if (row.status === "waiting_decision") {
+    const pending = await readMissionPendingDecision(
+      env,
+      email,
+      row.last_decision_id,
+      row.session_id,
+      row.parent_session_id ?? null,
+    );
+    if (pending && !pending.open) {
+      const resumedView = await startMission(env, email, id, { scheduleAlarm: options.dispatchTurn !== false });
+      const fresh = await getMissionRow(env, email, id);
+      if (!fresh) {
+        return { ok: true, resumed: true, mission: resumedView };
+      }
+      row = fresh;
+    } else {
+      const watchdogSecs = missionWatchdogCadenceSecs(row.cadence_secs);
+      const now = new Date();
+      const nextTickAt = new Date(now.getTime() + watchdogSecs * 1000).toISOString();
+      await env.DB.prepare(
+        `UPDATE missions SET next_tick_at = ?, updated_at = ? WHERE id = ? AND owner_email = ?`,
+      ).bind(nextTickAt, now.toISOString(), row.id, email).run();
+      const targetSessionId = row.parent_session_id || row.session_id;
+      const decisionId = pending?.id ?? row.last_decision_id;
+      const href =
+        missionDecisionHref(row.session_id, decisionId, row.parent_session_id ?? null) ??
+        (targetSessionId ? `/?session=${encodeURIComponent(targetSessionId)}` : `/missions/${row.id}/board`);
+      const pingBucket = Math.floor(now.getTime() / (watchdogSecs * 1000));
+      await notifyOwner(env, email, {
+        kind: "job.needs_input",
+        title: `Still waiting on decision: ${row.title}`,
+        body: (pending?.question || row.last_receipt || "Mission watchdog heartbeat — decision still open.").slice(0, 240),
+        sessionId: targetSessionId ?? undefined,
+        href,
+        ...(pending?.open && pending.options.length >= 2 ? { decision: { id: pending.id, options: pending.options } } : {}),
+        dedupeKey: `mission:watchdog:${row.id}:${decisionId ?? "open"}:${pingBucket}`,
+      }).catch(() => undefined);
+      const updatedWatchdog = await getMissionRow(env, email, id);
+      return {
+        ok: true,
+        watchdog: true,
+        reason: "Decision still open; watchdog alarm active",
+        mission: missionRowToView(updatedWatchdog ?? { ...row, next_tick_at: nextTickAt }),
+      };
+    }
+  }
+
   if (row.status !== "running") {
     return {
       ok: false,
@@ -1053,23 +1214,84 @@ export async function recordMissionTickOutcome(
   if (input.status === "waiting_decision") {
     nextStatus = "waiting_decision";
     if (!resolvedDecisionId) {
-      resolvedDecisionId = await findLatestOpenDecisionId(env, email, [row.session_id, input.fallbackSessionId]);
+      resolvedDecisionId = await findLatestOpenDecisionId(env, email, [
+        row.session_id,
+        row.parent_session_id,
+        input.fallbackSessionId,
+      ]);
     }
-    await cancelScheduleBestEffort(env, email, row.schedule_id);
-    scheduleId = null;
-    nextTickAt = null;
-    const effectiveSessionId = row.session_id ?? input.fallbackSessionId ?? null;
+    if (resolvedDecisionId && row.parent_session_id) {
+      await attachDecisionToMissionParentSession(env, email, resolvedDecisionId, row.parent_session_id, row.id);
+    }
+    const watchdogSecs = missionWatchdogCadenceSecs(row.cadence_secs);
+    nextTickAt = new Date(Date.now() + watchdogSecs * 1000).toISOString();
+    if (env.USER_AGENT) {
+      await cancelScheduleBestEffort(env, email, row.schedule_id);
+      try {
+        const ua = await getUserAgent(env, email);
+        const scheduled = await ua.scheduleMissionAlarm({
+          missionId: row.id,
+          ownerEmail: email,
+          cadenceSecs: watchdogSecs,
+        });
+        scheduleId = scheduled.id;
+      } catch (err) {
+        console.error("mission_watchdog_schedule_failed", { missionId: row.id, err: String(err) });
+      }
+    }
+    const pendingDecision = resolvedDecisionId
+      ? await readMissionPendingDecision(env, email, resolvedDecisionId, row.session_id, row.parent_session_id ?? null)
+      : null;
+    const effectiveSessionId = row.parent_session_id || row.session_id || input.fallbackSessionId || null;
     const targetHref =
-      missionDecisionHref(effectiveSessionId, resolvedDecisionId) ??
-      (effectiveSessionId ? `/sessions/${effectiveSessionId}` : `/missions/${row.id}/board`);
+      missionDecisionHref(row.session_id ?? input.fallbackSessionId ?? null, resolvedDecisionId, row.parent_session_id ?? null) ??
+      (effectiveSessionId ? `/?session=${encodeURIComponent(effectiveSessionId)}` : `/missions/${row.id}/board`);
+    await announceToParentSession(
+      env,
+      email,
+      row,
+      [
+        `[Mission waiting on your decision: ${row.title} (${row.id})]`,
+        pendingDecision?.question || summary || "Mission paused waiting for your decision.",
+        `Answer in this chat or on the board: ${targetHref}`,
+      ].join("\n"),
+      `mission:decision:${row.id}:${resolvedDecisionId ?? row.ticks_used}`,
+    );
     await notifyOwner(env, email, {
       kind: "job.needs_input",
       title: `Decision needed: ${row.title}`,
-      body: summary.slice(0, 240) || "Mission paused waiting for your decision.",
+      body: (pendingDecision?.question || summary || "Mission paused waiting for your decision.").slice(0, 240),
       sessionId: effectiveSessionId ?? undefined,
       href: targetHref,
+      ...(pendingDecision?.open && pendingDecision.options.length >= 2
+        ? { decision: { id: pendingDecision.id, options: pendingDecision.options } }
+        : {}),
       dedupeKey: `mission:decision:${row.id}:${resolvedDecisionId ?? row.ticks_used}`,
     }).catch(() => undefined);
+  } else if (input.status === "failed") {
+    const effectiveSessionId = row.parent_session_id || row.session_id || input.fallbackSessionId || null;
+    const href = effectiveSessionId ? `/?session=${encodeURIComponent(effectiveSessionId)}` : `/missions/${row.id}/board`;
+    await announceToParentSession(
+      env,
+      email,
+      row,
+      `[Mission tick failed: ${row.title} (${row.id})]\n${summary || "Tick failed."}\nBoard: /missions/${row.id}/board`,
+      `mission:tick_fail:${row.id}:${nextTicksUsed}`,
+    );
+    await notifyOwner(env, email, {
+      kind: "job.complete",
+      title: `Mission error: ${row.title}`,
+      body: (summary || "Mission tick reported an error.").slice(0, 240),
+      sessionId: effectiveSessionId ?? undefined,
+      href,
+      dedupeKey: `mission:tick_fail:${row.id}:${nextTicksUsed}`,
+    }).catch(() => undefined);
+    if (nextSpent >= row.budget_usd) {
+      nextStatus = "halted";
+      await cancelScheduleBestEffort(env, email, row.schedule_id);
+      scheduleId = null;
+      nextTickAt = null;
+    }
   } else if (nextSpent >= row.budget_usd) {
     nextStatus = "halted";
     await cancelScheduleBestEffort(env, email, row.schedule_id);
@@ -1170,12 +1392,21 @@ export async function verifyAndCompleteMission(
       ).bind(tickId, row.id, email, nextTicksUsed, summary || "Gate verified", recordedProof, Number(row.spent_usd), now, now).run();
     }
 
+    const targetSessionId = row.parent_session_id || row.session_id || input.fallbackSessionId || null;
+    const targetHref = targetSessionId ? `/?session=${encodeURIComponent(targetSessionId)}` : `/missions/${row.id}/board`;
+    await announceToParentSession(
+      env,
+      email,
+      row,
+      `[Mission done: ${row.title} (${row.id})]\n${(summary || recordedProof).slice(0, 600)}\nBoard: /missions/${row.id}/board`,
+      `mission:done:${row.id}`,
+    );
     await notifyOwner(env, email, {
       kind: "job.complete",
       title: `Mission done: ${row.title}`,
       body: (summary || recordedProof).slice(0, 240),
-      sessionId: row.session_id ?? undefined,
-      href: row.session_id ? `/sessions/${row.session_id}` : `/missions/${row.id}/board`,
+      sessionId: targetSessionId ?? undefined,
+      href: targetHref,
       dedupeKey: `mission:done:${row.id}`,
     }).catch(() => undefined);
   } else {
@@ -1206,7 +1437,7 @@ export async function scanDueMissions(env: Env): Promise<{ checked: number; tick
   const nowIso = new Date().toISOString();
   const due = await env.DB.prepare(
     `SELECT id, owner_email FROM missions
-      WHERE status = 'running' AND next_tick_at IS NOT NULL AND next_tick_at <= ?
+      WHERE status IN ('running', 'waiting_decision') AND next_tick_at IS NOT NULL AND next_tick_at <= ?
       ORDER BY next_tick_at ASC LIMIT 10`,
   ).bind(nowIso).all<{ id: string; owner_email: string }>();
   const rows = due.results ?? [];
@@ -1246,8 +1477,12 @@ export function renderMissionBoardHtml(
   const decisionHref =
     pendingDecision?.href ??
     mission.decisionHref ??
-    missionDecisionHref(mission.sessionId, mission.lastDecisionId) ??
-    (mission.sessionId ? `/?session=${encodeURIComponent(mission.sessionId)}` : null);
+    missionDecisionHref(mission.sessionId, mission.lastDecisionId, mission.parentSessionId ?? null) ??
+    (mission.parentSessionId
+      ? `/?session=${encodeURIComponent(mission.parentSessionId)}`
+      : mission.sessionId
+        ? `/?session=${encodeURIComponent(mission.sessionId)}`
+        : null);
   const decisionBannerHtml =
     mission.status === "waiting_decision"
       ? `<section class="decision-card" data-mission-decision-card="1">

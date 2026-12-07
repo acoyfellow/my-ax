@@ -67,7 +67,7 @@ function spockStateFromMission(m: MissionView, opts: { alarmActive?: boolean; pr
     status: spockStatus(m.status),
     contract_locked: Boolean(m.contractLocked),
     ticks_used: m.ticksUsed,
-    alarm_active: opts.alarmActive ?? m.status === "running",
+    alarm_active: opts.alarmActive ?? Boolean(m.scheduleId || m.nextTickAt),
     proof_verified: opts.proofVerified ?? m.status === "done",
   };
 }

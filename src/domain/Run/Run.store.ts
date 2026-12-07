@@ -104,3 +104,16 @@ export async function dismissRunRecords(db: RunStoreDb, ownerEmail: string, stat
     : await db.prepare("UPDATE runs SET dismissed_at = datetime('now') WHERE owner_email = ? AND dismissed_at IS NULL").bind(ownerEmail).run();
   return changed(result);
 }
+
+export async function updateRunBoundsJson(
+  db: RunStoreDb,
+  id: string,
+  ownerEmail: string,
+  boundsJson: string,
+): Promise<boolean> {
+  const result = await db
+    .prepare("UPDATE runs SET bounds_json = ? WHERE id = ? AND owner_email = ?")
+    .bind(boundsJson, id, ownerEmail)
+    .run();
+  return changed(result) > 0;
+}

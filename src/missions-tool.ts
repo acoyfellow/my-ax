@@ -117,6 +117,7 @@ export const MISSION_TOOL: ToolDef = {
           cadenceSecs: typeof args.cadenceSecs === "number" ? args.cadenceSecs : undefined,
           maxTicks: typeof args.maxTicks === "number" ? args.maxTicks : undefined,
           budgetUsd: typeof args.budgetUsd === "number" ? args.budgetUsd : undefined,
+          parentSessionId: ctx.sessionId,
         });
         if (args.pinToCanvas !== false) await pinMissionBoardToCanvas(ctx, mission);
         return JSON.stringify({ ok: true, kind: "mission", action: "created", mission });
@@ -141,7 +142,7 @@ export const MISSION_TOOL: ToolDef = {
         return JSON.stringify({ ok: true, kind: "mission", action: "locked", mission });
       }
       if (action === "start" || action === "resume") {
-        const mission = await startMission(ctx.env, email, id);
+        const mission = await startMission(ctx.env, email, id, { parentSessionId: ctx.sessionId });
         if (args.pinToCanvas !== false) await pinMissionBoardToCanvas(ctx, mission);
         return JSON.stringify({ ok: true, kind: "mission", action: "started", mission });
       }

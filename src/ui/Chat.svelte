@@ -1,5 +1,6 @@
 <script lang="ts">
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
+  import DecisionWidget from "./DecisionWidget.svelte";
   import { activeAppDocument } from "./portal";
   import { postSessionWithRetry, sessionCreateErrorMessage } from "./session-create";
   // Canonical conversation UI and browser runtime: transport recovery,
@@ -600,7 +601,14 @@
   let taskNow = $state(Date.now());
   let unreadWhileAway = $state(0);
   let scrollFollower: ScrollFollower | null = null;
-  let pendingDecision = $state<{ id: string; question: string; href: string } | null>(null);
+  let pendingDecision = $state<{
+    id: string;
+    question: string;
+    href: string;
+    options?: string[];
+    inline?: boolean;
+    missionId?: string | null;
+  } | null>(null);
   let dismissedDecisionId = $state<string | null>(null);
   let terminalOpen = $state(false);
 
@@ -4251,6 +4259,11 @@
       <span class="min-w-0"><strong class="text-brand">Needs your input</strong><span class="ml-2 text-fg-mut">{pendingDecision.question}</span></span>
       <span class="flex-none text-brand font-semibold pr-6">Go to decision</span>
     </a>
+    {#if pendingDecision.inline && Array.isArray(pendingDecision.options) && pendingDecision.options.length > 0}
+      <div class="mx-3 sm:mx-4 mt-2" data-mission-inline-decision={pendingDecision.id}>
+        <DecisionWidget decisionId={pendingDecision.id} options={pendingDecision.options} />
+      </div>
+    {/if}
     </div>
   {/if}
 

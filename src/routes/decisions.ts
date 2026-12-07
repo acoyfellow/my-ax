@@ -31,12 +31,16 @@ type DecisionBounds = {
   question: string;
   options: string[];
   sessionId: string;
+  parentSessionId?: string;
+  missionId?: string;
   rigInstanceId?: string;
   amberProgramId?: string;
   amberCallName?: "ask" | "change";
 };
 
 export interface CreateDecisionExtra {
+  parentSessionId?: string;
+  missionId?: string;
   rigInstanceId?: string;
   amberProgramId?: string;
   amberCallName?: "ask" | "change";
@@ -199,9 +203,49 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
     const sessionId = c.req.query("sessionId")?.trim() ?? "";
     if (!sessionId) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_SESSION", message: "sessionId is required" }, next_actions: [] }, 400);
     const email = c.get("identity").email.toLowerCase();
-    const row = await c.env.DB.prepare("SELECT id, task_summary, created_at FROM runs WHERE owner_email = ? AND session_id = ? AND status = 'open' AND json_extract(bounds_json, '$.surface') = 'decision' ORDER BY created_at DESC LIMIT 1")
-      .bind(email, sessionId).first<{ id: string; task_summary: string; created_at: string }>();
-    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { decision: row ? { id: row.id, question: row.task_summary, href: decisionThreadHref(sessionId, row.id), createdAt: row.created_at } : null }, next_actions: [] });
+    const row = await c.env.DB.prepare(
+      `SELECT id, session_id, task_summary, bounds_json, created_at
+         FROM runs
+        WHERE owner_email = ?
+          AND (session_id = ? OR json_extract(bounds_json, '$.parentSessionId') = ?)
+          AND status = 'open'
+          AND json_extract(bounds_json, '$.surface') = 'decision'
+        ORDER BY created_at DESC LIMIT 1`,
+    )
+      .bind(email, sessionId, sessionId)
+      .first<{ id: string; session_id: string | null; task_summary: string; bounds_json: string; created_at: string }>();
+    let decision: {
+      id: string;
+      question: string;
+      href: string;
+      createdAt: string;
+      options?: string[];
+      inline?: boolean;
+      missionId?: string | null;
+    } | null = null;
+    if (row) {
+      let options: string[] = [];
+      let missionId: string | null = null;
+      let isCrossSession = row.session_id !== sessionId;
+      try {
+        const parsed = JSON.parse(row.bounds_json) as Partial<DecisionBounds>;
+        if (Array.isArray(parsed.options)) options = parsed.options.map((item) => String(item));
+        if (typeof parsed.missionId === "string" && parsed.missionId.trim()) missionId = parsed.missionId.trim();
+        if (typeof parsed.sessionId === "string" && parsed.sessionId.trim()) {
+          isCrossSession = parsed.sessionId.trim() !== sessionId;
+        }
+      } catch {
+        options = [];
+      }
+      decision = {
+        id: row.id,
+        question: row.task_summary,
+        href: decisionThreadHref(sessionId, row.id),
+        createdAt: row.created_at,
+        ...(isCrossSession ? { inline: true, options, missionId } : {}),
+      };
+    }
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { decision }, next_actions: [] });
   });
 
   app.get("/api/decisions/:id/state", async (c) => {
@@ -315,6 +359,11 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
         }
         await (await sessionControl(c.env, c.get("identity"), bounds.sessionId)).inject(`[decision] In response to "${bounds.question}", I chose: ${choice}`, `decision:${id}`);
         await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S09_TOUCH, [bounds.sessionId, email]);
+        if (bounds.missionId) {
+          await import("../missions")
+            .then((mod) => mod.startMission(c.env, email, bounds.missionId!))
+            .catch(() => undefined);
+        }
       };
       const recorded = await Effect.runPromise(
         recordDecisionResponse({ id, email, question: bounds.question, choice }).pipe(

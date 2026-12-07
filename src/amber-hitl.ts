@@ -150,18 +150,20 @@ export async function surfaceAmberDecision(
     amberCallName: pending.callName,
   });
 
-  await import("./missions")
+  const linkedMissionId = await import("./missions")
     .then((mod) => mod.linkDecisionToSessionMission(env, email, sessionId, decision.id))
-    .catch(() => undefined);
+    .catch(() => null);
 
-  await ownerDeskUpsert(env, email, {
-    id: amberDeskCardId(pending.programId),
-    title: `Amber: ${pending.programId}`,
-    body: pending.question.slice(0, 280),
-    href: decision.href,
-    decisionHref: decision.href,
-    status: "pending",
-  }).catch(() => undefined);
+  if (!linkedMissionId) {
+    await ownerDeskUpsert(env, email, {
+      id: amberDeskCardId(pending.programId),
+      title: `Amber: ${pending.programId}`,
+      body: pending.question.slice(0, 280),
+      href: decision.href,
+      decisionHref: decision.href,
+      status: "pending",
+    }).catch(() => undefined);
+  }
 
   if (!decision.reused) {
     await notifyOwner(env, email, {
