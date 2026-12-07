@@ -129,6 +129,21 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
         } catch {
           // pi_spans is optional telemetry; never block session listing.
         }
+        try {
+          const tileIds = [...new Set(pinned.map((r) => (typeof r.tile_artifact_id === "string" ? r.tile_artifact_id : "")).filter(Boolean))];
+          if (tileIds.length > 0) {
+            const tilePlaceholders = tileIds.map(() => "?").join(", ");
+            const hashRows = await c.env.DB.prepare(
+              `SELECT id, source_hash FROM artifacts WHERE owner_email = ? AND id IN (${tilePlaceholders})`,
+            ).bind(email, ...tileIds).all<{ id: string; source_hash: string }>();
+            const hashMap = new Map((hashRows.results ?? []).map((item) => [item.id, item.source_hash]));
+            for (const row of pinned) {
+              const aid = typeof row.tile_artifact_id === "string" ? row.tile_artifact_id : "";
+              if (aid && hashMap.has(aid)) row.tile_artifact_hash = hashMap.get(aid) ?? null;
+            }
+          }
+        } catch {
+        }
       }
       const sessions = [...pinned, ...unpinned];
       for (const row of sessions as Array<Record<string, unknown>>) {
@@ -398,7 +413,21 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
   app.get("/api/sessions/:id/canvas", async (c) => {
     const board = await readSessionCanvas(c.env, c.get("identity"), c.req.param("id"));
     if (!board) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
-    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: board, next_actions: [] });
+    const artifactHashes: Record<string, string> = {};
+    try {
+      const widgetIds = [...new Set(board.cards.map((card) => (card.kind === "widget" && card.artifactId ? card.artifactId : "")).filter(Boolean))];
+      if (widgetIds.length > 0) {
+        const placeholders = widgetIds.map(() => "?").join(", ");
+        const email = c.get("identity").email.trim().toLowerCase();
+        const rows = await c.env.DB.prepare(
+          `SELECT id, source_hash FROM artifacts WHERE owner_email = ? AND id IN (${placeholders})`,
+        ).bind(email, ...widgetIds).all<{ id: string; source_hash: string }>();
+        for (const row of rows.results ?? []) {
+          if (row.id && row.source_hash) artifactHashes[row.id] = row.source_hash;
+        }
+      }
+    } catch {}
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { ...board, artifactHashes }, next_actions: [] });
   });
 
   app.put("/api/sessions/:id/canvas", async (c) => {

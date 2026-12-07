@@ -38,7 +38,8 @@ export function recordingAvailable(href: string, load: typeof fetch = (input, in
 // same as the Svelte/audio artifact routes below — a bare {36} char class also
 // accepted 36 hyphens or a wrong-boundary string.
 const INTERNAL_RASTER_ARTIFACT_RE = /^\/api\/artifacts\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const INTERNAL_SVELTE_ARTIFACT_RE = /^\/api\/artifacts\/([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/preview$/i;
+const INTERNAL_SVELTE_ARTIFACT_RE = /^\/api\/artifacts\/([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/preview(?:\?v=[0-9a-f]{8,64})?$/i;
+const SOURCE_HASH_RE = /^[0-9a-f]{8,64}$/i;
 const INTERNAL_AUDIO_MESSAGE_RE = /^\/api\/audio\/([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
 const INTERNAL_COMPUTER_PREVIEW_RE = /^\/api\/computers\/([a-z0-9][a-z0-9-]{0,62})\/screen\/(?:\?.*)?$/;
 const AUDIO_VOICES = new Set(["alloy", "echo", "fable", "onyx", "nova", "shimmer"]);
@@ -292,7 +293,11 @@ function svelteArtifactWidget(value: unknown): ToolResultWidget | null {
   const result = decoded as Record<string, unknown>;
   const match = typeof result.src === "string" ? result.src.match(INTERNAL_SVELTE_ARTIFACT_RE) : null;
   if (result.kind !== "svelte-artifact" || !match || typeof result.artifactId !== "string" || result.artifactId.toLowerCase() !== match[1].toLowerCase()) return null;
-  return { kind: "svelte-artifact", src: result.src as string, title: boundedText(result.title, 120) ?? "Interactive artifact", artifactId: result.artifactId };
+  let src = result.src as string;
+  if (!src.includes("?v=") && typeof result.sourceHash === "string" && SOURCE_HASH_RE.test(result.sourceHash)) {
+    src = `${src}?v=${result.sourceHash}`;
+  }
+  return { kind: "svelte-artifact", src, title: boundedText(result.title, 120) ?? "Interactive artifact", artifactId: result.artifactId };
 }
 
 function audioMessageWidget(value: unknown): ToolResultWidget | null {

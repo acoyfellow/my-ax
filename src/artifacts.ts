@@ -226,19 +226,36 @@ export async function deleteOwnedArtifact(env: Env, identity: AccessIdentity, id
   return true;
 }
 
-export async function readOwnedSvelteArtifact(env: Env, identity: AccessIdentity, id: string): Promise<SvelteArtifactManifest | null> {
+export type SvelteArtifactPreviewLookup =
+  | { status: "missing" }
+  | { status: "not-modified"; sourceHash: string }
+  | { status: "ok"; manifest: SvelteArtifactManifest };
+
+export async function readOwnedSvelteArtifactForPreview(
+  env: Env,
+  identity: AccessIdentity,
+  id: string,
+  ifNoneMatch?: string | null,
+): Promise<SvelteArtifactPreviewLookup> {
   const row = await getOwnedArtifactRow(env, identity, id);
-  if (!row || row.kind !== "svelte-widget") return null;
+  if (!row || row.kind !== "svelte-widget") return { status: "missing" };
+  const etag = `"${row.source_hash}"`;
+  if (ifNoneMatch && ifNoneMatch === etag) {
+    return { status: "not-modified", sourceHash: row.source_hash };
+  }
   const object = await bucket(env).get(row.storage_key);
-  if (!object) return null;
-  // object.json<T>() is a compile-time cast only. The manifest is rendered
-  // straight into HTML downstream (css/title/clientJs .replace()), so a stored
-  // object with a missing or non-string field would throw at render time.
-  // Validate every field at the trust boundary and fail closed instead.
+  if (!object) return { status: "missing" };
   let parsed: unknown;
-  try { parsed = await object.json(); } catch { return null; }
-  if (!isSvelteArtifactManifest(parsed) || parsed.id !== row.id || parsed.sourceHash !== row.source_hash) return null;
-  return parsed;
+  try { parsed = await object.json(); } catch { return { status: "missing" }; }
+  if (!isSvelteArtifactManifest(parsed) || parsed.id !== row.id || parsed.sourceHash !== row.source_hash) {
+    return { status: "missing" };
+  }
+  return { status: "ok", manifest: parsed };
+}
+
+export async function readOwnedSvelteArtifact(env: Env, identity: AccessIdentity, id: string): Promise<SvelteArtifactManifest | null> {
+  const lookup = await readOwnedSvelteArtifactForPreview(env, identity, id);
+  return lookup.status === "ok" ? lookup.manifest : null;
 }
 
 export async function deleteSessionArtifacts(env: Env, identity: AccessIdentity, sessionId: string): Promise<{ deleted: number }> {

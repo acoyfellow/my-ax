@@ -704,6 +704,17 @@ app.get("/offline", (c) => c.html(
 
 // Static assets — anonymous, served straight from /public via the ASSETS
 // binding. /sw.js must live at root scope so it can control the installed PWA.
+app.get("/static/svelte-rt/*", async (c) => {
+  const asset = await c.env.ASSETS.fetch(c.req.raw);
+  const headers = new Headers(asset.headers);
+  if (asset.ok) {
+    headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    headers.set("Access-Control-Allow-Origin", "*");
+    headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+    headers.set("X-Content-Type-Options", "nosniff");
+  }
+  return new Response(asset.body, { status: asset.status, headers });
+});
 app.get("/static/*", async (c) => c.env.ASSETS.fetch(c.req.raw));
 app.get("/favicon.ico", async (c) => c.env.ASSETS.fetch(c.req.raw));
 // The service worker script must NEVER be cached by the browser/PWA, or an

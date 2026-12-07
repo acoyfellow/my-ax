@@ -21,7 +21,7 @@ import { buildHonoSvelte } from "svelte-hono/build";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { VERSION as SVELTE_VERSION } from "svelte/compiler";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -32,7 +32,7 @@ const here = (p) => join(__dirname, p);
 // smoke tests or future archaeology.
 rmSync(here("build"), { recursive: true, force: true });
 for (const name of readdirSync(__dirname)) {
-  if (/\.ssr\.(?:mjs|css)$/.test(name) || name === "bundles.generated.ts" || name === "artifact-svelte-runtime.generated.ts") {
+  if (/\.ssr\.(?:mjs|css)$/.test(name) || name === "bundles.generated.ts" || name === "artifact-svelte-runtime.generated.ts" || name === "artifact-svelte-static.generated.ts") {
     rmSync(here(name), { force: true });
   }
 }
@@ -117,9 +117,13 @@ const artifactSvelteResult = await build({
   logLevel: "silent",
 });
 const artifactImportMap = {};
+const artifactStaticFiles = new Map();
 const fileMap = new Map(artifactSvelteResult.outputFiles.map((file) => [file.path.replace(/^\/virtual\//, ""), file.text]));
 const rewriteChunks = (source) => source.replace(/(["'])\.\/(chunk-[A-Za-z0-9_-]+\.js)\1/g, '$1__myax_svelte_$2$1');
-for (const [name, source] of fileMap.entries()) {
+const rtHasher = createHash("sha256");
+for (const [name, source] of [...fileMap.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+  rtHasher.update(name).update("\0").update(source).update("\0");
+  artifactStaticFiles.set(name, source);
   const rewritten = rewriteChunks(source);
   const dataUrl = `data:application/javascript;base64,${Buffer.from(rewritten, "utf8").toString("base64")}`;
   if (name.startsWith("chunk-")) {
@@ -129,9 +133,25 @@ for (const [name, source] of fileMap.entries()) {
     if (match) artifactImportMap[ARTIFACT_SVELTE_SPECS[Number(match[1])]] = dataUrl;
   }
 }
+const artifactRtTag = `${SVELTE_VERSION}-${rtHasher.digest("hex").slice(0, 8)}`;
+const artifactStaticBase = `/static/svelte-rt/${artifactRtTag}`;
+const staticRtRoot = here("../../public/static/svelte-rt");
+rmSync(staticRtRoot, { recursive: true, force: true });
+const staticRtDir = join(staticRtRoot, artifactRtTag);
+mkdirSync(staticRtDir, { recursive: true });
+const artifactStaticImportMap = {};
+for (const [name, source] of artifactStaticFiles.entries()) {
+  writeFileSync(join(staticRtDir, name), source);
+  const match = /^e(\d+)\.js$/.exec(name);
+  if (match) artifactStaticImportMap[ARTIFACT_SVELTE_SPECS[Number(match[1])]] = `${artifactStaticBase}/${name}`;
+}
+writeFileSync(
+  here("artifact-svelte-static.generated.ts"),
+  `export const ARTIFACT_SVELTE_VERSION = ${JSON.stringify(SVELTE_VERSION)};\nexport const ARTIFACT_SVELTE_STATIC_BASE = ${JSON.stringify(artifactStaticBase)};\nexport const ARTIFACT_SVELTE_STATIC_IMPORT_MAP: Record<string, string> = ${JSON.stringify(artifactStaticImportMap)};\n`,
+);
 writeFileSync(
   here("artifact-svelte-runtime.generated.ts"),
-  `export const ARTIFACT_SVELTE_VERSION = ${JSON.stringify(SVELTE_VERSION)};\nexport const ARTIFACT_SVELTE_IMPORT_MAP: Record<string, string> = ${JSON.stringify(artifactImportMap)};\n`,
+  `export const ARTIFACT_SVELTE_VERSION = ${JSON.stringify(SVELTE_VERSION)};\nexport const ARTIFACT_SVELTE_STATIC_BASE = ${JSON.stringify(artifactStaticBase)};\nexport const ARTIFACT_SVELTE_STATIC_IMPORT_MAP: Record<string, string> = ${JSON.stringify(artifactStaticImportMap)};\nexport const ARTIFACT_SVELTE_IMPORT_MAP: Record<string, string> = ${JSON.stringify(artifactImportMap)};\n`,
 );
 console.log(`✓ artifact-svelte-runtime.generated.ts ready (${Object.keys(artifactImportMap).length} self-hosted modules, svelte@${SVELTE_VERSION})`);
 
@@ -152,7 +172,7 @@ const LAZY_BUNDLES = [
   { id: "lazy-agent-settings", entry: here("AgentSettingsModal.svelte"), svelte: true },
   { id: "lazy-palette", entry: here("CommandPalette.svelte"), svelte: true },
   { id: "lazy-voice", entry: here("lazy-voice-entry.ts"), svelte: false },
-  { id: "artifact-runtime", entry: here("artifact-svelte-runtime.generated.ts"), svelte: false },
+  { id: "artifact-runtime", entry: here("artifact-svelte-static.generated.ts"), svelte: false },
 ];
 
 const extraBundleEntries = [];

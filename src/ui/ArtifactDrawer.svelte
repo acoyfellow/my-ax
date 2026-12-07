@@ -240,6 +240,11 @@
   }
 
   let fetchEpoch = 0;
+  let artifactHashes = $state<Record<string, string>>({});
+  function widgetCardPreviewSrc(artifactId: string): string {
+    const hash = artifactHashes[artifactId];
+    return `/api/artifacts/${encodeURIComponent(artifactId)}/preview?inline=1${hash ? `&v=${encodeURIComponent(hash)}` : ""}`;
+  }
   async function loadSessionCanvas(sessionId: string | null) {
     const epoch = ++fetchEpoch;
     picker = null;
@@ -249,6 +254,7 @@
 
     if (!sessionId) {
       cards = [];
+      artifactHashes = {};
       loading = false;
       return;
     }
@@ -261,15 +267,20 @@
       if (epoch !== fetchEpoch) return;
       if (!response.ok) {
         cards = [];
+        artifactHashes = {};
         return;
       }
       const body = (await response.json().catch(() => null)) as {
-        result?: { cards?: unknown };
+        result?: { cards?: unknown; artifactHashes?: Record<string, string> };
       } | null;
       if (epoch !== fetchEpoch) return;
       cards = sanitizeCanvasCards(body?.result?.cards);
+      artifactHashes = body?.result?.artifactHashes && typeof body.result.artifactHashes === "object" ? body.result.artifactHashes : {};
     } catch {
-      if (epoch === fetchEpoch) cards = [];
+      if (epoch === fetchEpoch) {
+        cards = [];
+        artifactHashes = {};
+      }
     } finally {
       if (epoch === fetchEpoch) loading = false;
     }
@@ -967,7 +978,7 @@
     <iframe
       class="artifact-card__frame"
       data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-      src={`/api/artifacts/${encodeURIComponent(card.artifactId)}/preview?inline=1`}
+      src={widgetCardPreviewSrc(card.artifactId)}
       title={card.title}
       loading="lazy"
       sandbox="allow-scripts"

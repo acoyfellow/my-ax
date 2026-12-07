@@ -69,6 +69,7 @@
     amber?: number | null;
     pulse?: SeismoPulse | null;
     tile_artifact_id?: string | null;
+    tile_artifact_hash?: string | null;
     tile_state?: TileStateObject | null;
   };
 
@@ -1110,6 +1111,7 @@
                     sessionId={row.id}
                     {title}
                     artifactId={row.tile_artifact_id}
+                    sourceHash={row.tile_artifact_hash ?? undefined}
                     tileState={row.tile_state ?? {}}
                     running={signal === "running"}
                     blocked={row.amber === 1}

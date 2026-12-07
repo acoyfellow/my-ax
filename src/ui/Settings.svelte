@@ -227,7 +227,11 @@
     } catch (error) { computerStatus = "Could not load computers: " + (error instanceof Error ? error.message : String(error)); }
     finally { computersLoading = false; }
   }
-  function openArtifact(artifact: LibraryArtifact) { window.open("/api/artifacts/" + encodeURIComponent(artifact.id) + "/preview", "_blank", "noopener,noreferrer"); }
+  function artifactPreviewUrl(artifact: LibraryArtifact): string {
+    const base = "/api/artifacts/" + encodeURIComponent(artifact.id) + "/preview";
+    return artifact.sourceHash ? base + "?v=" + encodeURIComponent(artifact.sourceHash) : base;
+  }
+  function openArtifact(artifact: LibraryArtifact) { window.open(artifactPreviewUrl(artifact), "_blank", "noopener,noreferrer"); }
   import { fetchJsonShared, invalidateSharedGet } from "./session-list-cache";
   let deskArtifactId = $state<string | null>(null);
   async function refreshDeskApp(force = false) {
@@ -1402,7 +1406,7 @@
               <article class="overflow-hidden rounded-lg border border-line bg-bg">
                 <button type="button" class="block w-full text-left" onclick={() => openArtifact(artifact)} aria-label={"Open " + artifact.title}>
                   {#if open && activeSection === "artifacts"}
-                    <iframe title={artifact.title + " preview"} src={"/api/artifacts/" + artifact.id + "/preview"} loading="lazy" tabindex="-1" class="pointer-events-none h-36 w-full border-0 bg-black"></iframe>
+                    <iframe title={artifact.title + " preview"} src={artifactPreviewUrl(artifact)} loading="lazy" tabindex="-1" class="pointer-events-none h-36 w-full border-0 bg-black"></iframe>
                   {:else}
                     <div class="h-36 w-full bg-surface-1"></div>
                   {/if}

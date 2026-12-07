@@ -5,7 +5,13 @@
   function loadArtifactRuntimeMap(): Promise<Record<string, string>> {
     if (!sharedRuntimeMapPromise) {
       sharedRuntimeMapPromise = import(artifactRuntimeSpecifier).then(
-        (mod: { ARTIFACT_SVELTE_IMPORT_MAP: Record<string, string> }) => mod.ARTIFACT_SVELTE_IMPORT_MAP,
+        (mod: { ARTIFACT_SVELTE_STATIC_IMPORT_MAP?: Record<string, string>; ARTIFACT_SVELTE_IMPORT_MAP?: Record<string, string> }) => {
+          const staticEntries = Object.entries(mod.ARTIFACT_SVELTE_STATIC_IMPORT_MAP ?? {});
+          if (staticEntries.length > 0 && typeof window !== "undefined" && window.location?.origin) {
+            return Object.fromEntries(staticEntries.map(([spec, path]) => [spec, `${window.location.origin}${path}`]));
+          }
+          return mod.ARTIFACT_SVELTE_IMPORT_MAP ?? {};
+        },
       );
     }
     return sharedRuntimeMapPromise;
@@ -22,6 +28,7 @@
     sessionId: string;
     title: string;
     artifactId: string;
+    sourceHash?: string;
     tileState: TileStateObject;
     running: boolean;
     blocked: boolean;
@@ -34,7 +41,7 @@
     onContextMenu?: (x: number, y: number) => void;
   }
 
-  const { sessionId, title, artifactId, tileState, running, blocked, size, updatedAt, pulse, dragging = false, onSend, onSelect, onContextMenu }: Props = $props();
+  const { sessionId, title, artifactId, sourceHash, tileState, running, blocked, size, updatedAt, pulse, dragging = false, onSend, onSelect, onContextMenu }: Props = $props();
 
   function currentTheme(): "light" | "dark" {
     if (typeof document === "undefined") return "dark";
@@ -175,7 +182,7 @@
       data-ready={ready ? "1" : "0"}
       data-dragging={dragging ? "1" : "0"}
       data-tile-panel-id={artifactId}
-      src={`/api/artifacts/${encodeURIComponent(artifactId)}/preview?tile=1&shared=1`}
+      src={`/api/artifacts/${encodeURIComponent(artifactId)}/preview?tile=1&shared=1${sourceHash ? `&v=${encodeURIComponent(sourceHash)}` : ""}`}
       title={`${title} panel`}
       loading="lazy"
       sandbox="allow-scripts"

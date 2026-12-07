@@ -1,23 +1,40 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import type { ApiResponse } from "../types";
-import { deleteOwnedArtifact, listOwnedArtifacts, readOwnedSvelteArtifact, renameOwnedArtifact, updateOwnedArtifactSource } from "../artifacts";
+import { deleteOwnedArtifact, listOwnedArtifacts, readOwnedSvelteArtifact, readOwnedSvelteArtifactForPreview, renameOwnedArtifact, updateOwnedArtifactSource } from "../artifacts";
 import { ARTIFACT_RUNTIME_JS } from "../artifact-runtime";
 import { ARTIFACT_THEME_CSS } from "../artifact-theme";
 import { artifactPwaIconSvg, artifactPwaShellHtml, artifactWebManifest } from "../artifact-pwa";
 import { TILE_BASE_CSS, TILE_RUNTIME_JS } from "../tile-panel";
-import { ARTIFACT_SVELTE_IMPORT_MAP, ARTIFACT_SVELTE_VERSION } from "../ui/artifact-svelte-runtime.generated";
+import {
+  ARTIFACT_SVELTE_IMPORT_MAP,
+  ARTIFACT_SVELTE_STATIC_BASE,
+  ARTIFACT_SVELTE_STATIC_IMPORT_MAP,
+  ARTIFACT_SVELTE_VERSION,
+} from "../ui/artifact-svelte-runtime.generated";
 import { VERSION as SVELTE_COMPILER_VERSION } from "svelte/compiler";
 
 export const ARTIFACT_SVELTE_RUNTIME = `self-hosted:svelte@${ARTIFACT_SVELTE_VERSION || SVELTE_COMPILER_VERSION}`;
 
 const ARTIFACT_IMPORT_MAP_JSON = JSON.stringify({ imports: ARTIFACT_SVELTE_IMPORT_MAP });
 
-function artifactPreview(manifest: { title: string; clientJs: string; css: string }, options: { inline?: boolean } = {}): string {
+function staticImportMapJson(origin: string): string {
+  const entries = Object.entries(ARTIFACT_SVELTE_STATIC_IMPORT_MAP);
+  if (entries.length === 0) return ARTIFACT_IMPORT_MAP_JSON;
+  return JSON.stringify({
+    imports: Object.fromEntries(entries.map(([spec, path]) => [spec, `${origin}${path}`])),
+  });
+}
+
+function artifactPreview(
+  manifest: { title: string; clientJs: string; css: string },
+  options: { inline?: boolean; origin?: string } = {},
+): string {
   const css = manifest.css.replace(/<\/style/gi, "<\\/style");
   const moduleUrl = `data:application/javascript;charset=utf-8,${encodeURIComponent(manifest.clientJs)}`;
   const title = manifest.title.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char);
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="my-ax-svelte-runtime" content="${ARTIFACT_SVELTE_RUNTIME}"><title>${title}</title><script type="importmap">${ARTIFACT_IMPORT_MAP_JSON}</script><style>${ARTIFACT_THEME_CSS}${options.inline ? "html,body{width:100%;overflow:auto}#app{width:100%}" : "html,body{width:100%;min-height:100%;overflow:auto}body{display:flex;align-items:stretch;justify-content:stretch;min-height:100dvh}#app{width:100%;min-height:100dvh}"}${css}</style></head><body><div id="app"></div><script>${ARTIFACT_RUNTIME_JS}</script><script type="module">import Component from ${JSON.stringify(moduleUrl)}; import { mount } from "svelte"; mount(Component,{target:document.getElementById("app")});</script></body></html>`;
+  const importMapJson = options.origin ? staticImportMapJson(options.origin) : ARTIFACT_IMPORT_MAP_JSON;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="my-ax-svelte-runtime" content="${ARTIFACT_SVELTE_RUNTIME}"><title>${title}</title><script type="importmap">${importMapJson}</script><style>${ARTIFACT_THEME_CSS}${options.inline ? "html,body{width:100%;overflow:auto}#app{width:100%}" : "html,body{width:100%;min-height:100%;overflow:auto}body{display:flex;align-items:stretch;justify-content:stretch;min-height:100dvh}#app{width:100%;min-height:100dvh}"}${css}</style></head><body><div id="app"></div><script>${ARTIFACT_RUNTIME_JS}</script><script type="module">import Component from ${JSON.stringify(moduleUrl)}; import { mount } from "svelte"; mount(Component,{target:document.getElementById("app")});</script></body></html>`;
 }
 
 function tilePreview(manifest: { title: string; clientJs: string; css: string }, options: { shared?: boolean } = {}): string {
@@ -70,17 +87,34 @@ export function registerArtifactRoutes(app: Hono<AppEnv>) {
   });
 
   app.get("/api/artifacts/:id/preview", async (c) => {
-    const manifest = await readOwnedSvelteArtifact(c.env, c.get("identity"), c.req.param("id"));
-    if (!manifest) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "Artifact not found" }, next_actions: [] }, 404);
-    const etag = `"${manifest.sourceHash}"`;
-    const cacheHeaders = { "Cache-Control": "private, no-cache", ETag: etag };
-    if (c.req.header("If-None-Match") === etag) return c.body(null, 304, cacheHeaders);
-    const html = c.req.query("tile") === "1"
-      ? tilePreview(manifest, { shared: c.req.query("shared") === "1" })
-      : artifactPreview(manifest, { inline: c.req.query("inline") === "1" });
+    const lookup = await readOwnedSvelteArtifactForPreview(
+      c.env,
+      c.get("identity"),
+      c.req.param("id"),
+      c.req.header("If-None-Match"),
+    );
+    if (lookup.status === "missing") {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "Artifact not found" }, next_actions: [] }, 404);
+    }
+    const sourceHash = lookup.status === "not-modified" ? lookup.sourceHash : lookup.manifest.sourceHash;
+    const etag = `"${sourceHash}"`;
+    const versionParam = c.req.query("v")?.trim() ?? "";
+    const isImmutableVersion = versionParam.length > 0 && versionParam === sourceHash;
+    const cacheHeaders = {
+      "Cache-Control": isImmutableVersion ? "private, max-age=31536000, immutable" : "private, no-cache",
+      ETag: etag,
+    };
+    if (lookup.status === "not-modified") return c.body(null, 304, cacheHeaders);
+    const origin = new URL(c.req.url).origin;
+    const isTile = c.req.query("tile") === "1";
+    const isSharedTile = isTile && c.req.query("shared") === "1";
+    const html = isTile
+      ? tilePreview(lookup.manifest, { shared: isSharedTile })
+      : artifactPreview(lookup.manifest, { inline: c.req.query("inline") === "1", origin });
+    const runtimeScriptSrc = !isTile || isSharedTile ? ` ${origin}${ARTIFACT_SVELTE_STATIC_BASE}/` : "";
     return c.html(html, 200, {
       ...cacheHeaders,
-      "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; font-src 'none'; object-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'",
+      "Content-Security-Policy": `default-src 'none'; script-src 'unsafe-inline' data:${runtimeScriptSrc}; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; font-src 'none'; object-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'`,
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
     });
