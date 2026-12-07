@@ -69,6 +69,7 @@ export const MISSION_TOOL: ToolDef = {
       maxTicks: { type: "number", description: "Hard safety cap on ticks (1..200, default 40)." },
       budgetUsd: { type: "number", description: "Hard dollar cap (default 5.0)." },
       status: { type: "string", enum: ["ok", "waiting_decision", "failed"] },
+      decisionId: { type: "string", description: "Optional decision id from ask_user when status='waiting_decision'." },
       summary: { type: "string", description: "Concise tick or completion summary." },
       proofOutput: { type: "string", description: "Observed verification output." },
       passed: { type: "boolean", description: "For verify_complete: true only if gate proof actually passed." },
@@ -155,6 +156,7 @@ export const MISSION_TOOL: ToolDef = {
           summary: typeof args.summary === "string" ? args.summary : "",
           proofOutput: typeof args.proofOutput === "string" ? args.proofOutput : undefined,
           costUsd: typeof args.costUsd === "number" ? args.costUsd : undefined,
+          decisionId: typeof args.decisionId === "string" ? args.decisionId : undefined,
           fallbackSessionId: ctx.sessionId,
         });
         return JSON.stringify({ ok: true, kind: "mission", action: "recorded", mission });

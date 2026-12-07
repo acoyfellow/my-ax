@@ -90,6 +90,7 @@ export interface MissionView {
   sessionId: string | null;
   scheduleId: string | null;
   lastDecisionId: string | null;
+  decisionHref?: string | null;
   lastReceipt: string;
   lastError: string | null;
   nextTickAt: string | null;
@@ -97,6 +98,15 @@ export interface MissionView {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+}
+
+export interface MissionPendingDecision {
+  id: string;
+  question: string;
+  options: string[];
+  href: string;
+  pageHref: string;
+  open: boolean;
 }
 
 export interface MissionTickView {
@@ -425,6 +435,14 @@ function parseScopeJson(raw: string): string[] {
   }
 }
 
+export function missionDecisionHref(sessionId: string | null, decisionId: string | null): string | null {
+  const id = typeof decisionId === "string" ? decisionId.trim() : "";
+  if (!id) return null;
+  const sid = typeof sessionId === "string" ? sessionId.trim() : "";
+  if (sid) return `/?session=${encodeURIComponent(sid)}&decision=${encodeURIComponent(id)}`;
+  return `/api/decisions/${encodeURIComponent(id)}?page=1`;
+}
+
 export function missionRowToView(row: MissionRow): MissionView {
   return {
     id: row.id,
@@ -444,6 +462,7 @@ export function missionRowToView(row: MissionRow): MissionView {
     sessionId: row.session_id,
     scheduleId: row.schedule_id,
     lastDecisionId: row.last_decision_id,
+    decisionHref: missionDecisionHref(row.session_id, row.last_decision_id),
     lastReceipt: row.last_receipt,
     lastError: row.last_error,
     nextTickAt: row.next_tick_at,
@@ -547,16 +566,119 @@ export async function listMissionTicks(env: Env, ownerEmail: string, missionId: 
   return (res.results ?? []).map(tickRowToView);
 }
 
+async function findLatestOpenDecisionId(
+  env: Env,
+  ownerEmail: string,
+  sessionIds: Array<string | null | undefined>,
+): Promise<string | null> {
+  const email = ownerEmail.toLowerCase();
+  const seen = new Set<string>();
+  for (const rawSessionId of sessionIds) {
+    const sid = typeof rawSessionId === "string" ? rawSessionId.trim() : "";
+    if (!sid || seen.has(sid)) continue;
+    seen.add(sid);
+    try {
+      const hit = await env.DB.prepare(
+        `SELECT id FROM runs
+          WHERE owner_email = ? AND session_id = ? AND status = 'open'
+            AND json_extract(bounds_json, '$.surface') = 'decision'
+          ORDER BY created_at DESC LIMIT 1`,
+      ).bind(email, sid).first<{ id: string }>();
+      if (hit?.id) return hit.id;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+async function readMissionPendingDecision(
+  env: Env,
+  ownerEmail: string,
+  decisionId: string | null,
+  fallbackSessionId: string | null,
+): Promise<MissionPendingDecision | null> {
+  const email = ownerEmail.toLowerCase();
+  const targetId = decisionId?.trim() || (await findLatestOpenDecisionId(env, email, [fallbackSessionId]));
+  if (!targetId) return null;
+  try {
+    const row = await env.DB.prepare(
+      `SELECT id, session_id, status, bounds_json FROM runs
+        WHERE id = ? AND owner_email = ? LIMIT 1`,
+    ).bind(targetId, email).first<{ id: string; session_id: string | null; status: string; bounds_json: string }>();
+    if (!row) return null;
+    const parsed = JSON.parse(row.bounds_json) as { question?: unknown; options?: unknown; sessionId?: unknown };
+    const question = typeof parsed.question === "string" ? parsed.question.trim() : "";
+    const options = Array.isArray(parsed.options)
+      ? parsed.options.map((opt) => String(opt).trim()).filter(Boolean)
+      : [];
+    const sid = (typeof parsed.sessionId === "string" && parsed.sessionId.trim()) || row.session_id || fallbackSessionId;
+    const href = missionDecisionHref(sid, row.id) ?? `/api/decisions/${encodeURIComponent(row.id)}?page=1`;
+    return {
+      id: row.id,
+      question,
+      options,
+      href,
+      pageHref: `/api/decisions/${encodeURIComponent(row.id)}?page=1`,
+      open: row.status === "open",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function linkDecisionToSessionMission(
+  env: Env,
+  ownerEmail: string,
+  sessionId: string,
+  decisionId: string,
+): Promise<string | null> {
+  const email = ownerEmail.toLowerCase();
+  const sid = sessionId.trim();
+  const did = decisionId.trim();
+  if (!sid || !did) return null;
+  try {
+    const row = await env.DB.prepare(
+      `SELECT id FROM missions
+        WHERE owner_email = ? AND session_id = ?
+          AND status IN ('running', 'waiting_decision', 'verifying', 'armed')
+        ORDER BY updated_at DESC LIMIT 1`,
+    ).bind(email, sid).first<{ id: string }>();
+    if (!row?.id) return null;
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `UPDATE missions SET last_decision_id = ?, updated_at = ? WHERE id = ? AND owner_email = ?`,
+    ).bind(did, now, row.id, email).run();
+    return row.id;
+  } catch {
+    return null;
+  }
+}
+
 export async function getMissionWithTicks(
   env: Env,
   ownerEmail: string,
   id: string,
-): Promise<{ mission: MissionView; ticks: MissionTickView[] } | null> {
-  const raw = await getMissionRow(env, ownerEmail, id);
+): Promise<{ mission: MissionView; ticks: MissionTickView[]; pendingDecision: MissionPendingDecision | null } | null> {
+  const email = ownerEmail.toLowerCase();
+  const raw = await getMissionRow(env, email, id);
   if (!raw) return null;
-  const row = await syncMissionSpend(env, raw);
-  const ticks = await listMissionTicks(env, ownerEmail, id, 30);
-  return { mission: missionRowToView(row), ticks };
+  let row = await syncMissionSpend(env, raw);
+  if (row.status === "waiting_decision" && !row.last_decision_id && row.session_id) {
+    const openId = await findLatestOpenDecisionId(env, email, [row.session_id]);
+    if (openId) {
+      await env.DB.prepare(
+        `UPDATE missions SET last_decision_id = ? WHERE id = ? AND owner_email = ?`,
+      ).bind(openId, row.id, email).run().catch(() => undefined);
+      row = { ...row, last_decision_id: openId };
+    }
+  }
+  const pendingDecision =
+    row.status === "waiting_decision" || row.last_decision_id
+      ? await readMissionPendingDecision(env, email, row.last_decision_id, row.session_id)
+      : null;
+  const ticks = await listMissionTicks(env, email, id, 30);
+  return { mission: missionRowToView(row), ticks, pendingDecision };
 }
 
 export async function createMission(env: Env, ownerEmail: string, input: CreateMissionInput): Promise<MissionView> {
@@ -784,7 +906,7 @@ export function buildMissionTickPrompt(row: MissionRow, tickNumber: number, trig
     "",
     "Instructions:",
     "1. Advance the mission by one concrete, verifiable step using your tools (including amber, assay, accrete, personal_app, computer, or sandbox tools as needed).",
-    "2. If a real human decision is required, call ask_user AND call mission(action='record_tick', id='" + row.id + "', status='waiting_decision', summary='...').",
+    "2. If a real human decision is required, call ask_user AND call mission(action='record_tick', id='" + row.id + "', status='waiting_decision', decisionId='<decisionId from ask_user>', summary='...').",
     "3. When the gate is satisfied with real proof output, call mission(action='verify_complete', id='" + row.id + "', passed=true, summary='...', proofOutput='...').",
     "4. Otherwise call mission(action='record_tick', id='" + row.id + "', status='ok', summary='...', proofOutput='...') with what changed this tick.",
   ].filter((line): line is string => line !== null);
@@ -927,18 +1049,26 @@ export async function recordMissionTickOutcome(
   let nextStatus: MissionStatus = row.status;
   let scheduleId = row.schedule_id;
   let nextTickAt = row.next_tick_at;
+  let resolvedDecisionId = typeof input.decisionId === "string" && input.decisionId.trim() ? input.decisionId.trim() : null;
   if (input.status === "waiting_decision") {
     nextStatus = "waiting_decision";
+    if (!resolvedDecisionId) {
+      resolvedDecisionId = await findLatestOpenDecisionId(env, email, [row.session_id, input.fallbackSessionId]);
+    }
     await cancelScheduleBestEffort(env, email, row.schedule_id);
     scheduleId = null;
     nextTickAt = null;
+    const effectiveSessionId = row.session_id ?? input.fallbackSessionId ?? null;
+    const targetHref =
+      missionDecisionHref(effectiveSessionId, resolvedDecisionId) ??
+      (effectiveSessionId ? `/sessions/${effectiveSessionId}` : `/missions/${row.id}/board`);
     await notifyOwner(env, email, {
       kind: "job.needs_input",
       title: `Decision needed: ${row.title}`,
       body: summary.slice(0, 240) || "Mission paused waiting for your decision.",
-      sessionId: row.session_id ?? undefined,
-      href: row.session_id ? `/sessions/${row.session_id}` : `/missions/${row.id}/board`,
-      dedupeKey: `mission:decision:${row.id}:${input.decisionId ?? row.ticks_used}`,
+      sessionId: effectiveSessionId ?? undefined,
+      href: targetHref,
+      dedupeKey: `mission:decision:${row.id}:${resolvedDecisionId ?? row.ticks_used}`,
     }).catch(() => undefined);
   } else if (nextSpent >= row.budget_usd) {
     nextStatus = "halted";
@@ -961,7 +1091,7 @@ export async function recordMissionTickOutcome(
     nextSpent,
     scheduleId,
     nextTickAt,
-    input.decisionId ?? null,
+    resolvedDecisionId,
     summary,
     summary,
     input.status,
@@ -1106,9 +1236,36 @@ function formatUsd(value: number): string {
   return value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`;
 }
 
-export function renderMissionBoardHtml(mission: MissionView, ticks: MissionTickView[]): string {
+export function renderMissionBoardHtml(
+  mission: MissionView,
+  ticks: MissionTickView[],
+  pendingDecision: MissionPendingDecision | null = null,
+): string {
   const tickPct = mission.maxTicks > 0 ? Math.min(100, Math.round((mission.ticksUsed / mission.maxTicks) * 100)) : 0;
   const budgetPct = mission.budgetUsd > 0 ? Math.min(100, Math.round((mission.spentUsd / mission.budgetUsd) * 100)) : 0;
+  const decisionHref =
+    pendingDecision?.href ??
+    mission.decisionHref ??
+    missionDecisionHref(mission.sessionId, mission.lastDecisionId) ??
+    (mission.sessionId ? `/?session=${encodeURIComponent(mission.sessionId)}` : null);
+  const decisionBannerHtml =
+    mission.status === "waiting_decision"
+      ? `<section class="decision-card" data-mission-decision-card="1">
+          <div class="decision-head">
+            <strong>Decision needed</strong>
+            ${decisionHref ? `<a class="btn btn-decision" data-answer-decision-link="1" href="${escapeHtml(decisionHref)}" target="_top">Answer decision →</a>` : ""}
+          </div>
+          <div class="decision-q">${escapeHtml(pendingDecision?.question || mission.lastReceipt || "This mission is waiting for your decision.")}</div>
+          ${pendingDecision?.open && pendingDecision.options.length > 0
+            ? `<div class="decision-opts">${pendingDecision.options
+                .map(
+                  (opt) =>
+                    `<button type="button" class="btn btn-opt" data-decision-id="${escapeHtml(pendingDecision.id)}" data-decision-choice="${escapeHtml(opt)}" onclick="answerDecision(this)">${escapeHtml(opt)}</button>`,
+                )
+                .join("")}</div><div id="decision-status" class="mut"></div>`
+            : ""}
+        </section>`
+      : "";
   const scopeHtml = mission.scope.length
     ? mission.scope.map((s) => `<li><code>${escapeHtml(s)}</code></li>`).join("")
     : `<li class="mut">No scope paths locked</li>`;
@@ -1136,9 +1293,9 @@ export function renderMissionBoardHtml(mission: MissionView, ticks: MissionTickV
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(mission.title)} · Mission Control</title>
 <style>
-  :root { color-scheme: light dark; --bg:#ffffff; --bg2:#f6f6f7; --fg:#111114; --mut:#666672; --line:#e4e4e7; --accent:#111114; }
+  :root { color-scheme: light dark; --bg:#ffffff; --bg2:#f6f6f7; --fg:#111114; --mut:#666672; --line:#e4e4e7; --accent:#111114; --warn:#d97706; --warn-bg:rgba(245,158,11,0.1); }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#0d0d10; --bg2:#15151a; --fg:#f4f4f5; --mut:#9494a1; --line:#27272e; --accent:#f4f4f5; }
+    :root { --bg:#0d0d10; --bg2:#15151a; --fg:#f4f4f5; --mut:#9494a1; --line:#27272e; --accent:#f4f4f5; --warn:#f59e0b; --warn-bg:rgba(245,158,11,0.14); }
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Inter", sans-serif; background: var(--bg); color: var(--fg); padding: 16px; }
@@ -1154,6 +1311,13 @@ export function renderMissionBoardHtml(mission: MissionView, ticks: MissionTickV
   .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
   button, a.btn { appearance: none; border: 1px solid var(--line); background: var(--bg2); color: var(--fg); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 6px; cursor: pointer; text-decoration: none; }
   button:hover, a.btn:hover { border-color: var(--accent); }
+  a.btn-decision, button.btn-decision { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+  .decision-card { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .decision-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .decision-q { white-space: pre-wrap; word-break: break-word; }
+  .decision-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+  button.btn-opt { background: var(--bg); border-color: var(--warn); font-weight: 500; }
+  button.btn-opt:disabled { opacity: 0.5; cursor: default; }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
   .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg2); }
   .bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; margin-top: 6px; }
@@ -1178,6 +1342,9 @@ export function renderMissionBoardHtml(mission: MissionView, ticks: MissionTickV
     <span class="pill" data-status="${escapeHtml(mission.status)}">${escapeHtml(mission.status)}</span>
   </header>
   <div class="actions">
+    ${mission.status === "waiting_decision" && decisionHref
+      ? `<a class="btn btn-decision" data-answer-decision-cta="1" href="${escapeHtml(decisionHref)}" target="_top">Answer decision</a>`
+      : ""}
     ${mission.status === "running"
       ? `<button type="button" onclick="act('tick')">Tick Now</button><button type="button" onclick="act('pause')">Pause</button>`
       : mission.status === "done"
@@ -1187,6 +1354,7 @@ export function renderMissionBoardHtml(mission: MissionView, ticks: MissionTickV
     ${mission.sessionId ? `<a class="btn" href="/sessions/${encodeURIComponent(mission.sessionId)}" target="_top">Open Thread</a>` : ""}
     <button type="button" onclick="location.reload()">Refresh</button>
   </div>
+  ${decisionBannerHtml}
   <div class="grid">
     <div class="card">
       <div class="mut">Ticks</div>
@@ -1220,6 +1388,29 @@ async function act(verb) {
   });
   if (res.ok) location.reload();
   else alert('Action failed: ' + (await res.text()));
+}
+async function answerDecision(btn) {
+  const id = btn.getAttribute('data-decision-id');
+  const choice = btn.getAttribute('data-decision-choice');
+  if (!id || !choice) return;
+  const buttons = document.querySelectorAll('button.btn-opt');
+  buttons.forEach((b) => { b.disabled = true; });
+  const statusEl = document.getElementById('decision-status');
+  if (statusEl) statusEl.textContent = 'Sending choice…';
+  try {
+    const res = await fetch('/api/decisions/' + encodeURIComponent(id) + '/respond', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ choice })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    if (statusEl) statusEl.textContent = 'Answered: ' + choice;
+    location.reload();
+  } catch (err) {
+    if (statusEl) statusEl.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+    buttons.forEach((b) => { b.disabled = false; });
+  }
 }
 </script>
 </body>

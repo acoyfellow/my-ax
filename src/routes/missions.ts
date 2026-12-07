@@ -234,7 +234,7 @@ export function registerMissionRoutes(app: Hono<AppEnv>) {
     const email = c.get("identity").email;
     const data = await getMissionWithTicks(c.env, email, c.req.param("id"));
     if (!data) return c.text("Mission not found", 404);
-    return new Response(renderMissionBoardHtml(data.mission, data.ticks), {
+    return new Response(renderMissionBoardHtml(data.mission, data.ticks, data.pendingDecision), {
       status: 200,
       headers: {
         "content-type": "text/html; charset=utf-8",

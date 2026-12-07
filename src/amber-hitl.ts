@@ -150,6 +150,10 @@ export async function surfaceAmberDecision(
     amberCallName: pending.callName,
   });
 
+  await import("./missions")
+    .then((mod) => mod.linkDecisionToSessionMission(env, email, sessionId, decision.id))
+    .catch(() => undefined);
+
   await ownerDeskUpsert(env, email, {
     id: amberDeskCardId(pending.programId),
     title: `Amber: ${pending.programId}`,
