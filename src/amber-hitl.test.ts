@@ -12,7 +12,7 @@ import { mcpToolsExtension } from "./pi-engine/mcp-tools";
 import { ownerDeskGet } from "./routes/desk";
 import type { Env } from "./types";
 
-const OWNER = { email: "jordan@cloudflare.com", sub: "jordan" };
+const OWNER = { email: "alice@example.com", sub: "alice" };
 
 function createHitlTestEnv(): Env {
   const schema = `

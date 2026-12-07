@@ -22,7 +22,7 @@ import type { Env, ToolContext } from "./types";
 
 const MIGRATION_0055 = readFileSync(new URL("../migrations/0055_missions.sql", import.meta.url), "utf8");
 const SPOCK_SPEC_PATH = fileURLToPath(new URL("../verify/spock/MissionLifecycle.spock", import.meta.url));
-const OWNER = { email: "jordan@cloudflare.com", sub: "jordan" };
+const OWNER = { email: "alice@example.com", sub: "alice" };
 
 function createTestEnv(): Env {
   const schema = `
