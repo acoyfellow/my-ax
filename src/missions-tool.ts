@@ -65,9 +65,9 @@ export const MISSION_TOOL: ToolDef = {
       gate: { type: "string", description: "Binary stop condition." },
       proof: { type: "string", description: "Exact command or check proving the gate." },
       scope: { type: "array", items: { type: "string" }, description: "Repos, URLs, or paths in play." },
-      cadenceSecs: { type: "number", description: "Seconds between DO alarm ticks (30..3600, default 180)." },
-      maxTicks: { type: "number", description: "Hard safety cap on ticks (1..200, default 40)." },
-      budgetUsd: { type: "number", description: "Hard dollar cap (default 5.0)." },
+      cadenceSecs: { type: "number", description: "Seconds between forced heartbeat alarms (30..3600, default 180)." },
+      maxTicks: { type: "number", description: "Optional tick cap (omit or 0 for a durable, never-ending mission)." },
+      budgetUsd: { type: "number", description: "Optional dollar cap (omit or 0 for no budget cap)." },
       status: { type: "string", enum: ["ok", "waiting_decision", "failed"] },
       decisionId: { type: "string", description: "Optional decision id from ask_user when status='waiting_decision'." },
       summary: { type: "string", description: "Concise tick or completion summary." },
@@ -117,8 +117,9 @@ export const MISSION_TOOL: ToolDef = {
           proof: typeof args.proof === "string" ? args.proof : undefined,
           scope: Array.isArray(args.scope) ? args.scope.map(String) : undefined,
           cadenceSecs: typeof args.cadenceSecs === "number" ? args.cadenceSecs : undefined,
-          maxTicks: typeof args.maxTicks === "number" ? args.maxTicks : undefined,
-          budgetUsd: typeof args.budgetUsd === "number" ? args.budgetUsd : undefined,
+          maxTicks: args.maxTicks === null ? null : typeof args.maxTicks === "number" ? args.maxTicks : undefined,
+          budgetUsd: args.budgetUsd === null ? null : typeof args.budgetUsd === "number" ? args.budgetUsd : undefined,
+          sessionId: ctx.sessionId,
           parentSessionId: ctx.sessionId,
         });
         if (args.pinToCanvas !== false) await pinMissionBoardToCanvas(ctx, mission);
@@ -138,8 +139,8 @@ export const MISSION_TOOL: ToolDef = {
           proof: typeof args.proof === "string" ? args.proof : undefined,
           scope: Array.isArray(args.scope) ? args.scope.map(String) : undefined,
           cadenceSecs: typeof args.cadenceSecs === "number" ? args.cadenceSecs : undefined,
-          maxTicks: typeof args.maxTicks === "number" ? args.maxTicks : undefined,
-          budgetUsd: typeof args.budgetUsd === "number" ? args.budgetUsd : undefined,
+          maxTicks: args.maxTicks === null ? null : typeof args.maxTicks === "number" ? args.maxTicks : undefined,
+          budgetUsd: args.budgetUsd === null ? null : typeof args.budgetUsd === "number" ? args.budgetUsd : undefined,
         });
         return JSON.stringify({ ok: true, kind: "mission", action: "locked", mission });
       }

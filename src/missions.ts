@@ -85,9 +85,9 @@ export interface MissionView {
   scope: string[];
   status: MissionStatus;
   cadenceSecs: number;
-  maxTicks: number;
+  maxTicks: number | null;
   ticksUsed: number;
-  budgetUsd: number;
+  budgetUsd: number | null;
   spentUsd: number;
   sessionId: string | null;
   parentSessionId?: string | null;
@@ -134,8 +134,8 @@ export interface CreateMissionInput {
   proof?: string;
   scope?: string[];
   cadenceSecs?: number;
-  maxTicks?: number;
-  budgetUsd?: number;
+  maxTicks?: number | null;
+  budgetUsd?: number | null;
   sessionId?: string | null;
   parentSessionId?: string | null;
 }
@@ -146,8 +146,8 @@ export interface LockMissionInput {
   proof?: string;
   scope?: string[];
   cadenceSecs?: number;
-  maxTicks?: number;
-  budgetUsd?: number;
+  maxTicks?: number | null;
+  budgetUsd?: number | null;
 }
 
 export type MissionProofVerifier = "command" | "assay" | "spock" | "semguard" | "http" | "test" | "manual";
@@ -406,9 +406,9 @@ export async function evaluateMissionProofReceipt(
 const MIN_CADENCE_SECS = 30;
 const MAX_CADENCE_SECS = 3600;
 const MIN_TICKS = 1;
-const MAX_TICKS = 200;
+const MAX_TICKS = 10_000;
 const MIN_BUDGET_USD = 0.05;
-const MAX_BUDGET_USD = 250;
+const MAX_BUDGET_USD = 10_000;
 
 const TRANSITIONS: Record<MissionStatus, Partial<Record<MissionEvent, MissionStatus>>> = {
   draft: { lock: "armed", halt: "halted" },
@@ -452,14 +452,26 @@ export function missionWatchdogCadenceSecs(cadenceSecs: number): number {
   return Math.min(MAX_CADENCE_SECS, Math.max(base * 3, 600));
 }
 
-export function clampMaxTicks(value: unknown, fallback = 40): number {
-  const n = typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : fallback;
-  return Math.max(MIN_TICKS, Math.min(MAX_TICKS, n));
+export function clampMaxTicks(value: unknown, fallback = 0): number {
+  if (value === null) return 0;
+  if (value === undefined) return fallback > 0 ? Math.max(MIN_TICKS, Math.min(MAX_TICKS, Math.trunc(fallback))) : 0;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback > 0 ? Math.max(MIN_TICKS, Math.min(MAX_TICKS, Math.trunc(fallback))) : 0;
+  }
+  if (value <= 0) return 0;
+  return Math.max(MIN_TICKS, Math.min(MAX_TICKS, Math.trunc(value)));
 }
 
-export function clampBudgetUsd(value: unknown, fallback = 5.0): number {
-  const n = typeof value === "number" && Number.isFinite(value) ? value : fallback;
-  return Math.round(Math.max(MIN_BUDGET_USD, Math.min(MAX_BUDGET_USD, n)) * 100) / 100;
+export function clampBudgetUsd(value: unknown, fallback = 0): number {
+  if (value === null) return 0;
+  if (value === undefined) {
+    return fallback > 0 ? Math.round(Math.max(MIN_BUDGET_USD, Math.min(MAX_BUDGET_USD, fallback)) * 100) / 100 : 0;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback > 0 ? Math.round(Math.max(MIN_BUDGET_USD, Math.min(MAX_BUDGET_USD, fallback)) * 100) / 100 : 0;
+  }
+  if (value <= 0) return 0;
+  return Math.round(Math.max(MIN_BUDGET_USD, Math.min(MAX_BUDGET_USD, value)) * 100) / 100;
 }
 
 export function normalizeScope(scope: unknown): string[] {
@@ -480,14 +492,14 @@ export function hasCompleteContract(m: { goal: string; gate: string; proof: stri
 
 export function budgetExhaustedReason(m: {
   ticks_used: number;
-  max_ticks: number;
+  max_ticks: number | null;
   spent_usd: number;
-  budget_usd: number;
+  budget_usd: number | null;
 }): string | null {
-  if (m.ticks_used >= m.max_ticks) {
+  if (typeof m.max_ticks === "number" && m.max_ticks > 0 && m.ticks_used >= m.max_ticks) {
     return `Tick budget reached (${m.ticks_used}/${m.max_ticks} ticks)`;
   }
-  if (m.spent_usd >= m.budget_usd) {
+  if (typeof m.budget_usd === "number" && m.budget_usd > 0 && m.spent_usd >= m.budget_usd) {
     return `Cost budget reached ($${m.spent_usd.toFixed(2)}/$${m.budget_usd.toFixed(2)})`;
   }
   return null;
@@ -526,9 +538,9 @@ export function missionRowToView(row: MissionRow): MissionView {
     scope: parseScopeJson(row.scope_json),
     status: row.status,
     cadenceSecs: row.cadence_secs,
-    maxTicks: row.max_ticks,
+    maxTicks: row.max_ticks > 0 ? row.max_ticks : null,
     ticksUsed: row.ticks_used,
-    budgetUsd: Number(row.budget_usd),
+    budgetUsd: Number(row.budget_usd) > 0 ? Number(row.budget_usd) : null,
     spentUsd: Number(row.spent_usd),
     sessionId: row.session_id,
     parentSessionId,
@@ -919,11 +931,14 @@ export async function createMission(env: Env, ownerEmail: string, input: CreateM
   const proof = (input.proof ?? "").trim().slice(0, 2000);
   const scope = normalizeScope(input.scope);
   const cadenceSecs = clampCadenceSecs(input.cadenceSecs, 180);
-  const maxTicks = clampMaxTicks(input.maxTicks, 40);
-  const budgetUsd = clampBudgetUsd(input.budgetUsd, 5.0);
+  const maxTicks = clampMaxTicks(input.maxTicks, 0);
+  const budgetUsd = clampBudgetUsd(input.budgetUsd, 0);
   const status: MissionStatus = hasCompleteContract({ goal, gate, proof }) ? "armed" : "draft";
   const id = `msn_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
   const now = new Date().toISOString();
+  const initialSessionId =
+    (typeof input.sessionId === "string" && input.sessionId.trim() ? input.sessionId.trim() : null) ??
+    (typeof input.parentSessionId === "string" && input.parentSessionId.trim() ? input.parentSessionId.trim() : null);
 
   await env.DB.prepare(
     `INSERT INTO missions (
@@ -945,7 +960,7 @@ export async function createMission(env: Env, ownerEmail: string, input: CreateM
     cadenceSecs,
     maxTicks,
     budgetUsd,
-    input.sessionId ?? null,
+    initialSessionId,
     now,
     now,
   ).run();
@@ -1017,8 +1032,65 @@ async function cancelScheduleBestEffort(env: Env, ownerEmail: string, scheduleId
   }
 }
 
+async function ensureMissionHeartbeat(
+  env: Env,
+  row: Pick<MissionRow, "id" | "owner_email" | "cadence_secs" | "schedule_id" | "status">,
+  desiredCadenceSecs?: number,
+): Promise<{ scheduleId: string | null; rearmed: boolean }> {
+  if (!env.USER_AGENT || (row.status !== "running" && row.status !== "waiting_decision")) {
+    return { scheduleId: row.schedule_id, rearmed: false };
+  }
+  const email = row.owner_email.toLowerCase();
+  const cadenceSecs =
+    desiredCadenceSecs ??
+    (row.status === "waiting_decision" ? missionWatchdogCadenceSecs(row.cadence_secs) : row.cadence_secs);
+  try {
+    const ua = await getUserAgent(env, email);
+    const ensureFn = (ua as {
+      ensureMissionAlarm?: (payload: {
+        missionId: string;
+        ownerEmail: string;
+        cadenceSecs: number;
+        currentScheduleId?: string | null;
+      }) => Promise<{ id: string; rearmed: boolean }>;
+    }).ensureMissionAlarm;
+    if (typeof ensureFn === "function") {
+      const res = await ensureFn.call(ua, {
+        missionId: row.id,
+        ownerEmail: email,
+        cadenceSecs,
+        currentScheduleId: row.schedule_id,
+      });
+      if (res.id && (res.rearmed || res.id !== row.schedule_id)) {
+        await env.DB.prepare(
+          `UPDATE missions SET schedule_id = ?, updated_at = ? WHERE id = ? AND owner_email = ?`,
+        ).bind(res.id, new Date().toISOString(), row.id, email).run();
+      }
+      return { scheduleId: res.id, rearmed: res.rearmed };
+    }
+    if (!row.schedule_id) {
+      const scheduled = await ua.scheduleMissionAlarm({ missionId: row.id, ownerEmail: email, cadenceSecs });
+      await env.DB.prepare(
+        `UPDATE missions SET schedule_id = ?, updated_at = ? WHERE id = ? AND owner_email = ?`,
+      ).bind(scheduled.id, new Date().toISOString(), row.id, email).run();
+      return { scheduleId: scheduled.id, rearmed: true };
+    }
+    return { scheduleId: row.schedule_id, rearmed: false };
+  } catch (err) {
+    console.error("mission_heartbeat_ensure_failed", { missionId: row.id, err: String(err) });
+    return { scheduleId: row.schedule_id, rearmed: false };
+  }
+}
+
 async function ensureMissionSession(env: Env, row: MissionRow): Promise<string> {
   if (row.session_id) return row.session_id;
+  if (row.parent_session_id && row.parent_session_id.trim()) {
+    const parentId = row.parent_session_id.trim();
+    await env.DB.prepare(
+      `UPDATE missions SET session_id = ?, updated_at = ? WHERE id = ? AND owner_email = ?`,
+    ).bind(parentId, new Date().toISOString(), row.id, row.owner_email).run();
+    return parentId;
+  }
   const sessionId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   try {
@@ -1040,7 +1112,7 @@ export async function startMission(
   env: Env,
   ownerEmail: string,
   id: string,
-  options: { scheduleAlarm?: boolean; parentSessionId?: string | null } = {},
+  options: { scheduleAlarm?: boolean; parentSessionId?: string | null; immediateWakeup?: boolean } = {},
 ): Promise<MissionView> {
   const email = ownerEmail.toLowerCase();
   const row = await getMissionRow(env, email, id);
@@ -1056,10 +1128,14 @@ export async function startMission(
   if (!nextStatus) throw new Error(`Cannot start mission from status ${row.status}`);
 
   await cancelScheduleBestEffort(env, email, row.schedule_id);
-  const sessionId = await ensureMissionSession(env, row);
+  const effectiveRow: MissionRow =
+    options.parentSessionId && !row.parent_session_id
+      ? { ...row, parent_session_id: options.parentSessionId }
+      : row;
   if (options.parentSessionId && !row.parent_session_id) {
     await writeMissionParentSession(env, email, id, options.parentSessionId);
   }
+  const sessionId = await ensureMissionSession(env, effectiveRow);
 
   let scheduleId: string | null = null;
   if (options.scheduleAlarm !== false && env.USER_AGENT) {
@@ -1071,6 +1147,14 @@ export async function startMission(
         cadenceSecs: row.cadence_secs,
       });
       scheduleId = scheduled.id;
+      const shouldWakeNow =
+        options.immediateWakeup !== false && (row.ticks_used === 0 || row.status === "waiting_decision");
+      const wakeFn = (ua as {
+        scheduleMissionWakeup?: (payload: { missionId: string; ownerEmail: string; delaySecs?: number }) => Promise<{ id: string }>;
+      }).scheduleMissionWakeup;
+      if (shouldWakeNow && typeof wakeFn === "function") {
+        await wakeFn.call(ua, { missionId: row.id, ownerEmail: email, delaySecs: 2 }).catch(() => undefined);
+      }
     } catch (err) {
       console.error("mission_alarm_schedule_failed", { missionId: row.id, err: String(err) });
     }
@@ -1139,14 +1223,19 @@ export async function haltMission(
 
 export function buildMissionTickPrompt(row: MissionRow, tickNumber: number, trigger: string): string {
   const scope = parseScopeJson(row.scope_json);
+  const tickLabel = row.max_ticks > 0 ? `${tickNumber}/${row.max_ticks}` : `${tickNumber} (durable)`;
+  const budgetLabel =
+    Number(row.budget_usd) > 0
+      ? `Budget: $${Number(row.spent_usd).toFixed(2)} / $${Number(row.budget_usd).toFixed(2)} spent`
+      : `Spend: $${Number(row.spent_usd).toFixed(2)} (no budget cap)`;
   const lines = [
-    `[Cloud Mission Tick ${tickNumber}/${row.max_ticks} · trigger=${trigger} · id=${row.id}]`,
+    `[Cloud Mission Tick ${tickLabel} · trigger=${trigger} · id=${row.id}]`,
     `Title: ${row.title}`,
     `Goal: ${row.goal}`,
     `Gate: ${row.gate}`,
     `Proof: ${row.proof}`,
     scope.length > 0 ? `Scope: ${scope.join(", ")}` : null,
-    `Budget: $${Number(row.spent_usd).toFixed(2)} / $${Number(row.budget_usd).toFixed(2)} spent`,
+    budgetLabel,
     row.last_receipt ? `Previous receipt: ${row.last_receipt}` : null,
     "",
     "Execution Modes (Mission is the ONLY durable outer loop — NEVER run assay CLI inside a Spore cell):",
@@ -1218,6 +1307,12 @@ export async function tickMission(
       row = fresh;
     } else if (row.status === "waiting_decision") {
       const watchdogSecs = missionWatchdogCadenceSecs(row.cadence_secs);
+      if (options.dispatchTurn !== false && env.USER_AGENT) {
+        const hb = await ensureMissionHeartbeat(env, row, watchdogSecs);
+        if (hb.scheduleId && hb.scheduleId !== row.schedule_id) {
+          row = { ...row, schedule_id: hb.scheduleId };
+        }
+      }
       const now = new Date();
       const nextTickAt = new Date(now.getTime() + watchdogSecs * 1000).toISOString();
       await env.DB.prepare(
@@ -1262,11 +1357,42 @@ export async function tickMission(
     return { ok: false, halted: true, reason: exhausted, mission: halted };
   }
 
-  const tickNumber = row.ticks_used + 1;
-  const tickId = `mtk_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  if (options.dispatchTurn !== false && env.USER_AGENT) {
+    const heartbeat = await ensureMissionHeartbeat(env, row, row.cadence_secs);
+    if (heartbeat.scheduleId && heartbeat.scheduleId !== row.schedule_id) {
+      row = { ...row, schedule_id: heartbeat.scheduleId };
+    }
+  }
+
   const now = new Date();
   const nextTickAt = new Date(now.getTime() + row.cadence_secs * 1000).toISOString();
   const sessionId = await ensureMissionSession(env, row);
+
+  if (options.dispatchTurn !== false && env.USER_AGENT && trigger !== "manual") {
+    try {
+      const { sessionControl } = await import("./session-control");
+      const control = await sessionControl(env, { email, sub: `mission:${email}` } as AccessIdentity, sessionId);
+      const state = await control.state();
+      if (state.sessionStatus === "running") {
+        await env.DB.prepare(
+          `UPDATE missions SET next_tick_at = ?, updated_at = ? WHERE id = ? AND owner_email = ?`,
+        ).bind(nextTickAt, now.toISOString(), row.id, email).run();
+        const freshBusy = await getMissionRow(env, email, id);
+        return {
+          ok: true,
+          watchdog: true,
+          reason: "Mission thread is actively running a turn; heartbeat kept alive",
+          mission: missionRowToView(freshBusy ?? { ...row, next_tick_at: nextTickAt }),
+          dispatched: false,
+        };
+      }
+    } catch {
+      void 0;
+    }
+  }
+
+  const tickNumber = row.ticks_used + 1;
+  const tickId = `mtk_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
   await env.DB.prepare(
     `INSERT INTO mission_ticks (
@@ -1589,24 +1715,33 @@ export async function deleteMission(env: Env, ownerEmail: string, id: string): P
   return true;
 }
 
-export async function scanDueMissions(env: Env): Promise<{ checked: number; ticked: number }> {
-  const nowIso = new Date().toISOString();
-  const due = await env.DB.prepare(
-    `SELECT id, owner_email FROM missions
-      WHERE status IN ('running', 'waiting_decision') AND next_tick_at IS NOT NULL AND next_tick_at <= ?
-      ORDER BY next_tick_at ASC LIMIT 10`,
-  ).bind(nowIso).all<{ id: string; owner_email: string }>();
-  const rows = due.results ?? [];
+export async function scanDueMissions(
+  env: Env,
+): Promise<{ checked: number; rearmed: number; ticked: number }> {
+  const nowMs = Date.now();
+  const active = await env.DB.prepare(
+    `SELECT id, owner_email, status, cadence_secs, schedule_id, next_tick_at FROM missions
+      WHERE status IN ('running', 'waiting_decision')
+      ORDER BY COALESCE(next_tick_at, '') ASC LIMIT 25`,
+  ).all<Pick<MissionRow, "id" | "owner_email" | "status" | "cadence_secs" | "schedule_id" | "next_tick_at">>();
+  const rows = active.results ?? [];
+  let rearmed = 0;
   let ticked = 0;
   for (const row of rows) {
     try {
-      const res = await tickMission(env, row.owner_email, row.id, "cron");
-      if (res.ok) ticked += 1;
+      const hb = await ensureMissionHeartbeat(env, row);
+      if (hb.rearmed) rearmed += 1;
+      const dueMs = row.next_tick_at ? Date.parse(row.next_tick_at) : NaN;
+      const isDue = !row.next_tick_at || !Number.isFinite(dueMs) || dueMs <= nowMs;
+      if (isDue) {
+        const res = await tickMission(env, row.owner_email, row.id, "cron");
+        if (res.ok) ticked += 1;
+      }
     } catch (err) {
       console.error("mission_cron_tick_failed", { missionId: row.id, err: String(err) });
     }
   }
-  return { checked: rows.length, ticked };
+  return { checked: rows.length, rearmed, ticked };
 }
 
 function escapeHtml(value: string): string {
@@ -1628,8 +1763,20 @@ export function renderMissionBoardHtml(
   ticks: MissionTickView[],
   pendingDecision: MissionPendingDecision | null = null,
 ): string {
-  const tickPct = mission.maxTicks > 0 ? Math.min(100, Math.round((mission.ticksUsed / mission.maxTicks) * 100)) : 0;
-  const budgetPct = mission.budgetUsd > 0 ? Math.min(100, Math.round((mission.spentUsd / mission.budgetUsd) * 100)) : 0;
+  const tickPct =
+    mission.maxTicks !== null && mission.maxTicks > 0
+      ? Math.min(100, Math.round((mission.ticksUsed / mission.maxTicks) * 100))
+      : null;
+  const budgetPct =
+    mission.budgetUsd !== null && mission.budgetUsd > 0
+      ? Math.min(100, Math.round((mission.spentUsd / mission.budgetUsd) * 100))
+      : null;
+  const heartbeatLabel =
+    mission.status === "running"
+      ? `Heartbeat · every ${mission.cadenceSecs}s`
+      : mission.status === "waiting_decision"
+        ? `Watchdog · every ${missionWatchdogCadenceSecs(mission.cadenceSecs)}s`
+        : mission.status;
   const decisionHref =
     pendingDecision?.href ??
     mission.decisionHref ??
@@ -1728,9 +1875,9 @@ export function renderMissionBoardHtml(
   <header>
     <div>
       <h1>${escapeHtml(mission.title)}</h1>
-      <div class="mut mono">${escapeHtml(mission.id)} · every ${mission.cadenceSecs}s</div>
+      <div class="mut mono">${escapeHtml(mission.id)} · <span id="heartbeat-meta" data-next-tick="${escapeHtml(mission.nextTickAt ?? "")}">${escapeHtml(heartbeatLabel)}</span></div>
     </div>
-    <span class="pill" data-status="${escapeHtml(mission.status)}">${escapeHtml(mission.status)}</span>
+    <span class="pill" id="mission-status-pill" data-status="${escapeHtml(mission.status)}">${escapeHtml(mission.status)}</span>
   </header>
   <div class="actions">
     ${mission.status === "waiting_decision" && decisionHref
@@ -1742,20 +1889,18 @@ export function renderMissionBoardHtml(
         ? ""
         : `<button type="button" onclick="act('start')">Start / Resume</button>`}
     ${mission.status !== "done" && mission.status !== "halted" ? `<button type="button" onclick="act('halt')">Halt</button>` : ""}
-    ${mission.sessionId ? `<a class="btn" href="/sessions/${encodeURIComponent(mission.sessionId)}" target="_top">Open Thread</a>` : ""}
-    <button type="button" onclick="location.reload()">Refresh</button>
   </div>
   ${decisionBannerHtml}
   <div class="grid">
     <div class="card">
       <div class="mut">Ticks</div>
-      <div class="mono"><strong>${mission.ticksUsed}</strong> / ${mission.maxTicks}</div>
-      <div class="bar"><span style="width:${tickPct}%"></span></div>
+      <div class="mono" id="mission-ticks-val">${mission.maxTicks !== null ? `<strong>${mission.ticksUsed}</strong> / ${mission.maxTicks}` : `<strong>${mission.ticksUsed}</strong> · durable`}</div>
+      ${tickPct !== null ? `<div class="bar"><span style="width:${tickPct}%"></span></div>` : ""}
     </div>
     <div class="card">
       <div class="mut">Budget</div>
-      <div class="mono"><strong>${formatUsd(mission.spentUsd)}</strong> / ${formatUsd(mission.budgetUsd)}</div>
-      <div class="bar"><span style="width:${budgetPct}%"></span></div>
+      <div class="mono" id="mission-budget-val">${mission.budgetUsd !== null ? `<strong>${formatUsd(mission.spentUsd)}</strong> / ${formatUsd(mission.budgetUsd)}` : `<strong>${formatUsd(mission.spentUsd)}</strong> · no cap`}</div>
+      ${budgetPct !== null ? `<div class="bar"><span style="width:${budgetPct}%"></span></div>` : ""}
     </div>
   </div>
   <div class="card" style="margin-bottom:14px">
@@ -1771,8 +1916,30 @@ export function renderMissionBoardHtml(
   <div class="mut" style="text-transform:uppercase;letter-spacing:0.05em">Tick History (${ticks.length})</div>
   <div class="ticks">${ticksHtml}</div>
 <script>
+const MISSION_ID = ${JSON.stringify(mission.id)};
+let lastRevision = ${JSON.stringify(`${mission.updatedAt}|${mission.status}|${mission.ticksUsed}|${ticks.length}|${mission.lastDecisionId ?? ""}`)};
+async function syncBoard() {
+  if (document.visibilityState === 'hidden') return;
+  try {
+    const res = await fetch('/api/missions/' + encodeURIComponent(MISSION_ID), { credentials: 'include' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const m = data && data.result && data.result.mission;
+    const t = data && data.result && data.result.ticks;
+    if (!m) return;
+    const nextRev = [m.updatedAt || '', m.status || '', m.ticksUsed || 0, Array.isArray(t) ? t.length : 0, m.lastDecisionId || ''].join('|');
+    if (nextRev !== lastRevision) {
+      lastRevision = nextRev;
+      location.reload();
+    }
+  } catch {}
+}
+if (${JSON.stringify(mission.status === "running" || mission.status === "waiting_decision" || mission.status === "verifying")}) {
+  setInterval(syncBoard, 5000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncBoard(); });
+}
 async function act(verb) {
-  const res = await fetch('/api/missions/${encodeURIComponent(mission.id)}/' + verb, {
+  const res = await fetch('/api/missions/' + encodeURIComponent(MISSION_ID) + '/' + verb, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: '{}'

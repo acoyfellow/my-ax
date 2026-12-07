@@ -79,6 +79,49 @@ export class UserAgent extends Agent<Env> {
     return { id: schedule.id };
   }
 
+  async scheduleMissionWakeup(payload: MissionAlarmPayload & { delaySecs?: number }): Promise<{ id: string }> {
+    const delay = Math.max(1, Math.min(30, Math.trunc(payload.delaySecs ?? 2)));
+    const schedule = await this.schedule(delay, "runMissionAlarm", { missionId: payload.missionId, ownerEmail: payload.ownerEmail });
+    return { id: schedule.id };
+  }
+
+  async hasMissionAlarm(scheduleId: string): Promise<boolean> {
+    if (!scheduleId) return false;
+    try {
+      const schedules = this.getSchedules({ type: "interval" });
+      return schedules.some((item) => item.id === scheduleId);
+    } catch {
+      return false;
+    }
+  }
+
+  async ensureMissionAlarm(
+    payload: MissionAlarmPayload & { cadenceSecs: number; currentScheduleId?: string | null },
+  ): Promise<{ id: string; rearmed: boolean }> {
+    const existingSchedules = (() => {
+      try {
+        return this.getSchedules({ type: "interval" });
+      } catch {
+        return [];
+      }
+    })();
+    if (payload.currentScheduleId && existingSchedules.some((item) => item.id === payload.currentScheduleId)) {
+      return { id: payload.currentScheduleId, rearmed: false };
+    }
+    const matching = existingSchedules.find((item) => {
+      const p = item.payload as Partial<MissionAlarmPayload> | undefined;
+      return item.callback === "runMissionAlarm" && p?.missionId === payload.missionId;
+    });
+    if (matching) {
+      return { id: matching.id, rearmed: false };
+    }
+    const created = await this.scheduleEvery(payload.cadenceSecs, "runMissionAlarm", {
+      missionId: payload.missionId,
+      ownerEmail: payload.ownerEmail,
+    });
+    return { id: created.id, rearmed: true };
+  }
+
   async cancelMissionAlarm(scheduleId: string): Promise<boolean> {
     return this.cancelSchedule(scheduleId);
   }

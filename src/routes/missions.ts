@@ -56,8 +56,8 @@ export function registerMissionRoutes(app: Hono<AppEnv>) {
         proof: typeof body.proof === "string" ? body.proof : undefined,
         scope: Array.isArray(body.scope) ? body.scope.map(String) : undefined,
         cadenceSecs: typeof body.cadenceSecs === "number" ? body.cadenceSecs : undefined,
-        maxTicks: typeof body.maxTicks === "number" ? body.maxTicks : undefined,
-        budgetUsd: typeof body.budgetUsd === "number" ? body.budgetUsd : undefined,
+        maxTicks: body.maxTicks === null ? null : typeof body.maxTicks === "number" ? body.maxTicks : undefined,
+        budgetUsd: body.budgetUsd === null ? null : typeof body.budgetUsd === "number" ? body.budgetUsd : undefined,
         sessionId: typeof body.sessionId === "string" ? body.sessionId : null,
         parentSessionId: typeof body.parentSessionId === "string" ? body.parentSessionId : null,
       });
@@ -97,8 +97,8 @@ export function registerMissionRoutes(app: Hono<AppEnv>) {
         proof: typeof body.proof === "string" ? body.proof : undefined,
         scope: Array.isArray(body.scope) ? body.scope.map(String) : undefined,
         cadenceSecs: typeof body.cadenceSecs === "number" ? body.cadenceSecs : undefined,
-        maxTicks: typeof body.maxTicks === "number" ? body.maxTicks : undefined,
-        budgetUsd: typeof body.budgetUsd === "number" ? body.budgetUsd : undefined,
+        maxTicks: body.maxTicks === null ? null : typeof body.maxTicks === "number" ? body.maxTicks : undefined,
+        budgetUsd: body.budgetUsd === null ? null : typeof body.budgetUsd === "number" ? body.budgetUsd : undefined,
       });
       return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { mission }, next_actions: [] });
     } catch (err) {
