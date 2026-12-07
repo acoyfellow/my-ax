@@ -100,13 +100,18 @@ if (!lessonsCall.json?.ok || lessonsCall.json.result?.output?.isError) {
 }
 console.log("  assay.assay_lessons_match -> OK", lessonsCall.json.result.ms, "ms");
 
-const candidateSessions = [`spore-cand-a-${Date.now()}`, `spore-cand-b-${Date.now()}`];
 const candACode = "export function add(a, b) { return a - b; }\n";
 const candBCode = "export function add(a, b) { return a + b; }\n";
-for (const [idx, csid] of candidateSessions.entries()) {
-  const putRes = await api(`/api/spore/${encodeURIComponent(csid)}/files`, {
+const candidateSessions = [];
+for (const [idx, label] of ["spore-a", "spore-b"].entries()) {
+  const sessRes = await api("/api/sessions", { method: "POST", body: { title: `Mode A candidate ${label}` } });
+  if (!sessRes.json?.ok) throw new Error(`Candidate session create failed (${label}): ${sessRes.text}`);
+  const csid = sessRes.json.result.sessionId || sessRes.json.result.id || sessRes.json.result.session?.id;
+  if (!csid) throw new Error(`Missing candidate session id: ${sessRes.text}`);
+  candidateSessions.push(csid);
+  const putRes = await api(`/api/sessions/${encodeURIComponent(csid)}/spore/files/math.js`, {
     method: "PUT",
-    body: { path: "math.js", content: idx === 0 ? candACode : candBCode },
+    body: { content: idx === 0 ? candACode : candBCode },
   });
   if (!putRes.json?.ok) throw new Error(`Spore candidate write failed (${csid}): ${putRes.text}`);
 }
@@ -122,8 +127,8 @@ const dispatchCall = await api("/api/mcps/assay/tools/assay_dispatch_spore/call"
       baseFiles: { "test.mjs": "import { add } from './math.js'; if (add(2, 3) !== 5) process.exit(1); console.log('PASS');" },
       gradeCmd: "node test.mjs",
       candidates: [
-        { seat: "spore-a", files: { "math.js": candACode } },
-        { seat: "spore-b", files: { "math.js": candBCode } },
+        { seat: "spore-a", task: "Implement add(a, b) returning a + b", files: { "math.js": candACode } },
+        { seat: "spore-b", task: "Implement add(a, b) returning a + b", files: { "math.js": candBCode } },
       ],
     },
   },
@@ -176,7 +181,10 @@ console.log(
 
 const delMission = await api(`/api/missions/${mid}`, { method: "DELETE" });
 const delSession = sid ? await api(`/api/sessions/${sid}`, { method: "DELETE" }) : { json: { ok: true } };
-console.log("  cleanup: mission=", delMission.json?.ok, "session=", delSession.json?.ok);
+for (const csid of candidateSessions) {
+  await api(`/api/sessions/${encodeURIComponent(csid)}`, { method: "DELETE" });
+}
+console.log("  cleanup: mission=", delMission.json?.ok, "session=", delSession.json?.ok, "candidates=", candidateSessions.length);
 
 console.log("\n=== 3. LIVE ACCRETE & AMBER CONNECTOR SMOKE ===");
 const accreteCall = await api("/api/mcps/accrete/tools/accrete_list_tools/call", {
