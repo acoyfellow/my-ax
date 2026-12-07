@@ -1,0 +1,238 @@
+const MAX_TICKS: Int;
+const ENFORCE_CONTRACT: Bool;
+const ENFORCE_PROOF: Bool;
+
+type Status =
+    | Draft
+    | Armed
+    | Running
+    | WaitingDecision
+    | Verifying
+    | Halted
+    | Done
+
+struct State {
+    status: Status,
+    contract_locked: Bool,
+    ticks_used: Int,
+    alarm_active: Bool,
+    proof_verified: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            status: Draft,
+            contract_locked: false,
+            ticks_used: 0,
+            alarm_active: false,
+            proof_verified: false,
+        }
+    }
+
+    action lock_contract(self) -> State {
+        require self.status == Draft || self.status == Armed || self.status == Halted;
+        Self {
+            ..self,
+            status: Armed,
+            contract_locked: true,
+            alarm_active: false,
+        }
+    }
+
+    action start(self) -> State {
+        require self.status == Armed || !ENFORCE_CONTRACT && self.status == Draft;
+        require !ENFORCE_CONTRACT || self.contract_locked;
+        require self.ticks_used < MAX_TICKS;
+        Self {
+            ..self,
+            status: Running,
+            alarm_active: true,
+        }
+    }
+
+    action tick(self) -> State {
+        require self.status == Running;
+        require self.ticks_used < MAX_TICKS;
+        Self {
+            ..self,
+            ticks_used: self.ticks_used + 1,
+        }
+    }
+
+    action budget_exhaust(self) -> State {
+        require self.status == Running;
+        require self.ticks_used >= MAX_TICKS;
+        Self {
+            ..self,
+            status: Halted,
+            alarm_active: false,
+        }
+    }
+
+    action request_decision(self) -> State {
+        require self.status == Running;
+        Self {
+            ..self,
+            status: WaitingDecision,
+            alarm_active: false,
+        }
+    }
+
+    action resume_from_decision(self) -> State {
+        require self.status == WaitingDecision;
+        require self.contract_locked;
+        require self.ticks_used < MAX_TICKS;
+        Self {
+            ..self,
+            status: Running,
+            alarm_active: true,
+        }
+    }
+
+    action halt(self) -> State {
+        require self.status != Done && self.status != Halted;
+        Self {
+            ..self,
+            status: Halted,
+            alarm_active: false,
+        }
+    }
+
+    action resume_from_halt(self) -> State {
+        require self.status == Halted;
+        require self.contract_locked;
+        require self.ticks_used < MAX_TICKS;
+        Self {
+            ..self,
+            status: Running,
+            alarm_active: true,
+        }
+    }
+
+    action begin_verify(self) -> State {
+        require self.status == Running;
+        Self {
+            ..self,
+            status: Verifying,
+            alarm_active: false,
+        }
+    }
+
+    action verify_fail(self) -> State {
+        require self.status == Verifying;
+        Self {
+            ..self,
+            status: Running,
+            alarm_active: true,
+        }
+    }
+
+    action verify_pass(self) -> State {
+        require self.status == Running || self.status == Verifying || (self.status == Halted && self.ticks_used > 0);
+        require !ENFORCE_CONTRACT || self.contract_locked;
+        let next_ticks = if self.ticks_used == 0 { 1 } else { self.ticks_used };
+        Self {
+            ..self,
+            status: Done,
+            ticks_used: next_ticks,
+            alarm_active: false,
+            proof_verified: ENFORCE_PROOF,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.lock_contract(),
+            self.start(),
+            self.tick(),
+            self.budget_exhaust(),
+            self.request_decision(),
+            self.resume_from_decision(),
+            self.halt(),
+            self.resume_from_halt(),
+            self.begin_verify(),
+            self.verify_fail(),
+            self.verify_pass(),
+        }
+    }
+
+    fn is_done(self) -> Bool {
+        self.status == Done
+    }
+
+    fn running_requires_locked_contract(self) -> Bool {
+        (self.status == Running || self.status == Verifying || self.status == Done) ==> self.contract_locked
+    }
+
+    fn done_requires_verified_proof(self) -> Bool {
+        self.status == Done ==> self.proof_verified
+    }
+
+    fn alarm_only_while_running(self) -> Bool {
+        self.alarm_active ==> self.status == Running
+    }
+
+    fn ticks_within_budget(self) -> Bool {
+        self.ticks_used >= 0 && self.ticks_used <= MAX_TICKS
+    }
+
+    fn done_is_terminal(self, next: State) -> Bool {
+        self.status == Done ==> next.status == Done
+    }
+
+    fn ticks_monotonic(self, next: State) -> Bool {
+        self.ticks_used <= next.ticks_used
+    }
+
+    fn positive_max_ticks() -> Bool {
+        MAX_TICKS >= 1
+    }
+}
+
+model bounded {
+    const MAX_TICKS = 3;
+    const ENFORCE_CONTRACT = true;
+    const ENFORCE_PROOF = true;
+    assumptions = [State::positive_max_ticks];
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::running_requires_locked_contract,
+        State::done_requires_verified_proof,
+        State::alarm_only_while_running,
+        State::ticks_within_budget,
+    ];
+    step_properties = [
+        State::done_is_terminal,
+        State::ticks_monotonic,
+    ];
+    terminal = State::is_done;
+}
+
+model unbounded_proof {
+    const ENFORCE_CONTRACT = true;
+    const ENFORCE_PROOF = true;
+    assumptions = [State::positive_max_ticks];
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::running_requires_locked_contract,
+        State::done_requires_verified_proof,
+        State::alarm_only_while_running,
+        State::ticks_within_budget,
+    ];
+    deadlock = false;
+}
+
+model mutant_skip_contract {
+    ..bounded;
+    const ENFORCE_CONTRACT = false;
+    expect = invariant(State::running_requires_locked_contract);
+}
+
+model mutant_unverified_done {
+    ..bounded;
+    const ENFORCE_PROOF = false;
+    expect = invariant(State::done_requires_verified_proof);
+}

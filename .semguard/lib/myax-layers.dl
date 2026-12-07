@@ -1,0 +1,12 @@
+forbidden_worker_node_mod("node:child_process").
+forbidden_worker_node_mod("node:fs").
+forbidden_worker_node_mod("node:os").
+forbidden_worker_node_mod("node:worker_threads").
+
+forbidden_ui_backend_target("src/routes/").
+forbidden_ui_backend_target("src/domain/").
+forbidden_ui_backend_target("src/missions").
+forbidden_ui_backend_target("src/amber-hitl").
+forbidden_ui_backend_target("src/connector-agent").
+forbidden_ui_backend_target("src/user-agent").
+forbidden_ui_backend_target("src/pi-engine/pi-chat-agent").

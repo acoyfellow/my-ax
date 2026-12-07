@@ -26,7 +26,21 @@ export { jsonForHtml };
 
 const ID_RE = /^run-decision-[0-9a-f-]{36}$/i;
 
-type DecisionBounds = { surface: "decision"; question: string; options: string[]; sessionId: string; rigInstanceId?: string };
+type DecisionBounds = {
+  surface: "decision";
+  question: string;
+  options: string[];
+  sessionId: string;
+  rigInstanceId?: string;
+  amberProgramId?: string;
+  amberCallName?: "ask" | "change";
+};
+
+export interface CreateDecisionExtra {
+  rigInstanceId?: string;
+  amberProgramId?: string;
+  amberCallName?: "ask" | "change";
+}
 
 export async function resumeRigWorkflow(env: Pick<AppEnv["Bindings"], "RIG_PIPELINE">, instanceId: string, choice: string): Promise<void> {
   const instance = await env.RIG_PIPELINE.get(instanceId);
@@ -81,14 +95,34 @@ function parseBounds(json: string): DecisionBounds | null {
   }
 }
 
-export async function createDecision(env: DecisionDb, ownerEmail: string, sessionId: string, question: string, options: string[]) {
+export async function createDecision(
+  env: DecisionDb,
+  ownerEmail: string,
+  sessionId: string,
+  question: string,
+  options: string[],
+  extra?: CreateDecisionExtra,
+) {
   const open = await env.DB.prepare("SELECT id, bounds_json FROM runs WHERE owner_email = ? AND session_id = ? AND status = 'open' AND task_summary = ? AND json_extract(bounds_json, '$.surface') = 'decision' ORDER BY created_at DESC")
     .bind(ownerEmail, sessionId, question.slice(0, 200)).all<{ id: string; bounds_json: string }>();
   const candidates = (open.results ?? []).map((row) => ({ id: row.id, bounds: parseBounds(row.bounds_json) }));
-  const identical = candidates.find((candidate) => candidate.bounds && sameDecision(candidate.bounds, question, options));
+  const identical = candidates.find(
+    (candidate) =>
+      candidate.bounds &&
+      sameDecision(candidate.bounds, question, options) &&
+      (candidate.bounds.amberProgramId ?? undefined) === (extra?.amberProgramId ?? undefined),
+  );
   if (identical) return { id: identical.id, href: decisionThreadHref(sessionId, identical.id), reused: true };
   const id = `run-decision-${crypto.randomUUID()}`;
-  const bounds: DecisionBounds = { surface: "decision", question, options, sessionId };
+  const bounds: DecisionBounds = {
+    surface: "decision",
+    question,
+    options,
+    sessionId,
+    ...(extra?.rigInstanceId ? { rigInstanceId: extra.rigInstanceId } : {}),
+    ...(extra?.amberProgramId ? { amberProgramId: extra.amberProgramId } : {}),
+    ...(extra?.amberCallName ? { amberCallName: extra.amberCallName } : {}),
+  };
   await startRunRecord(env.DB as unknown as RunStoreDb, { id, ownerEmail, sessionId, status: "open", title: "Decision requested", taskSummary: question.slice(0, 200), boundsJson: JSON.stringify(bounds), createdAt: null });
   const superseded = candidates.filter((candidate) => candidate.bounds?.question === question).map((candidate) => candidate.id);
   for (const staleId of superseded) await supersedeDecision(env, ownerEmail, staleId, id);
@@ -261,6 +295,22 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
       const resume = async () => {
         if (bounds.rigInstanceId) {
           await resumeRigWorkflow(c.env, bounds.rigInstanceId, choice);
+          return;
+        }
+        if (bounds.amberProgramId) {
+          const { resumeAmberProgram } = await import("../amber-hitl");
+          const amberResult = await resumeAmberProgram(
+            c.env,
+            c.get("identity"),
+            bounds.amberProgramId,
+            choice,
+            bounds.amberCallName,
+          );
+          await (await sessionControl(c.env, c.get("identity"), bounds.sessionId)).inject(
+            `[decision] In response to "${bounds.question}" for Amber program "${bounds.amberProgramId}", I chose: ${choice}\n[amber_answer] ${amberResult.slice(0, 1200)}`,
+            `decision:${id}`,
+          );
+          await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S09_TOUCH, [bounds.sessionId, email]);
           return;
         }
         await (await sessionControl(c.env, c.get("identity"), bounds.sessionId)).inject(`[decision] In response to "${bounds.question}", I chose: ${choice}`, `decision:${id}`);

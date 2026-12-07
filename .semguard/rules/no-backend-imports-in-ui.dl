@@ -1,0 +1,8 @@
+% Browser UI modules in src/ui/ must never import backend routes, DOs, D1 stores, missions, or amber-hitl.
+ref(From, To, "use", File, Line),
+startsWith(File, "src/ui/"),
+!endsWith(File, ".test.ts"),
+!endsWith(File, ".test.mjs"),
+!endsWith(File, "-smoke.mjs"),
+forbidden_ui_backend_target(Prefix),
+startsWith(To, Prefix)

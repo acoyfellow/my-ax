@@ -1,0 +1,2 @@
+% Never call eval() inside production Worker or UI source files.
+ref(From, "eval", "call", File, Line), startsWith(File, "src/"), !endsWith(File, ".test.ts")

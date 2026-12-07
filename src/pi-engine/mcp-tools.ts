@@ -52,30 +52,50 @@ function textResult(text: string) {
   return { output: [{ type: "text" as const, text: clipToolOutput(text) }] };
 }
 
-export function mcpToolsExtension(catalog: readonly CatalogTool[], runner: () => ConnectorRunner) {
-  const tools = catalogToolEntries(catalog).map(({ name, tool }) => defineTool({
-    name,
-    description: `${mcpServerName(tool)} (MCP): ${tool.description}`.slice(0, 1024),
-    parameters: unsafe<Record<string, unknown>>(mcpInputSchema(tool.inputSchema) as never),
-    deferred: true,
-    execute: async (args, api, context) => {
-      const startedAt = Date.now();
-      const callId = crypto.randomUUID();
-      const activeRunner = runner();
-      const onAbort = () => { void activeRunner.cancel?.(callId).catch(() => undefined); };
-      context.abortSignal?.addEventListener("abort", onAbort, { once: true });
-      try {
-        return textResult(await awaitWithContext(activeRunner.call(tool.serverId, tool.toolName, (args ?? {}) as Record<string, unknown>, { callId }), context));
-      } catch (error) {
-        if (context.abortSignal?.aborted) {
-          const note = `Killed by owner after ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${name}). Cancel sent to MCP server; verify side effects before retrying.`;
-          api.output(`${note}\n`);
+export interface McpToolsExtensionOptions {
+  onToolResult?: (event: {
+    serverName: string;
+    toolName: string;
+    qualifiedName: string;
+    rawResult: string;
+  }) => Promise<string | null>;
+}
+
+export function mcpToolsExtension(
+  catalog: readonly CatalogTool[],
+  runner: () => ConnectorRunner,
+  options?: McpToolsExtensionOptions,
+) {
+  const tools = catalogToolEntries(catalog).map(({ name, tool }) => {
+    const serverName = mcpServerName(tool);
+    return defineTool({
+      name,
+      description: `${serverName} (MCP): ${tool.description}`.slice(0, 1024),
+      parameters: unsafe<Record<string, unknown>>(mcpInputSchema(tool.inputSchema) as never),
+      deferred: true,
+      execute: async (args, api, context) => {
+        const startedAt = Date.now();
+        const callId = crypto.randomUUID();
+        const activeRunner = runner();
+        const onAbort = () => { void activeRunner.cancel?.(callId).catch(() => undefined); };
+        context.abortSignal?.addEventListener("abort", onAbort, { once: true });
+        try {
+          const rawResult = await awaitWithContext(activeRunner.call(tool.serverId, tool.toolName, (args ?? {}) as Record<string, unknown>, { callId }), context);
+          const extraNote = options?.onToolResult
+            ? await options.onToolResult({ serverName, toolName: tool.toolName, qualifiedName: name, rawResult }).catch(() => null)
+            : null;
+          return textResult(extraNote ? `${rawResult}\n\n${extraNote}` : rawResult);
+        } catch (error) {
+          if (context.abortSignal?.aborted) {
+            const note = `Killed by owner after ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${name}). Cancel sent to MCP server; verify side effects before retrying.`;
+            api.output(`${note}\n`);
+          }
+          throw error;
+        } finally {
+          context.abortSignal?.removeEventListener("abort", onAbort);
         }
-        throw error;
-      } finally {
-        context.abortSignal?.removeEventListener("abort", onAbort);
-      }
-    },
-  }));
+      },
+    });
+  });
   return defineExtension({ name: MCP_EXTENSION_NAME, sections: tools.length ? [section("myax-mcp", () => PI_MCP_INSTRUCTIONS)] : [], tools });
 }

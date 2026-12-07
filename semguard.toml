@@ -1,0 +1,3 @@
+[project]
+id = "my-ax"
+languages = ["typescript"]

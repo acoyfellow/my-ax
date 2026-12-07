@@ -1,0 +1,13 @@
+% Production Worker modules in src/ must never import host-only Node builtins (fs, child_process, os, worker_threads).
+ref(From, To, "use", File, Line),
+startsWith(File, "src/"),
+!endsWith(File, ".test.ts"),
+!endsWith(File, ".test.mjs"),
+!endsWith(File, "-smoke.mjs"),
+!endsWith(File, "-proof.mjs"),
+File != "src/fsm/sqlite-d1.ts",
+File != "src/domain/test-db.ts",
+File != "src/ui/build.mjs",
+File != "src/ui/serve.ts",
+forbidden_worker_node_mod(Mod),
+startsWith(To, Mod)

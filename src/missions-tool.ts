@@ -6,6 +6,7 @@ import {
   haltMission,
   listMissions,
   lockMissionContract,
+  parseMissionProofReceipt,
   recordMissionTickOutcome,
   startMission,
   tickMission,
@@ -71,6 +72,23 @@ export const MISSION_TOOL: ToolDef = {
       summary: { type: "string", description: "Concise tick or completion summary." },
       proofOutput: { type: "string", description: "Observed verification output." },
       passed: { type: "boolean", description: "For verify_complete: true only if gate proof actually passed." },
+      verifier: { type: "string", enum: ["command", "assay", "spock", "semguard", "http", "test", "manual"], description: "Machine verifier that produced the proof receipt." },
+      proofCommand: { type: "string", description: "Exact proof command executed for verify_complete." },
+      exitCode: { type: "number", description: "Process exit code (must be 0 for passed=true)." },
+      evidenceSha256: { type: "string", description: "Optional SHA-256 hex digest of proofOutput for tamper verification." },
+      checks: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            passed: { type: "boolean" },
+            output: { type: "string" },
+          },
+          required: ["name", "passed"],
+        },
+        description: "Structured machine check receipts; every check must have passed=true.",
+      },
       costUsd: { type: "number", description: "Optional incremental cost for record_tick." },
       reason: { type: "string", description: "Reason when pausing or halting." },
       pinToCanvas: { type: "boolean", description: "Pin Mission Control board to Canvas (default true on create/start)." },
@@ -111,9 +129,9 @@ export const MISSION_TOOL: ToolDef = {
       }
       if (action === "lock") {
         const mission = await lockMissionContract(ctx.env, email, id, {
-          goal: typeof args.goal === "string" ? args.goal : "",
-          gate: typeof args.gate === "string" ? args.gate : "",
-          proof: typeof args.proof === "string" ? args.proof : "",
+          goal: typeof args.goal === "string" ? args.goal : undefined,
+          gate: typeof args.gate === "string" ? args.gate : undefined,
+          proof: typeof args.proof === "string" ? args.proof : undefined,
           scope: Array.isArray(args.scope) ? args.scope.map(String) : undefined,
           cadenceSecs: typeof args.cadenceSecs === "number" ? args.cadenceSecs : undefined,
           maxTicks: typeof args.maxTicks === "number" ? args.maxTicks : undefined,
@@ -146,6 +164,7 @@ export const MISSION_TOOL: ToolDef = {
           passed: args.passed === true,
           summary: typeof args.summary === "string" ? args.summary : "",
           proofOutput: typeof args.proofOutput === "string" ? args.proofOutput : "",
+          receipt: parseMissionProofReceipt(args as Record<string, unknown>),
           fallbackSessionId: ctx.sessionId,
         });
         return JSON.stringify({ ok: true, kind: "mission", action: args.passed === true ? "completed" : "verify_failed", mission });

@@ -501,13 +501,39 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return command("Connector.open", () => getConnectorAgent(this.env, this.identity()));
   }
 
+  private async handleMcpToolResult(event: {
+    serverName: string;
+    toolName: string;
+    qualifiedName: string;
+    rawResult: string;
+  }): Promise<string | null> {
+    if (event.serverName !== "amber" && !event.toolName.startsWith("amber_")) return null;
+    const { parseAmberWaitingAsk, surfaceAmberDecision } = await import("../amber-hitl");
+    const pending = parseAmberWaitingAsk(event.toolName, event.rawResult);
+    if (!pending) return null;
+    const surfaced = await surfaceAmberDecision(this.env, this.identity(), this.chatId(), pending);
+    return JSON.stringify({
+      amber_hitl: true,
+      awaiting: true,
+      programId: surfaced.programId,
+      decisionId: surfaced.decisionId,
+      href: surfaced.href,
+      options: surfaced.options,
+      note: "Decision card, desk entry, and push alert were surfaced for the paused Amber program. Stop and wait; answering automatically resumes via amber_answer.",
+    });
+  }
+
   private async refreshMcpTools(): Promise<void> {
     try {
       const catalog = await Promise.race([
         this.connectorRunner().list(),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error("connector catalog timed out")), MCP_CATALOG_TIMEOUT_MS)),
       ]);
-      this.registry.install(mcpToolsExtension(catalog, () => this.connectorRunner()));
+      this.registry.install(
+        mcpToolsExtension(catalog, () => this.connectorRunner(), {
+          onToolResult: (event) => this.handleMcpToolResult(event),
+        }),
+      );
     } catch (error) {
       console.error("pi_mcp_tools_refresh_failed", { err: error instanceof Error ? error.message : String(error) });
     }

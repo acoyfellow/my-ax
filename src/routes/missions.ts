@@ -7,6 +7,7 @@ import {
   haltMission,
   listMissions,
   lockMissionContract,
+  parseMissionProofReceipt,
   recordMissionTickOutcome,
   renderMissionBoardHtml,
   startMission,
@@ -90,9 +91,9 @@ export function registerMissionRoutes(app: Hono<AppEnv>) {
     const body = await readJsonObject(c.req);
     try {
       const mission = await lockMissionContract(c.env, email, c.req.param("id"), {
-        goal: typeof body.goal === "string" ? body.goal : "",
-        gate: typeof body.gate === "string" ? body.gate : "",
-        proof: typeof body.proof === "string" ? body.proof : "",
+        goal: typeof body.goal === "string" ? body.goal : undefined,
+        gate: typeof body.gate === "string" ? body.gate : undefined,
+        proof: typeof body.proof === "string" ? body.proof : undefined,
         scope: Array.isArray(body.scope) ? body.scope.map(String) : undefined,
         cadenceSecs: typeof body.cadenceSecs === "number" ? body.cadenceSecs : undefined,
         maxTicks: typeof body.maxTicks === "number" ? body.maxTicks : undefined,
@@ -181,6 +182,7 @@ export function registerMissionRoutes(app: Hono<AppEnv>) {
         passed: body.passed === true,
         summary: typeof body.summary === "string" ? body.summary : "",
         proofOutput: typeof body.proofOutput === "string" ? body.proofOutput : "",
+        receipt: parseMissionProofReceipt(body),
       });
       return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { mission }, next_actions: [] });
     } catch (err) {

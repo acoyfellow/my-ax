@@ -79,6 +79,7 @@ export interface MissionView {
   goal: string;
   gate: string;
   proof: string;
+  contractLocked?: boolean;
   scope: string[];
   status: MissionStatus;
   cadenceSecs: number;
@@ -125,13 +126,210 @@ export interface CreateMissionInput {
 }
 
 export interface LockMissionInput {
-  goal: string;
-  gate: string;
-  proof: string;
+  goal?: string;
+  gate?: string;
+  proof?: string;
   scope?: string[];
   cadenceSecs?: number;
   maxTicks?: number;
   budgetUsd?: number;
+}
+
+export type MissionProofVerifier = "command" | "assay" | "spock" | "semguard" | "http" | "test" | "manual";
+
+export interface MissionProofCheck {
+  name: string;
+  passed: boolean;
+  output?: string;
+}
+
+export interface MissionProofReceipt {
+  command?: string;
+  exitCode?: number;
+  verifier?: MissionProofVerifier;
+  evidenceSha256?: string;
+  checks?: MissionProofCheck[];
+}
+
+export interface EvaluatedMissionProof {
+  ok: boolean;
+  reason?: string;
+  verifier: MissionProofVerifier;
+  digest: string;
+  exitCode: number | null;
+  checkCount: number;
+  passedChecks: number;
+  formattedOutput: string;
+}
+
+const PROOF_VERIFIERS = new Set<MissionProofVerifier>(["command", "assay", "spock", "semguard", "http", "test", "manual"]);
+
+export function parseMissionProofReceipt(raw: Record<string, unknown>): MissionProofReceipt | undefined {
+  const source = raw.receipt && typeof raw.receipt === "object" && !Array.isArray(raw.receipt)
+    ? (raw.receipt as Record<string, unknown>)
+    : raw;
+  const command = typeof source.command === "string"
+    ? source.command.trim()
+    : typeof source.proofCommand === "string"
+      ? source.proofCommand.trim()
+      : undefined;
+  const exitCode = typeof source.exitCode === "number" && Number.isFinite(source.exitCode)
+    ? source.exitCode
+    : undefined;
+  const rawVerifier = typeof source.verifier === "string"
+    ? source.verifier.trim()
+    : typeof source.verifiedBy === "string"
+      ? source.verifiedBy.trim()
+      : undefined;
+  const verifier = rawVerifier && PROOF_VERIFIERS.has(rawVerifier as MissionProofVerifier)
+    ? (rawVerifier as MissionProofVerifier)
+    : undefined;
+  const evidenceSha256 = typeof source.evidenceSha256 === "string"
+    ? source.evidenceSha256.trim()
+    : typeof source.evidenceHash === "string"
+      ? source.evidenceHash.trim()
+      : undefined;
+  const checks = Array.isArray(source.checks)
+    ? source.checks
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object" && !Array.isArray(item)))
+        .map((item) => ({
+          name: typeof item.name === "string" ? item.name.trim() : "",
+          passed: item.passed === true,
+          ...(typeof item.output === "string" ? { output: item.output.slice(0, 400) } : {}),
+        }))
+    : undefined;
+  if (command === undefined && exitCode === undefined && verifier === undefined && evidenceSha256 === undefined && checks === undefined) {
+    return undefined;
+  }
+  return { command, exitCode, verifier, evidenceSha256, checks };
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function evaluateMissionProofReceipt(
+  proofOutput: string,
+  receipt?: MissionProofReceipt,
+): Promise<EvaluatedMissionProof> {
+  const trimmed = proofOutput.trim();
+  const verifier: MissionProofVerifier = receipt?.verifier ?? (
+    receipt?.exitCode !== undefined || (receipt?.checks && receipt.checks.length > 0) || receipt?.command
+      ? "command"
+      : "manual"
+  );
+  if (!trimmed) {
+    return {
+      ok: false,
+      reason: "Verified completion requires non-empty proofOutput",
+      verifier,
+      digest: "",
+      exitCode: null,
+      checkCount: 0,
+      passedChecks: 0,
+      formattedOutput: "",
+    };
+  }
+
+  const fullDigest = await sha256Hex(trimmed);
+  const shortDigest = fullDigest.slice(0, 16);
+
+  if (receipt?.exitCode !== undefined) {
+    if (!Number.isInteger(receipt.exitCode) || receipt.exitCode !== 0) {
+      return {
+        ok: false,
+        reason: `Proof receipt failed with non-zero exitCode (${String(receipt.exitCode)})`,
+        verifier,
+        digest: fullDigest,
+        exitCode: Number.isFinite(receipt.exitCode) ? Math.trunc(receipt.exitCode) : null,
+        checkCount: receipt.checks?.length ?? 0,
+        passedChecks: (receipt.checks ?? []).filter((c) => c.passed).length,
+        formattedOutput: trimmed,
+      };
+    }
+  }
+
+  if (receipt?.evidenceSha256 !== undefined) {
+    const expected = receipt.evidenceSha256.trim().toLowerCase().replace(/^sha256:/, "");
+    if (expected.length < 16 || !fullDigest.startsWith(expected)) {
+      return {
+        ok: false,
+        reason: "Proof receipt evidenceSha256 does not match proofOutput",
+        verifier,
+        digest: fullDigest,
+        exitCode: receipt.exitCode ?? null,
+        checkCount: receipt.checks?.length ?? 0,
+        passedChecks: (receipt.checks ?? []).filter((c) => c.passed).length,
+        formattedOutput: trimmed,
+      };
+    }
+  }
+
+  const checks = Array.isArray(receipt?.checks) ? receipt.checks : [];
+  if (receipt?.checks !== undefined) {
+    if (checks.length === 0) {
+      return {
+        ok: false,
+        reason: "Proof receipt checks array must not be empty",
+        verifier,
+        digest: fullDigest,
+        exitCode: receipt.exitCode ?? null,
+        checkCount: 0,
+        passedChecks: 0,
+        formattedOutput: trimmed,
+      };
+    }
+    const failed = checks.find((check) => check.passed !== true);
+    if (failed) {
+      return {
+        ok: false,
+        reason: `Proof check failed: ${failed.name || "unnamed"}`,
+        verifier,
+        digest: fullDigest,
+        exitCode: receipt.exitCode ?? null,
+        checkCount: checks.length,
+        passedChecks: checks.filter((c) => c.passed).length,
+        formattedOutput: trimmed,
+      };
+    }
+  }
+
+  const machineVerifier = verifier !== "manual";
+  const hasMachineSignal =
+    receipt?.exitCode === 0 || checks.length > 0 || Boolean(receipt?.command?.trim()) || Boolean(receipt?.evidenceSha256?.trim());
+  if (machineVerifier && !hasMachineSignal) {
+    return {
+      ok: false,
+      reason: `Machine verifier '${verifier}' requires exitCode=0, checks, command, or evidenceSha256`,
+      verifier,
+      digest: fullDigest,
+      exitCode: null,
+      checkCount: 0,
+      passedChecks: 0,
+      formattedOutput: trimmed,
+    };
+  }
+
+  const metaParts = [
+    `sha256=${shortDigest}`,
+    `verifier=${verifier}`,
+    ...(receipt?.exitCode !== undefined ? [`exit=${receipt.exitCode}`] : []),
+    ...(checks.length > 0 ? [`checks=${checks.length}/${checks.length}`] : []),
+    ...(receipt?.command?.trim() ? [`cmd=${receipt.command.trim().slice(0, 120)}`] : []),
+  ];
+  const stamp = `[receipt ${metaParts.join(" ")}]`;
+  const formattedOutput = `${stamp}\n${trimmed}`.slice(0, 4000);
+
+  return {
+    ok: true,
+    verifier,
+    digest: fullDigest,
+    exitCode: receipt?.exitCode ?? null,
+    checkCount: checks.length,
+    passedChecks: checks.length,
+    formattedOutput,
+  };
 }
 
 const MIN_CADENCE_SECS = 30;
@@ -235,6 +433,7 @@ export function missionRowToView(row: MissionRow): MissionView {
     goal: row.goal,
     gate: row.gate,
     proof: row.proof,
+    contractLocked: hasCompleteContract(row),
     scope: parseScopeJson(row.scope_json),
     status: row.status,
     cadenceSecs: row.cadence_secs,
@@ -417,9 +616,9 @@ export async function lockMissionContract(
   if (!row) throw new Error(`Mission ${id} not found`);
   const nextStatus = nextMissionStatus(row.status, "lock");
   if (!nextStatus) throw new Error(`Cannot lock contract while mission is ${row.status}`);
-  const goal = (input.goal ?? "").trim().slice(0, 2000);
-  const gate = (input.gate ?? "").trim().slice(0, 2000);
-  const proof = (input.proof ?? "").trim().slice(0, 2000);
+  const goal = ((input.goal ?? "").trim() || row.goal.trim()).slice(0, 2000);
+  const gate = ((input.gate ?? "").trim() || row.gate.trim()).slice(0, 2000);
+  const proof = ((input.proof ?? "").trim() || row.proof.trim()).slice(0, 2000);
   if (!hasCompleteContract({ goal, gate, proof })) {
     throw new Error("Contract requires non-empty goal, gate, and proof");
   }
@@ -781,7 +980,13 @@ export async function verifyAndCompleteMission(
   env: Env,
   ownerEmail: string,
   id: string,
-  input: { passed: boolean; summary: string; proofOutput: string; fallbackSessionId?: string | null },
+  input: {
+    passed: boolean;
+    summary: string;
+    proofOutput: string;
+    receipt?: MissionProofReceipt;
+    fallbackSessionId?: string | null;
+  },
 ): Promise<MissionView> {
   const email = ownerEmail.toLowerCase();
   const raw = await getMissionRow(env, email, id);
@@ -789,12 +994,26 @@ export async function verifyAndCompleteMission(
   const row = await syncMissionSpend(env, raw, input.fallbackSessionId);
   if (row.status === "done") return missionRowToView(row);
 
+  if (!hasCompleteContract(row)) {
+    throw new Error("Cannot verify mission without a locked contract");
+  }
+  if (row.status === "draft" || row.status === "armed") {
+    throw new Error(`Cannot verify_complete while mission is ${row.status}; start the mission first`);
+  }
+  if (row.status === "halted" && row.ticks_used < 1) {
+    throw new Error("Cannot verify_complete a halted mission that has not run any ticks");
+  }
+
   const summary = (input.summary ?? "").trim().slice(0, 1200);
   const proofOutput = (input.proofOutput ?? "").trim().slice(0, 4000);
   const now = new Date().toISOString();
 
   if (input.passed) {
-    if (!proofOutput) throw new Error("Verified completion requires non-empty proofOutput");
+    const evaluated = await evaluateMissionProofReceipt(proofOutput, input.receipt);
+    if (!evaluated.ok) {
+      throw new Error(evaluated.reason ?? "Proof verification failed");
+    }
+    const recordedProof = evaluated.formattedOutput;
     await cancelScheduleBestEffort(env, email, row.schedule_id);
     const nextTicksUsed = Math.max(row.ticks_used, 1);
     await env.DB.prepare(
@@ -802,7 +1021,7 @@ export async function verifyAndCompleteMission(
          SET status = 'done', ticks_used = ?, schedule_id = NULL, next_tick_at = NULL,
              last_receipt = ?, last_error = NULL, completed_at = ?, updated_at = ?
        WHERE id = ? AND owner_email = ?`,
-    ).bind(nextTicksUsed, summary || proofOutput.slice(0, 600), now, now, id, email).run();
+    ).bind(nextTicksUsed, summary || recordedProof.slice(0, 600), now, now, id, email).run();
 
     const latestTick = await env.DB.prepare(
       `SELECT id FROM mission_ticks WHERE mission_id = ? AND owner_email = ? ORDER BY tick_number DESC LIMIT 1`,
@@ -810,7 +1029,7 @@ export async function verifyAndCompleteMission(
     if (latestTick) {
       await env.DB.prepare(
         `UPDATE mission_ticks SET status = 'verified', summary = ?, proof_output = ?, cost_usd = MAX(cost_usd, ?), finished_at = ? WHERE id = ?`,
-      ).bind(summary || "Gate verified", proofOutput, Number(row.spent_usd), now, latestTick.id).run();
+      ).bind(summary || "Gate verified", recordedProof, Number(row.spent_usd), now, latestTick.id).run();
     } else {
       const tickId = `mtk_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
       await env.DB.prepare(
@@ -818,23 +1037,24 @@ export async function verifyAndCompleteMission(
           id, mission_id, owner_email, tick_number, trigger, status,
           summary, proof_output, cost_usd, started_at, finished_at
         ) VALUES (?, ?, ?, ?, 'manual', 'verified', ?, ?, ?, ?, ?)`,
-      ).bind(tickId, row.id, email, nextTicksUsed, summary || "Gate verified", proofOutput, Number(row.spent_usd), now, now).run();
+      ).bind(tickId, row.id, email, nextTicksUsed, summary || "Gate verified", recordedProof, Number(row.spent_usd), now, now).run();
     }
 
     await notifyOwner(env, email, {
       kind: "job.complete",
       title: `Mission done: ${row.title}`,
-      body: (summary || proofOutput).slice(0, 240),
+      body: (summary || recordedProof).slice(0, 240),
       sessionId: row.session_id ?? undefined,
       href: row.session_id ? `/sessions/${row.session_id}` : `/missions/${row.id}/board`,
       dedupeKey: `mission:done:${row.id}`,
     }).catch(() => undefined);
   } else {
+    const nextStatus: MissionStatus = row.status === "verifying" ? "running" : row.status;
     await env.DB.prepare(
       `UPDATE missions
-         SET last_receipt = ?, last_error = ?, updated_at = ?
+         SET status = ?, last_receipt = ?, last_error = ?, updated_at = ?
        WHERE id = ? AND owner_email = ?`,
-    ).bind(summary || "Verification failed; continuing loop", proofOutput.slice(0, 600) || null, now, id, email).run();
+    ).bind(nextStatus, summary || "Verification failed; continuing loop", proofOutput.slice(0, 600) || null, now, id, email).run();
   }
 
   const updated = await getMissionRow(env, email, id);

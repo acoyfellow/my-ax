@@ -42,6 +42,7 @@
     stepBentoResize,
     type BentoResizeState,
   } from "../fsm/bento-resize";
+  import { computeCanvasCardLayout } from "./canvas-card-layout";
 
   interface ComputerOption {
     computer_id: string;
@@ -113,7 +114,7 @@
       },
     );
     cards = next.cards;
-    void persistCards(next.cards);
+    void commitCards(activeSessionId, next.cards);
   }
 
   async function loadPersonalApps() {
@@ -141,7 +142,7 @@
       },
     );
     cards = next.cards;
-    void persistCards(next.cards);
+    void commitCards(activeSessionId, next.cards);
   }
 
   function personalAppPwaHref(card: CanvasCard): string | null {
@@ -1260,13 +1261,9 @@
       >
         {#each cards as card (card.id)}
           {@const size = effectiveCardSize(card)}
-          {@const clampedCols = resolvedBentoCols(size, boardCols)}
           {@const isResizingThis = cardResize.phase === "dragging" && cardResize.sessionId === card.id}
-          {@const explicitHeightPx = card.collapsed
-            ? undefined
-            : cardHeightDrag && cardHeightDrag.cardId === card.id
-              ? cardHeightDrag.currentHeightPx
-              : card.heightPx}
+          {@const liveHeightPx = cardHeightDrag && cardHeightDrag.cardId === card.id ? cardHeightDrag.currentHeightPx : undefined}
+          {@const layout = computeCanvasCardLayout(card, boardCols, size, liveHeightPx)}
           <li
             class="artifact-card"
             data-card-id={card.id}
@@ -1276,9 +1273,7 @@
             data-dragging={dragId === card.id ? "1" : "0"}
             data-drag-over={dragOverId === card.id && dragId !== card.id ? "1" : "0"}
             data-bento-size={formatBentoSpec(size)}
-            style={explicitHeightPx !== undefined
-              ? `grid-column: ${size.full ? "1 / -1" : `span ${clampedCols}`}; grid-row: auto; height: ${explicitHeightPx}px;`
-              : `grid-column: ${size.full ? "1 / -1" : `span ${clampedCols}`}; grid-row: span ${card.collapsed ? 1 : size.rows * 2};`}
+            style={layout.style}
             draggable={cardResize.phase !== "dragging"}
             ondragstart={(e) => onCardDragStart(e, card)}
             ondragover={(e) => onCardDragOver(e, card)}
@@ -1802,6 +1797,10 @@
     grid-auto-flow: dense;
     gap: 8px;
   }
+  .artifact-board[data-board-cols="1"] {
+    grid-auto-rows: auto;
+    align-items: start;
+  }
   .artifact-card {
     position: relative;
     display: flex;
@@ -1812,6 +1811,12 @@
     border-radius: 10px;
     background: var(--bg);
     overflow: hidden;
+  }
+  .artifact-card[data-collapsed="1"] {
+    min-height: 36px;
+    height: 36px;
+    max-height: 36px;
+    align-self: start;
   }
   .artifact-card[data-drag-over="1"] {
     outline: 2px solid var(--brand);
@@ -1837,7 +1842,9 @@
   }
   .artifact-card[data-collapsed="1"] .artifact-card__head {
     border-bottom: 0;
-    flex: 1;
+    flex: none;
+    height: 34px;
+    min-height: 34px;
   }
   .artifact-card__grip {
     display: inline-flex;
@@ -1926,9 +1933,6 @@
     position: relative;
     overflow: hidden;
     background: var(--bg);
-  }
-  .artifact-card[data-card-kind="app"]:not([style*="height:"]) {
-    min-height: 520px;
   }
 
   .artifact-card__frame {

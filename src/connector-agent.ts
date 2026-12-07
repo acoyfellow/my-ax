@@ -10,6 +10,40 @@ import type { Env } from "./types";
 
 type ConnectorAgentState = { identity?: AccessIdentity; tokenDigests?: Record<string, string> };
 
+const TRANSIENT_MCP_DISCONNECT_RE =
+  /\b(not connected|transport closed|connection closed|session expired|econnreset|broken pipe|socket closed|stream closed|server disconnected)\b/i;
+
+export function isTransientMcpDisconnectError(err: unknown): boolean {
+  if (err instanceof DOMException && err.name === "AbortError") return false;
+  const name = err instanceof Error ? err.name : "";
+  if (name === "AbortError") return false;
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  if (/killed by owner|aborted/i.test(message)) return false;
+  return TRANSIENT_MCP_DISCONNECT_RE.test(message);
+}
+
+export async function callMcpWithReconnectRetry<T>(params: {
+  serverId: string;
+  signal?: AbortSignal;
+  invoke: (serverId: string) => Promise<T>;
+  reconnect: (serverId: string) => Promise<string | null>;
+  onRetry?: (info: { previousServerId: string; nextServerId: string; error: string }) => void;
+}): Promise<T> {
+  try {
+    return await params.invoke(params.serverId);
+  } catch (err) {
+    if (params.signal?.aborted || !isTransientMcpDisconnectError(err)) throw err;
+    const nextServerId = await params.reconnect(params.serverId);
+    if (!nextServerId || params.signal?.aborted) throw err;
+    params.onRetry?.({
+      previousServerId: params.serverId,
+      nextServerId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return await params.invoke(nextServerId);
+  }
+}
+
 async function digestToken(token: string): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   return [...new Uint8Array(bytes).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -143,6 +177,28 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
     return { servers: Object.entries(servers).map(([serverId, server]) => ({ id: server.name, serverId, state: String(server.state), error: server.error ? String(server.error) : null })), tools, resources, prompts, serverIdByName };
   }
 
+  private async forceReconnectServer(serverId: string, preferredName?: string): Promise<string | null> {
+    const identity = this.identity();
+    if (!identity) return null;
+    const serversBefore = this.getMcpServers().servers;
+    const targetName = preferredName ?? serversBefore[serverId]?.name;
+    await this.mcp.removeServer(serverId).catch(() => undefined);
+    if (targetName) {
+      for (const [existingId, server] of Object.entries(this.getMcpServers().servers)) {
+        if (server.name === targetName) {
+          await this.mcp.removeServer(existingId).catch(() => undefined);
+        }
+      }
+    }
+    await this.hydrateNativeMcp(identity);
+    const serversAfter = this.getMcpServers().servers;
+    if (targetName) {
+      const match = Object.entries(serversAfter).find(([, server]) => server.name === targetName);
+      if (match) return match[0];
+    }
+    return serversAfter[serverId] ? serverId : null;
+  }
+
   async connectorCallByName(serverName: string, toolName: string, args: Record<string, unknown>): Promise<string> {
     await this.ensureNativeMcp();
     const serverId = Object.entries(this.getMcpServers().servers).find(([, server]) => server.name === serverName)?.[0];
@@ -156,7 +212,21 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
     const controller = new AbortController();
     this.activeCalls.set(id, controller);
     try {
-      const result = await this.mcp.callTool({ serverId, name: toolName, arguments: args }, { signal: controller.signal });
+      const result = await callMcpWithReconnectRetry({
+        serverId,
+        signal: controller.signal,
+        invoke: (activeServerId) =>
+          this.mcp.callTool({ serverId: activeServerId, name: toolName, arguments: args }, { signal: controller.signal }),
+        reconnect: (staleServerId) => this.forceReconnectServer(staleServerId),
+        onRetry: ({ previousServerId, nextServerId, error }) => {
+          console.warn("mcp_call_reconnected_retry", {
+            toolName,
+            previousServerId,
+            nextServerId,
+            error,
+          });
+        },
+      });
       return JSON.stringify(result);
     } finally {
       this.activeCalls.delete(id);

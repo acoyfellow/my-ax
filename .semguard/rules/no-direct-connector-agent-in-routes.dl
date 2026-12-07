@@ -1,0 +1,5 @@
+% Route handlers must reach ConnectorAgent through src/agent-stub, never by importing src/connector-agent directly.
+ref(From, To, "use", File, Line),
+startsWith(File, "src/routes/"),
+!endsWith(File, ".test.ts"),
+startsWith(To, "src/connector-agent")
