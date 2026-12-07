@@ -52,7 +52,7 @@
   import type { ContextMenuItem } from "./context-menu";
   import TilePanelFrame from "./TilePanelFrame.svelte";
   import { onOwnerEvent, SESSION_TILE_CHANGED } from "./owner-live";
-  import type { TileStateObject } from "../tile-panel";
+  import { extractTileColors, sanitizeTileColor, type TileStateObject } from "../tile-panel";
   import { COMMAND_EVENT, type CommandEventDetail } from "./command-runner";
   import { DEFAULT_LAYOUT, LAYOUT_STORAGE_KEY, PANEL_DEFAULT_WIDTH, canDock, clampPanelWidth, parseLayout } from "./side-panel-layout";
 
@@ -131,6 +131,107 @@
     }
   }
 
+  let colorDialog = $state<{ open: boolean; row: SessionRow | null; bg: string; fg: string; saving: boolean }>({
+    open: false,
+    row: null,
+    bg: "",
+    fg: "",
+    saving: false,
+  });
+
+  const TILE_COLOR_PRESETS: Array<{ label: string; bg: string; fg: string }> = [
+    { label: "Obsidian", bg: "#0d0d10", fg: "#f4f4f5" },
+    { label: "Slate", bg: "#1e293b", fg: "#f8fafc" },
+    { label: "Paper", bg: "#ffffff", fg: "#0a0a0a" },
+    { label: "Sand", bg: "#f5f1e8", fg: "#1c1917" },
+    { label: "Ember", bg: "#f6821f", fg: "#0a0a0a" },
+    { label: "Forest", bg: "#064e3b", fg: "#ecfdf5" },
+    { label: "Cobalt", bg: "#1d4ed8", fg: "#eff6ff" },
+    { label: "Crimson", bg: "#991b1b", fg: "#fef2f2" },
+  ];
+
+  function hexForColorInput(raw: string, fallback: string): string {
+    const trimmed = raw.trim();
+    if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed;
+    if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+      return `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`;
+    }
+    return fallback;
+  }
+
+  function openTileColorDialog(row: SessionRow) {
+    const current = extractTileColors(row.tile_state);
+    colorDialog = {
+      open: true,
+      row,
+      bg: current.bg ?? "",
+      fg: current.fg ?? "",
+      saving: false,
+    };
+  }
+
+  function closeTileColorDialog() {
+    colorDialog = { open: false, row: null, bg: "", fg: "", saving: false };
+  }
+
+  async function saveTileColors(bgRaw: string, fgRaw: string) {
+    const row = colorDialog.row;
+    if (!row) return;
+    const bgClean = bgRaw.trim() ? sanitizeTileColor(bgRaw) : null;
+    const fgClean = fgRaw.trim() ? sanitizeTileColor(fgRaw) : null;
+    if (bgRaw.trim() && !bgClean) {
+      pushError("Invalid background color value", { alreadyReported: true });
+      return;
+    }
+    if (fgRaw.trim() && !fgClean) {
+      pushError("Invalid font color value", { alreadyReported: true });
+      return;
+    }
+    colorDialog = { ...colorDialog, saving: true };
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(row.id)}/tile/state`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ patch: { bg: bgClean, fg: fgClean } }),
+      });
+      if (!response.ok) {
+        pushError(`Couldn't save panel colors (HTTP ${response.status})`, { alreadyReported: true });
+        colorDialog = { ...colorDialog, saving: false };
+        return;
+      }
+      const nextState: TileStateObject = { ...(row.tile_state ?? {}) };
+      delete nextState.background;
+      delete nextState.backgroundColor;
+      delete nextState.color;
+      delete nextState.fontColor;
+      if (bgClean) nextState.bg = bgClean;
+      else delete nextState.bg;
+      if (fgClean) nextState.fg = fgClean;
+      else delete nextState.fg;
+      sessions = sessions.map((item) => item.id === row.id ? { ...item, tile_state: nextState } : item);
+      closeTileColorDialog();
+    } catch (err: any) {
+      pushError("Couldn't save panel colors: " + (err?.message || err), { alreadyReported: true });
+      colorDialog = { ...colorDialog, saving: false };
+    }
+  }
+
+  function tileInlineStyle(
+    bento: ReturnType<typeof effectiveBentoSize> | null,
+    clampedCols: number,
+    colors: { bg: string | null; fg: string | null },
+  ): string | undefined {
+    const parts: string[] = [];
+    if (bento) {
+      parts.push(`grid-column: ${bento.full ? "1 / -1" : `span ${clampedCols}`}`);
+      parts.push(`grid-row: span ${bento.rows}`);
+    }
+    if (colors.bg) parts.push(`--tile-bg: ${colors.bg}`);
+    if (colors.fg) parts.push(`--tile-fg: ${colors.fg}`);
+    return parts.length > 0 ? parts.join("; ") + ";" : undefined;
+  }
+
   function openAgentSettings(row: SessionRow) {
     window.dispatchEvent(new CustomEvent("my-ax:agent-settings-open", { detail: { sessionId: row.id, title: row.name || "Untitled" } }));
   }
@@ -159,16 +260,18 @@
       });
     }
     items.push({ kind: "action", id: "agent-settings", icon: "sliders", label: "Agent settings…", onSelect: () => openAgentSettings(row) });
+    const rowTileColors = extractTileColors(row.tile_state);
     items.push({
       kind: "submenu",
       id: "tile-panel",
       icon: "sparkles",
       label: "Tile panel",
-      hint: row.tile_artifact_id ? "Custom" : "Bars",
+      hint: row.tile_artifact_id ? "Custom" : rowTileColors.bg || rowTileColors.fg ? "Styled" : "Bars",
       items: [
+        { kind: "action", id: "tile-colors", icon: "sliders", label: "Panel colors…", onSelect: () => { openTileColorDialog(row); } },
         { kind: "action", id: "tile-ask", icon: "sparkles", label: "Ask agent to design…", onSelect: () => { void askAgentToDesignTile(row); } },
         { kind: "action", id: "tile-edit", icon: "rename", label: "Edit Svelte source…", onSelect: () => { void editTileSource(row); } },
-        ...(row.tile_artifact_id ? [{ kind: "action" as const, id: "tile-reset", icon: "sliders" as const, label: "Reset to default bars", onSelect: () => { void resetTilePanel(row); } }] : []),
+        ...(row.tile_artifact_id || rowTileColors.bg || rowTileColors.fg ? [{ kind: "action" as const, id: "tile-reset", icon: "sliders" as const, label: "Reset to default bars", onSelect: () => { void resetTilePanel(row); } }] : []),
       ],
     });
     items.push(
@@ -1061,6 +1164,7 @@
         {@const legacyTileSize = bento ? legacyPinSizeForBento(bento) : undefined}
         {@const clampedCols = bento ? resolvedBentoCols(bento, bentoCols) : 1}
         {@const isResizingThis = tileResize.phase === "dragging" && tileResize.sessionId === row.id}
+        {@const tileColors = pinnedGroup ? extractTileColors(row.tile_state) : { bg: null, fg: null }}
         <li
           class={pinnedGroup ? "session-row session-tile" : "session-row"}
           data-size={pinnedGroup ? (legacyTileSize ?? pinSizeOf(row.pin_size)) : undefined}
@@ -1068,7 +1172,9 @@
           data-bento-cols={bento ? clampedCols : undefined}
           data-bento-rows={bento ? bento.rows : undefined}
           data-resizing={isResizingThis ? "1" : "0"}
-          style={bento ? `grid-column: ${bento.full ? "1 / -1" : `span ${clampedCols}`}; grid-row: span ${bento.rows};` : undefined}
+          data-custom-bg={tileColors.bg ? "1" : "0"}
+          data-custom-fg={tileColors.fg ? "1" : "0"}
+          style={tileInlineStyle(bento, clampedCols, tileColors)}
           data-custom-panel={pinnedGroup && row.tile_artifact_id ? "1" : "0"}
           data-session-id={row.id}
           data-active={active ? "1" : "0"}
@@ -1268,6 +1374,81 @@
   onClose={closeContextMenu}
 />
 
+{#if colorDialog.open && colorDialog.row}
+  <div
+    class="tile-color-backdrop"
+    role="presentation"
+    onclick={(e) => { if (e.target === e.currentTarget) closeTileColorDialog(); }}
+  >
+    <div class="tile-color-modal" role="dialog" aria-modal="true" aria-label="Panel colors" data-tile-color-dialog="1">
+      <div class="tile-color-head">
+        <strong>Panel colors · {colorDialog.row.name || "Untitled"}</strong>
+        <button type="button" class="tile-color-close" aria-label="Close" onclick={closeTileColorDialog}>×</button>
+      </div>
+      <div
+        class="tile-color-preview"
+        style={`background: ${sanitizeTileColor(colorDialog.bg) ?? "var(--bg)"}; color: ${sanitizeTileColor(colorDialog.fg) ?? "var(--fg)"};`}
+      >
+        <span>{colorDialog.row.name || "Untitled"}</span>
+        <span class="tile-color-preview__sub">Full panel background &amp; font preview</span>
+      </div>
+      <div class="tile-color-presets">
+        {#each TILE_COLOR_PRESETS as preset (preset.label)}
+          <button
+            type="button"
+            class="tile-color-swatch"
+            style={`background: ${preset.bg}; color: ${preset.fg};`}
+            onclick={() => { colorDialog = { ...colorDialog, bg: preset.bg, fg: preset.fg }; }}
+          >{preset.label}</button>
+        {/each}
+      </div>
+      <label class="tile-color-field">
+        <span>Background color</span>
+        <div class="tile-color-row">
+          <input
+            type="color"
+            aria-label="Background color picker"
+            value={hexForColorInput(colorDialog.bg, "#101010")}
+            oninput={(e) => { colorDialog = { ...colorDialog, bg: (e.currentTarget as HTMLInputElement).value }; }}
+          />
+          <input
+            type="text"
+            placeholder="e.g. #111827 or linear-gradient(...)"
+            value={colorDialog.bg}
+            oninput={(e) => { colorDialog = { ...colorDialog, bg: (e.currentTarget as HTMLInputElement).value }; }}
+          />
+        </div>
+      </label>
+      <label class="tile-color-field">
+        <span>Font color</span>
+        <div class="tile-color-row">
+          <input
+            type="color"
+            aria-label="Font color picker"
+            value={hexForColorInput(colorDialog.fg, "#f7f9fb")}
+            oninput={(e) => { colorDialog = { ...colorDialog, fg: (e.currentTarget as HTMLInputElement).value }; }}
+          />
+          <input
+            type="text"
+            placeholder="e.g. #ffffff or #0a0a0a"
+            value={colorDialog.fg}
+            oninput={(e) => { colorDialog = { ...colorDialog, fg: (e.currentTarget as HTMLInputElement).value }; }}
+          />
+        </div>
+      </label>
+      <div class="tile-color-actions">
+        <button type="button" class="tile-color-btn" disabled={colorDialog.saving} onclick={() => { void saveTileColors("", ""); }}>Reset</button>
+        <div class="tile-color-actions__right">
+          <button type="button" class="tile-color-btn" disabled={colorDialog.saving} onclick={closeTileColorDialog}>Cancel</button>
+          <button type="button" class="tile-color-btn tile-color-btn--primary" disabled={colorDialog.saving} onclick={() => { void saveTileColors(colorDialog.bg, colorDialog.fg); }}>
+            {colorDialog.saving ? "Saving…" : "Save"}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+{/if}
+
 {#snippet sessionMenuIcon(icon: "pin" | "unpin" | "rename" | "export" | "archive" | "unarchive" | "delete" | "sliders" | "size")}
   <svg class="session-menu__icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     {#if icon === "pin"}
@@ -1364,8 +1545,12 @@
   :global(.session-row__meta) { font-size: 11.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
   :global(.session-row__main:focus-visible) { box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 45%, transparent); border-radius: 6px; }
 
-  :global(.session-tile) { min-width: 0; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 0; height: 100%; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); box-shadow: none; transition: border-color 140ms ease, box-shadow 140ms ease; }
+  :global(.session-tile) { min-width: 0; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 0; height: 100%; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); box-shadow: none; transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease, color 140ms ease; }
   :global(.session-tile:hover) { background: var(--bg); border-color: color-mix(in srgb, var(--fg) 20%, transparent); }
+  :global(.session-tile[data-custom-bg="1"]),
+  :global(.session-tile[data-custom-bg="1"]:hover) { background: var(--tile-bg); border-color: color-mix(in srgb, var(--tile-fg, var(--fg)) 22%, transparent); }
+  :global(.session-tile[data-custom-fg="1"]) { color: var(--tile-fg); --fg: var(--tile-fg); --fg-mut: color-mix(in srgb, var(--tile-fg) 72%, transparent); }
+  :global(.session-tile[data-custom-fg="1"] .session-menu) { --fg: var(--color-fg, #f7f9fb); --fg-mut: var(--color-fg-mut, #9baaba); color: var(--fg); }
   :global(.session-tile[data-active="1"]) { border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 16%, transparent); }
   :global(.session-tile .session-row__main) { flex-direction: column; align-items: stretch; justify-content: space-between; gap: 6px; min-height: 0; overflow: hidden; }
   :global(.session-tile .session-row__title) { flex: none; width: 100%; font-weight: 500; font-size: 13px; line-height: 1.25; padding-right: 20px; }
@@ -1414,6 +1599,24 @@
     :global(.session-tile:has(.session-row__job) .session-row__title) { padding-right: 60px; }
     :global(.session-row:not(.session-tile) .session-row__meta) { visibility: hidden; }
   }
+  .tile-color-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.45); }
+  .tile-color-modal { width: min(360px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35); }
+  .tile-color-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .tile-color-close { width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--fg-mut); font-size: 16px; line-height: 1; cursor: pointer; }
+  .tile-color-close:hover { background: var(--color-surface-1); color: var(--fg); }
+  .tile-color-preview { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line); font-size: 13px; font-weight: 500; }
+  .tile-color-preview__sub { font-size: 11px; font-weight: 400; opacity: 0.78; }
+  .tile-color-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .tile-color-swatch { padding: 5px 6px; border-radius: 6px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); font-size: 11px; font-weight: 500; cursor: pointer; text-align: center; }
+  .tile-color-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--fg-mut); }
+  .tile-color-row { display: flex; align-items: center; gap: 8px; }
+  .tile-color-row input[type="color"] { width: 32px; height: 30px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; }
+  .tile-color-row input[type="text"] { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .tile-color-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; }
+  .tile-color-actions__right { display: flex; align-items: center; gap: 6px; }
+  .tile-color-btn { height: 30px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font-size: 12px; cursor: pointer; }
+  .tile-color-btn--primary { border-color: var(--fg); background: var(--fg); color: var(--bg); font-weight: 600; }
+  .tile-color-btn:disabled { opacity: 0.5; cursor: default; }
   @media (max-width: 280px) {
     .session-tiles { grid-template-columns: minmax(0, 1fr); }
     :global(.session-tile[data-size="medium"]), :global(.session-tile[data-size="large"]), :global(.session-tile[data-size="xlarge"]) { grid-column: span 1; }

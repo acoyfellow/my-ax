@@ -282,6 +282,10 @@ export class PiTranscript {
         continue;
       }
       if (entry.kind === "pi.stopped") {
+        const previous = out[out.length - 1];
+        if (previous?.role === "system" && previous.compaction?.kind === "stopped") {
+          continue;
+        }
         const data = entry.data as { stoppedAt?: unknown } | undefined;
         const ts = writtenAt ?? (typeof data?.stoppedAt === "number" ? data.stoppedAt : undefined);
         const stamp = ts ? new Date(ts).toISOString() : "";

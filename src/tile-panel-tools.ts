@@ -109,7 +109,7 @@ function targetSessionId(args: Record<string, unknown>, ctx: ToolContext): strin
 
 export const SET_TILE_PANEL_TOOL: ToolDef = {
   name: "set_tile_panel",
-  description: "Compile and attach a live Svelte 5 micro-panel inside a conversation's sidebar tile (this conversation by default, or any owned sessionId such as a child from spawn_child). Exact safe inner box budgets (zero scrolling, overflow hidden): small ~104x24px, medium ~232x30px, large ~232x74px, xlarge ~232x170px. Inside the Svelte component, read window.myAxTile.state and window.myAxTile.session, subscribe via $effect(() => window.myAxTile?.onUpdate((s) => { state = s; })), and optionally steer the chat with window.myAxTile.send(text) from a <button>. Use theme tokens var(--fg), var(--fg-mut), var(--brand), var(--good), var(--warn), var(--bad), var(--line), var(--seismo-box), var(--seismo-mac), var(--seismo-web).",
+  description: "Compile and attach a live Svelte 5 micro-panel inside a conversation's sidebar tile (this conversation by default, or any owned sessionId such as a child from spawn_child). Exact safe inner box budgets (zero scrolling, overflow hidden): small ~104x24px, medium ~232x30px, large ~232x74px, xlarge ~232x170px. Pass optional bg (background color or CSS gradient for the entire tile card) and fg (font color for the entire tile card and panel body), or include bg/fg in state. Inside the Svelte component, read window.myAxTile.state and window.myAxTile.session, subscribe via $effect(() => window.myAxTile?.onUpdate((s) => { state = s; })), and optionally steer the chat with window.myAxTile.send(text) from a <button>. Use theme tokens var(--fg), var(--fg-mut), var(--brand), var(--good), var(--warn), var(--bad), var(--line), var(--seismo-box), var(--seismo-mac), var(--seismo-web).",
   parameters: {
     type: "object",
     properties: {
@@ -117,6 +117,8 @@ export const SET_TILE_PANEL_TOOL: ToolDef = {
       title: { type: "string", description: "Short title for the compiled tile panel." },
       source: { type: "string", description: "Self-contained Svelte 5 component source for the sidebar tile body." },
       state: { type: "object", description: "Initial JSON state object pushed live into window.myAxTile.state." },
+      bg: { type: "string", description: "Optional full-tile background color or CSS gradient (e.g. '#111827', '#f6821f', 'linear-gradient(135deg, #111, #1e293b)'). Pass empty string to reset." },
+      fg: { type: "string", description: "Optional full-tile font color (e.g. '#ffffff', '#0a0a0a'). Pass empty string to reset." },
       pin: { type: "boolean", description: "Pin the conversation to the sidebar tile grid so the panel is visible immediately." },
       size: { type: "string", enum: ["small", "medium", "large", "xlarge"], description: "Optional pinned tile size." },
     },
@@ -126,10 +128,17 @@ export const SET_TILE_PANEL_TOOL: ToolDef = {
     const source = typeof args.source === "string" ? args.source : "";
     if (!source.trim()) return JSON.stringify({ ok: false, error: "source is required" });
     const id = targetSessionId(args, ctx);
+    const stateObj =
+      args.state && typeof args.state === "object" && !Array.isArray(args.state)
+        ? { ...(args.state as Record<string, unknown>) }
+        : {};
+    if (args.bg !== undefined) stateObj.bg = args.bg;
+    if (args.fg !== undefined) stateObj.fg = args.fg;
+    const hasStatePatch = args.state !== undefined || args.bg !== undefined || args.fg !== undefined;
     const saved = await saveSessionTilePanel(ctx.env, ctx.identity, id, {
       source,
       title: typeof args.title === "string" ? args.title : undefined,
-      state: args.state,
+      state: hasStatePatch ? stateObj : undefined,
       pin: args.pin === true,
       size: typeof args.size === "string" ? args.size : undefined,
     });
@@ -140,18 +149,25 @@ export const SET_TILE_PANEL_TOOL: ToolDef = {
 
 export const UPDATE_TILE_STATE_TOOL: ToolDef = {
   name: "update_tile_state",
-  description: "Push a realtime JSON state patch to a conversation's sidebar tile panel without recompiling Svelte. Every open sidebar updates immediately via window.myAxTile.onUpdate.",
+  description: "Push a realtime JSON state patch (and/or full-tile bg background color and fg font color) to a conversation's sidebar tile panel without recompiling Svelte. Works on both custom Svelte panels and default pinned tiles. Every open sidebar updates immediately.",
   parameters: {
     type: "object",
     properties: {
       sessionId: { type: "string", description: "Target conversation id. Omit to update the current conversation's tile." },
       patch: { type: "object", description: "JSON key-value fields to merge into the tile's live state." },
+      bg: { type: "string", description: "Optional full-tile background color or CSS gradient. Pass empty string to reset." },
+      fg: { type: "string", description: "Optional full-tile font color. Pass empty string to reset." },
     },
-    required: ["patch"],
   },
   execute: async (args, ctx) => {
     const id = targetSessionId(args, ctx);
-    const updated = await patchSessionTileState(ctx.env, ctx.identity, id, args.patch);
+    const patchObj =
+      args.patch && typeof args.patch === "object" && !Array.isArray(args.patch)
+        ? { ...(args.patch as Record<string, unknown>) }
+        : {};
+    if (args.bg !== undefined) patchObj.bg = args.bg;
+    if (args.fg !== undefined) patchObj.fg = args.fg;
+    const updated = await patchSessionTileState(ctx.env, ctx.identity, id, patchObj);
     if (!updated) return JSON.stringify({ ok: false, error: "conversation not found or not owned" });
     return JSON.stringify({ ok: true, ...updated });
   },

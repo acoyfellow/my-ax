@@ -938,28 +938,38 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return view;
   }
 
+  private lastStoppedEntryAt = 0;
+
   async busy(): Promise<boolean> {
     return (await this.harness.pending()).length > 0;
   }
 
   async abortAll(): Promise<void> {
+    const stoppedAt = Date.now();
+    const tailEntries = this.watchedView?.entries ?? [];
+    const tailIsStopped = tailEntries.length > 0 && tailEntries[tailEntries.length - 1]?.kind === "pi.stopped";
+    const shouldAppendStopped = !tailIsStopped && stoppedAt - this.lastStoppedEntryAt >= 5_000;
+    if (shouldAppendStopped) {
+      this.lastStoppedEntryAt = stoppedAt;
+    }
     this.activeLayerTurn?.stop();
     this.activeLayerTurn = null;
     await this.harness.abort();
     await this.disarmTurnWatchdog().catch(() => undefined);
     this.progressSample = undefined;
-    const stoppedAt = Date.now();
-    try {
-      const conversation = await this.harness.conversation("1");
-      const appended = (await conversation.commit(
-        (tx) => tx.appendEntry(conversation.id, { kind: "pi.stopped", data: { stoppedAt } } as never),
-        BACKGROUND_CONTEXT,
-      )) as { id?: number } | undefined;
-      if (typeof appended?.id === "number") {
-        this.ctx.storage.kv.put(`entry-time:${appended.id}`, stoppedAt);
+    if (shouldAppendStopped) {
+      try {
+        const conversation = await this.harness.conversation("1");
+        const appended = (await conversation.commit(
+          (tx) => tx.appendEntry(conversation.id, { kind: "pi.stopped", data: { stoppedAt } } as never),
+          BACKGROUND_CONTEXT,
+        )) as { id?: number } | undefined;
+        if (typeof appended?.id === "number") {
+          this.ctx.storage.kv.put(`entry-time:${appended.id}`, stoppedAt);
+        }
+      } catch (error) {
+        console.error("pi_stopped_entry_failed", { err: String(error) });
       }
-    } catch (error) {
-      console.error("pi_stopped_entry_failed", { err: String(error) });
     }
     const entries = this.watchedView?.entries ?? [];
     await this.publishRunStatus(false, entries).catch(() => undefined);
