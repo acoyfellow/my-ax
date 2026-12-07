@@ -8,7 +8,12 @@ import { resolveBridgeOrigin } from "./bridge-origin";
 import { safePublicHttpUrl } from "./public-url";
 import type { Env } from "./types";
 
-type ConnectorAgentState = { identity?: AccessIdentity };
+type ConnectorAgentState = { identity?: AccessIdentity; tokenDigests?: Record<string, string> };
+
+async function digestToken(token: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return [...new Uint8Array(bytes).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
   initialState: ConnectorAgentState = {};
@@ -47,6 +52,11 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
       const token = isNoAuth ? null : await store.getValidAccessToken(identity.email, id).catch(() => null);
       if (!isNoAuth && !token) {
         if (existingEntry) await this.mcp.removeServer(existingEntry[0]).catch(() => undefined);
+        if (this.state.tokenDigests?.[id]) {
+          const nextDigests = { ...this.state.tokenDigests };
+          delete nextDigests[id];
+          this.setState({ ...this.state, tokenDigests: nextDigests });
+        }
         return;
       }
       const recordHealth = (health: ConnectorHealth) =>
@@ -54,9 +64,14 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
           console.error("mcp_health_record_failed", { server: id, err: summarizeConnectorError(err) });
         });
       const toolCountFor = (serverId: string) => this.mcp.listTools().filter((catalogTool) => catalogTool.serverId === serverId).length;
+      const tokenDigest = !isNoAuth && token ? await digestToken(token) : null;
+      const storedDigest = this.state.tokenDigests?.[id];
+      const tokenChanged = !isNoAuth && tokenDigest !== null && storedDigest !== undefined && storedDigest !== tokenDigest;
       if (existingEntry) {
+        const state = String(existingEntry[1].state ?? "");
+        const healthyState = state !== "authenticating" && state !== "failed";
         const discovered = toolCountFor(existingEntry[0]) > 0;
-        if (discovered) return;
+        if (discovered && healthyState && !tokenChanged) return;
         await this.mcp.removeServer(existingEntry[0]).catch(() => undefined);
       }
       if (!safePublicHttpUrl(upstream, { httpsOnly: true })) {
@@ -71,8 +86,16 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
         const result = await this.addMcpServer(id, upstream, { id, transport });
         const checkedAt = new Date().toISOString();
         if (result.state === "authenticating") {
+          if (this.state.tokenDigests?.[id]) {
+            const nextDigests = { ...this.state.tokenDigests };
+            delete nextDigests[id];
+            this.setState({ ...this.state, tokenDigests: nextDigests });
+          }
           await recordHealth({ outcome: "failed", error: "upstream asked for a new sign-in", checkedAt });
         } else {
+          if (tokenDigest) {
+            this.setState({ ...this.state, tokenDigests: { ...(this.state.tokenDigests ?? {}), [id]: tokenDigest } });
+          }
           await recordHealth(healthFromDiscovery(toolCountFor(result.id), checkedAt));
         }
       } catch (err) {

@@ -137,6 +137,7 @@ export const MISSION_TOOL: ToolDef = {
           summary: typeof args.summary === "string" ? args.summary : "",
           proofOutput: typeof args.proofOutput === "string" ? args.proofOutput : undefined,
           costUsd: typeof args.costUsd === "number" ? args.costUsd : undefined,
+          fallbackSessionId: ctx.sessionId,
         });
         return JSON.stringify({ ok: true, kind: "mission", action: "recorded", mission });
       }
@@ -145,6 +146,7 @@ export const MISSION_TOOL: ToolDef = {
           passed: args.passed === true,
           summary: typeof args.summary === "string" ? args.summary : "",
           proofOutput: typeof args.proofOutput === "string" ? args.proofOutput : "",
+          fallbackSessionId: ctx.sessionId,
         });
         return JSON.stringify({ ok: true, kind: "mission", action: args.passed === true ? "completed" : "verify_failed", mission });
       }

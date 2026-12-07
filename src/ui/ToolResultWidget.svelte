@@ -277,7 +277,7 @@
       <div class="personal-app-card__meta">
         <strong class="personal-app-card__title">{widget.title}</strong>
         <span class="personal-app-card__desc">
-          {widget.status} · {widget.ticksUsed}/{widget.maxTicks} ticks · ${widget.spentUsd.toFixed(2)}/${widget.budgetUsd.toFixed(2)}{widget.goal ? ` · ${widget.goal}` : ""}
+          {widget.status} · {widget.ticksUsed}/{widget.maxTicks} ticks · ${(widget.spentUsd > 0 && widget.spentUsd < 0.01 ? widget.spentUsd.toFixed(4) : widget.spentUsd.toFixed(2))}/${widget.budgetUsd.toFixed(2)}{widget.goal ? ` · ${widget.goal}` : ""}
         </span>
       </div>
       <div class="personal-app-card__actions">

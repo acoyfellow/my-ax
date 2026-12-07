@@ -102,7 +102,7 @@ interface PendingAuthorization {
   dynamicClientId?: string;
 }
 
-const STATE_TTL_SECONDS = 5 * 60;
+const STATE_TTL_SECONDS = 30 * 60;
 const REFRESH_LEEWAY_SECONDS = 60; // refresh tokens 60s before expiry
 
 // One DO per user. Storage layout:
@@ -374,7 +374,7 @@ export class OAuthClientDO extends DurableObject<Env> {
     }
 
     const pending: PendingAuthorization = {
-      user,
+      user: user.toLowerCase(),
       connectorId,
       codeVerifier,
       redirectBackTo,
@@ -410,7 +410,7 @@ export class OAuthClientDO extends DurableObject<Env> {
     if (!pending) {
       return { ok: false, error: "Unknown or expired state parameter" };
     }
-    if (pending.user !== user || pending.connectorId !== connectorId) {
+    if (pending.user.toLowerCase() !== user.toLowerCase() || pending.connectorId !== connectorId) {
       return { ok: false, error: "State binding mismatch" };
     }
     if (Math.floor(Date.now() / 1000) > pending.expiresAt) {
@@ -467,12 +467,13 @@ export class OAuthClientDO extends DurableObject<Env> {
       resource?: string;
     };
 
+    const expiresInSec = Number(tokenData.expires_in);
     const plainSet: DecryptedTokenSet = {
       access_token: tokenData.access_token,
       refresh_token: tokenData.refresh_token,
-      expires_at: Math.floor(Date.now() / 1000) + (tokenData.expires_in ?? 900),
+      expires_at: Math.floor(Date.now() / 1000) + (Number.isFinite(expiresInSec) && expiresInSec > 0 ? expiresInSec : 3600),
       scope: tokenData.scope,
-      token_type: tokenData.token_type,
+      token_type: tokenData.token_type || "Bearer",
       resource: tokenData.resource,
       // Persist the DCR client_id so refresh uses the same one. Without
       // this, the next refresh hits auth.clientId (the static seed) which
@@ -483,6 +484,7 @@ export class OAuthClientDO extends DurableObject<Env> {
 
     await this.ctx.storage.put(`tokens:${connectorId}`, await this.encryptStoredSet(plainSet));
     await this.ctx.storage.delete(`pending:${state}`);
+    await this.ctx.storage.delete(`health:${connectorId}`);
     return { ok: true };
   }
 
@@ -539,8 +541,9 @@ export class OAuthClientDO extends DurableObject<Env> {
       body,
     });
     if (!refreshResp || !refreshResp.ok) {
-      // Refresh failed (network exhausted or provider rejection) — return null
-      // and let the caller surface OAuthNotConsented to trigger re-auth.
+      if (decrypted.expires_at > now) {
+        return decrypted.access_token;
+      }
       return null;
     }
     const refreshed = (await refreshResp.json()) as {
@@ -550,11 +553,12 @@ export class OAuthClientDO extends DurableObject<Env> {
       scope?: string;
       token_type: string;
     };
+    const refreshedExpiresIn = Number(refreshed.expires_in);
     const updatedPlain: DecryptedTokenSet = {
       ...decrypted,
       access_token: refreshed.access_token,
       refresh_token: refreshed.refresh_token ?? decrypted.refresh_token,
-      expires_at: Math.floor(Date.now() / 1000) + (refreshed.expires_in ?? 900),
+      expires_at: Math.floor(Date.now() / 1000) + (Number.isFinite(refreshedExpiresIn) && refreshedExpiresIn > 0 ? refreshedExpiresIn : 3600),
       last_refreshed_at: Math.floor(Date.now() / 1000),
     };
     await this.ctx.storage.put(`tokens:${connectorId}`, await this.encryptStoredSet(updatedPlain));
@@ -605,6 +609,7 @@ export class OAuthClientDO extends DurableObject<Env> {
       obtained_at: Math.floor(Date.now() / 1000),
     };
     await this.ctx.storage.put(`tokens:${connectorId}`, await this.encryptStoredSet(plainSet));
+    await this.ctx.storage.delete(`health:${connectorId}`);
     return { ok: true };
   }
 
@@ -637,7 +642,13 @@ export class OAuthClientDO extends DurableObject<Env> {
     const connectors = await Promise.all(
       allIds.map(async (id) => {
         const connector = await this.resolveConnector(id);
-        if (!connector || connector.auth.kind !== "oauth-bearer") {
+        if (!connector) {
+          return { id, authorized: false };
+        }
+        if (connector.auth.kind === "none") {
+          return { id, authorized: true };
+        }
+        if (connector.auth.kind !== "oauth-bearer") {
           return { id, authorized: false };
         }
         const stored = await this.ctx.storage.get<StoredTokenSet>(

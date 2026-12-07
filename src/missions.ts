@@ -277,12 +277,67 @@ export async function getMissionRow(env: Env, ownerEmail: string, id: string): P
   return row ?? null;
 }
 
+async function sumSessionSpanCostUsd(
+  env: Env,
+  ownerEmail: string,
+  sessionId: string | null | undefined,
+  sinceMs?: number,
+): Promise<number> {
+  if (!sessionId) return 0;
+  try {
+    const query =
+      typeof sinceMs === "number" && Number.isFinite(sinceMs)
+        ? env.DB.prepare(
+            `SELECT COALESCE(SUM(cost_usd), 0) AS total
+               FROM pi_spans
+              WHERE owner_email = ? AND chat_id = ? AND started_ms >= ?`,
+          ).bind(ownerEmail.toLowerCase(), sessionId, Math.floor(sinceMs))
+        : env.DB.prepare(
+            `SELECT COALESCE(SUM(cost_usd), 0) AS total
+               FROM pi_spans
+              WHERE owner_email = ? AND chat_id = ?`,
+          ).bind(ownerEmail.toLowerCase(), sessionId);
+    const res = await query.first<{ total: number | null }>();
+    const total = Number(res?.total ?? 0);
+    return Number.isFinite(total) && total > 0 ? Math.round(total * 10000) / 10000 : 0;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("no such table")) return 0;
+    return 0;
+  }
+}
+
+async function syncMissionSpend(
+  env: Env,
+  row: MissionRow,
+  fallbackSessionId?: string | null,
+): Promise<MissionRow> {
+  let observed = await sumSessionSpanCostUsd(env, row.owner_email, row.session_id);
+  if (observed === 0 && fallbackSessionId && fallbackSessionId !== row.session_id) {
+    const createdMs = Date.parse(row.created_at);
+    observed = await sumSessionSpanCostUsd(
+      env,
+      row.owner_email,
+      fallbackSessionId,
+      Number.isFinite(createdMs) ? createdMs - 5_000 : undefined,
+    );
+  }
+  const current = Number(row.spent_usd);
+  if (observed <= current) return row;
+  const rounded = Math.round(observed * 10000) / 10000;
+  await env.DB.prepare(
+    `UPDATE missions SET spent_usd = ? WHERE id = ? AND owner_email = ?`,
+  ).bind(rounded, row.id, row.owner_email).run();
+  return { ...row, spent_usd: rounded };
+}
+
 export async function listMissions(env: Env, ownerEmail: string, limit = 50): Promise<MissionView[]> {
   const bounded = Math.max(1, Math.min(100, Math.trunc(limit)));
   const res = await env.DB.prepare(
     `SELECT * FROM missions WHERE owner_email = ? ORDER BY updated_at DESC LIMIT ?`,
   ).bind(ownerEmail.toLowerCase(), bounded).all<MissionRow>();
-  return (res.results ?? []).map(missionRowToView);
+  const rows = await Promise.all((res.results ?? []).map((row) => syncMissionSpend(env, row)));
+  return rows.map(missionRowToView);
 }
 
 export async function listMissionTicks(env: Env, ownerEmail: string, missionId: string, limit = 30): Promise<MissionTickView[]> {
@@ -298,8 +353,9 @@ export async function getMissionWithTicks(
   ownerEmail: string,
   id: string,
 ): Promise<{ mission: MissionView; ticks: MissionTickView[] } | null> {
-  const row = await getMissionRow(env, ownerEmail, id);
-  if (!row) return null;
+  const raw = await getMissionRow(env, ownerEmail, id);
+  if (!raw) return null;
+  const row = await syncMissionSpend(env, raw);
   const ticks = await listMissionTicks(env, ownerEmail, id, 30);
   return { mission: missionRowToView(row), ticks };
 }
@@ -551,8 +607,9 @@ export async function tickMission(
   dispatched?: boolean;
 }> {
   const email = ownerEmail.toLowerCase();
-  const row = await getMissionRow(env, email, id);
-  if (!row) throw new Error(`Mission ${id} not found`);
+  const raw = await getMissionRow(env, email, id);
+  if (!raw) throw new Error(`Mission ${id} not found`);
+  const row = await syncMissionSpend(env, raw);
   if (row.status !== "running") {
     return {
       ok: false,
@@ -632,11 +689,13 @@ export async function recordMissionTickOutcome(
     proofOutput?: string;
     costUsd?: number;
     decisionId?: string | null;
+    fallbackSessionId?: string | null;
   },
 ): Promise<MissionView> {
   const email = ownerEmail.toLowerCase();
-  const row = await getMissionRow(env, email, id);
-  if (!row) throw new Error(`Mission ${id} not found`);
+  const raw = await getMissionRow(env, email, id);
+  if (!raw) throw new Error(`Mission ${id} not found`);
+  const row = await syncMissionSpend(env, raw, input.fallbackSessionId);
   if (row.status === "done") throw new Error("Mission is already done");
 
   const deltaCost = typeof input.costUsd === "number" && Number.isFinite(input.costUsd) && input.costUsd > 0 ? input.costUsd : 0;
@@ -648,12 +707,22 @@ export async function recordMissionTickOutcome(
   const latestTick = await env.DB.prepare(
     `SELECT id FROM mission_ticks WHERE mission_id = ? AND owner_email = ? ORDER BY tick_number DESC LIMIT 1`,
   ).bind(row.id, email).first<{ id: string }>();
+  let nextTicksUsed = row.ticks_used;
   if (latestTick) {
     await env.DB.prepare(
       `UPDATE mission_ticks
          SET status = ?, summary = ?, proof_output = ?, cost_usd = cost_usd + ?, finished_at = ?
        WHERE id = ?`,
     ).bind(input.status, summary, proofOutput, deltaCost, now, latestTick.id).run();
+  } else {
+    nextTicksUsed = Math.max(row.ticks_used, 1);
+    const tickId = `mtk_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    await env.DB.prepare(
+      `INSERT INTO mission_ticks (
+        id, mission_id, owner_email, tick_number, trigger, status,
+        summary, proof_output, cost_usd, started_at, finished_at
+      ) VALUES (?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?)`,
+    ).bind(tickId, row.id, email, nextTicksUsed, input.status, summary, proofOutput, nextSpent, now, now).run();
   }
 
   let nextStatus: MissionStatus = row.status;
@@ -681,7 +750,7 @@ export async function recordMissionTickOutcome(
 
   await env.DB.prepare(
     `UPDATE missions
-       SET status = ?, spent_usd = ?, schedule_id = ?, next_tick_at = ?,
+       SET status = ?, ticks_used = ?, spent_usd = ?, schedule_id = ?, next_tick_at = ?,
            last_decision_id = COALESCE(?, last_decision_id),
            last_receipt = CASE WHEN ? != '' THEN ? ELSE last_receipt END,
            last_error = CASE WHEN ? = 'failed' THEN ? ELSE last_error END,
@@ -689,6 +758,7 @@ export async function recordMissionTickOutcome(
      WHERE id = ? AND owner_email = ?`,
   ).bind(
     nextStatus,
+    nextTicksUsed,
     nextSpent,
     scheduleId,
     nextTickAt,
@@ -711,11 +781,12 @@ export async function verifyAndCompleteMission(
   env: Env,
   ownerEmail: string,
   id: string,
-  input: { passed: boolean; summary: string; proofOutput: string },
+  input: { passed: boolean; summary: string; proofOutput: string; fallbackSessionId?: string | null },
 ): Promise<MissionView> {
   const email = ownerEmail.toLowerCase();
-  const row = await getMissionRow(env, email, id);
-  if (!row) throw new Error(`Mission ${id} not found`);
+  const raw = await getMissionRow(env, email, id);
+  if (!raw) throw new Error(`Mission ${id} not found`);
+  const row = await syncMissionSpend(env, raw, input.fallbackSessionId);
   if (row.status === "done") return missionRowToView(row);
 
   const summary = (input.summary ?? "").trim().slice(0, 1200);
@@ -725,20 +796,29 @@ export async function verifyAndCompleteMission(
   if (input.passed) {
     if (!proofOutput) throw new Error("Verified completion requires non-empty proofOutput");
     await cancelScheduleBestEffort(env, email, row.schedule_id);
+    const nextTicksUsed = Math.max(row.ticks_used, 1);
     await env.DB.prepare(
       `UPDATE missions
-         SET status = 'done', schedule_id = NULL, next_tick_at = NULL,
+         SET status = 'done', ticks_used = ?, schedule_id = NULL, next_tick_at = NULL,
              last_receipt = ?, last_error = NULL, completed_at = ?, updated_at = ?
        WHERE id = ? AND owner_email = ?`,
-    ).bind(summary || proofOutput.slice(0, 600), now, now, id, email).run();
+    ).bind(nextTicksUsed, summary || proofOutput.slice(0, 600), now, now, id, email).run();
 
     const latestTick = await env.DB.prepare(
       `SELECT id FROM mission_ticks WHERE mission_id = ? AND owner_email = ? ORDER BY tick_number DESC LIMIT 1`,
     ).bind(row.id, email).first<{ id: string }>();
     if (latestTick) {
       await env.DB.prepare(
-        `UPDATE mission_ticks SET status = 'verified', summary = ?, proof_output = ?, finished_at = ? WHERE id = ?`,
-      ).bind(summary || "Gate verified", proofOutput, now, latestTick.id).run();
+        `UPDATE mission_ticks SET status = 'verified', summary = ?, proof_output = ?, cost_usd = MAX(cost_usd, ?), finished_at = ? WHERE id = ?`,
+      ).bind(summary || "Gate verified", proofOutput, Number(row.spent_usd), now, latestTick.id).run();
+    } else {
+      const tickId = `mtk_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      await env.DB.prepare(
+        `INSERT INTO mission_ticks (
+          id, mission_id, owner_email, tick_number, trigger, status,
+          summary, proof_output, cost_usd, started_at, finished_at
+        ) VALUES (?, ?, ?, ?, 'manual', 'verified', ?, ?, ?, ?, ?)`,
+      ).bind(tickId, row.id, email, nextTicksUsed, summary || "Gate verified", proofOutput, Number(row.spent_usd), now, now).run();
     }
 
     await notifyOwner(env, email, {
@@ -799,6 +879,11 @@ function escapeHtml(value: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function formatUsd(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "$0.00";
+  return value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`;
 }
 
 export function renderMissionBoardHtml(mission: MissionView, ticks: MissionTickView[]): string {
@@ -890,7 +975,7 @@ export function renderMissionBoardHtml(mission: MissionView, ticks: MissionTickV
     </div>
     <div class="card">
       <div class="mut">Budget</div>
-      <div class="mono"><strong>$${mission.spentUsd.toFixed(2)}</strong> / $${mission.budgetUsd.toFixed(2)}</div>
+      <div class="mono"><strong>${formatUsd(mission.spentUsd)}</strong> / ${formatUsd(mission.budgetUsd)}</div>
       <div class="bar"><span style="width:${budgetPct}%"></span></div>
     </div>
   </div>

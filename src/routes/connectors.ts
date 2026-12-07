@@ -76,6 +76,14 @@ export function registerConnectorRoutes(app: Hono<AppEnv>) {
       return c.redirect(`/?${qs}`, 302);
     };
 
+    const oauthError = c.req.query("error");
+    const oauthErrorDesc = c.req.query("error_description");
+    if (oauthError) {
+      return goBack({
+        result: "error",
+        reason: oauthErrorDesc ? `${oauthError}: ${oauthErrorDesc}` : oauthError,
+      });
+    }
     if (!code || !state) {
       return goBack({ result: "error", reason: "missing_code_or_state" });
     }

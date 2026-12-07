@@ -3760,13 +3760,17 @@
     const params = new URLSearchParams(location.search);
     const connector = params.get("connector");
     const result = params.get("result");
+    const reason = params.get("reason");
     if (!connector || !result) return;
     history.replaceState(null, "", location.pathname + location.hash);
     if (result === "ok") {
-      pushSystem(`✓ Authorized ${connector}. You can now use its tools.`);
+      pushSystem(`Authorized ${connector}. You can now use its tools.`);
       connectorBanner.visible = false;
     } else {
-      pushError(`Authorization failed for ${connector}. Tap "Authorize" to try again.`);
+      const detail = reason ? ` (${reason})` : "";
+      pushError(`Authorization failed for ${connector}${detail}. Tap "Authorize" to try again.`);
+      connectorBanner.server = connector;
+      connectorBanner.state = "upstream-auth";
       connectorBanner.visible = true;
     }
   }
