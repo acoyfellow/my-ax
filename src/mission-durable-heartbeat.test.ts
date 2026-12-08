@@ -96,7 +96,7 @@ test("missions live inside their originating chat thread instead of spawning a d
   const started = await startMission(env, OWNER, mission.id, { scheduleAlarm: false });
   assert.equal(started.sessionId, chatThreadId);
 
-  const sessions = await db.prepare(`SELECT id FROM sessions`).all<{ id: string }>();
+  const sessions = await db.prepare(`SELECT id FROM sessions`).bind().all<{ id: string }>();
   assert.equal((sessions.results ?? []).length, 0);
 });
 
