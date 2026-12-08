@@ -48,7 +48,7 @@ test("assay relay tokens sign, verify, expire, and proxy metered requests withou
   assert.equal(await verifyAssayRelayToken(secret, `${token}tampered`, now + 10_000), null);
 
   const sandboxEnv = await buildAssaySandboxEnv(
-    { BRIDGE_JWT_SECRET: secret, BRIDGE_BASE_URL: "https://my.example.com/" } as Partial<Env>,
+    { BRIDGE_JWT_SECRET: secret, BRIDGE_BASE_URL: "https://my.example.com/" } as unknown as Partial<Env>,
     OWNER.email,
     { missionId: "msn_demo1" },
   );

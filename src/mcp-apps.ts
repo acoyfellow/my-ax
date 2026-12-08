@@ -46,10 +46,12 @@ function sanitizeHttpsOrigin(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^https:\/\//i.test(trimmed)) return null;
   const withScheme = trimmed.includes("://") ? trimmed : `https://${trimmed}`;
   try {
     const parsed = new URL(withScheme);
     if (parsed.protocol !== "https:") return null;
+    if (!parsed.hostname.includes(".")) return null;
     if (PRIVATE_HOST_RE.test(parsed.hostname)) return null;
     return parsed.origin;
   } catch {
