@@ -4,7 +4,7 @@ import {
   deleteMcpEventSubscription,
   listMcpEventSubscriptions,
 } from "./mcp-events";
-import type { ToolDef } from "./tool-context";
+import type { ToolContext, ToolDef } from "./types";
 
 export const MCP_EVENTS_TOOL: ToolDef = {
   name: "mcp_events",
@@ -46,7 +46,7 @@ export const MCP_EVENTS_TOOL: ToolDef = {
     },
     required: ["action"],
   },
-  execute: async (args, ctx) => {
+  execute: async (args: Record<string, unknown>, ctx: ToolContext) => {
     const action = String(args.action ?? "");
     const email = ctx.identity.email.toLowerCase();
     const origin = resolveBridgeOrigin(ctx.env.BRIDGE_BASE_URL) ?? "";

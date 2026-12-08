@@ -87,5 +87,11 @@ test("DecisionWidget and decisions route support attachments and notes", () => {
   assert.match(widgetSrc, /onpaste=\{onDecisionPaste\}/);
   const routeSrc = readFileSync("src/routes/decisions.ts", "utf8");
   assert.match(routeSrc, /attachments\?:/);
-  assert.match(routeSrc, /Attached files:/);
+  assert.match(routeSrc, /Attachments \(/);
+});
+
+test("Chat.svelte imports sessionState for parent lineage SSR rendering", () => {
+  const chatSrc = readFileSync("src/ui/Chat.svelte", "utf8");
+  assert.match(chatSrc, /sessionState,\s*\n\s*setActiveSession as setPageActiveSession/);
+  assert.match(chatSrc, /data-parent-lineage=\{sessionState\.parentId\}/);
 });

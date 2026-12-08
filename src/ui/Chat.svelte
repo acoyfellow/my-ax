@@ -101,6 +101,7 @@
     SESSION_KEY,
     RESUME_SESSION_ONCE_KEY,
     FIRST_SEND_SESSION_ONCE_KEY,
+    sessionState,
     setActiveSession as setPageActiveSession,
     captureTitleEpoch,
     isTitleEpochCurrent,

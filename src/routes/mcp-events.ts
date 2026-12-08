@@ -63,9 +63,6 @@ export function registerMcpEventWebhookRoute(app: Hono<AppEnv>) {
     const identity: AccessIdentity = {
       email: sub.ownerEmail,
       sub: `mcp-event:${sub.id}`,
-      name: sub.ownerEmail,
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + 300,
     };
 
     const wakeText = formatMcpEventWakeMessage(updated, normalized.event);
@@ -79,7 +76,7 @@ export function registerMcpEventWebhookRoute(app: Hono<AppEnv>) {
       try {
         await rpc.command("UserAgent.wakeMission", async () => {
           const ua = await getUserAgent(c.env, sub.ownerEmail);
-          return ua.scheduleMissionWakeup(targetMissionId, 1);
+          return ua.scheduleMissionWakeup({ missionId: targetMissionId, ownerEmail: sub.ownerEmail, delaySecs: 1 });
         }, 10_000);
         missionWoken = true;
       } catch {}
