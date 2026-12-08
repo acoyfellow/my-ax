@@ -3,6 +3,7 @@ import { defineExtension, defineTool, section } from "@earendil-works/pi-durable
 import { awaitWithContext } from "@earendil-works/chord/context";
 import type { ConnectorRunner } from "./connector-tools";
 import { clipToolOutput } from "./workspace-tools";
+import { buildMcpAppReceiptBlock, extractMcpAppFromToolExecution } from "../mcp-apps";
 
 export type CatalogTool = Awaited<ReturnType<ConnectorRunner["list"]>>[number];
 
@@ -86,7 +87,17 @@ export function mcpToolsExtension(
           const extraNote = options?.onToolResult
             ? await options.onToolResult({ serverName, toolName: tool.toolName, qualifiedName: name, args: callArgs, rawResult }).catch(() => null)
             : null;
-          return textResult(extraNote ? `${rawResult}\n\n${extraNote}` : rawResult);
+          const mcpApp = extractMcpAppFromToolExecution({
+            server: serverName,
+            toolName: tool.toolName,
+            toolMeta: tool.meta,
+            rawResult,
+            toolInput: callArgs,
+          });
+          const parts = [rawResult];
+          if (extraNote) parts.push(extraNote);
+          if (mcpApp) parts.push(buildMcpAppReceiptBlock(mcpApp));
+          return textResult(parts.join("\n\n"));
         } catch (error) {
           if (context.abortSignal?.aborted) {
             const note = `Killed by owner after ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${name}). Cancel sent to MCP server; verify side effects before retrying.`;

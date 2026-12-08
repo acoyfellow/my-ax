@@ -48,6 +48,7 @@
   import ImageLightbox from "./ImageLightbox.svelte";
   import { resolveToolResultWidget, selectVisibleReusableToolCandidates, type CandidateReceipt } from "./tool-result-widgets";
   import { myAxDeepLinkIntent, parseMyAxDeepLink, type MyAxDeepLink } from "./deep-links";
+  import { formatByteSize, isLargePasteText, parsePromptLink, stripPromptLinkParams } from "./prompt-links";
   import { SessionGenerationGuard, type SessionGeneration } from "./session-generation";
   import { assistantTurnHasVisibleOutput, shouldReportInvisibleCompletion } from "./assistant-visible";
   import { d1EntriesToTranscriptMessages } from "./d1-transcript";
@@ -617,6 +618,9 @@
   let composerText = $state("");
   let pendingAttachments = $state<Attachment[]>([]);
   let pendingFiles = $state<Array<{ path: string; name: string }>>([]);
+  let pendingLargePastes = $state<Array<{ id: string; name: string; bytes: number; text: string }>>([]);
+  let promptLinkWarning = $state<string | null>(null);
+  let forceInlinePasteUntil = 0;
   let fileDragDepth = $state(0);
   let uploadingCount = $state(0);
   const DEPLOY_REFRESH_DRAFT_KEY = "my-ax-deploy-refresh-draft";
@@ -1122,9 +1126,9 @@
     if (sessionTurnLocksComposer(remoteTurn)) scheduleThinking();
   });
   const wsDown = $derived(wsState.conn !== "live");
-  const composerEmptyIdle = $derived(!composerText.trim() && pendingAttachments.length === 0 && pendingFiles.length === 0 && !piBusy && !(composerLocked && wsState.status !== "done") && wsState.conn !== "offline");
+  const composerEmptyIdle = $derived(!composerText.trim() && pendingAttachments.length === 0 && pendingFiles.length === 0 && pendingLargePastes.length === 0 && !piBusy && !(composerLocked && wsState.status !== "done") && wsState.conn !== "offline");
   const sendStatus = $derived.by(() => {
-    if (piBusy && !wsDown) return composerText.trim() || pendingAttachments.length || pendingFiles.length ? "idle" : "running";
+    if (piBusy && !wsDown) return composerText.trim() || pendingAttachments.length || pendingFiles.length || pendingLargePastes.length ? "idle" : "running";
     if (wsDown && !composerLocked) return "offline";
     if (composerLocked && wsState.status !== "done" && composerText.trim()) return "idle";
     if (composerLocked && wsState.status !== "done") return wsState.status;
@@ -1138,7 +1142,7 @@
       text: composerText,
       wrapped: composerWrapped,
       hasAttachments: pendingAttachments.length > 0,
-      hasFiles: pendingFiles.length > 0 || uploadingCount > 0,
+      hasFiles: pendingFiles.length > 0 || pendingLargePastes.length > 0 || uploadingCount > 0,
       cameraOn,
     }),
   );
@@ -3348,6 +3352,9 @@
     autoGrow();
   }
   function onInputKeydown(e: KeyboardEvent) {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "v") {
+      forceInlinePasteUntil = Date.now() + 500;
+    }
     if (slashMenu?.handleKey(e)) return;
     if (shouldRecallQueue({ key: e.key, composerText, queued: localQueue.size, modifier: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
       e.preventDefault();
@@ -3373,9 +3380,34 @@
   }
   async function onInputPaste(e: ClipboardEvent) {
     const pasted = Array.from(e.clipboardData?.files ?? []);
-    if (!pasted.length) return;
-    e.preventDefault();
-    await attachDroppedFiles(pasted);
+    if (pasted.length) {
+      e.preventDefault();
+      await attachDroppedFiles(pasted);
+      return;
+    }
+    const plain = e.clipboardData?.getData("text/plain") ?? "";
+    if (plain && Date.now() > forceInlinePasteUntil && isLargePasteText(plain)) {
+      e.preventDefault();
+      const bytes = new TextEncoder().encode(plain).byteLength;
+      const num = pendingLargePastes.length + 1;
+      pendingLargePastes = [
+        ...pendingLargePastes,
+        { id: `paste-${Date.now()}-${num}`, name: `pasted-text-${num}.txt`, bytes, text: plain },
+      ];
+    }
+  }
+  function removeLargePaste(id: string) {
+    pendingLargePastes = pendingLargePastes.filter((p) => p.id !== id);
+  }
+  function inlineLargePaste(id: string) {
+    const found = pendingLargePastes.find((p) => p.id === id);
+    if (!found) return;
+    pendingLargePastes = pendingLargePastes.filter((p) => p.id !== id);
+    composerText = composerText ? `${composerText}\n${found.text}` : found.text;
+    void tick().then(() => {
+      autoGrow();
+      inputEl?.focus();
+    });
   }
   async function addImageFile(file: File) {
     const formData = new FormData();
@@ -3551,7 +3583,11 @@
     }
     const expanded = await expandComposerText(composerText);
     if (expanded === null) return;
-    const text = withAttachedFilesNote(expanded.text, [...pendingFiles.map((file) => file.path), ...expanded.files]);
+    const pasteBlocks = pendingLargePastes.map((p) => `--- ${p.name} (${formatByteSize(p.bytes)}) ---\n${p.text}`);
+    const combinedText = pasteBlocks.length > 0
+      ? [expanded.text.trim(), ...pasteBlocks].filter(Boolean).join("\n\n")
+      : expanded.text;
+    const text = withAttachedFilesNote(combinedText, [...pendingFiles.map((file) => file.path), ...expanded.files]);
     if (!text.trim() && pendingAttachments.length === 0) return;
     if (ws && wsState.conn !== "live") {
       queueSendUntilOpen(text);
@@ -3573,6 +3609,7 @@
       sessionStorage.setItem("my-ax-pending-first-session", currentSessionId());
       sessionStorage.setItem("my-ax-pending-first-message", text || "Describe the attached image.");
       sessionStorage.setItem("my-ax-pending-first-attachments", JSON.stringify(pendingAttachments));
+      pendingLargePastes = [];
       location.reload();
       return;
     }
@@ -3582,6 +3619,7 @@
     const outgoingAttachments = pendingAttachments;
     pendingAttachments = [];
     pendingFiles = [];
+    pendingLargePastes = [];
     onboardingHidden = true;
     messages = [
       ...messages,
@@ -3886,6 +3924,28 @@
         });
       }
       history.replaceState(history.state, "", stripShareQueryFromUrl(location.href));
+    }
+    const promptLink = parsePromptLink(location.href);
+    if (promptLink && binding.followsTab) {
+      if (promptLink.isNewDraft) {
+        writeTabSession(null);
+        setActiveSession(null, "New conversation");
+      }
+      if (promptLink.model) {
+        modelState.current = promptLink.model;
+        try { localStorage.setItem("model", promptLink.model); } catch {}
+      }
+      if (promptLink.prompt.trim()) {
+        composerText = promptLink.prompt;
+        void tick().then(() => {
+          autoGrow();
+          inputEl?.focus();
+        });
+      }
+      if (promptLink.strippedCount > 0) {
+        promptLinkWarning = `Stripped ${promptLink.strippedCount} hidden character${promptLink.strippedCount === 1 ? "" : "s"} from prompt link. Review before sending.`;
+      }
+      history.replaceState(history.state, "", stripPromptLinkParams(location.href));
     }
     installLaunchQueueConsumer(window as unknown as { launchQueue?: { setConsumer(fn: (params: { files?: ReadonlyArray<{ getFile(): Promise<File> }> }) => void | Promise<void>): void } }, (files) => {
       void attachDroppedFiles(files);
@@ -4249,6 +4309,32 @@
       >
         Settings
       </a>
+    </div>
+  {/if}
+
+  {#if binding.followsTab && sessionState.parentId}
+    <div class="mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-line bg-surface-1/70 px-3 py-1.5 text-xs text-fg-mut" data-parent-lineage={sessionState.parentId}>
+      <span class="truncate">
+        Child of <button type="button" class="font-semibold text-fg hover:underline" onclick={() => {
+          const pid = sessionState.parentId;
+          if (!pid) return;
+          writeTabSession(pid);
+          location.assign(`/?session=${encodeURIComponent(pid)}`);
+        }}>{sessionState.parentTitle || sessionState.parentId.slice(0, 8)}</button>
+      </span>
+      <button type="button" class="flex-none text-fg-mut hover:text-fg font-medium" onclick={() => {
+        const pid = sessionState.parentId;
+        if (!pid) return;
+        writeTabSession(pid);
+        location.assign(`/?session=${encodeURIComponent(pid)}`);
+      }}>Open parent</button>
+    </div>
+  {/if}
+
+  {#if promptLinkWarning}
+    <div class="mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-brand/40 bg-brand/10 px-3 py-1.5 text-xs text-fg" data-prompt-link-warning="1" role="status">
+      <span>{promptLinkWarning}</span>
+      <button type="button" class="flex-none text-fg-mut hover:text-fg" aria-label="Dismiss warning" onclick={() => { promptLinkWarning = null; }}>×</button>
     </div>
   {/if}
 
@@ -4757,13 +4843,20 @@
                   <span class="voice-mode-active__label">{voicePreparationLabel()}</span>
                 </div>
               {/if}
-              {#if !voiceEnabled && (pendingFiles.length > 0 || uploadingCount > 0)}
+              {#if !voiceEnabled && (pendingFiles.length > 0 || pendingLargePastes.length > 0 || uploadingCount > 0)}
                 <div class="grok-composer__chips" data-pending-files="1">
                   {#each pendingFiles as f, idx (`${f.path}-${idx}`)}
                     <span class="grok-composer__chip" title={f.path}>
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                       <span class="truncate max-w-[14rem]">{f.name}</span>
                       <button type="button" onclick={() => removePendingFile(idx)} aria-label={`Remove ${f.name}`}>×</button>
+                    </span>
+                  {/each}
+                  {#each pendingLargePastes as paste (paste.id)}
+                    <span class="grok-composer__chip" data-large-paste-chip="1" title={`${paste.name} · ${formatByteSize(paste.bytes)}`}>
+                      <span class="truncate max-w-[14rem]">{paste.name} ({formatByteSize(paste.bytes)})</span>
+                      <button type="button" onclick={() => inlineLargePaste(paste.id)} aria-label={`Paste ${paste.name} inline`}>inline</button>
+                      <button type="button" onclick={() => removeLargePaste(paste.id)} aria-label={`Remove ${paste.name}`}>×</button>
                     </span>
                   {/each}
                   {#if uploadingCount > 0}

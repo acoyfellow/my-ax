@@ -3,6 +3,7 @@
   import CodeDiffWidget from "./CodeDiffWidget.svelte";
   import DecisionWidget from "./DecisionWidget.svelte";
   import DelegationGroup from "./DelegationGroup.svelte";
+  import McpAppWidget from "./McpAppWidget.svelte";
   import { recordingAvailable, resolveToolResultWidget } from "./tool-result-widgets";
   import { installWidgetRuntimeHost } from "./widget-runtime-host";
 
@@ -143,6 +144,16 @@
       ></iframe>
     </div>
   </section>
+{:else if widget.kind === "mcp-app"}
+  <McpAppWidget
+    server={widget.server}
+    toolName={widget.toolName}
+    resourceUri={widget.resourceUri}
+    title={widget.title}
+    renderUrl={widget.renderUrl}
+    toolInput={widget.toolInput}
+    toolResultText={widget.toolResultText}
+  />
 {:else if widget.kind === "svelte-artifact"}
   <section class="svelte-artifact-shell" data-fullscreen={fullscreen ? "1" : "0"}>
     <div class="tool-call__result tool-call__browser-summary" data-tool-widget="svelte-artifact">

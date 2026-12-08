@@ -344,12 +344,52 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: resolved, next_actions: [] });
   });
 
+type DecisionAttachmentInput = {
+  key: string;
+  name: string;
+  contentType: string;
+  size?: number;
+};
+
+function sanitizeDecisionAttachments(raw: unknown): DecisionAttachmentInput[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DecisionAttachmentInput[] = [];
+  for (const item of raw.slice(0, 12)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const key = typeof rec.key === "string" ? rec.key.trim() : "";
+    if (!key || key.length > 300 || key.includes("..") || !/^[a-zA-Z0-9._/@:-]+$/.test(key)) continue;
+    const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim().slice(0, 140) : key.split("/").pop() || "attachment";
+    const contentType = typeof rec.contentType === "string" && rec.contentType.trim() ? rec.contentType.trim().slice(0, 80) : "application/octet-stream";
+    const size = typeof rec.size === "number" && Number.isFinite(rec.size) && rec.size >= 0 ? Math.round(rec.size) : undefined;
+    out.push({ key, name, contentType, ...(size !== undefined ? { size } : {}) });
+  }
+  return out;
+}
+
+function formatDecisionInjectSuffix(note: string, attachments: readonly DecisionAttachmentInput[]): string {
+  const lines: string[] = [];
+  if (note) lines.push(`Note: ${note}`);
+  if (attachments.length > 0) {
+    lines.push(
+      `Attachments (${attachments.length}): ` +
+        attachments.map((a) => `${a.name} (${a.contentType}, upload:${a.key})`).join("; "),
+    );
+  }
+  return lines.length > 0 ? `\n${lines.join("\n")}` : "";
+}
+
   app.post("/api/decisions/:id/respond", async (c) => {
     const id = c.req.param("id");
     if (!ID_RE.test(id)) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_ID", message: "invalid decision id" }, next_actions: [] }, 400);
     const email = c.get("identity").email.toLowerCase();
-    const body = await c.req.json<{ choice?: string }>().catch(() => ({} as { choice?: string }));
+    const body = await c.req
+      .json<{ choice?: string; note?: unknown; attachments?: unknown }>()
+      .catch(() => ({} as { choice?: string; note?: unknown; attachments?: unknown }));
     const choice = typeof body.choice === "string" ? body.choice : "";
+    const note = typeof body.note === "string" ? body.note.trim().slice(0, 2000) : "";
+    const attachments = sanitizeDecisionAttachments(body.attachments);
+    const injectSuffix = formatDecisionInjectSuffix(note, attachments);
     const row = await c.env.DB.prepare("SELECT bounds_json, status FROM runs WHERE id = ? AND owner_email = ?").bind(id, email).first<{ bounds_json: string; status: string }>();
     if (!row) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "decision not found" }, next_actions: [] }, 404);
     const bounds = JSON.parse(row.bounds_json) as DecisionBounds;
@@ -364,7 +404,20 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
     const store: DecisionResponseStore = {
       insertEvent: async ({ id, eventId, email, question, choice, now }) => {
         await c.env.DB.prepare("INSERT INTO run_events(run_id, event_id, owner_email, ts, actor_json, type, data_json, evidence_json) VALUES (?, ?, ?, ?, ?, 'decision.answered', ?, NULL)")
-          .bind(id, eventId, email, now, JSON.stringify({ id: email, kind: "human", mode: "live" }), JSON.stringify({ question, choice })).run();
+          .bind(
+            id,
+            eventId,
+            email,
+            now,
+            JSON.stringify({ id: email, kind: "human", mode: "live" }),
+            JSON.stringify({
+              question,
+              choice,
+              ...(note ? { note } : {}),
+              ...(attachments.length > 0 ? { attachments } : {}),
+            }),
+          )
+          .run();
       },
       completeRun: async ({ id, email }) => {
         return applyRunEvent(c.env.DB, { id, ownerEmail: email }, "decision_answered");
@@ -388,11 +441,11 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
             c.env,
             c.get("identity"),
             bounds.amberProgramId,
-            choice,
+            note ? `${choice}\n${note}` : choice,
             bounds.amberCallName,
           );
           await (await sessionControl(c.env, c.get("identity"), bounds.sessionId)).inject(
-            `[decision] In response to "${bounds.question}" for Amber program "${bounds.amberProgramId}", I chose: ${choice}\n[amber_answer] ${amberResult.slice(0, 1200)}`,
+            `[decision] In response to "${bounds.question}" for Amber program "${bounds.amberProgramId}", I chose: ${choice}${injectSuffix}\n[amber_answer] ${amberResult.slice(0, 1200)}`,
             `decision:${id}`,
           );
           await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S09_TOUCH, [bounds.sessionId, email]);
@@ -401,7 +454,10 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
             .catch(() => undefined);
           return;
         }
-        await (await sessionControl(c.env, c.get("identity"), bounds.sessionId)).inject(`[decision] In response to "${bounds.question}", I chose: ${choice}`, `decision:${id}`);
+        await (await sessionControl(c.env, c.get("identity"), bounds.sessionId)).inject(
+          `[decision] In response to "${bounds.question}", I chose: ${choice}${injectSuffix}`,
+          `decision:${id}`,
+        );
         await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S09_TOUCH, [bounds.sessionId, email]);
         await import("../missions")
           .then((mod) => mod.unlinkDecisionFromMissions(c.env, email, id, { resumeIfWaiting: true }))

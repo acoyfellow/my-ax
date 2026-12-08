@@ -23,9 +23,10 @@
   // bootstrap than a stateful in-page swap.
 
   import { onMount } from "svelte";
-  import { captureTitleEpoch, pushError, readTabSession, writeTabSession, FIRST_SEND_SESSION_ONCE_KEY, isTitleEpochCurrent, RESUME_SESSION_ONCE_KEY, SESSION_KEY, sessionState, setActiveSession, wsState, rememberSessionEngine } from "@my-ax/store";
+  import { captureTitleEpoch, pushError, readTabSession, writeTabSession, FIRST_SEND_SESSION_ONCE_KEY, isTitleEpochCurrent, RESUME_SESSION_ONCE_KEY, SESSION_KEY, sessionState, setActiveSession, setActiveSessionParent, wsState, rememberSessionEngine } from "@my-ax/store";
   import { planKeyboardStep, planReorder, reorderAnnouncement, splitPinned } from "./pinned-reorder";
   import { groupByTime, matchesTitle, runStateOf } from "./session-groups";
+  import { ancestorIdsOf, buildSessionTree, countDescendants } from "./session-tree";
   import { pinSizeOf } from "../session-pin-size";
   import {
     BENTO_GAP_PX,
@@ -67,6 +68,7 @@
     engine?: string | null;
     active_jobs?: number | null;
     amber?: number | null;
+    parent_session_id?: string | null;
     pulse?: SeismoPulse | null;
     tile_artifact_id?: string | null;
     tile_artifact_hash?: string | null;
@@ -382,8 +384,33 @@
   let visibleSessions = $derived(sessions.filter((row) => matchesTitle(row.name || "Untitled", searchQuery)));
   let pinnedRows = $derived(splitPinned(visibleSessions).pinned);
   let unpinnedRows = $derived(splitPinned(visibleSessions).unpinned);
-  let unpinnedGroups = $derived(groupByTime(unpinnedRows, (row) => parseServerTime(row.updated_at), new Date()));
+  let fullSessionTree = $derived(buildSessionTree(visibleSessions));
+  let unpinnedTree = $derived(buildSessionTree(unpinnedRows));
+  let unpinnedGroups = $derived(groupByTime(unpinnedTree.roots, (row) => parseServerTime(row.updated_at), new Date()));
+  let expandedParents = $state<Record<string, boolean>>({});
+  let activeAncestors = $derived(new Set(ancestorIdsOf(currentId, fullSessionTree.parentById)));
   let pinAnnounce = $state("");
+
+  function isParentExpanded(parentId: string): boolean {
+    if (searchQuery.trim()) return true;
+    if (parentId in expandedParents) return Boolean(expandedParents[parentId]);
+    return activeAncestors.has(parentId);
+  }
+
+  function toggleParentExpanded(parentId: string) {
+    expandedParents = { ...expandedParents, [parentId]: !isParentExpanded(parentId) };
+  }
+
+  $effect(() => {
+    const active = currentId ? sessions.find((s) => s.id === currentId) : null;
+    const pid = active?.parent_session_id?.trim() || null;
+    if (!pid) {
+      setActiveSessionParent(null, null);
+      return;
+    }
+    const parentRow = sessions.find((s) => s.id === pid);
+    setActiveSessionParent(pid, parentRow?.name || `Session ${pid.slice(0, 8)}`);
+  });
 
   let scrollEl = $state<HTMLDivElement | undefined>(undefined);
 
@@ -1155,7 +1182,7 @@
         </div>
       {/snippet}
 
-      {#snippet sessionRowItem(row: SessionRow, pinnedGroup: boolean, indexInGroup: number, groupTotal: number)}
+      {#snippet sessionRowItem(row: SessionRow, pinnedGroup: boolean, indexInGroup: number, groupTotal: number, depth = 0)}
         {@const title = row.name || "Untitled"}
         {@const active = row.id === currentId}
         {@const signal = sessionSignal(row, active)}
@@ -1165,8 +1192,11 @@
         {@const clampedCols = bento ? resolvedBentoCols(bento, bentoCols) : 1}
         {@const isResizingThis = tileResize.phase === "dragging" && tileResize.sessionId === row.id}
         {@const tileColors = pinnedGroup ? extractTileColors(row.tile_state) : { bg: null, fg: null }}
+        {@const childRows = !pinnedGroup ? (unpinnedTree.childrenByParent.get(row.id) ?? []) : []}
+        {@const descendantCount = !pinnedGroup && childRows.length > 0 ? countDescendants(row.id, unpinnedTree.childrenByParent) : 0}
+        {@const childrenOpen = childRows.length > 0 && isParentExpanded(row.id)}
         <li
-          class={pinnedGroup ? "session-row session-tile" : "session-row"}
+          class={pinnedGroup ? "session-row session-tile" : depth > 0 ? "session-row session-row--child" : "session-row"}
           data-size={pinnedGroup ? (legacyTileSize ?? pinSizeOf(row.pin_size)) : undefined}
           data-bento-size={bento ? formatBentoSpec(bento) : undefined}
           data-bento-cols={bento ? clampedCols : undefined}
@@ -1174,6 +1204,8 @@
           data-resizing={isResizingThis ? "1" : "0"}
           data-custom-bg={tileColors.bg ? "1" : "0"}
           data-custom-fg={tileColors.fg ? "1" : "0"}
+          data-tree-depth={depth > 0 ? depth : undefined}
+          data-has-children={childRows.length > 0 ? "1" : undefined}
           style={tileInlineStyle(bento, clampedCols, tileColors)}
           data-custom-panel={pinnedGroup && row.tile_artifact_id ? "1" : "0"}
           data-session-id={row.id}
@@ -1236,6 +1268,19 @@
             {/if}
             <span class="session-row__meta">{shortSessionTime(row.updated_at)}</span>
           </div>
+          {#if childRows.length > 0}
+            <button
+              type="button"
+              class="session-tree-toggle"
+              data-tree-toggle={row.id}
+              aria-expanded={childrenOpen}
+              aria-label={`${childrenOpen ? "Hide" : "Show"} ${descendantCount} child thread${descendantCount === 1 ? "" : "s"}`}
+              onclick={(e) => { e.stopPropagation(); toggleParentExpanded(row.id); }}
+            >
+              <span class="session-tree-toggle__caret" aria-hidden="true">{childrenOpen ? "▾" : "▸"}</span>
+              <span>{descendantCount}</span>
+            </button>
+          {/if}
           {@render rowMenu(row, title, pinnedGroup, indexInGroup, groupTotal)}
           {#if pinnedGroup && bento}
             {#if isResizingThis}
@@ -1315,7 +1360,23 @@
         {#if !collapsed}
           <ul id={`session-group-${bucket.group}`} class="flex flex-col" aria-label={`${bucket.group} conversations`}>
             {#each bucket.rows as row (row.id)}
-              {@render sessionRowItem(row, false, 0, 0)}
+              {@render sessionRowItem(row, false, 0, 0, 0)}
+              {@const kids = unpinnedTree.childrenByParent.get(row.id) ?? []}
+              {#if kids.length > 0 && isParentExpanded(row.id)}
+                <ul class="session-tree-children" data-tree-children-of={row.id} aria-label={`Subagent threads of ${row.name || "Untitled"}`}>
+                  {#each kids as kid (kid.id)}
+                    {@render sessionRowItem(kid, false, 0, 0, 1)}
+                    {@const grandKids = unpinnedTree.childrenByParent.get(kid.id) ?? []}
+                    {#if grandKids.length > 0 && isParentExpanded(kid.id)}
+                      <ul class="session-tree-children" data-tree-children-of={kid.id}>
+                        {#each grandKids as gk (gk.id)}
+                          {@render sessionRowItem(gk, false, 0, 0, 2)}
+                        {/each}
+                      </ul>
+                    {/if}
+                  {/each}
+                </ul>
+              {/if}
             {/each}
           </ul>
         {/if}
@@ -1590,6 +1651,11 @@
   :global(.session-row[data-dragging="1"]) { opacity: 0.45; }
   :global(.session-row[data-drag-over="1"]) { box-shadow: inset 0 2px 0 0 var(--brand); }
   .session-group-header { padding: 12px 10px 4px; font-size: 11px; font-weight: 600; color: var(--fg-mut); }
+  .session-tree-toggle { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px; margin-right: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--fg-mut); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+  .session-tree-toggle:hover { color: var(--fg); border-color: var(--fg-mut); }
+  .session-tree-toggle__caret { font-size: 10px; line-height: 1; }
+  .session-tree-children { list-style: none; margin: 1px 0 3px 16px; padding: 0 0 0 8px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+  :global(.session-row--child) { font-size: 12.5px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   @media (max-width: 767px) {
     :global(.session-row__more) { opacity: 1; }

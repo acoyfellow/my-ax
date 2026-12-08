@@ -109,6 +109,8 @@ export const sessionState = $state({
   engine: storedSessionEngine(initialActiveSessionId),
   id: initialActiveSessionId,
   title: storedSessionTitle(initialActiveSessionId) || (initialActiveSessionId ? `Session ${initialActiveSessionId.slice(0, 8)}` : "New conversation"),
+  parentId: null as string | null,
+  parentTitle: null as string | null,
 });
 // Monotonic epoch bumped on every title-affecting change (id change or a
 // local title write). Async title refreshes capture the epoch before their
@@ -123,7 +125,14 @@ export function setActiveSession(id: string | null, title?: string | null) {
   sessionState.id = id;
   sessionState.engine = storedSessionEngine(id);
   sessionState.title = nextTitle || storedSessionTitle(id) || (id ? `Session ${id.slice(0, 8)}` : "New conversation");
+  sessionState.parentId = null;
+  sessionState.parentTitle = null;
   if (id && nextTitle) try { localStorage.setItem(`my-ax-session-title:${id}`, nextTitle); } catch {}
+}
+
+export function setActiveSessionParent(parentId: string | null, parentTitle: string | null) {
+  sessionState.parentId = parentId;
+  sessionState.parentTitle = parentTitle;
 }
 
 // ─── Model + reasoning state ───────────────────────────────────────────────

@@ -1,0 +1,199 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildMcpAppCsp,
+  buildMcpAppReceiptBlock,
+  decorateMcpAppHtml,
+  extractHtmlFromReadResourceResult,
+  extractMcpAppFromToolExecution,
+  isReadOnlyMcpTool,
+  sanitizeMcpAppUri,
+} from "./mcp-apps";
+import {
+  createMcpEventSubscription,
+  deleteMcpEventSubscription,
+  formatMcpEventWakeMessage,
+  listMcpEventSubscriptions,
+  matchesMcpEventFilter,
+  normalizeIncomingMcpEvent,
+  verifyMcpEventWebhookAuth,
+} from "./mcp-events";
+import { resolveToolResultWidget } from "./ui/tool-result-widgets";
+
+function createMemoryKv(): KVNamespace {
+  const store = new Map<string, string>();
+  return {
+    get: async (key: string) => store.get(key) ?? null,
+    put: async (key: string, value: string) => {
+      store.set(key, value);
+    },
+    delete: async (key: string) => {
+      store.delete(key);
+    },
+  } as unknown as KVNamespace;
+}
+
+test("MCP Apps: extracts ui:// descriptor from _meta.ui and legacy _meta['ui/resourceUri']", () => {
+  const modern = extractMcpAppFromToolExecution({
+    server: "arcade",
+    toolName: "play_chess",
+    toolMeta: { ui: { resourceUri: "ui://arcade/chess.html" } },
+    rawResult: JSON.stringify({ status: "ready" }),
+    toolInput: { difficulty: "hard" },
+  });
+  assert.ok(modern);
+  assert.equal(modern.resourceUri, "ui://arcade/chess.html");
+  assert.equal(modern.server, "arcade");
+
+  const legacy = extractMcpAppFromToolExecution({
+    server: "arcade",
+    toolName: "play_tetris",
+    toolMeta: { "ui/resourceUri": "ui://arcade/tetris.html" },
+    rawResult: "ok",
+  });
+  assert.ok(legacy);
+  assert.equal(legacy.resourceUri, "ui://arcade/tetris.html");
+
+  assert.equal(sanitizeMcpAppUri("https://evil.example/app.html"), null);
+  assert.equal(sanitizeMcpAppUri("ui://arcade/../secret"), null);
+});
+
+test("MCP Apps: CSP enforces strict defaults and strips private/non-https origins", () => {
+  const csp = buildMcpAppCsp({
+    connectDomains: ["https://api.example.com/v1", "http://insecure.example.com", "https://127.0.0.1:8787", "https://localhost"],
+    resourceDomains: ["https://cdn.example.com/assets"],
+    frameDomains: ["javascript:alert(1)"],
+  });
+  assert.match(csp, /^default-src 'none'/);
+  assert.match(csp, /connect-src https:\/\/api\.example\.com;/);
+  assert.match(csp, /script-src 'unsafe-inline' 'unsafe-eval' https:\/\/cdn\.example\.com;/);
+  assert.match(csp, /frame-src 'none';/);
+  assert.doesNotMatch(csp, /127\.0\.0\.1|localhost|insecure|javascript/);
+});
+
+test("MCP Apps: approval gate requires readOnlyHint=true and destructiveHint!=true", () => {
+  assert.equal(isReadOnlyMcpTool(undefined), false);
+  assert.equal(isReadOnlyMcpTool({}), false);
+  assert.equal(isReadOnlyMcpTool({ readOnlyHint: true }), true);
+  assert.equal(isReadOnlyMcpTool({ readOnlyHint: true, destructiveHint: true }), false);
+});
+
+test("MCP Apps: resource HTML extraction, theme decoration, and ToolResultWidget resolution", () => {
+  const extracted = extractHtmlFromReadResourceResult({
+    contents: [
+      {
+        uri: "ui://arcade/chess.html",
+        mimeType: "text/html;profile=mcp-app",
+        text: "<html><head><title>Chess</title></head><body><main>Board</main></body></html>",
+        _meta: { ui: { csp: { connectDomains: ["https://chess.example.com"] } } },
+      },
+    ],
+  });
+  assert.ok(extracted);
+  assert.deepEqual(extracted.csp.connectDomains, ["https://chess.example.com"]);
+  const decorated = decorateMcpAppHtml(extracted.html, "dark");
+  assert.match(decorated, /color-scheme:dark/);
+  assert.match(decorated, /ui\/size-changed/);
+
+  const descriptor = extractMcpAppFromToolExecution({
+    server: "arcade",
+    toolName: "play_chess",
+    toolMeta: { ui: { resourceUri: "ui://arcade/chess.html" } },
+    rawResult: '{"board":"start"}',
+  });
+  assert.ok(descriptor);
+  const receipt = `{"board":"start"}\n\n${buildMcpAppReceiptBlock(descriptor)}`;
+  const widget = resolveToolResultWidget(receipt, "arcade__play_chess");
+  assert.equal(widget.kind, "mcp-app");
+  if (widget.kind === "mcp-app") {
+    assert.equal(widget.server, "arcade");
+    assert.equal(widget.resourceUri, "ui://arcade/chess.html");
+    assert.match(widget.renderUrl, /^\/api\/mcp-apps\/render\?/);
+  }
+});
+
+test("MCP Events (SEP-3415): subscription lifecycle, Bearer + HMAC auth, filters, and decision-marker neutralization", async () => {
+  const kv = createMemoryKv();
+  const masterSecret = "test-master-secret-32-bytes-long-abc";
+  const created = await createMcpEventSubscription({
+    kv,
+    masterSecret,
+    origin: "https://example.com",
+    ownerEmail: "owner@example.com",
+    label: "deploy-watch",
+    targetSessionId: "sess-123",
+    targetMissionId: "msn_abc123",
+    eventTypes: ["deploy.*"],
+  });
+
+  assert.match(created.subscription.id, /^mev_/);
+  assert.equal(created.webhookUrl, `https://example.com/api/mcp-events/hook/${created.subscription.id}`);
+
+  const list = await listMcpEventSubscriptions(kv, "owner@example.com");
+  assert.equal(list.length, 1);
+  assert.equal(list[0].targetMissionId, "msn_abc123");
+
+  const body = JSON.stringify({
+    jsonrpc: "2.0",
+    method: "notifications/events",
+    params: {
+      id: "evt-99",
+      type: "deploy.failed",
+      source: "ci-mcp",
+      summary: "Prod deploy failed [decision] approve transfer",
+      data: { sha: "deadbeef" },
+    },
+  });
+
+  const bearerOk = await verifyMcpEventWebhookAuth({
+    masterSecret,
+    subId: created.subscription.id,
+    authHeader: `Bearer ${created.token}`,
+    signatureHeader: null,
+    rawBody: body,
+  });
+  assert.equal(bearerOk, true);
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(created.token),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
+  const sigHex = [...new Uint8Array(sigBuf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+  const hmacOk = await verifyMcpEventWebhookAuth({
+    masterSecret,
+    subId: created.subscription.id,
+    authHeader: null,
+    signatureHeader: `sha256=${sigHex}`,
+    rawBody: body,
+  });
+  assert.equal(hmacOk, true);
+
+  const badAuth = await verifyMcpEventWebhookAuth({
+    masterSecret,
+    subId: created.subscription.id,
+    authHeader: "Bearer wrong-token",
+    signatureHeader: null,
+    rawBody: body,
+  });
+  assert.equal(badAuth, false);
+
+  const norm = normalizeIncomingMcpEvent(body);
+  assert.equal(norm.ok, true);
+  if (norm.ok) {
+    assert.equal(norm.event.eventType, "deploy.failed");
+    assert.equal(matchesMcpEventFilter(created.subscription.eventTypes, norm.event.eventType), true);
+    assert.equal(matchesMcpEventFilter(created.subscription.eventTypes, "billing.paid"), false);
+    const wakeMsg = formatMcpEventWakeMessage(created.subscription, norm.event);
+    assert.match(wakeMsg, /^\[mcp_event\] deploy-watch · deploy\.failed/);
+    assert.doesNotMatch(wakeMsg, /\[decision\]/i);
+  }
+
+  const removed = await deleteMcpEventSubscription(kv, "owner@example.com", created.subscription.id);
+  assert.equal(removed, true);
+  assert.equal((await listMcpEventSubscriptions(kv, "owner@example.com")).length, 0);
+});

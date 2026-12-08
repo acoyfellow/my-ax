@@ -38,6 +38,8 @@ import { registerMcpRoutes } from "./routes/mcp";
 import { registerBrowserRoutes } from "./routes/browser";
 import { registerHookCallerRoutes, registerHookOwnerRoutes } from "./routes/hooks";
 import { registerAssayRelayRoutes } from "./routes/assay-relay";
+import { registerMcpAppRoutes } from "./routes/mcp-apps";
+import { registerMcpEventRoutes, registerMcpEventWebhookRoute } from "./routes/mcp-events";
 import { registerAttentionRoutes } from "./routes/attention";
 import { registerCheckInRoutes } from "./routes/check-in";
 import { registerSystemRoutes } from "./routes/system";
@@ -219,6 +221,7 @@ app.get("/api/version", (c) => deploymentVersionResponse(
 
 registerHookCallerRoutes(app);
 registerAssayRelayRoutes(app);
+registerMcpEventWebhookRoute(app);
 
 // Cloudflare Access in front of EVERYTHING that matters.
 app.use("/api/*", accessMiddleware());
@@ -233,6 +236,8 @@ app.use("/machinectl/*", accessMiddleware());
 // browser JS, and offline recovery don't have to re-auth on every fetch.
 app.use("/", accessMiddleware());
 app.use("/beta", accessMiddleware());
+app.use("/new", accessMiddleware());
+app.use("/s/*", accessMiddleware());
 // Gate BOTH the base rendered path and every rendered subroute (e.g.
 // POST /attention/seen). In Hono, app.use("/attention", ...) alone only
 // matches the exact path, so mutating subroutes silently bypassed the
@@ -344,6 +349,8 @@ registerSystemRoutes(app);
 registerModelRoutes(app);
 registerConnectorRoutes(app);
 registerMcpExploreRoutes(app);
+registerMcpAppRoutes(app);
+registerMcpEventRoutes(app);
 registerMcpsCrudRoutes(app);
 registerCommandRoutes(app);
 registerThemeRoutes(app);
@@ -577,6 +584,19 @@ const renderApp = (c: Context<AppEnv>) => {
 };
 
 app.get("/", (c) => renderApp(c));
+
+app.get("/new", (c) => {
+  const qs = new URL(c.req.url).searchParams;
+  qs.set("new", "1");
+  return c.redirect(`/?${qs.toString()}`, 302);
+});
+
+app.get("/s/:id", (c) => {
+  const id = c.req.param("id");
+  const qs = new URL(c.req.url).searchParams;
+  qs.set("session", id);
+  return c.redirect(`/?${qs.toString()}`, 302);
+});
 
 // /beta — one-release alias of / during cutover. Remove in a later release.
 app.get("/beta", (c) => renderApp(c));

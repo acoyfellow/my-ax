@@ -16,6 +16,8 @@ const INTERNAL_BROWSER_REPLAY_RE = /^\/browser\/replay\/[A-Za-z0-9._~%+-]+$/;
 const INTERNAL_PERSONAL_APP_LIVE_RE = /^\/p\/[a-z0-9][a-z0-9-]{0,62}\/live\/$/i;
 const INTERNAL_PERSONAL_APP_PWA_RE = /^\/p\/[a-z0-9][a-z0-9-]{0,62}$/i;
 const INTERNAL_MISSION_BOARD_RE = /^\/missions\/msn_[a-z0-9]{6,32}\/board$/i;
+const INTERNAL_MCP_APP_RENDER_RE = /^\/api\/mcp-apps\/render\?[^\s"'<>]{4,800}$/;
+const SAFE_MCP_UI_URI_RE = /^ui:\/\/[^\s"'<>]{1,500}$/;
 
 export function browserReplayRecordingHref(replaySrc: string | undefined): string | undefined {
   if (!replaySrc) return undefined;
@@ -79,6 +81,16 @@ export type ToolResultWidget =
     }
   | { kind: "inline-video"; src: string; label: string }
   | { kind: "svelte-artifact"; src: string; title: string; artifactId: string }
+  | {
+      kind: "mcp-app";
+      server: string;
+      toolName: string;
+      resourceUri: string;
+      title: string;
+      renderUrl: string;
+      toolInput?: Record<string, unknown>;
+      toolResultText?: string;
+    }
   | { kind: "personal-app"; slug: string; title: string; description?: string; liveUrl: string; pwaUrl: string }
   | {
       kind: "mission-card";
@@ -542,8 +554,56 @@ export function resolveToolResultWidget(value: unknown, toolName = "tool"): Tool
   const namedComputer = namedComputerWidget(value);
   if (namedComputer) return namedComputer;
 
+function mcpAppWidget(value: unknown): Extract<ToolResultWidget, { kind: "mcp-app" }> | null {
+  const tryObj = (obj: Record<string, unknown>, fullText?: string): Extract<ToolResultWidget, { kind: "mcp-app" }> | null => {
+    if (obj.__myax_mcp_app__ !== true) return null;
+    const server = typeof obj.server === "string" ? obj.server.trim() : "";
+    const toolName = typeof obj.toolName === "string" ? obj.toolName.trim() : "";
+    const resourceUri = typeof obj.resourceUri === "string" ? obj.resourceUri.trim() : "";
+    const renderUrl = typeof obj.renderUrl === "string" ? obj.renderUrl.trim() : "";
+    if (!server || !toolName || !SAFE_MCP_UI_URI_RE.test(resourceUri) || !INTERNAL_MCP_APP_RENDER_RE.test(renderUrl)) {
+      return null;
+    }
+    const title = typeof obj.title === "string" && obj.title.trim() ? obj.title.trim().slice(0, 120) : `${server} · ${toolName}`;
+    const toolInput = obj.toolInput && typeof obj.toolInput === "object" && !Array.isArray(obj.toolInput)
+      ? (obj.toolInput as Record<string, unknown>)
+      : undefined;
+    return {
+      kind: "mcp-app",
+      server,
+      toolName,
+      resourceUri,
+      title,
+      renderUrl,
+      ...(toolInput ? { toolInput } : {}),
+      ...(fullText ? { toolResultText: fullText } : {}),
+    };
+  };
+
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const direct = tryObj(value as Record<string, unknown>);
+    if (direct) return direct;
+  }
+
+  const text = typeof value === "string" ? value : rawText(value);
+  if (!text || !text.includes("__myax_mcp_app__")) return null;
+  const markerIdx = text.lastIndexOf('{"__myax_mcp_app__"');
+  if (markerIdx < 0) return null;
+  const candidate = text.slice(markerIdx).trim();
+  try {
+    const parsed = JSON.parse(candidate);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const lead = text.slice(0, markerIdx).trim();
+      return tryObj(parsed as Record<string, unknown>, lead || undefined);
+    }
+  } catch {}
+  return null;
+}
+
   const svelteArtifact = svelteArtifactWidget(value);
   if (svelteArtifact) return svelteArtifact;
+  const mcpApp = mcpAppWidget(value);
+  if (mcpApp) return mcpApp;
   const personalApp = personalAppWidget(value);
   if (personalApp) return personalApp;
   const missionCard = missionWidget(value);

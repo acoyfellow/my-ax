@@ -165,16 +165,52 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
     for (const mcp of configured) await register(mcp);
   }
 
-  async connectorCatalog(): Promise<Array<{ name: string; serverId: string; toolName: string; description: string; inputSchema: unknown }>> {
+  async connectorCatalog(): Promise<
+    Array<{
+      name: string;
+      serverId: string;
+      toolName: string;
+      description: string;
+      inputSchema: unknown;
+      meta?: Record<string, unknown>;
+      annotations?: Record<string, unknown>;
+    }>
+  > {
     await this.ensureNativeMcp();
     const servers = this.getMcpServers().servers;
-    return this.mcp.listTools().map((catalogTool) => ({
-      name: `${(servers[catalogTool.serverId]?.name ?? catalogTool.serverId).replace(/[^a-zA-Z0-9_]/g, "_")}__${catalogTool.name}`.slice(0, 64),
-      serverId: catalogTool.serverId,
-      toolName: catalogTool.name,
-      description: String(catalogTool.description ?? catalogTool.name),
-      inputSchema: catalogTool.inputSchema ?? { type: "object", properties: {} },
-    }));
+    return this.mcp.listTools().map((catalogTool) => {
+      const extra = catalogTool as unknown as { _meta?: Record<string, unknown>; annotations?: Record<string, unknown> };
+      return {
+        name: `${(servers[catalogTool.serverId]?.name ?? catalogTool.serverId).replace(/[^a-zA-Z0-9_]/g, "_")}__${catalogTool.name}`.slice(0, 64),
+        serverId: catalogTool.serverId,
+        toolName: catalogTool.name,
+        description: String(catalogTool.description ?? catalogTool.name),
+        inputSchema: catalogTool.inputSchema ?? { type: "object", properties: {} },
+        ...(extra._meta && typeof extra._meta === "object" ? { meta: extra._meta } : {}),
+        ...(extra.annotations && typeof extra.annotations === "object" ? { annotations: extra.annotations } : {}),
+      };
+    });
+  }
+
+  async connectorToolAnnotations(serverName: string, toolName: string): Promise<Record<string, unknown> | null> {
+    await this.ensureNativeMcp();
+    const serverId = Object.entries(this.getMcpServers().servers).find(([, server]) => server.name === serverName)?.[0];
+    if (!serverId) return null;
+    const match = this.mcp.listTools().find((t) => t.serverId === serverId && t.name === toolName);
+    if (!match) return null;
+    const annotations = (match as unknown as { annotations?: Record<string, unknown> }).annotations;
+    return annotations && typeof annotations === "object" ? annotations : null;
+  }
+
+  async connectorReadResourceByName(serverName: string, uri: string): Promise<unknown> {
+    await this.ensureNativeMcp();
+    const serverId = Object.entries(this.getMcpServers().servers).find(([, server]) => server.name === serverName)?.[0];
+    if (!serverId) throw new Error(`MCP "${serverName}" is not connected`);
+    return callMcpWithReconnectRetry({
+      serverId,
+      invoke: (activeServerId) => this.mcp.readResource({ serverId: activeServerId, uri }),
+      reconnect: (staleServerId) => this.forceReconnectServer(staleServerId, serverName),
+    });
   }
 
   async connectorExplore(): Promise<ConnectorExploreResult> {
