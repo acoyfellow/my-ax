@@ -163,7 +163,21 @@ export function registerPiEngineRoutes(app: Hono<AppEnv>) {
     const [row, view] = await Promise.all([ownership, loading.catch(() => null)]);
     if (!row) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);
     if (row.engine !== "pi") {
-      return c.json({ ok: true, result: { entries: [], busy: false, compacting: false, model: null } } as Record<string, unknown>);
+      return c.json({
+        ok: true,
+        result: {
+          engine: "think",
+          entries: [],
+          busy: false,
+          compacting: false,
+          model: "",
+          partial: null,
+          tools: [],
+          queued: 0,
+          entryTimes: {},
+          olderCount: 0,
+        },
+      } as Record<string, unknown>);
     }
     if (!view) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);
     return c.json({ ok: true, result: JSON.parse(JSON.stringify(view)) } as Record<string, unknown>);

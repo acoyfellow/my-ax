@@ -31,6 +31,7 @@ export type PiChatMessage = {
 type ModelMessage = Record<string, unknown>;
 export type PiEntry = { id: number; kind: string; model?: ModelMessage[]; data?: unknown; clipped?: true };
 export type PiSnapshot = {
+  engine?: "pi" | "think";
   busy: boolean;
   compacting?: boolean;
   model: string;
@@ -110,15 +111,15 @@ export class PiTranscript {
     this.streamError = null;
     this.recordEntryTimes(snapshot.entryTimes);
     this.entries.clear();
-    for (const entry of snapshot.entries) this.entries.set(entry.id, entry);
+    for (const entry of snapshot.entries ?? []) this.entries.set(entry.id, entry);
     if (snapshot.olderCount !== undefined) this.olderCount = snapshot.olderCount;
-    this.partial = snapshot.partial;
-    this.busy = snapshot.busy;
+    this.partial = snapshot.partial ?? null;
+    this.busy = snapshot.busy === true;
     this.compacting = snapshot.compacting === true;
-    this.model = snapshot.model;
-    this.queued = snapshot.queued;
+    this.model = snapshot.model ?? null;
+    this.queued = snapshot.queued ?? 0;
     this.liveOutput.clear();
-    for (const tool of snapshot.tools) if (tool.output) this.liveOutput.set(tool.callId, tool.output);
+    for (const tool of snapshot.tools ?? []) if (tool.output) this.liveOutput.set(tool.callId, tool.output);
   }
 
   toSnapshot(): PiSnapshot {

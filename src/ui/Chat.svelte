@@ -2511,7 +2511,7 @@
     const early = knowsSessionEngine(sessionId) && !isPiSession(sessionId) ? null : fetchPiLive(sessionId);
     if (!knowsSessionEngine(sessionId)) {
       const view = await early;
-      if (view) rememberSessionEngine(sessionId, "pi");
+      if (view) rememberSessionEngine(sessionId, view.engine === "think" ? "think" : "pi");
       else if ((await learnSessionEngine(sessionId)) === "missing") return showMissingSession(sessionId);
     }
     ws = makeReconnectingSocket(chatSocketUrl(sessionId));
@@ -4489,13 +4489,15 @@
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" /></svg>
                     </button>
                   {/if}
-                  <button type="button" onclick={() => forkFromMessage(m)} disabled={forkingMessageId !== null} class="inline-flex h-6 w-6 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg disabled:cursor-wait disabled:opacity-70" aria-label={forkingMessageId === m.id ? "Forking conversation" : "Branch off: fork conversation from this message"} title={forkingMessageId === m.id ? "Forking…" : "Branch off from here"} aria-busy={forkingMessageId === m.id}>
-                    {#if forkingMessageId === m.id}
-                      <svg class="animate-spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>
-                    {:else}
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="4" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="20" r="2"/><path d="M8 4h4a4 4 0 0 1 4 4v8"/><path d="M8 20h4a4 4 0 0 0 4-4V8"/></svg>
-                    {/if}
-                  </button>
+                  {#if sessionState.engine === "pi"}
+                    <button type="button" onclick={() => forkFromMessage(m)} disabled={forkingMessageId !== null} class="inline-flex h-6 w-6 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg disabled:cursor-wait disabled:opacity-70" aria-label={forkingMessageId === m.id ? "Forking conversation" : "Branch off: fork conversation from this message"} title={forkingMessageId === m.id ? "Forking…" : "Branch off from here"} aria-busy={forkingMessageId === m.id}>
+                      {#if forkingMessageId === m.id}
+                        <svg class="animate-spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>
+                      {:else}
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="4" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="20" r="2"/><path d="M8 4h4a4 4 0 0 1 4 4v8"/><path d="M8 20h4a4 4 0 0 0 4-4V8"/></svg>
+                      {/if}
+                    </button>
+                  {/if}
                 {/if}
               </header>
               {#if m.role === "assistant" && m.reasoning && !m.parts.some((part) => part.kind === "thinking") && !(layerBeatsByMsg[m.id]?.length || (m.streaming && liveLayerBeats.length > 0))}

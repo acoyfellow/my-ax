@@ -1582,7 +1582,7 @@
   :global(.bento-handle) { position: absolute; z-index: 15; padding: 0; border: 0; background: transparent; touch-action: none; }
   :global(.bento-handle--right) { top: 26px; right: -3px; bottom: 16px; width: 8px; cursor: ew-resize; }
   :global(.bento-handle--bottom) { left: 12px; right: 18px; bottom: -3px; height: 8px; cursor: ns-resize; }
-  :global(.bento-handle--corner) { right: 2px; bottom: 2px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 4px; color: var(--fg-mut); opacity: 0; cursor: nwse-resize; transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease; }
+  :global(.bento-handle--corner) { right: 2px; bottom: 2px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 4px; color: var(--fg-mut); opacity: 0; cursor: nwse-resize; transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease; }
   :global(.session-tile:hover .bento-handle--corner),
   :global(.session-tile:focus-within .bento-handle--corner),
   :global(.session-tile[data-resizing="1"] .bento-handle--corner) { opacity: 0.75; }
@@ -1591,7 +1591,7 @@
   :global(.session-tile[data-resizing="1"] .bento-handle--corner) { opacity: 1; color: var(--fg); background: var(--color-surface-1); outline: none; }
   @media (pointer: coarse) {
     :global(.bento-handle--right), :global(.bento-handle--bottom) { display: none; }
-    :global(.bento-handle--corner) { opacity: 0.45; width: 22px; height: 22px; }
+    :global(.bento-handle--corner) { opacity: 0.45; width: 24px; height: 24px; }
   }
   .session-sep { height: 1px; background: var(--line); margin: 2px 8px 2px; }
 
@@ -1631,10 +1631,10 @@
   
   :global(.session-row__actions) { flex: none; display: flex; align-items: center; }
   :global(.session-menu[data-align="start"]) { right: auto; left: -2px; }
-  :global(.session-row__more) { display: grid; width: 22px; height: 22px; border-radius: 5px; place-items: center; color: var(--fg-mut); font-size: 15px; line-height: 1; opacity: 0; }
+  :global(.session-row__more) { display: grid; width: 24px; height: 24px; border-radius: 5px; place-items: center; color: var(--fg-mut); font-size: 15px; line-height: 1; opacity: 0; }
   :global(.session-row__more:hover) { background: var(--color-surface-2); color: var(--fg); }
   :global(.session-row:hover .session-row__more), :global(.session-row:focus-within .session-row__more), :global(.session-row[data-menu-open="1"] .session-row__more) { opacity: 1; }
-  :global(.session-row:not(.session-tile) .session-row__actions) { position: absolute; right: 6px; top: 5px; }
+  :global(.session-row:not(.session-tile) .session-row__actions) { position: absolute; right: 6px; top: 4px; }
   :global(.session-row:not(.session-tile):hover .session-row__meta), :global(.session-row:not(.session-tile):focus-within .session-row__meta), :global(.session-row:not(.session-tile)[data-menu-open="1"] .session-row__meta) { visibility: hidden; }
   :global(.session-row__reorder) { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
   :global(.session-row__reorder:focus-visible) { position: static; width: 22px; height: 22px; opacity: 1; border-radius: 5px; box-shadow: 0 0 0 2px var(--brand); }
