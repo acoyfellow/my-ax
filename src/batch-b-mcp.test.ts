@@ -98,6 +98,7 @@ test("MCP Apps: resource HTML extraction, theme decoration, and ToolResultWidget
   const decorated = decorateMcpAppHtml(extracted.html, "dark");
   assert.match(decorated, /color-scheme:dark/);
   assert.match(decorated, /ui\/size-changed/);
+  assert.match(decorated, /data-myax-mcp-app-blob-shim/);
 
   const descriptor = extractMcpAppFromToolExecution({
     server: "arcade",
