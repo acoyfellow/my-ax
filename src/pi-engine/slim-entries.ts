@@ -38,8 +38,25 @@ function decisionFields(value: unknown): Record<string, unknown> | null {
   return { ok: true, awaiting: record.awaiting === true, decisionId: record.decisionId, options };
 }
 
+const MCP_APP_TEXT_LIMIT = 16_384;
+
 function clipToolOutput(text: string): { text: string; clipped: boolean } {
   if (text.length <= SLIM_TEXT_LIMIT) return { text, clipped: false };
+  const mcpIdx = text.lastIndexOf('{"__myax_mcp_app__"');
+  if (mcpIdx >= 0) {
+    const marker = text.slice(mcpIdx).trim();
+    if (marker.length <= 2_000) {
+      try {
+        const parsed = JSON.parse(marker) as Record<string, unknown>;
+        if (parsed && parsed.__myax_mcp_app__ === true) {
+          const lead = text.slice(0, mcpIdx).trim();
+          const budget = Math.max(0, MCP_APP_TEXT_LIMIT - marker.length - 4);
+          if (lead.length <= budget) return { text, clipped: false };
+          return { text: `${lead.slice(0, budget)}\n\n${marker}`, clipped: true };
+        }
+      } catch {}
+    }
+  }
   const trimmed = text.trimStart();
   if (trimmed.startsWith("{")) {
     try {

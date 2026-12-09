@@ -19,6 +19,7 @@ import {
   verifyMcpEventWebhookAuth,
 } from "./mcp-events";
 import { resolveToolResultWidget } from "./ui/tool-result-widgets";
+import { slimEntries } from "./pi-engine/slim-entries";
 
 function createMemoryKv(): KVNamespace {
   const store = new Map<string, string>();
@@ -196,4 +197,26 @@ test("MCP Events (SEP-3415): subscription lifecycle, Bearer + HMAC auth, filters
   const removed = await deleteMcpEventSubscription(kv, "owner@example.com", created.subscription.id);
   assert.equal(removed, true);
   assert.equal((await listMcpEventSubscriptions(kv, "owner@example.com")).length, 0);
+});
+
+test("MCP Apps: slimEntries preserves __myax_mcp_app__ receipt past SLIM_TEXT_LIMIT", () => {
+  const payload = JSON.stringify({ content: [{ type: "text", text: "Loading DOOM ".repeat(40) }] });
+  const descriptor = extractMcpAppFromToolExecution({
+    server: "workers",
+    toolName: "get_game_by_id",
+    toolMeta: { ui: { resourceUri: "ui://arcade/game-viewer" } },
+    rawResult: payload,
+  });
+  assert.ok(descriptor);
+  const receipt = `${payload}\n\n${buildMcpAppReceiptBlock(descriptor)}`;
+  const slimmed = slimEntries([
+    {
+      id: 1,
+      kind: "tool",
+      model: [{ role: "toolResult", content: [{ type: "text", text: receipt }] }],
+    },
+  ]);
+  const slimText = ((slimmed.entries[0].model?.[0] as { content?: Array<{ text?: string }> })?.content?.[0]?.text) ?? "";
+  const widget = resolveToolResultWidget(slimText, "mcp__workers__get_game_by_id");
+  assert.equal(widget.kind, "mcp-app");
 });
