@@ -1535,7 +1535,7 @@
 {/snippet}
 
 <style>
-  .session-group-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+  .session-group-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px; padding: 0; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
   .session-group-toggle:hover { color: var(--fg); }
   .session-group-chevron { flex: none; transition: transform 160ms ease; }
   .session-group-toggle[aria-expanded="false"] .session-group-chevron { transform: rotate(-90deg); }
@@ -1651,7 +1651,8 @@
   :global(.session-row[data-dragging="1"]) { opacity: 0.45; }
   :global(.session-row[data-drag-over="1"]) { box-shadow: inset 0 2px 0 0 var(--brand); }
   .session-group-header { padding: 12px 10px 4px; font-size: 11px; font-weight: 600; color: var(--fg-mut); }
-  .session-tree-toggle { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px; margin-right: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--fg-mut); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+  :global(.session-row[data-has-children="1"]:not(.session-tile)) { padding-right: 32px; }
+  .session-tree-toggle { position: relative; z-index: 2; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 24px; min-height: 24px; height: 24px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--fg-mut); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
   .session-tree-toggle:hover { color: var(--fg); border-color: var(--fg-mut); }
   .session-tree-toggle__caret { font-size: 10px; line-height: 1; }
   .session-tree-children { list-style: none; margin: 1px 0 3px 16px; padding: 0 0 0 8px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }

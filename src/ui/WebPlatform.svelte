@@ -65,7 +65,7 @@
         </label>
         {#if feature === "storagePersist" && supported[feature]}
           <div class="text-xs text-fg-mut mt-1">
-            <button type="button" class="underline" disabled={!webFeatures.storagePersist} onclick={keepData}>Keep my data</button>
+            <button type="button" class="inline-flex min-h-6 items-center underline" disabled={!webFeatures.storagePersist} onclick={keepData}>Keep my data</button>
             {#if persisted !== null}<span class="block">{persisted ? "Kept" : "Not kept yet"}</span>{/if}
             {#if usage}<span class="block">{usage}</span>{/if}
           </div>

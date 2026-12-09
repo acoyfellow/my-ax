@@ -1122,8 +1122,12 @@ html {
   .prose-invert :where(th, td) { border: 1px solid var(--line); padding: 6px 10px; text-align: left; }
   .prose-invert :where(th) { background: var(--color-surface-1); font-weight: 600; }
 
+  .prose-invert img[role="button"] { min-width: 24px; min-height: 24px; }
+
   .code-copy-btn {
     position: absolute; top: 6px; right: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 24px; min-width: 24px;
     background: var(--color-surface-2); color: var(--fg-mut);
     border: 1px solid var(--line); border-radius: 4px;
     font-size: 10px; padding: 2px 8px; cursor: pointer;

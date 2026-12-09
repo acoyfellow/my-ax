@@ -4314,16 +4314,16 @@
   {/if}
 
   {#if binding.followsTab && sessionState.parentId}
-    <div class="mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-line bg-surface-1/70 px-3 py-1.5 text-xs text-fg-mut" data-parent-lineage={sessionState.parentId}>
+    <div class="mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-line bg-surface-1/70 px-3 py-1 text-xs text-fg-mut" data-parent-lineage={sessionState.parentId}>
       <span class="truncate">
-        Child of <button type="button" class="font-semibold text-fg hover:underline" onclick={() => {
+        Child of <button type="button" class="inline-flex min-h-6 items-center font-semibold text-fg hover:underline" onclick={() => {
           const pid = sessionState.parentId;
           if (!pid) return;
           writeTabSession(pid);
           location.assign(`/?session=${encodeURIComponent(pid)}`);
         }}>{sessionState.parentTitle || sessionState.parentId.slice(0, 8)}</button>
       </span>
-      <button type="button" class="flex-none text-fg-mut hover:text-fg font-medium" onclick={() => {
+      <button type="button" class="flex-none inline-flex min-h-6 items-center text-fg-mut hover:text-fg font-medium" onclick={() => {
         const pid = sessionState.parentId;
         if (!pid) return;
         writeTabSession(pid);
@@ -4333,9 +4333,9 @@
   {/if}
 
   {#if promptLinkWarning}
-    <div class="mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-brand/40 bg-brand/10 px-3 py-1.5 text-xs text-fg" data-prompt-link-warning="1" role="status">
+    <div class="mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-brand/40 bg-brand/10 px-3 py-1 text-xs text-fg" data-prompt-link-warning="1" role="status">
       <span>{promptLinkWarning}</span>
-      <button type="button" class="flex-none text-fg-mut hover:text-fg" aria-label="Dismiss warning" onclick={() => { promptLinkWarning = null; }}>×</button>
+      <button type="button" class="flex-none inline-flex min-h-6 min-w-6 items-center justify-center rounded text-fg-mut hover:text-fg" aria-label="Dismiss warning" onclick={() => { promptLinkWarning = null; }}>×</button>
     </div>
   {/if}
 
@@ -4474,7 +4474,7 @@
                   </time>
                 {/if}
                 {#if !m.pending && !m.streaming}
-                  <button type="button" onclick={() => copyMessage(m)} class="ml-auto inline-flex h-5 w-5 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg" aria-label={copiedMessageId === m.id ? "Copied" : "Copy message as Markdown"} title={copiedMessageId === m.id ? "Copied" : "Copy as Markdown"}>
+                  <button type="button" onclick={() => copyMessage(m)} class="ml-auto inline-flex h-6 w-6 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg" aria-label={copiedMessageId === m.id ? "Copied" : "Copy message as Markdown"} title={copiedMessageId === m.id ? "Copied" : "Copy as Markdown"}>
                     {#if copiedMessageId === m.id}
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
                     {:else}
@@ -4482,14 +4482,14 @@
                     {/if}
                   </button>
                   {#if m.role === "user"}
-                    <button type="button" onclick={() => retryUserMessage(m)} disabled={agentIsBusy()} class="inline-flex h-5 w-5 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg disabled:opacity-40" aria-label={agentIsBusy() ? "Retry is available when the agent is idle" : "Retry this message"} title="Retry">
+                    <button type="button" onclick={() => retryUserMessage(m)} disabled={agentIsBusy()} class="inline-flex h-6 w-6 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg disabled:opacity-40" aria-label={agentIsBusy() ? "Retry is available when the agent is idle" : "Retry this message"} title="Retry">
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10" /><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" /></svg>
                     </button>
-                    <button type="button" onclick={() => editUserMessage(m)} class="inline-flex h-5 w-5 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg" aria-label="Edit this message" title="Edit">
+                    <button type="button" onclick={() => editUserMessage(m)} class="inline-flex h-6 w-6 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg" aria-label="Edit this message" title="Edit">
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" /></svg>
                     </button>
                   {/if}
-                  <button type="button" onclick={() => forkFromMessage(m)} disabled={forkingMessageId !== null} class="inline-flex h-5 w-5 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg disabled:cursor-wait disabled:opacity-70" aria-label={forkingMessageId === m.id ? "Forking conversation" : "Branch off: fork conversation from this message"} title={forkingMessageId === m.id ? "Forking…" : "Branch off from here"} aria-busy={forkingMessageId === m.id}>
+                  <button type="button" onclick={() => forkFromMessage(m)} disabled={forkingMessageId !== null} class="inline-flex h-6 w-6 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg disabled:cursor-wait disabled:opacity-70" aria-label={forkingMessageId === m.id ? "Forking conversation" : "Branch off: fork conversation from this message"} title={forkingMessageId === m.id ? "Forking…" : "Branch off from here"} aria-busy={forkingMessageId === m.id}>
                     {#if forkingMessageId === m.id}
                       <svg class="animate-spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>
                     {:else}
@@ -5048,7 +5048,7 @@
   .ctx-chat-banner__dot { width: 7px; height: 7px; border-radius: 999px; background: #d9a441; flex: none; animation: ctx-banner-pulse 1.1s ease-in-out infinite; }
   .ctx-chat-banner__text { font-weight: 500; }
   .ctx-chat-banner__sub { font-size: 12px; color: var(--fg-mut); }
-  .ctx-chat-banner__link { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--fg-mut); padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); }
+  .ctx-chat-banner__link { margin-left: auto; display: inline-flex; align-items: center; min-height: 24px; font-size: 12px; font-weight: 500; color: var(--fg-mut); padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); }
   .ctx-chat-banner__link:hover { color: var(--fg); }
   .ctx-chat-note { display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; margin-block: 6px; border-radius: 9px; border: 1px solid var(--line); background: var(--color-surface-1); font-size: 12.5px; color: var(--fg); }
   .ctx-chat-note__row { display: flex; align-items: center; gap: 8px; }

@@ -87,6 +87,18 @@ export function registerArtifactRoutes(app: Hono<AppEnv>) {
       c.req.header("If-None-Match"),
     );
     if (lookup.status === "missing") {
+      if (c.req.query("inline") === "1") {
+        return c.html(
+          '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:12px;font:12px/1.4 system-ui,sans-serif;color:#737373;background:transparent;}</style></head><body>Artifact no longer available.</body></html>',
+          200,
+          {
+            "Cache-Control": "private, no-cache",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors *; base-uri 'none'; form-action 'none'",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+          },
+        );
+      }
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "Artifact not found" }, next_actions: [] }, 404);
     }
     const sourceHash = lookup.status === "not-modified" ? lookup.sourceHash : lookup.manifest.sourceHash;

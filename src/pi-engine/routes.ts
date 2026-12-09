@@ -158,10 +158,14 @@ export function registerPiEngineRoutes(app: Hono<AppEnv>) {
     const chatId = c.req.param("id");
     if (!PI_CHAT_ID_PATTERN.test(chatId)) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);
     const email = c.get("identity").email.toLowerCase();
-    const ownership = c.env.DB.prepare("SELECT id FROM sessions WHERE id = ? AND owner_email = ? AND engine = 'pi'").bind(chatId, email).first();
+    const ownership = c.env.DB.prepare("SELECT id, engine FROM sessions WHERE id = ? AND owner_email = ?").bind(chatId, email).first<{ id: string; engine: string | null }>();
     const loading = rpc.query("PiChat.slimLive", () => getAgentByName((c.env as unknown as PiEnv).PI_CHAT, piChatObjectName(email, chatId)).then((stub) => stub.slimLiveFor({ email }, chatId)));
     const [row, view] = await Promise.all([ownership, loading.catch(() => null)]);
-    if (!row || !view) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);
+    if (!row) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);
+    if (row.engine !== "pi") {
+      return c.json({ ok: true, result: { entries: [], busy: false, compacting: false, model: null } } as Record<string, unknown>);
+    }
+    if (!view) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);
     return c.json({ ok: true, result: JSON.parse(JSON.stringify(view)) } as Record<string, unknown>);
   });
 

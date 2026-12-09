@@ -159,7 +159,7 @@
     <div class="tool-call__result tool-call__browser-summary" data-tool-widget="svelte-artifact">
       <strong>{widget.title}</strong>
       <span>Interactive widget</span>
-      <a class="text-xs text-brand hover:underline ml-auto" href={`/apps/${encodeURIComponent(widget.artifactId)}`} target="_blank" rel="noopener" data-install-artifact-app>Install app ↗</a>
+      <a class="inline-flex min-h-6 items-center text-xs text-brand hover:underline ml-auto" href={`/apps/${encodeURIComponent(widget.artifactId)}`} target="_blank" rel="noopener" data-install-artifact-app>Install app ↗</a>
     </div>
     <div class="svelte-artifact-stage">
       {#if fullscreen}
@@ -250,7 +250,7 @@
           Load replay
         </button>
         <a
-          class="ml-auto text-xs text-fg-mut hover:text-fg underline-offset-2 hover:underline"
+          class="ml-auto inline-flex min-h-6 items-center text-xs text-fg-mut hover:text-fg underline-offset-2 hover:underline"
           href={widget.replaySrc.replace(/\?embed=1$/, "")}
           target="_blank"
           rel="noopener"
