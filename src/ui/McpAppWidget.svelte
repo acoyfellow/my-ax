@@ -151,6 +151,23 @@
     sendRpcError(req.rpcId, -32001, "Owner declined request.");
   }
 
+  let deliveredInitPayload = false;
+
+  function deliverInitialToolPayload() {
+    if (deliveredInitPayload) return;
+    deliveredInitPayload = true;
+    if (toolInput) {
+      postToApp({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: toolInput } });
+    }
+    if (toolResultText) {
+      let parsed: unknown = { content: [{ type: "text", text: toolResultText }] };
+      try {
+        parsed = JSON.parse(toolResultText);
+      } catch {}
+      postToApp({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: parsed as Record<string, unknown> });
+    }
+  }
+
   function onMessage(event: MessageEvent) {
     if (!iframeEl || event.source !== iframeEl.contentWindow) return;
     const data = event.data;
@@ -161,6 +178,7 @@
     const params = msg.params && typeof msg.params === "object" ? msg.params : {};
 
     if (method === "ui/initialize") {
+      deliveredInitPayload = false;
       sendRpcResult(rpcId, {
         protocolVersion: "2026-01-26",
         hostInfo: { name: "my-ax", version: "1.0.0" },
@@ -176,16 +194,12 @@
           containerDimensions: { maxHeight: 900 },
         },
       });
-      if (toolInput) {
-        postToApp({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: toolInput } });
-      }
-      if (toolResultText) {
-        let parsed: unknown = { content: [{ type: "text", text: toolResultText }] };
-        try {
-          parsed = JSON.parse(toolResultText);
-        } catch {}
-        postToApp({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: parsed as Record<string, unknown> });
-      }
+      setTimeout(deliverInitialToolPayload, 40);
+      return;
+    }
+
+    if (method === "ui/notifications/initialized") {
+      deliverInitialToolPayload();
       return;
     }
 
@@ -320,7 +334,7 @@
     data-tool-widget-frame="mcp-app"
     src={themedRenderUrl}
     title={title}
-    sandbox="allow-scripts"
+    sandbox="allow-scripts allow-forms allow-pointer-lock"
     referrerpolicy="no-referrer"
     style={`height:${fullscreen ? "calc(100dvh - 88px)" : `${frameHeight}px`}`}
   ></iframe>

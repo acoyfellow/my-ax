@@ -63,13 +63,16 @@ test("MCP Apps: CSP enforces strict defaults and strips private/non-https origin
   const csp = buildMcpAppCsp({
     connectDomains: ["https://api.example.com/v1", "http://insecure.example.com", "https://127.0.0.1:8787", "https://localhost"],
     resourceDomains: ["https://cdn.example.com/assets"],
-    frameDomains: ["javascript:alert(1)"],
+    frameDomains: ["javascript:alert(1)", "blob:"],
+    baseUriDomains: ["https://cdn.example.com/base", "http://bad.example.com"],
   });
   assert.match(csp, /^default-src 'none'/);
-  assert.match(csp, /connect-src https:\/\/api\.example\.com;/);
-  assert.match(csp, /script-src 'unsafe-inline' 'unsafe-eval' https:\/\/cdn\.example\.com;/);
-  assert.match(csp, /frame-src 'none';/);
-  assert.doesNotMatch(csp, /127\.0\.0\.1|localhost|insecure|javascript/);
+  assert.match(csp, /connect-src blob: data: https:\/\/api\.example\.com;/);
+  assert.match(csp, /script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https:\/\/cdn\.example\.com;/);
+  assert.match(csp, /worker-src blob: https:\/\/cdn\.example\.com;/);
+  assert.match(csp, /frame-src blob:;/);
+  assert.match(csp, /base-uri https:\/\/cdn\.example\.com;/);
+  assert.doesNotMatch(csp, /127\.0\.0\.1|localhost|insecure|javascript|bad\.example\.com/);
 });
 
 test("MCP Apps: approval gate requires readOnlyHint=true and destructiveHint!=true", () => {

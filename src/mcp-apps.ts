@@ -2,6 +2,7 @@ export interface McpAppCspConfig {
   connectDomains?: string[];
   resourceDomains?: string[];
   frameDomains?: string[];
+  baseUriDomains?: string[];
 }
 
 export interface McpAppDescriptor {
@@ -69,6 +70,23 @@ function uniqueSafeOrigins(list: unknown): string[] {
   return [...out];
 }
 
+function sanitizeFrameSource(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === "blob:") return "blob:";
+  return sanitizeHttpsOrigin(raw);
+}
+
+function uniqueSafeFrameSources(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const out = new Set<string>();
+  for (const item of list.slice(0, 20)) {
+    const src = sanitizeFrameSource(item);
+    if (src) out.add(src);
+  }
+  return [...out];
+}
+
 export function extractMcpAppCsp(meta: unknown): McpAppCspConfig {
   if (!meta || typeof meta !== "object") return {};
   const rec = meta as Record<string, unknown>;
@@ -77,27 +95,31 @@ export function extractMcpAppCsp(meta: unknown): McpAppCspConfig {
   return {
     connectDomains: uniqueSafeOrigins(csp.connectDomains),
     resourceDomains: uniqueSafeOrigins(csp.resourceDomains),
-    frameDomains: uniqueSafeOrigins(csp.frameDomains),
+    frameDomains: uniqueSafeFrameSources(csp.frameDomains),
+    baseUriDomains: uniqueSafeOrigins(csp.baseUriDomains),
   };
 }
 
 export function buildMcpAppCsp(csp?: McpAppCspConfig): string {
   const resource = uniqueSafeOrigins(csp?.resourceDomains);
   const connect = uniqueSafeOrigins(csp?.connectDomains);
-  const frame = uniqueSafeOrigins(csp?.frameDomains);
+  const frame = uniqueSafeFrameSources(csp?.frameDomains);
+  const baseUri = uniqueSafeOrigins(csp?.baseUriDomains);
   const resourceTail = resource.length ? ` ${resource.join(" ")}` : "";
-  const connectVal = connect.length ? connect.join(" ") : "'none'";
+  const connectVal = connect.length ? `blob: data: ${connect.join(" ")}` : "'none'";
   const frameVal = frame.length ? frame.join(" ") : "'none'";
+  const baseUriVal = baseUri.length ? baseUri.join(" ") : "'none'";
   return [
     "default-src 'none'",
-    `script-src 'unsafe-inline' 'unsafe-eval'${resourceTail}`,
+    `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:${resourceTail}`,
+    `worker-src blob:${resourceTail}`,
     `style-src 'unsafe-inline'${resourceTail}`,
     `img-src data: blob:${resourceTail}`,
     `media-src data: blob:${resourceTail}`,
     `font-src data:${resourceTail}`,
     `connect-src ${connectVal}`,
     `frame-src ${frameVal}`,
-    "base-uri 'none'",
+    `base-uri ${baseUriVal}`,
     "form-action 'none'",
     "frame-ancestors 'self'",
   ].join("; ");
