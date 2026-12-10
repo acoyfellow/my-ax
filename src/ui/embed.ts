@@ -77,6 +77,7 @@ export function svelteHeadTags(buildId?: string): string {
       svelte: runtime,
       "svelte/internal/client": runtime,
       "svelte/internal/disclose-version": runtime,
+      "svelte/internal/flags/legacy": runtime,
       ...(bundles["pierre-diffs"] ? { "@my-ax/pierre-diffs": withBuildId(assetUrl("pierre-diffs", "js"), buildId) } : {}),
       ...(bundles.hljs ? { "@my-ax/hljs": withBuildId(assetUrl("hljs", "js"), buildId) } : {}),
       ...lazyEntries,
