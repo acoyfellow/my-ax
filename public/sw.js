@@ -66,18 +66,24 @@ self.addEventListener("push", (event) => {
       for (const client of await clients.matchAll({ type: "window", includeUncontrolled: true })) client.postMessage({ type: "my-ax:attention" });
       return;
     }
-    await self.registration.showNotification(payload.title || "my · ax", {
-      body: payload.body || "You have a new my · ax notification.",
+    const decl = payload.notification && typeof payload.notification === "object" ? payload.notification : null;
+    const title = payload.title || decl?.title || "my · ax";
+    const body = payload.body || decl?.body || "You have a new my · ax notification.";
+    const href = payload.href || decl?.navigate || "/?action=attention";
+    const tag = payload.progressTag || payload.tag || decl?.tag || payload.attentionId || undefined;
+    const unread = Number(payload.unread ?? decl?.app_badge ?? 0);
+    await self.registration.showNotification(title, {
+      body,
       data: {
-        href: payload.href || "/?action=attention",
+        href,
         attentionHref: "/?action=attention",
-        destinationHref: payload.destinationHref || "/",
+        destinationHref: payload.destinationHref || href || "/",
         decision: payload.decision,
         job: payload.job,
-        unread: Number(payload.unread || 0),
+        unread,
       },
-      tag: payload.progressTag || payload.tag || payload.attentionId || undefined,
-      renotify: payload.progressTag ? payload.progressTerminal === true : !!payload.attentionId,
+      tag,
+      renotify: payload.progressTag ? payload.progressTerminal === true : (decl?.renotify ?? !!payload.attentionId),
       requireInteraction: payload.kind === "deploy.gate" || payload.kind === "job.needs_input",
       icon: "/static/brand/icon-192.png",
       badge: "/static/brand/icon-maskable-192.png",

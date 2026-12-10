@@ -78,6 +78,7 @@ export function artifactWebManifest(input: ArtifactPwaInput) {
       params: { title: "title", text: "text", url: "url" },
     },
     icons: [
+      { src: `${origin}${appPath}/icon.png`, sizes: "180x180", type: "image/png", purpose: "any" },
       { src: `${origin}${appPath}/icon.svg`, sizes: "any", type: "image/svg+xml", purpose: "any" },
       { src: `${origin}/static/brand/icon-192.png`, sizes: "192x192", type: "image/png", purpose: "any" },
       { src: `${origin}/static/brand/icon-512.png`, sizes: "512x512", type: "image/png", purpose: "any" },
@@ -231,7 +232,7 @@ export function artifactPwaShellHtml(input: ArtifactPwaInput): string {
 <meta name="apple-mobile-web-app-title" content="${shortTitle}">
 <link rel="manifest" href="${appPath}/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" type="image/svg+xml" href="${appPath}/icon.svg">
-<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="${appPath}/icon.png">
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;width:100%;height:100%;background:#0b1118;color:#f7f9fb;font-family:system-ui,-apple-system,sans-serif;overflow:hidden}

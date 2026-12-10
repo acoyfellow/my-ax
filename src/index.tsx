@@ -56,6 +56,7 @@ import { registerMachinectlRoutes } from "./routes/machinectl";
 import { registerMachineOwnerRoutes } from "./routes/machines";
 import { registerRunRoutes } from "./routes/runs";
 import { registerArtifactRoutes } from "./routes/artifacts";
+import { registerIosWidgetRoutes, registerPublicIosWidgetRoutes } from "./routes/ios-widgets";
 import { registerComputerRoutes } from "./routes/computers";
 import { registerDecisionRoutes } from "./routes/decisions";
 import { onlineMachines } from "./machine-target";
@@ -222,6 +223,7 @@ app.get("/api/version", (c) => deploymentVersionResponse(
 registerHookCallerRoutes(app);
 registerAssayRelayRoutes(app);
 registerMcpEventWebhookRoute(app);
+registerPublicIosWidgetRoutes(app);
 
 // Cloudflare Access in front of EVERYTHING that matters.
 app.use("/api/*", accessMiddleware());
@@ -363,6 +365,7 @@ registerRecipeRoutes(app);
 registerCostSeriesRoutes(app);
 registerInstructionRoutes(app);
 registerArtifactRoutes(app);
+registerIosWidgetRoutes(app);
 registerComputerRoutes(app);
 registerDecisionRoutes(app);
 registerRigRoutes(app);

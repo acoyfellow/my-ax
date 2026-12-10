@@ -12,7 +12,9 @@
   import Chat from "./Chat.svelte";
   import Sessions from "./Sessions.svelte";
   import { ARTIFACT_PANEL_LAYOUT_KEY, parseArtifactPanelLayout } from "./artifact-drawer-layout";
+  import { installIosEdgeSwipeBack, runViewTransition, triggerIosHaptic } from "./ios-pwa";
   import { onOwnerEvent, SESSION_CANVAS_CHANGED } from "./owner-live";
+  import { webFeatures } from "./web-platform.svelte";
   import { installWidgetRuntimeHost } from "./widget-runtime-host";
 
   interface Props {
@@ -75,6 +77,16 @@
   onMount(() => {
     if (typeof window === "undefined") return;
     const stopWidgetHost = installWidgetRuntimeHost(window);
+    const stopEdgeSwipe = installIosEdgeSwipeBack(window, () => {
+      triggerIosHaptic(webFeatures.iosHaptics);
+      runViewTransition(() => {
+        window.dispatchEvent(new Event("my-ax:sessions-open"));
+      }, webFeatures.viewTransitions);
+    });
+    const onHaptic = () => {
+      triggerIosHaptic(webFeatures.iosHaptics);
+    };
+    window.addEventListener("my-ax:haptic", onHaptic);
     if (/[?&]vpdebug=1/.test(location.search)) localStorage.setItem("my-ax-vpdebug", "1");
     if (/[?&]vpdebug=0/.test(location.search)) localStorage.removeItem("my-ax-vpdebug");
     const startOn = localStorage.getItem("my-ax-vpdebug") === "1";
@@ -171,6 +183,8 @@
       window.removeEventListener("resize", measure);
       window.removeEventListener("my-ax:vpdebug", onToggle);
       stopWidgetHost();
+      stopEdgeSwipe();
+      window.removeEventListener("my-ax:haptic", onHaptic);
       window.removeEventListener("my-ax:settings-open", onSettingsTrigger);
       window.removeEventListener("my-ax:settings-toggle", onSettingsTrigger);
       window.removeEventListener("my-ax:skills-open", onSettingsTrigger);

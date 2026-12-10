@@ -104,6 +104,19 @@ export interface PushAction {
   title: string;
 }
 
+export const DECLARATIVE_WEB_PUSH_MAGIC = 8030;
+
+export interface DeclarativePushNotification {
+  title: string;
+  body: string;
+  navigate: string;
+  app_badge?: string;
+  tag?: string;
+  renotify?: boolean;
+  mutable?: boolean;
+  actions?: Array<{ action: string; title: string; navigate: string }>;
+}
+
 export interface PushPayload extends Record<string, unknown> {
   title: string;
   body: string;
@@ -120,6 +133,8 @@ export interface PushPayload extends Record<string, unknown> {
   sessionId?: string;
   tag?: string;
   job?: { id: string };
+  web_push?: number;
+  notification?: DeclarativePushNotification;
 }
 
 export function attentionDeepLink(attentionId: string): string {
@@ -210,9 +225,35 @@ export function buildOwnerPushPayload(
     const candidate: PushPayload = { ...payload, dismissTags: dismissalTags };
     if (payloadFits(candidate)) payload = candidate;
   }
+  let finalPayload = boundedPushPayload(payload, notification.sessionId) as PushPayload;
+  const declarativeCandidate: PushPayload = {
+    ...finalPayload,
+    web_push: DECLARATIVE_WEB_PUSH_MAGIC,
+    notification: {
+      title: finalPayload.title,
+      body: finalPayload.body,
+      navigate: finalPayload.href,
+      app_badge: String(Math.max(0, Number(finalPayload.unread ?? 0))),
+      ...(finalPayload.progressTag || finalPayload.tag || finalPayload.attentionId
+        ? { tag: finalPayload.progressTag || finalPayload.tag || finalPayload.attentionId }
+        : {}),
+      renotify: finalPayload.progressTag ? finalPayload.progressTerminal === true : Boolean(finalPayload.attentionId),
+      mutable: true,
+      ...(finalPayload.actions?.length
+        ? {
+            actions: finalPayload.actions.slice(0, 2).map((action) => ({
+              action: action.action,
+              title: action.title,
+              navigate: finalPayload.href,
+            })),
+          }
+        : {}),
+    },
+  };
+  if (payloadFits(declarativeCandidate)) finalPayload = declarativeCandidate;
   return {
-    payload: boundedPushPayload(payload, notification.sessionId) as PushPayload,
-    dismissalTags: payload.dismissTags ?? [],
+    payload: finalPayload,
+    dismissalTags: finalPayload.dismissTags ?? [],
   };
 }
 

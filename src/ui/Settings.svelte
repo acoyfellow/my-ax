@@ -12,6 +12,7 @@
   import { onMount, tick } from "svelte";
   import TokenUsage from "./TokenUsage.svelte";
   import WebPlatform from "./WebPlatform.svelte";
+  import IosWidgetsPanel from "./IosWidgetsPanel.svelte";
   import SkillsPanel from "./SkillsPanel.svelte";
   import MachinesPanel from "./MachinesPanel.svelte";
   import {
@@ -1189,6 +1190,7 @@
       <div class="space-y-4" hidden={activeSection !== "general"}>
     <TokenUsage {open} />
     <WebPlatform />
+    <IosWidgetsPanel {open} />
     {#if identityEmail}
       <div>
         <span class="block text-xs font-medium text-fg-mut mb-1.5">Signed in</span>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { supportsIosHaptics, supportsViewTransitions } from "./ios-pwa";
   import { WEB_FEATURES, type WebFeature } from "./web-features";
   import { tabLeader } from "./tab-leader.svelte";
   import { setWebFeature, recordWebReceipt, wakeLockState, webFeatures, webReceipts } from "./web-platform.svelte";
@@ -13,6 +14,8 @@
     virtualKeyboard: () => "virtualKeyboard" in navigator || "visualViewport" in window,
     scrollProgress: () => typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("animation-timeline: scroll()"),
     location: () => "geolocation" in navigator,
+    iosHaptics: () => supportsIosHaptics(),
+    viewTransitions: () => supportsViewTransitions(),
   };
 
   let supported = $state<Partial<Record<WebFeature, boolean>>>({});

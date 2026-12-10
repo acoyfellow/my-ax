@@ -5,6 +5,7 @@ import { deleteOwnedArtifact, listOwnedArtifacts, readOwnedSvelteArtifact, readO
 import { ARTIFACT_RUNTIME_JS } from "../artifact-runtime";
 import { ARTIFACT_THEME_CSS } from "../artifact-theme";
 import { artifactPwaIconSvg, artifactPwaShellHtml, artifactWebManifest } from "../artifact-pwa";
+import { renderMonogramIconPng } from "../pwa-icon-png";
 import { TILE_BASE_CSS, TILE_RUNTIME_JS } from "../tile-panel";
 import { ARTIFACT_SVELTE_IMPORT_MAP, ARTIFACT_SVELTE_VERSION } from "../ui/artifact-svelte-runtime.generated";
 import { VERSION as SVELTE_COMPILER_VERSION } from "svelte/compiler";
@@ -139,6 +140,17 @@ export function registerArtifactRoutes(app: Hono<AppEnv>) {
     return c.body(artifactPwaIconSvg(manifest.id, manifest.title), 200, {
       "Content-Type": "image/svg+xml; charset=utf-8",
       "Cache-Control": "private, no-cache",
+      "X-Content-Type-Options": "nosniff",
+    });
+  });
+
+  app.get("/apps/:id/icon.png", async (c) => {
+    const manifest = await readOwnedSvelteArtifact(c.env, c.get("identity"), c.req.param("id"));
+    if (!manifest) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "Artifact not found" }, next_actions: [] }, 404);
+    const png = renderMonogramIconPng(manifest.id, manifest.title, 180);
+    return c.body(png.buffer as ArrayBuffer, 200, {
+      "Content-Type": "image/png",
+      "Cache-Control": "private, max-age=86400",
       "X-Content-Type-Options": "nosniff",
     });
   });

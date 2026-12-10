@@ -7,6 +7,8 @@ export const WEB_FEATURES = {
   scrollProgress: { label: "Scroll progress bar", hint: "Thin bar at the top.", defaultOn: true },
   location: { label: "Share location", hint: "About 1 km. The browser asks first.", defaultOn: false },
   paintRing: { label: "Desk status rings", hint: "Rings on Desk cards.", defaultOn: true },
+  iosHaptics: { label: "Touch haptics", hint: "Subtle tactile pulse on iPhone actions.", defaultOn: true },
+  viewTransitions: { label: "Smooth transitions", hint: "Native cross-fades between panels.", defaultOn: true },
 } as const;
 
 export type WebFeature = keyof typeof WEB_FEATURES;
