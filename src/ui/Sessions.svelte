@@ -53,7 +53,7 @@
   import type { ContextMenuItem } from "./context-menu";
   import TilePanelFrame from "./TilePanelFrame.svelte";
   import { onOwnerEvent, SESSION_TILE_CHANGED } from "./owner-live";
-  import { extractTileColors, sanitizeTileColor, type TileStateObject } from "../tile-panel";
+  import { extractTileBgImage, extractTileColors, sanitizeTileColor, type TileStateObject } from "../tile-panel";
   import { COMMAND_EVENT, type CommandEventDetail } from "./command-runner";
   import { DEFAULT_LAYOUT, LAYOUT_STORAGE_KEY, PANEL_DEFAULT_WIDTH, canDock, clampPanelWidth, parseLayout } from "./side-panel-layout";
 
@@ -223,6 +223,7 @@
     bento: ReturnType<typeof effectiveBentoSize> | null,
     clampedCols: number,
     colors: { bg: string | null; fg: string | null },
+    bgImage: string | null = null,
   ): string | undefined {
     const parts: string[] = [];
     if (bento) {
@@ -231,6 +232,7 @@
     }
     if (colors.bg) parts.push(`--tile-bg: ${colors.bg}`);
     if (colors.fg) parts.push(`--tile-fg: ${colors.fg}`);
+    if (bgImage) parts.push(`background-image: url('${bgImage}'); background-size: cover; background-position: center`);
     return parts.length > 0 ? parts.join("; ") + ";" : undefined;
   }
 
@@ -1206,7 +1208,7 @@
           data-custom-fg={tileColors.fg ? "1" : "0"}
           data-tree-depth={depth > 0 ? depth : undefined}
           data-has-children={childRows.length > 0 ? "1" : undefined}
-          style={tileInlineStyle(bento, clampedCols, tileColors)}
+          style={tileInlineStyle(bento, clampedCols, tileColors, pinnedGroup ? extractTileBgImage(row.tile_state) : null)}
           data-custom-panel={pinnedGroup && row.tile_artifact_id ? "1" : "0"}
           data-session-id={row.id}
           data-active={active ? "1" : "0"}
