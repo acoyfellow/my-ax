@@ -103,7 +103,8 @@ export default test<Act, { step: number }, { stream: typeof stream }>({
     w.state.step += 1;
     w.hosts.stream.send(a);
   },
-  reply(_w, sent, reply) {
+  reply(_w, sent, rawReply) {
+    const reply = rawReply as { busy: boolean; compacting: boolean };
     if (sent.action.op === "run_end") {
       expect(reply.busy, "run_end-always-clears-busy").toEqual(false);
       expect(reply.compacting, "run_end-always-clears-compacting").toEqual(false);

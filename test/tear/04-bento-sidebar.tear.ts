@@ -12,7 +12,7 @@ interface Tile {
 
 type Act =
   | { op: "reorder"; fromIdx: number; toIdx: number }
-  | { op: "kbd"; id: string; dir: -1 | 1 }
+  | { op: "kbd"; id: string; dir: "up" | "down" }
   | { op: "resize"; id: string }
   | { op: "toggle_pin"; id: string };
 
@@ -32,10 +32,11 @@ class SidebarApp {
 
   apply(a: Act) {
     const { pinned } = splitPinned(this.tiles);
+    const pinnedIds = pinned.map((t) => t.id);
     if (a.op === "reorder" && pinned.length >= 2) {
       const from = pinned[a.fromIdx % pinned.length];
-      const to = pinned[a.toIdx % pinned.length];
-      const plan = planReorder(pinned, from.id, to.id);
+      const toIndex = a.toIdx % pinned.length;
+      const plan = planReorder(pinnedIds, from.id, toIndex);
       if (plan) {
         const order = new Map(plan.order.map((id, idx) => [id, String(idx + 1)]));
         for (const t of this.tiles) {
@@ -45,7 +46,7 @@ class SidebarApp {
       return { ok: true };
     }
     if (a.op === "kbd") {
-      const plan = planKeyboardStep(pinned, a.id, a.dir);
+      const plan = planKeyboardStep(pinnedIds, a.id, a.dir);
       if (plan) {
         const order = new Map(plan.order.map((id, idx) => [id, String(idx + 1)]));
         for (const t of this.tiles) {
@@ -95,8 +96,8 @@ export default test<Act, { expectedIds: string[] }, { sidebar: typeof sidebar }>
     return [
       choice({ op: "reorder", fromIdx: 0, toIdx: 2 }, 2),
       choice({ op: "reorder", fromIdx: 2, toIdx: 0 }, 2),
-      choice({ op: "kbd", id: "a", dir: 1 }),
-      choice({ op: "kbd", id: "b", dir: -1 }),
+      choice({ op: "kbd", id: "a", dir: "down" }),
+      choice({ op: "kbd", id: "b", dir: "up" }),
       choice({ op: "resize", id: "a" }),
       choice({ op: "resize", id: "c" }),
       choice({ op: "toggle_pin", id: "d" }),
@@ -109,7 +110,7 @@ export default test<Act, { expectedIds: string[] }, { sidebar: typeof sidebar }>
   check(w) {
     const snap = w.snapshots.sidebar;
     const combined = [...snap.pinnedIds, ...snap.unpinnedIds].sort();
-    expect(combined, "conservation-of-tiles").toEqual(w.state.expectedIds);
+    expect(combined, "conservation-of-tiles").toEqual([...w.state.expectedIds]);
     assert(
       new Set(combined).size === combined.length,
       "no-duplicate-tiles",

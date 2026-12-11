@@ -77,7 +77,8 @@ export default test<Act, { spokenRecently: boolean }, { voice: typeof voice }>({
     if (a.op === "agent_speaks") w.state.spokenRecently = true;
     w.hosts.voice.send(a);
   },
-  reply(w, sent, reply) {
+  reply(w, sent, rawReply) {
+    const reply = rawReply as { kind: string };
     if (sent.action.op === "mic_hears_echo" && w.state.spokenRecently) {
       expect(reply.kind, "recent-agent-speech-must-be-gated-as-echo").toEqual("echo-dropped");
     }

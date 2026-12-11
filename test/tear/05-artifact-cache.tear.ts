@@ -90,7 +90,8 @@ export default test<Act, { nextVersion: number; lastEtag: string | null }, { cac
     if (a.op === "update") w.state.nextVersion += 1;
     w.hosts.cache.send(a);
   },
-  reply(w, sent, reply) {
+  reply(w, sent, rawReply) {
+    const reply = rawReply as Reply;
     if (sent.action.op === "preview") {
       if (reply.status === 304) {
         expect(reply.r2Reads, "304-skips-r2").toEqual(0);

@@ -28,16 +28,16 @@ class TurnFsmApp {
   apply(a: Act) {
     let ev: StreamingTurnEvent;
     if (a.op === "submit") {
-      ev = { type: "submit", requestId: a.reqId, messageId: `msg_${a.reqId}` };
+      ev = { type: "submit", requestId: a.reqId, clientMessageId: `msg_${a.reqId}` };
     } else if (a.op === "delta") {
       ev = {
         type: "frame",
-        frame: { id: a.reqId, done: false, activity: "text", messageId: `msg_${a.reqId}` },
+        frame: { requestId: a.reqId, done: false, chunkType: "text-delta" },
       };
     } else if (a.op === "done") {
       ev = {
         type: "frame",
-        frame: { id: a.reqId, done: true, activity: "none", messageId: `msg_${a.reqId}` },
+        frame: { requestId: a.reqId, done: true },
       };
     } else if (a.op === "cancel") {
       ev = { type: "reset" };
@@ -86,7 +86,8 @@ export default test<Act, { seq: number; lastReq: string }, { fsm: typeof fsm }>(
     }
     w.hosts.fsm.send(a);
   },
-  reply(_w, sent, reply) {
+  reply(_w, sent, rawReply) {
+    const reply = rawReply as { tag: string; locked: boolean };
     if (sent.action.op === "switch_session") {
       expect(reply.tag, "session-switch-always-unlocks-to-idle").toEqual("idle");
       expect(reply.locked, "session-switch-unlocks-composer").toEqual(false);
@@ -97,7 +98,7 @@ export default test<Act, { seq: number; lastReq: string }, { fsm: typeof fsm }>(
   },
   check(w) {
     const snap = w.snapshots.fsm;
-    if (snap.tag === "idle" || snap.tag === "settled" || snap.tag === "interrupted") {
+    if (snap.tag === "idle" || snap.tag === "terminal" || snap.tag === "interrupted") {
       assert(!snap.locked, "non-active-never-locks-composer", `tag=${snap.tag} locked=${snap.locked}`);
     }
   },
