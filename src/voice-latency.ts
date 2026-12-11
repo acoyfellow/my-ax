@@ -7,6 +7,7 @@ export const VOICE_FLUX_GOLDEN_OPTIONS = {
   /** Tightened from 0.75 -> 0.55 so natural pauses finalize ~400-800ms sooner. */
   eotThreshold: 0.55,
   /** Tightened from 3500ms -> 900ms so uncertain pauses never stall for 3.5s. */
+  eagerEotThreshold: 0.45,
   eotTimeoutMs: 900,
 } as const;
 

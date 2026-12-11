@@ -20,6 +20,7 @@ import { runLayeredVoiceTurn } from "./voice-layers";
 import { sanitizeLayerIds } from "./model-layers";
 import { StillWorkingTimer, WORK_ACK, VOICE_ACK_THRESHOLD_MS } from "./voice-narration";
 import { splitSpeakableClauses, VOICE_FLUX_GOLDEN_OPTIONS, VoiceLatencyTracker } from "./voice-latency";
+import { ResilientTranscriber } from "./voice-resilient-transcriber";
 
 // If the turn resolves within this window, stay terse (just the reply). Only
 // past it do we speak the up-front ack and periodic "still working" check-ins,
@@ -74,7 +75,12 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
 
   override createTranscriber(): Transcriber {
     const flux = new WorkersAIFluxSTT(this.env.AI, { keyterms: [...VOICE_STT_KEYTERMS], ...VOICE_FLUX_GOLDEN_OPTIONS });
-    return new EchoGatedTranscriber(flux, this.spokenRecord, (event, heard) => console.info("voice_echo_gate", { event, heard: heard.slice(0, 120) }));
+    const resilient = new ResilientTranscriber(flux, {
+      keepaliveIntervalMs: 4_000,
+      maxReconnects: 3,
+      onEvent: (event, detail) => console.info("voice_stt_resilient", { event, ...detail }),
+    });
+    return new EchoGatedTranscriber(resilient, this.spokenRecord, (event, heard) => console.info("voice_echo_gate", { event, heard: heard.slice(0, 120) }));
   }
 
   override onInterrupt(): void {
