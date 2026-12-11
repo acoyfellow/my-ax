@@ -90,7 +90,7 @@ async function main() {
       body: JSON.stringify({ title: probeTag }),
     });
     assert.ok(created.status === 200 || created.status === 201, `POST /api/sessions failed: ${created.status}`);
-    probeSessionId = created.json?.result?.session?.id ?? created.json?.result?.id ?? "";
+    probeSessionId = created.json?.result?.sessionId ?? created.json?.result?.session?.id ?? created.json?.result?.id ?? "";
     assert.ok(probeSessionId, `Missing session id in ${created.text.slice(0, 200)}`);
 
     const setTts = await api("/api/voice/tts", {
