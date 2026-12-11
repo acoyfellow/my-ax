@@ -26,6 +26,7 @@
   import { captureTitleEpoch, pushError, readTabSession, writeTabSession, FIRST_SEND_SESSION_ONCE_KEY, isTitleEpochCurrent, RESUME_SESSION_ONCE_KEY, SESSION_KEY, sessionState, setActiveSession, setActiveSessionParent, wsState, rememberSessionEngine } from "@my-ax/store";
   import { planKeyboardStep, planReorder, reorderAnnouncement, splitPinned } from "./pinned-reorder";
   import { groupByTime, matchesTitle, runStateOf } from "./session-groups";
+  import { nextSessionSortMode, readSessionSortMode, sortSessionsByLatest, writeSessionSortMode, type SessionSortMode } from "./session-sort";
   import { ancestorIdsOf, buildSessionTree, countDescendants } from "./session-tree";
   import { pinSizeOf } from "../session-pin-size";
   import {
@@ -381,9 +382,18 @@
   // Pinned/unpinned split (server order is authoritative; splitPinned is a
   // defensive re-sort). See ./pinned-reorder.ts.
   let searchQuery = $state("");
+  let sortMode = $state<SessionSortMode>(readSessionSortMode());
+  function toggleSortMode() {
+    sortMode = nextSessionSortMode(sortMode);
+    writeSessionSortMode(sortMode);
+  }
   let visibleSessions = $derived(sessions.filter((row) => matchesTitle(row.name || "Untitled", searchQuery)));
-  let pinnedRows = $derived(splitPinned(visibleSessions).pinned);
-  let unpinnedRows = $derived(splitPinned(visibleSessions).unpinned);
+  let pinnedRows = $derived(sortMode === "recent" ? [] : splitPinned(visibleSessions).pinned);
+  let unpinnedRows = $derived(
+    sortMode === "recent"
+      ? sortSessionsByLatest(visibleSessions, (iso) => parseServerTime(iso).getTime())
+      : splitPinned(visibleSessions).unpinned,
+  );
   let fullSessionTree = $derived(buildSessionTree(visibleSessions));
   let unpinnedTree = $derived(buildSessionTree(unpinnedRows));
   let unpinnedGroups = $derived(groupByTime(unpinnedTree.roots, (row) => parseServerTime(row.updated_at), new Date()));
@@ -1094,6 +1104,17 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
         <input type="search" bind:value={searchQuery} placeholder="Search" aria-label="Search conversations" />
       </label>
+      <button
+        type="button"
+        onclick={toggleSortMode}
+        class="sessions-sort"
+        class:sessions-sort--active={sortMode === "recent"}
+        aria-pressed={sortMode === "recent"}
+        aria-label={sortMode === "recent" ? "Sorted by latest updated first. Switch to pinned first." : "Pinned first. Switch to latest updated first."}
+        title={sortMode === "recent" ? "Latest updated up top" : "Pinned first"}
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+      </button>
       <button type="button" onclick={newConversation} class="sessions-plus" aria-label="New conversation" title="New conversation">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
       </button>
@@ -1563,6 +1584,9 @@
   .sessions-search:focus-within { background: var(--bg); border-color: var(--line); }
   .sessions-plus { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); transition: border-color 120ms, background 120ms; }
   .sessions-plus:hover { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--color-surface-2); }
+  .sessions-sort { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--fg-mut); transition: color 120ms, border-color 120ms, background 120ms; }
+  .sessions-sort:hover { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--color-surface-2); color: var(--fg); }
+  .sessions-sort--active { border-color: color-mix(in srgb, var(--brand) 55%, var(--line)); background: color-mix(in srgb, var(--brand) 12%, var(--bg)); color: var(--brand); }
   .sessions-search:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 55%, transparent); }
   .sessions-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; font-size: 13px; color: var(--fg); appearance: none; }
   .sessions-search input::placeholder { color: var(--fg-mut); }
