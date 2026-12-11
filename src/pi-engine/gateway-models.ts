@@ -5,16 +5,85 @@ import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messag
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
+import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { gatewayConfig } from "../llm";
 import type { Env } from "../types";
-import { PI_ENGINE_MODEL_CHOICES, type PiModelChoice } from "./pi-model-choices";
+import {
+  PI_ENGINE_MODEL_CHOICES,
+  PI_OPENAI_GATEWAY_PROVIDER_ID,
+  type PiModelChoice,
+} from "./pi-model-choices";
 
 export const PI_GATEWAY_PROVIDER_ID = "myax-gateway";
-export const PI_GATEWAY_MODEL_IDS = ["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"] as const;
+export const PI_GATEWAY_MODEL_IDS = [
+  "claude-opus-5-5",
+  "claude-sonnet-5-5",
+  "claude-haiku-5-5",
+  "claude-opus-5",
+  "claude-sonnet-5",
+  "claude-fable-5-2",
+  "claude-fable-5-1",
+] as const;
 export const PI_ENGINE_GATEWAY_DEFAULT_MODEL = "claude-opus-5-5";
+export { PI_OPENAI_GATEWAY_PROVIDER_ID };
+export const PI_OPENAI_GATEWAY_MODEL_IDS = [
+  "gpt-6.3-astra",
+  "gpt-6.2-astra",
+  "gpt-6.2-sol",
+  "gpt-6.1-sol",
+  "gpt-6.1-terra",
+  "gpt-6-astra",
+  "gpt-6-luna",
+  "gpt-6-sol",
+] as const;
+export const OPENAI_GATEWAY_API_KEY_PLACEHOLDER = "gateway";
 export const PI_GOOGLE_GATEWAY_PROVIDER_ID = "myax-gateway-google";
 export const PI_GOOGLE_GATEWAY_MODEL_IDS = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon"] as const;
 export const GOOGLE_GATEWAY_API_KEY_PLACEHOLDER = "gateway";
+
+export function openaiGatewayBaseUrl(baseURL: string): string {
+  const clean = baseURL.replace(/\/+$/, "");
+  return /\/openai$/.test(clean) ? clean : `${clean}/openai`;
+}
+
+export function openaiGatewayHeaders(headers: Record<string, string>): Record<string, string> {
+  return googleGatewayHeaders(headers);
+}
+
+function withoutPlaceholderOpenAIAuthorization(fetcher: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const headers = new Headers(init?.headers);
+    if (headers.get("authorization") === `Bearer ${OPENAI_GATEWAY_API_KEY_PLACEHOLDER}`) {
+      headers.delete("authorization");
+    }
+    return fetcher(input, { ...init, headers });
+  };
+}
+
+function buildOpenAIGatewayCatalog(baseUrl: string): Model<Api>[] {
+  const upstream = openaiProvider().getModels();
+  const byId = new Map(upstream.map((model) => [model.id, model]));
+  const template = byId.get("gpt-6.2-astra") ?? byId.get("gpt-6-astra") ?? upstream[0];
+  const out: Model<Api>[] = [];
+  for (const id of PI_OPENAI_GATEWAY_MODEL_IDS) {
+    const found = byId.get(id);
+    if (found) {
+      out.push({ ...found, provider: PI_OPENAI_GATEWAY_PROVIDER_ID, baseUrl });
+    } else if (template) {
+      const label = PI_ENGINE_MODEL_CHOICES.find((choice) => choice.id === id)?.label ?? id;
+      out.push({
+        ...template,
+        id,
+        name: label,
+        contextWindow: Math.max(template.contextWindow ?? 0, 1_050_000),
+        provider: PI_OPENAI_GATEWAY_PROVIDER_ID,
+        baseUrl,
+      });
+    }
+  }
+  return out;
+}
 
 export function googleGatewayBaseUrl(baseURL: string): string {
   return /\/openai\/?$/.test(baseURL) ? baseURL.replace(/\/openai\/?$/, "/google-ai-studio/v1beta") : `${baseURL.replace(/\/$/, "")}/google-ai-studio/v1beta`;
@@ -59,7 +128,43 @@ export function installGatewayModels(models: MutableModels, env: Env): boolean {
     models: catalog.map((model) => ({ ...model, provider: PI_GATEWAY_PROVIDER_ID, baseUrl })),
     api: anthropicMessagesApi(),
   })));
+  installOpenAIGatewayModels(models, config);
   installGoogleGatewayModels(models, config);
+  return true;
+}
+
+export function installOpenAIGatewayModels(
+  models: MutableModels,
+  config: { baseURL: string; headers: Record<string, string> },
+): boolean {
+  const baseUrl = openaiGatewayBaseUrl(config.baseURL);
+  const headers = openaiGatewayHeaders(config.headers);
+  const catalog = buildOpenAIGatewayCatalog(baseUrl);
+  if (!catalog.length) return false;
+  const baseProvider = createProvider({
+    id: PI_OPENAI_GATEWAY_PROVIDER_ID,
+    name: "My AX gateway (OpenAI)",
+    baseUrl,
+    auth: {
+      apiKey: {
+        name: "My AX gateway (OpenAI)",
+        resolve: async () => ({
+          auth: { apiKey: OPENAI_GATEWAY_API_KEY_PLACEHOLDER, headers },
+          source: "gateway",
+        }),
+      },
+    },
+    models: catalog,
+    api: openAIResponsesApi(),
+  });
+  models.setProvider({
+    ...baseProvider,
+    getModels: () => baseProvider.getModels(),
+    streamSimple: (model, context, options) => baseProvider.streamSimple(model, context, {
+      ...options,
+      fetch: withoutPlaceholderOpenAIAuthorization(options?.fetch ?? globalThis.fetch),
+    }),
+  });
   return true;
 }
 
@@ -85,6 +190,7 @@ export function gatewayModelWindows(): Array<{ provider: string; id: string; con
   const google = new Set<string>(PI_GOOGLE_GATEWAY_MODEL_IDS);
   return [
     ...anthropicProvider().getModels().filter((model) => wanted.has(model.id)).map((model) => ({ provider: PI_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
+    ...buildOpenAIGatewayCatalog("https://gateway.invalid/openai").map((model) => ({ provider: PI_OPENAI_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
     ...googleProvider().getModels().filter((model) => google.has(model.id)).map((model) => ({ provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
   ];
 }
@@ -156,7 +262,11 @@ const SETTINGS_MODEL_TO_PI: Readonly<Record<string, string>> = {
 };
 
 export function isGatewayProvider(provider: string | undefined): boolean {
-  return provider === PI_GATEWAY_PROVIDER_ID || provider === PI_GOOGLE_GATEWAY_PROVIDER_ID;
+  return (
+    provider === PI_GATEWAY_PROVIDER_ID
+    || provider === PI_OPENAI_GATEWAY_PROVIDER_ID
+    || provider === PI_GOOGLE_GATEWAY_PROVIDER_ID
+  );
 }
 
 export function resolvePiModelChoice(
