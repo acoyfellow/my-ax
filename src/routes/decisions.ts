@@ -242,7 +242,7 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
         question: row.task_summary,
         href: decisionThreadHref(sessionId, row.id),
         createdAt: row.created_at,
-        ...(isCrossSession ? { inline: true, options, missionId } : {}),
+        ...(isCrossSession || missionId ? { inline: true, options, missionId } : {}),
       };
     }
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { decision }, next_actions: [] });

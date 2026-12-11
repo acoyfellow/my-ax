@@ -31,20 +31,21 @@ export function testDb(): TestDb {
   const writes: string[] = [];
   const prepare = (sql: string) => {
     const statement = base.prepare(sql);
+    const wrap = (bound: ReturnType<typeof statement.bind>) => ({
+      ...bound,
+      async run() {
+        if (WRITE_RE.test(sql)) writes.push(label(sql));
+        return bound.run();
+      },
+      async first<T>() {
+        if (WRITE_RE.test(sql)) writes.push(label(sql));
+        return bound.first<T>();
+      },
+    });
     return {
+      ...wrap(statement.bind()),
       bind(...values: unknown[]) {
-        const bound = statement.bind(...values);
-        return {
-          ...bound,
-          async run() {
-            if (WRITE_RE.test(sql)) writes.push(label(sql));
-            return bound.run();
-          },
-          async first<T>() {
-            if (WRITE_RE.test(sql)) writes.push(label(sql));
-            return bound.first<T>();
-          },
-        };
+        return wrap(statement.bind(...values));
       },
     };
   };

@@ -148,6 +148,12 @@ test("forced heartbeat re-arms dropped DO alarms and beats stalled active missio
   let seq = 0;
 
   const userAgentStub = {
+    async __unsafe_ensureInitialized() {
+      return undefined;
+    },
+    async setName() {
+      return undefined;
+    },
     async scheduleMissionAlarm(payload: { missionId: string; ownerEmail: string; cadenceSecs: number }) {
       seq += 1;
       const id = `alarm_${seq}`;

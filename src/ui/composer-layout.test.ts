@@ -54,7 +54,19 @@ describe("composer-layout", () => {
     );
     assert.equal(
       derivePrimaryAction({ conn: "offline", sendStatus: "offline", composerEmptyIdle: true, voiceActive: false }),
-      "offline",
+      "retry",
+    );
+    assert.equal(
+      derivePrimaryAction({ conn: "reconnecting", sendStatus: "idle", composerEmptyIdle: true, voiceActive: false }),
+      "disabled",
+    );
+    assert.equal(
+      derivePrimaryAction({ conn: "live", sendStatus: "idle", composerEmptyIdle: true, voiceActive: false, voiceError: "Speech recognition connection was lost.", voiceErrorRetryable: true }),
+      "retry",
+    );
+    assert.equal(
+      derivePrimaryAction({ conn: "live", sendStatus: "idle", composerEmptyIdle: true, voiceActive: false, voiceError: "Microphone permission denied.", voiceErrorRetryable: false }),
+      "error-disabled",
     );
     assert.equal(
       derivePrimaryAction({ conn: "live", sendStatus: "idle", composerEmptyIdle: false, voiceActive: true }),

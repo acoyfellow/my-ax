@@ -36,7 +36,36 @@ describe("model catalog", () => {
 
   it("shows gateway rows only when the installation has gateway config", () => {
     assert.deepEqual(availableModels(minimalEnv).map((m) => m.id), ["@cf/moonshotai/kimi-k2.7-code", "@cf/zai-org/glm-5.3"]);
-    assert.deepEqual(availableModels(gatewayEnv).map((m) => m.id), ["@cf/moonshotai/kimi-k3", "@cf/moonshotai/kimi-k2.7-code", "@cf/zai-org/glm-5.3", "claude-opus-5-5", "claude-opus-5", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon", "claude-opus-4-8", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra"]);
+    assert.deepEqual(availableModels(gatewayEnv).map((m) => m.id), [
+      "gpt-6.3-astra",
+      "gpt-6.2-astra",
+      "gpt-6.2-sol",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "gpt-6-astra",
+      "gpt-6-luna",
+      "gpt-6-sol",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+      "claude-sonnet-5",
+      "claude-fable-5-2",
+      "claude-fable-5-1",
+      "claude-fable-5",
+      "@cf/zai-org/glm-5.3-flash",
+      "@cf/moonshotai/kimi-k3",
+      "@cf/moonshotai/kimi-k2.7-code",
+      "@cf/zai-org/glm-5.3",
+      "claude-opus-5-5",
+      "claude-opus-5",
+      "gemini-4-neon",
+      "gemini-4-hydrogen",
+      "gemini-4-argon",
+      "gemini-4-carbon",
+      "claude-opus-4-8",
+      "gpt-5.6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+    ]);
     assert.deepEqual(availableModels(serviceGatewayEnv).map((m) => m.id), availableModels(gatewayEnv).map((m) => m.id));
   });
 

@@ -4,6 +4,7 @@
   import { modelState, sessionState } from "@my-ax/store";
   import { PI_ENGINE_MODEL_CHOICES } from "../pi-engine/pi-model-choices";
   import { VERIFIED_LAYER_OPTIONS, MODEL_LAYER_GATEWAY_OPTIONS, MAX_MODEL_LAYERS, DEFAULT_LAYER_IDS } from "../model-layers";
+  import { defaultVoiceTtsConfig, findVoiceTtsModel, sanitizeVoiceTtsConfig, VOICE_TTS_MODELS, VOICE_TTS_STORAGE_KEY, type VoiceTtsConfig } from "../voice-tts";
   import { MAX_AGENT_INSTRUCTIONS_LENGTH } from "../agent-settings-limits";
   import {
     CLASSIFIER_PRESETS,
@@ -50,7 +51,9 @@
   const REASONING_CHOICES = ["low", "medium", "high"] as const;
   const LAYER_MODES: readonly LayerMode[] = ["default", "0", "1", "2", "3"];
   const CLASSIFIER_ENGINES: readonly { id: ClassifierEngine; label: string }[] = [
-    { id: "clef", label: "Clef" },
+    { id: "clef-2", label: "Clef-2" },
+    { id: "clef-omni", label: "Clef Omni" },
+    { id: "clef", label: "Clef Flash" },
     { id: "warden", label: "INT8 pack" },
   ];
   const CLASSIFIER_HOOKS: readonly { id: ClassifierHook; label: string }[] = [
@@ -66,6 +69,7 @@
   ];
 
   let open = $state(false);
+  let voiceTts = $state<VoiceTtsConfig>(defaultVoiceTtsConfig());
   let classifier = $state<CustomClassifierConfig>(defaultCustomClassifierConfig());
   let classifierStatus = $state<ClassifierStatus | null>(null);
   let classifierTestInput = $state("");
@@ -110,6 +114,25 @@
   let contextBusy = $state(false);
   let saving = $state(false);
   let error = $state("");
+
+  function loadStoredVoiceTts(): VoiceTtsConfig {
+    if (typeof localStorage === "undefined") return defaultVoiceTtsConfig();
+    try {
+      const raw = localStorage.getItem(VOICE_TTS_STORAGE_KEY);
+      return raw ? sanitizeVoiceTtsConfig(JSON.parse(raw)) : defaultVoiceTtsConfig();
+    } catch {
+      return defaultVoiceTtsConfig();
+    }
+  }
+
+  function updateVoiceTts(next: VoiceTtsConfig) {
+    const clean = sanitizeVoiceTtsConfig(next);
+    voiceTts = clean;
+    try { localStorage.setItem(VOICE_TTS_STORAGE_KEY, JSON.stringify(clean)); } catch {}
+    window.dispatchEvent(new CustomEvent("my-ax:voice-tts-changed", { detail: clean }));
+  }
+
+  const activeTtsOption = $derived(findVoiceTtsModel(voiceTts.model) ?? VOICE_TTS_MODELS[0]);
 
   const memoryPreset = $derived<MemoryPreset>(
     autoCompact === "default" && preserveFirst === "default" && compactionNotes.trim() === ""
@@ -365,6 +388,7 @@
     classifierStatus = null;
     classifierTestVerdict = null;
     classifierNotice = "";
+    voiceTts = loadStoredVoiceTts();
     void loadHooks(id, epoch);
     void refreshSnapshot(id, epoch);
     void refreshClassifierStatus(id, epoch);
@@ -549,12 +573,24 @@
         snapshot = { ...snapshot, compacting: Boolean(detail.compacting) };
       }
     };
+    const onSaved = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; settings?: unknown }>).detail;
+      if (detail?.sessionId === sessionId && detail.settings && typeof detail.settings === "object") {
+        applySettings(detail.settings as Parameters<typeof applySettings>[0]);
+      }
+    };
+    const onVoiceTtsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<VoiceTtsConfig>).detail;
+      if (detail) voiceTts = sanitizeVoiceTtsConfig(detail);
+    };
     const onClose = () => { if (open) close(false); };
     const onOverlaysClose = (event: Event) => {
       const except = (event as CustomEvent<{ except?: string }>).detail?.except;
       if (except !== "agent-settings" && open) close(false);
     };
     window.addEventListener("my-ax:agent-settings-open", onOpen);
+    window.addEventListener("my-ax:agent-settings-saved", onSaved);
+    window.addEventListener("my-ax:voice-tts-changed", onVoiceTtsChanged);
     window.addEventListener("my-ax:agent-settings-close", onClose);
     window.addEventListener("my-ax:overlays-close", onOverlaysClose);
     window.addEventListener("my-ax:context-compacting", onCompacting);
@@ -562,6 +598,8 @@
     return () => {
       mq.removeEventListener("change", syncDock);
       window.removeEventListener("my-ax:agent-settings-open", onOpen);
+      window.removeEventListener("my-ax:agent-settings-saved", onSaved);
+      window.removeEventListener("my-ax:voice-tts-changed", onVoiceTtsChanged);
       window.removeEventListener("my-ax:agent-settings-close", onClose);
       window.removeEventListener("my-ax:overlays-close", onOverlaysClose);
       window.removeEventListener("my-ax:context-compacting", onCompacting);
@@ -778,6 +816,32 @@
 
     <div hidden={tab !== "experiments"}>
     <div class="agent-settings__panel" data-agent-experiments>
+    <div class="agent-settings__field" data-voice-tts-settings>
+      <span>Voice TTS model</span>
+      <select
+        aria-label="Voice TTS model"
+        value={voiceTts.model}
+        onchange={(e) => {
+          const nextModel = (e.currentTarget as HTMLSelectElement).value;
+          const opt = findVoiceTtsModel(nextModel);
+          updateVoiceTts({ model: nextModel, speaker: opt?.defaultSpeaker ?? voiceTts.speaker });
+        }}
+      >
+        {#each VOICE_TTS_MODELS as opt (opt.id)}
+          <option value={opt.id}>{opt.label}</option>
+        {/each}
+      </select>
+      <select
+        aria-label="Voice TTS speaker"
+        value={voiceTts.speaker}
+        onchange={(e) => updateVoiceTts({ model: voiceTts.model, speaker: (e.currentTarget as HTMLSelectElement).value })}
+      >
+        {#each activeTtsOption.speakers as speaker (speaker)}
+          <option value={speaker}>{speaker}</option>
+        {/each}
+      </select>
+    </div>
+
     <div class="agent-settings__field">
       <span>Model layers</span>
       <div class="agent-settings__seg" role="radiogroup" aria-label="Model layers">
@@ -853,7 +917,7 @@
           </div>
         </div>
 
-        {#if classifier.engine === "clef"}
+        {#if classifier.engine !== "warden"}
           <label class="agent-settings__field">
             <span>Question</span>
             <input type="text" maxlength={MAX_CLASSIFIER_TEXT_LENGTH} bind:value={classifier.question} placeholder="Does this touch prod or secrets?" />

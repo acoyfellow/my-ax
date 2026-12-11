@@ -69,6 +69,114 @@ export function sessionArgument(args: Record<string, unknown>): string {
   return typeof candidate === "string" || typeof candidate === "number" ? String(candidate).trim() : "";
 }
 
+const LAYER_COUNT_DEFAULTS: Record<number, readonly string[]> = {
+  0: [],
+  1: ["clef-2-router"],
+  2: ["clef-2-router", "llama-3.1-8b-fast"],
+  3: ["clef-2-router", "llama-3.1-8b-fast", "llama-3.3-70b"],
+};
+
+const AVAILABLE_LAYER_IDS = [
+  "clef-2-router",
+  "clef-router",
+  "clef-flash",
+  "clairic",
+  "llama-3.1-8b-fast",
+  "llama-3.3-70b",
+  "kimi-k2.5",
+  "glm-5.3",
+] as const;
+
+const VOICE_TTS_STORAGE = "my-ax-voice-tts";
+
+type DiagnosticErrorEntry = { at: string; kind: string; message: string };
+const recentPageErrors: DiagnosticErrorEntry[] = [];
+let diagnosticsListenerInstalled = false;
+
+export function recordPageDiagnosticError(kind: string, message: string): void {
+  recentPageErrors.push({ at: new Date().toISOString(), kind, message: message.slice(0, 400) });
+  if (recentPageErrors.length > 25) recentPageErrors.splice(0, recentPageErrors.length - 25);
+}
+
+export function installPageDiagnosticsListener(): void {
+  if (diagnosticsListenerInstalled || typeof window === "undefined") return;
+  diagnosticsListenerInstalled = true;
+  window.addEventListener("error", (event) => {
+    recordPageDiagnosticError("window.error", event.message || String(event.error ?? "Unknown error"));
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason instanceof Error ? event.reason.message : String(event.reason ?? "Unhandled rejection");
+    recordPageDiagnosticError("unhandledrejection", reason);
+  });
+}
+
+function activeSessionId(args?: Record<string, unknown>): string {
+  const fromArgs = args ? sessionArgument(args) : "";
+  if (fromArgs) return fromArgs;
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get("session")?.trim();
+    if (fromUrl) return fromUrl;
+  } catch {}
+  try {
+    const fromStorage = sessionStorage.getItem("my-ax-tab-session")?.trim() || localStorage.getItem("my-ax-last-session")?.trim();
+    if (fromStorage) return fromStorage;
+  } catch {}
+  return "";
+}
+
+function normalizeAgentSettingsSection(raw: unknown): "general" | "context" | "experiments" | "hooks" {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (value === "context") return "context";
+  if (value === "experiments" || value === "experiment" || value === "layers" || value === "voice" || value === "classifier") return "experiments";
+  if (value === "hooks" || value === "api") return "hooks";
+  return "general";
+}
+
+function readStoredVoiceTts(): { model: string; speaker: string } {
+  try {
+    const raw = localStorage.getItem(VOICE_TTS_STORAGE);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { model?: unknown; speaker?: unknown };
+      if (typeof parsed.model === "string" && parsed.model) {
+        return {
+          model: parsed.model,
+          speaker: typeof parsed.speaker === "string" && parsed.speaker ? parsed.speaker : "asteria",
+        };
+      }
+    }
+  } catch {}
+  return { model: "@cf/deepgram/aura-2-en", speaker: "asteria" };
+}
+
+function extractLiveToolErrors(livePayload: unknown): Array<{ entryId: number; toolName: string; error: string }> {
+  const result = (livePayload as { result?: { entries?: unknown[] }; entries?: unknown[] })?.result ?? (livePayload as { entries?: unknown[] });
+  const entries = Array.isArray(result?.entries) ? result.entries : [];
+  const errors: Array<{ entryId: number; toolName: string; error: string }> = [];
+  for (const rawEntry of entries) {
+    const entry = rawEntry as { id?: number; model?: unknown[] };
+    const entryId = typeof entry.id === "number" ? entry.id : 0;
+    const messages = Array.isArray(entry.model) ? entry.model : [];
+    for (const msg of messages) {
+      const m = msg as { role?: string; toolName?: string; isError?: boolean; content?: unknown };
+      if (m.role !== "toolResult") continue;
+      const text = typeof m.content === "string"
+        ? m.content
+        : Array.isArray(m.content)
+          ? m.content.map((part) => (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "")).join(" ")
+          : "";
+      const looksFailed = Boolean(m.isError) || /\[error\]|"ok"\s*:\s*false/i.test(text);
+      if (looksFailed) {
+        errors.push({
+          entryId,
+          toolName: typeof m.toolName === "string" ? m.toolName : "tool",
+          error: text.trim().slice(0, 260),
+        });
+      }
+    }
+  }
+  return errors.slice(-15);
+}
+
 async function getJSON(url: string): Promise<unknown> {
   const r = await fetch(url, { credentials: "include", headers: { accept: "application/json" } });
   if (!r.ok) throw new Error(`${url} -> ${r.status}`);
@@ -247,12 +355,170 @@ export const PAGE_VERBS: PageVerb[] = [
   },
   {
     name: "openSettings",
-    description: "Open the settings dialog, optionally to {section}.",
+    description: "Open the global settings dialog, optionally to {section}.",
     resolution: "receipt",
     run: async (args) => {
       const section = args.section ? String(args.section) : undefined;
       window.dispatchEvent(new CustomEvent("my-ax:settings-open", section ? { detail: { section } } : undefined));
       return { result: { ok: true, section: section ?? null } };
+    },
+  },
+  {
+    name: "openAgentSettings",
+    description: "Open the per-chat Agent Settings drawer for this conversation to {section?: 'general'|'context'|'experiments'|'hooks', sessionId?}.",
+    resolution: "receipt",
+    run: async (args) => {
+      const sessionId = activeSessionId(args);
+      if (!sessionId) throw new Error("No active session found for Agent Settings");
+      const section = normalizeAgentSettingsSection(args.section ?? args.tab);
+      window.dispatchEvent(new CustomEvent("my-ax:agent-settings-open", { detail: { sessionId, section } }));
+      return { result: { ok: true, sessionId, section } };
+    },
+  },
+  {
+    name: "getAgentSettings",
+    description: "Read the active conversation's Agent Settings (model, reasoning, layers, showMetrics, classifier, context, instructions) plus valid options.",
+    resolution: "receipt",
+    run: async (args) => {
+      const sessionId = activeSessionId(args);
+      if (!sessionId) throw new Error("No active session found");
+      const data = (await getJSON(`/api/sessions/${encodeURIComponent(sessionId)}/agent-settings`)) as { result?: { settings?: unknown } };
+      return {
+        result: {
+          sessionId,
+          settings: data?.result?.settings ?? null,
+          availableLayers: AVAILABLE_LAYER_IDS,
+          availableClassifierEngines: ["clef-2", "clef-omni", "clef", "warden"],
+        },
+      };
+    },
+  },
+  {
+    name: "updateAgentSettings",
+    description: "Update the active conversation's Agent Settings (model, reasoning, layers or layerCount 0..3, showMetrics, classifier, context, instructions) and sync live UI + voice layers.",
+    resolution: "receipt",
+    run: async (args) => {
+      const sessionId = activeSessionId(args);
+      if (!sessionId) throw new Error("No active session found");
+      const existingResp = (await getJSON(`/api/sessions/${encodeURIComponent(sessionId)}/agent-settings`)) as { result?: { settings?: Record<string, unknown> } };
+      const current = existingResp?.result?.settings ?? {};
+      const next: Record<string, unknown> = { ...current };
+      if ("model" in args) next.model = args.model === "" || args.model === null ? null : String(args.model);
+      if ("reasoning" in args) next.reasoning = args.reasoning === "" || args.reasoning === null ? null : String(args.reasoning);
+      if ("instructions" in args) next.instructions = args.instructions === "" || args.instructions === null ? null : String(args.instructions);
+      if ("showMetrics" in args) next.showMetrics = Boolean(args.showMetrics);
+      if (args.context && typeof args.context === "object") {
+        next.context = { ...(current.context && typeof current.context === "object" ? (current.context as Record<string, unknown>) : {}), ...(args.context as Record<string, unknown>) };
+      }
+      if (args.classifier && typeof args.classifier === "object") {
+        next.classifier = { ...(current.classifier && typeof current.classifier === "object" ? (current.classifier as Record<string, unknown>) : {}), ...(args.classifier as Record<string, unknown>) };
+      }
+      if (Array.isArray(args.layers)) {
+        next.layers = args.layers.map((item) => String(item).trim()).filter(Boolean).slice(0, 3);
+      } else if (args.layers === null) {
+        next.layers = null;
+      } else if (typeof args.layerCount === "number" && Number.isFinite(args.layerCount)) {
+        const clamped = Math.max(0, Math.min(3, Math.trunc(args.layerCount)));
+        next.layers = [...(LAYER_COUNT_DEFAULTS[clamped] ?? [])];
+      }
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/agent-settings`, {
+        method: "PUT",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(next),
+      });
+      const body = (await response.json()) as { ok?: boolean; result?: { settings?: Record<string, unknown> }; error?: { message?: string } };
+      if (!response.ok || !body?.ok) throw new Error(body?.error?.message ?? `PUT agent-settings -> ${response.status}`);
+      const saved = body.result?.settings ?? next;
+      window.dispatchEvent(new CustomEvent("my-ax:agent-settings-saved", { detail: { sessionId, settings: saved } }));
+      if (Array.isArray(saved.layers)) {
+        void fetch("/api/voice/layers", {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ sessionId, layers: saved.layers }),
+        }).catch(() => undefined);
+      }
+      return { result: { ok: true, sessionId, settings: saved } };
+    },
+  },
+  {
+    name: "getVoiceSettings",
+    description: "Read live voice call status, current TTS model/speaker, and available swappable TTS models.",
+    resolution: "receipt",
+    run: async () => {
+      const catalog = (await getJSON("/api/voice/tts").catch(() => null)) as { result?: { models?: unknown[]; defaultModel?: string; defaultSpeaker?: string } } | null;
+      const statusEl = typeof document !== "undefined" ? document.querySelector("[data-voice-status]") : null;
+      const errEl = typeof document !== "undefined" ? document.querySelector("[data-voice-error-banner]") : null;
+      const primaryEl = typeof document !== "undefined" ? document.querySelector("[data-primary-action]") : null;
+      return {
+        result: {
+          current: readStoredVoiceTts(),
+          voiceActive: Boolean(statusEl),
+          voiceStatus: statusEl?.getAttribute("data-voice-status") ?? "idle",
+          voiceError: errEl?.textContent?.trim() ?? null,
+          primaryAction: primaryEl?.getAttribute("data-primary-action") ?? null,
+          availableModels: catalog?.result?.models ?? [],
+        },
+      };
+    },
+  },
+  {
+    name: "setVoiceSettings",
+    description: "Switch the live voice TTS model and/or speaker ({model?, speaker?, sessionId?}) and sync active voice call + UI.",
+    resolution: "receipt",
+    run: async (args) => {
+      const current = readStoredVoiceTts();
+      const next = {
+        model: typeof args.model === "string" && args.model.trim() ? args.model.trim() : current.model,
+        speaker: typeof args.speaker === "string" && args.speaker.trim() ? args.speaker.trim() : current.speaker,
+      };
+      try {
+        localStorage.setItem(VOICE_TTS_STORAGE, JSON.stringify(next));
+      } catch {}
+      window.dispatchEvent(new CustomEvent("my-ax:voice-tts-changed", { detail: next }));
+      const sessionId = activeSessionId(args);
+      if (sessionId) {
+        const response = await fetch("/api/voice/tts", {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ sessionId, model: next.model, speaker: next.speaker }),
+        });
+        if (!response.ok) throw new Error(`POST /api/voice/tts -> ${response.status}`);
+      }
+      return { result: { ok: true, sessionId: sessionId || null, tts: next } };
+    },
+  },
+  {
+    name: "readDiagnostics",
+    description: "Read live self-diagnostics: voice status/errors/TTS, agent settings, recent client errors, and recent tool failures in this session.",
+    resolution: "receipt",
+    run: async (args) => {
+      const sessionId = activeSessionId(args);
+      const [settingsResp, liveResp] = await Promise.all([
+        sessionId ? getJSON(`/api/sessions/${encodeURIComponent(sessionId)}/agent-settings`).catch(() => null) : Promise.resolve(null),
+        sessionId ? getJSON(`/api/pi/chats/${encodeURIComponent(sessionId)}/live`).catch(() => null) : Promise.resolve(null),
+      ]);
+      const statusEl = typeof document !== "undefined" ? document.querySelector("[data-voice-status]") : null;
+      const errEl = typeof document !== "undefined" ? document.querySelector("[data-voice-error-banner]") : null;
+      const primaryEl = typeof document !== "undefined" ? document.querySelector("[data-primary-action]") : null;
+      return {
+        result: {
+          sessionId: sessionId || null,
+          url: typeof window !== "undefined" ? window.location.href : null,
+          voice: {
+            active: Boolean(statusEl),
+            status: statusEl?.getAttribute("data-voice-status") ?? "idle",
+            primaryAction: primaryEl?.getAttribute("data-primary-action") ?? null,
+            errorBanner: errEl?.textContent?.trim() ?? null,
+            tts: readStoredVoiceTts(),
+          },
+          agentSettings: (settingsResp as { result?: { settings?: unknown } } | null)?.result?.settings ?? null,
+          recentClientErrors: [...recentPageErrors],
+          recentToolErrors: extractLiveToolErrors(liveResp),
+        },
+      };
     },
   },
   {
