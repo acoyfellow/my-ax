@@ -452,7 +452,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "send_voice_message",
-    description: "Generate a short spoken audio clip (text-to-speech) and deliver it to the owner as an inline audio player in this conversation, plus a push notification deep-linking here. Use when a spoken message is more natural than text — a summary to listen to, an audible heads-up, or when the user asks you to 'say' or 'read' something aloud. Keep clips under a minute (roughly 1000 characters). Each call creates one new clip.",
+    description: "Generate a standalone saved audio clip (MP3) and attach an inline audio player to this conversation. Only use when the user explicitly asks to save or send a replayable voice note — never use it to reply during a live voice call (My AX's built-in live voice mode already speaks your normal text replies aloud automatically). Keep clips under ~1000 characters.",
     parameters: {
       type: "object",
       properties: {

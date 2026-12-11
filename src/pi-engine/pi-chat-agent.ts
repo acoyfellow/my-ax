@@ -298,7 +298,8 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         const layers = effective.layers;
         const turnId = typeof frame.operationId === "string" && frame.operationId ? frame.operationId : crypto.randomUUID();
         const aiBinding = this.env.AI as unknown as LayerAiBinding | undefined;
-        const routerIdx = layers.indexOf("clef-router");
+        const routerIdx = layers.findIndex((id) => id === "clef-2-router" || id === "clef-router");
+        const routerLayerId = routerIdx >= 0 ? layers[routerIdx] : null;
         const requestedModel = effective.model ? effective.model : (await this.live()).model;
         this.activeLayerTurn?.stop();
         let targetModel = effective.model;
@@ -360,8 +361,10 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
             this.appendClassifierVerdict(verdict);
           }
         }
-        if (routerIdx >= 0 && !routedModel) {
-          routerDecision = await runClefJointRouter(aiBinding, frame.text ?? "", requestedModel, (frame.attachments ?? []).length > 0);
+        if (routerIdx >= 0 && routerLayerId && !routedModel) {
+          routerDecision = await runClefJointRouter(aiBinding, frame.text ?? "", requestedModel, (frame.attachments ?? []).length > 0, {
+            model: routerLayerId === "clef-2-router" ? "@cf/cloudflare/clef-2" : "@cf/cloudflare/clef-flash",
+          });
           if (routerDecision.route === "fast") {
             targetModel = routerDecision.targetModel;
             routedModel = routerDecision.targetModel;
@@ -371,9 +374,9 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         if (layers.length > 0) {
           const controller = new LayerTurnController(turnId, layers, { routedModel });
           this.activeLayerTurn = controller;
-          if (routerDecision) {
+          if (routerDecision && routerLayerId) {
             this.emitLayerFrame({ type: "pi_layer", kind: "route", turnId, route: routerDecision.route, targetModel: routerDecision.targetModel, topic: routerDecision.topic, ms: routerDecision.ms });
-            controller.recordPrecomputedOpener(routerIdx + 1, "clef-router", routerDecision.opener, routerDecision.reaction, routerDecision.ms, routerDecision.fellBack, this.emitLayerFrame, routerDecision.topic);
+            controller.recordPrecomputedOpener(routerIdx + 1, routerLayerId, routerDecision.opener, routerDecision.reaction, routerDecision.ms, routerDecision.fellBack, this.emitLayerFrame, routerDecision.topic);
           }
           const skip = routerDecision ? new Set([routerIdx + 1]) : undefined;
           const completeModel = createLayerModelCompleter(this.env);

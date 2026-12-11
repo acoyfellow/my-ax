@@ -41,6 +41,8 @@
   import { chimeForTransition, chimeTones, type VoiceChimeStatus } from "./voice-chime";
   import { VoiceActivationLifecycle, createAndPrepareVoiceSession, startCallWhenConnected } from "./voice-activation";
   import { shouldResumeVoiceCall } from "./voice-continue";
+  import { isRetryableVoiceError, MAX_VOICE_RECONNECT_ATTEMPTS, nextVoiceReconnectPlan } from "./voice-reconnect";
+  import { defaultVoiceTtsConfig, findVoiceTtsModel, sanitizeVoiceTtsConfig, VOICE_TTS_MODELS, VOICE_TTS_STORAGE_KEY, type VoiceTtsConfig } from "../voice-tts";
   import { initialTranscriptGuard, onSuppress as guardSuppress, onReArm as guardReArm, acceptTranscript, type TranscriptGuardState } from "./voice-transcript-guard";
   import ToolResultWidget from "./ToolResultWidget.svelte";
   import { browserDecisionFocusEnv, focusDecision } from "./decision-focus";
@@ -60,7 +62,7 @@
   import { isTransientClientError } from "../transient-client-errors";
   import { createPendingSendQueue, RECONNECTING_SEND_ERROR } from "./pending-send";
   import { accessReauthenticationHref, responseRequiresAuthentication } from "./auth-recovery";
-  import { handlePageCall, setArtifactBridge, type PageCallFrame } from "./page-registry";
+  import { handlePageCall, installPageDiagnosticsListener, recordPageDiagnosticError, setArtifactBridge, type PageCallFrame } from "./page-registry";
   import { ArtifactToolRegistry } from "./artifact-tools";
   import { ArtifactOutboundBridge, type OutboundVerb } from "./artifact-outbound";
   import { formatShareDraft, installLaunchQueueConsumer, parseShareTargetQuery, stripShareQueryFromUrl } from "./pwa-launch";
@@ -701,13 +703,43 @@
   let voiceInterim = $state<string | null>(null);
   let voiceOutputLevel = $state(0);
   let voiceError = $state<string | null>(null);
+  let voiceErrorRetryable = $state(true);
+  let voiceReconnecting = $state(false);
+  let voiceReconnectAttempt = $state(0);
+  let voiceReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let voiceReady = $state(false);
+  let voiceTts = $state<VoiceTtsConfig>(readStoredVoiceTts());
   let voiceClient: VoiceClient | null = null;
   let voiceTransport: TappedVoiceTransport | null = null;
   let voiceOutputAnimationFrame: number | null = null;
   const voiceActivation = new VoiceActivationLifecycle<VoiceClient>();
   let voiceLifecycleGeneration = 0;
   let voiceSessionPreparation: Promise<void> | null = null;
+
+  function readStoredVoiceTts(): VoiceTtsConfig {
+    if (typeof localStorage === "undefined") return defaultVoiceTtsConfig();
+    try {
+      const raw = localStorage.getItem(VOICE_TTS_STORAGE_KEY);
+      return raw ? sanitizeVoiceTtsConfig(JSON.parse(raw)) : defaultVoiceTtsConfig();
+    } catch {
+      return defaultVoiceTtsConfig();
+    }
+  }
+
+  function persistVoiceTts(next: VoiceTtsConfig) {
+    const clean = sanitizeVoiceTtsConfig(next);
+    voiceTts = clean;
+    try { localStorage.setItem(VOICE_TTS_STORAGE_KEY, JSON.stringify(clean)); } catch {}
+    const sessionId = readTabSession();
+    if (sessionId) syncVoiceTts(sessionId, clean);
+  }
+
+  function clearVoiceReconnectTimer() {
+    if (voiceReconnectTimer !== null) {
+      clearTimeout(voiceReconnectTimer);
+      voiceReconnectTimer = null;
+    }
+  }
 
   // ── Half-duplex acoustic gate ──────────────────────────────────────
   // On a phone loudspeaker the mic hears the agent's own TTS; browser echo
@@ -732,6 +764,24 @@
   // agent is speaking or in the re-arm tail (assistant audio -> user input).
   let transcriptGuard: TranscriptGuardState = initialTranscriptGuard();
   let voiceEchoRejects = 0;
+  function scheduleVoiceRearmAfterPlayback(delayMs: number) {
+    clearVoiceRearmTimer();
+    const checkAndRearm = () => {
+      voiceRearmTimer = null;
+      const remainingMs = voiceTransport?.getRemainingPlaybackMs() ?? 0;
+      if (remainingMs > 40) {
+        voiceRearmTimer = setTimeout(checkAndRearm, Math.min(remainingMs + 250, 15_000));
+        return;
+      }
+      voiceGate = rearm(voiceGate);
+      setVoiceMicSuppressed(false);
+      transcriptGuard = guardReArm(transcriptGuard, Date.now());
+    };
+    const initialRemaining = voiceTransport?.getRemainingPlaybackMs() ?? 0;
+    const waitMs = initialRemaining > 40 ? Math.min(initialRemaining + 350, 15_000) : delayMs;
+    voiceRearmTimer = setTimeout(checkAndRearm, waitMs);
+  }
+
   function applyVoiceGate(status: VoiceStatus) {
     const { state, action } = onStatusChange(voiceGate, status);
     voiceGate = state;
@@ -743,13 +793,7 @@
       clearVoiceRearmTimer(); // agent resumed audio before the debounce fired
       transcriptGuard = guardSuppress(transcriptGuard);
     } else if (action.type === "schedule-rearm") {
-      clearVoiceRearmTimer();
-      voiceRearmTimer = setTimeout(() => {
-        voiceRearmTimer = null;
-        voiceGate = rearm(voiceGate);
-        setVoiceMicSuppressed(false);
-        transcriptGuard = guardReArm(transcriptGuard, Date.now());
-      }, action.delayMs);
+      scheduleVoiceRearmAfterPlayback(action.delayMs);
       // Mark the in-flight debounce so a repeated listening status won't
       // schedule a second timer (withRearmTimer stores a non-null marker).
       voiceGate = withRearmTimer(voiceGate, 1);
@@ -802,11 +846,12 @@
   // Hands-free audio state label (no client-side transcript). Communicates the
   // agent's talking/working/done/listening state audibly-adjacent in text.
   function voiceActiveLabel(status: VoiceStatus, starting: boolean): string {
+    if (voiceReconnecting) return `Reconnecting audio… (${Math.max(1, voiceReconnectAttempt)}/${MAX_VOICE_RECONNECT_ATTEMPTS})`;
     if (starting) return "Connecting audio…";
-    if (status === "listening") return "Listening…";
-    if (status === "thinking") return "Working…";
-    if (status === "speaking") return "Speaking…";
-    return "Audio active";
+    if (status === "speaking" || voiceOutputLevel > 0.008) return "Speaking…";
+    if (status === "listening") return piBusy ? "Working · Listening…" : "Listening…";
+    if (status === "thinking") return "Listening…";
+    return piBusy ? "Working · Listening…" : "Audio active";
   }
 
   function voicePreparationLabel(): string {
@@ -833,11 +878,15 @@
 
   function resetVoiceState() {
     stopVoiceOutputMeter();
+    clearVoiceReconnectTimer();
     voiceStarting = false;
     voiceStatus = "idle";
     voiceInterim = null;
     voiceOutputLevel = 0;
     voiceError = null;
+    voiceErrorRetryable = true;
+    voiceReconnecting = false;
+    voiceReconnectAttempt = 0;
     voiceReady = false;
     voiceTransport = null;
     clearVoiceRearmTimer();
@@ -846,8 +895,108 @@
     transcriptGuard = initialTranscriptGuard();
   }
 
+  function dismissVoiceError() {
+    clearVoiceReconnectTimer();
+    voiceError = null;
+    voiceErrorRetryable = true;
+    voiceReconnecting = false;
+    voiceReconnectAttempt = 0;
+    if (!voiceEnabled || voiceStatus === "idle") {
+      void stopVoiceMode();
+    }
+  }
+
+  function scheduleVoiceReconnect(sessionId: string, reason: string) {
+    if (!voiceEnabled && !voiceStarting) return;
+    if (voiceReconnectTimer !== null) return;
+    const plan = nextVoiceReconnectPlan(voiceReconnectAttempt);
+    if (!plan.shouldRetry) {
+      voiceActivation.clear();
+      voiceClient = null;
+      voiceEnabled = false;
+      voiceStarting = false;
+      voiceReconnecting = false;
+      voiceError = reason;
+      voiceErrorRetryable = true;
+      return;
+    }
+    voiceReconnecting = true;
+    voiceReconnectAttempt = plan.attempt;
+    voiceError = null;
+    voiceInterim = null;
+    const generation = voiceLifecycleGeneration;
+    voiceReconnectTimer = setTimeout(() => {
+      voiceReconnectTimer = null;
+      if (generation !== voiceLifecycleGeneration || (!voiceEnabled && !voiceStarting) || readTabSession() !== sessionId) return;
+      voiceActivation.clear();
+      const attempt = voiceActivation.activate(sessionId, createVoiceClientForSession);
+      if (attempt.kind !== "started") return;
+      voiceClient = attempt.client;
+      voiceReady = attempt.client.connected;
+      if (voiceTransport) startVoiceOutputMeter(attempt.client, voiceTransport);
+      syncVoiceTts(sessionId, voiceTts);
+      void attempt.completion.then(
+        () => {
+          if (!voiceActivation.acceptsEvent(sessionId, attempt.client, readTabSession())) return;
+          voiceEnabled = true;
+          voiceReconnecting = false;
+          voiceReconnectAttempt = 0;
+          voiceError = null;
+          voiceStarting = false;
+        },
+        (err) => {
+          if (!voiceActivation.acceptsEvent(sessionId, attempt.client, readTabSession())) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          scheduleVoiceReconnect(sessionId, msg);
+        },
+      );
+    }, plan.delayMs);
+  }
+
+  function retryVoiceNow() {
+    const sessionId = readTabSession();
+    clearVoiceReconnectTimer();
+    voiceError = null;
+    voiceErrorRetryable = true;
+    voiceReconnectAttempt = 0;
+    voiceReconnecting = false;
+    if (!sessionId) {
+      void toggleVoiceMode();
+      return;
+    }
+    voiceEnabled = true;
+    voiceStarting = true;
+    voiceActivation.clear();
+    const attempt = voiceActivation.activate(sessionId, createVoiceClientForSession);
+    if (attempt.kind !== "started") {
+      voiceStarting = false;
+      return;
+    }
+    voiceClient = attempt.client;
+    voiceReady = attempt.client.connected;
+    if (voiceTransport) startVoiceOutputMeter(attempt.client, voiceTransport);
+    syncVoiceTts(sessionId, voiceTts);
+    void attempt.completion.then(
+      () => {
+        if (!voiceActivation.acceptsEvent(sessionId, attempt.client, readTabSession())) return;
+        voiceEnabled = true;
+        voiceStarting = false;
+        voiceError = null;
+        voiceReconnecting = false;
+        voiceReconnectAttempt = 0;
+      },
+      (err) => {
+        if (!voiceActivation.acceptsEvent(sessionId, attempt.client, readTabSession())) return;
+        voiceStarting = false;
+        voiceError = err instanceof Error ? err.message : String(err);
+        voiceErrorRetryable = isRetryableVoiceError(voiceError);
+      },
+    );
+  }
+
   async function stopVoiceMode() {
     clearVoiceRearmTimer();
+    clearVoiceReconnectTimer();
     voiceLifecycleGeneration += 1;
     voiceSessionPreparation = null;
     voiceActivation.clear();
@@ -869,31 +1018,48 @@
       if (!eventIsCurrent()) return;
       voiceStatus = nextVoiceStatus(voiceStatus, status);
       voiceStarting = false;
+      if (status === "listening") {
+        voiceReconnecting = false;
+        voiceReconnectAttempt = 0;
+        voiceError = null;
+      } else if (status === "speaking") {
+        voiceInterim = null;
+      }
       applyVoiceGate(status);
       maybeChime(status);
-      if (shouldResumeVoiceCall({ enabled: voiceEnabled, status, connected: client.connected })) {
-        void startCallWhenConnected(client).catch(() => {});
+      if (shouldResumeVoiceCall({ enabled: voiceEnabled, status, connected: client.connected }) && !voiceReconnecting && !voiceError) {
+        void startCallWhenConnected(client).catch((err) => {
+          if (!eventIsCurrent()) return;
+          scheduleVoiceReconnect(sessionId, err instanceof Error ? err.message : String(err));
+        });
       }
     });
-    client.addEventListener("transcriptchange", () => {});
-    // Fail-closed: ignore interim transcripts observed while the gate is
-    // suppressed or in the re-arm tail — those are probable loudspeaker
-    // self-echo of the agent's own TTS, not user speech.
-    client.addEventListener("interimtranscript", (text) => { if (eventIsCurrent() && voiceTranscriptAllowed()) voiceInterim = text; });
+    client.addEventListener("transcriptchange", () => {
+      if (eventIsCurrent()) voiceInterim = null;
+    });
+    client.addEventListener("interimtranscript", (text) => {
+      if (eventIsCurrent() && voiceTranscriptAllowed()) voiceInterim = text;
+    });
 
     client.addEventListener("error", (error) => {
       if (!eventIsCurrent()) return;
-      voiceError = error;
-      if (error && (voiceEnabled || voiceStarting)) {
-        const message = `Voice mode: ${error}`;
-        if (isTransientClientError(message)) pushSystem(message);
-        else pushError(message);
+      if (!error) return;
+      recordPageDiagnosticError("voice", error);
+      if ((voiceEnabled || voiceStarting) && isRetryableVoiceError(error)) {
+        scheduleVoiceReconnect(sessionId, error);
+        return;
       }
+      voiceError = error;
+      voiceErrorRetryable = isRetryableVoiceError(error);
+      voiceStarting = false;
     });
     client.addEventListener("metricschange", (metrics) => { if (eventIsCurrent() && metrics) console.info("[voice] pipeline metrics", metrics); });
     client.addEventListener("connectionchange", (connected) => {
       if (!eventIsCurrent()) return;
       voiceReady = connected;
+      if (!connected && voiceEnabled && !voiceStarting) {
+        scheduleVoiceReconnect(sessionId, "Voice socket disconnected");
+      }
     });
     voiceClient = client;
     voiceTransport = transport;
@@ -909,6 +1075,28 @@
     }).catch(() => undefined);
   }
 
+  function syncVoiceTts(sessionId: string, tts: VoiceTtsConfig) {
+    void fetch("/api/voice/tts", {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionId, model: tts.model, speaker: tts.speaker }),
+    }).catch(() => undefined);
+  }
+
+  $effect(() => {
+    const onTtsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<VoiceTtsConfig>).detail;
+      if (!detail) return;
+      const clean = sanitizeVoiceTtsConfig(detail);
+      voiceTts = clean;
+      const sessionId = readTabSession();
+      if (sessionId && (voiceEnabled || voiceClient)) syncVoiceTts(sessionId, clean);
+    };
+    window.addEventListener("my-ax:voice-tts-changed", onTtsChanged);
+    return () => window.removeEventListener("my-ax:voice-tts-changed", onTtsChanged);
+  });
+
   $effect(() => {
     const layers = (agentSettings?.layers ?? []).join(",");
     const sessionId = readTabSession();
@@ -920,6 +1108,7 @@
   function prepareVoiceClientForSession(sessionId: string): VoiceClient | null {
     if (readTabSession() !== sessionId) return null;
     syncVoiceLayers(sessionId);
+    syncVoiceTts(sessionId, voiceTts);
     const client = voiceActivation.prepare(sessionId, createVoiceClientForSession);
     voiceClient = client;
     voiceReady = client.connected;
@@ -951,7 +1140,7 @@
   }
 
   async function toggleVoiceMode() {
-    if (voiceEnabled) {
+    if (voiceEnabled || voiceStarting || voiceReconnecting) {
       void stopVoiceMode();
       return;
     }
@@ -977,6 +1166,7 @@
     voiceClient = attempt.client;
     voiceReady = attempt.client.connected;
     localStorage.setItem("my-ax-voice-mode", "1");
+    syncVoiceTts(sessionId!, voiceTts);
     if (voiceTransport) startVoiceOutputMeter(attempt.client, voiceTransport);
     void navigator.mediaDevices?.getUserMedia?.({ audio: true }).then((stream) => {
       for (const track of stream.getTracks()) track.stop();
@@ -987,12 +1177,19 @@
         voiceEnabled = true;
         voiceStarting = false;
         voiceError = null;
+        voiceReconnecting = false;
+        voiceReconnectAttempt = 0;
       },
       (error) => {
         if (!voiceActivation.acceptsEvent(sessionId!, attempt.client, readTabSession())) return;
+        voiceActivation.clear();
+        voiceClient = null;
+        voiceEnabled = false;
         voiceStarting = false;
-        void stopVoiceMode();
-        pushError(`Microphone access is required for voice mode: ${error instanceof Error ? error.message : String(error)}`);
+        voiceReconnecting = false;
+        const msg = error instanceof Error ? error.message : String(error);
+        voiceError = msg;
+        voiceErrorRetryable = isRetryableVoiceError(msg) || !/permission|denied|microphone|notallowed|unsupported/i.test(msg);
       },
     );
   }
@@ -1153,6 +1350,10 @@
       sendStatus,
       composerEmptyIdle,
       voiceActive: voiceEnabled || voiceStarting,
+      voiceError,
+      voiceErrorRetryable,
+      voiceReconnecting,
+      uploading: uploadingCount > 0,
     }),
   );
   const composerPromptPlaceholder = $derived(composerPlaceholder("My AX"));
@@ -3699,9 +3900,17 @@
   }
 
   function onPrimaryButtonClick(e: MouseEvent) {
-    if (wsState.conn === "offline") {
+    if (primaryAction === "disabled" || primaryAction === "error-disabled") {
       e.preventDefault();
-      retryConnection();
+      return;
+    }
+    if (primaryAction === "retry") {
+      e.preventDefault();
+      if (voiceError) {
+        retryVoiceNow();
+      } else {
+        retryConnection();
+      }
       return;
     }
     if (primaryAction === "voice") {
@@ -4199,6 +4408,7 @@
       }
     };
     window.addEventListener("my-ax:agent-settings-open", onAgentSettingsTrigger);
+    installPageDiagnosticsListener();
     window.addEventListener("my-ax:palette-open", onPaletteTrigger);
     document.addEventListener("keydown", onPaletteShortcut);
     if (binding.followsTab) {
@@ -4824,7 +5034,7 @@
             </div>
 
             <div class="grok-composer__input relative min-w-0">
-              {#if !voiceEnabled}
+              {#if !voiceEnabled && !voiceStarting && !voiceReconnecting && !voiceError}
                 <SlashMenu bind:this={slashMenu} input={inputEl} text={composerText} sessionId={readTabSession() || null} onReplace={applySlashReplacement} onRun={runSlashCommand} />
               {/if}
               {#if cameraOn}
@@ -4835,109 +5045,129 @@
                   <button type="button" class="webcam-preview__stop" onclick={stopCamera} aria-label="Turn off webcam" title="Turn off camera">×</button>
                 </div>
               {/if}
-              {#if voiceEnabled}
-                <div class="voice-mode-active" data-voice-status={voiceStatus} aria-live="polite" role="status">
-                  <span class="voice-mode-active__pulse" aria-hidden="true"></span>
-                  <span class="voice-mode-active__label">{voiceActiveLabel(voiceStatus, voiceStarting)}</span>
-                </div>
-              {:else if voiceStarting}
-                <div class="voice-mode-active" data-voice-status="idle" aria-live="polite" role="status">
-                  <span class="voice-mode-active__pulse" aria-hidden="true"></span>
-                  <span class="voice-mode-active__label">{voicePreparationLabel()}</span>
-                </div>
-              {/if}
-              {#if !voiceEnabled && (pendingFiles.length > 0 || pendingLargePastes.length > 0 || uploadingCount > 0)}
-                <div class="grok-composer__chips" data-pending-files="1">
-                  {#each pendingFiles as f, idx (`${f.path}-${idx}`)}
-                    <span class="grok-composer__chip" title={f.path}>
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-                      <span class="truncate max-w-[14rem]">{f.name}</span>
-                      <button type="button" onclick={() => removePendingFile(idx)} aria-label={`Remove ${f.name}`}>×</button>
-                    </span>
-                  {/each}
-                  {#each pendingLargePastes as paste (paste.id)}
-                    <span class="grok-composer__chip" data-large-paste-chip="1" title={`${paste.name} · ${formatByteSize(paste.bytes)}`}>
-                      <span class="truncate max-w-[14rem]">{paste.name} ({formatByteSize(paste.bytes)})</span>
-                      <button type="button" onclick={() => inlineLargePaste(paste.id)} aria-label={`Paste ${paste.name} inline`}>inline</button>
-                      <button type="button" onclick={() => removeLargePaste(paste.id)} aria-label={`Remove ${paste.name}`}>×</button>
-                    </span>
-                  {/each}
-                  {#if uploadingCount > 0}
-                    <span class="grok-composer__chip grok-composer__chip--mut" data-uploading="1">Uploading {uploadingCount}…</span>
+              {#if voiceError}
+                <div class="voice-mode-error" data-voice-error-banner="1" role="alert">
+                  <span class="voice-mode-error__text">{voiceError}</span>
+                  {#if voiceErrorRetryable}
+                    <button type="button" class="voice-mode-error__btn" onclick={retryVoiceNow}>Reconnect</button>
                   {/if}
+                  <button type="button" class="voice-mode-error__close" onclick={dismissVoiceError} aria-label="Dismiss voice error">×</button>
                 </div>
-              {/if}
-              {#if !voiceEnabled && pendingAttachments.length > 0}
-                <div class="grok-composer__chips">
-                  {#each pendingAttachments as a, idx (`${a.key}-${idx}`)}
-                    <span class="grok-composer__chip">
-                      <span class="truncate max-w-[14rem]">{a.name || "image"}</span>
-                      <button
-                        type="button"
-                        onclick={() => removeAttachment(idx)}
-                        aria-label="Remove image"
-                      >×</button>
-                    </span>
-                  {/each}
+              {:else if voiceEnabled}
+                <div class="voice-mode-active" data-voice-status={voiceReconnecting ? "reconnecting" : voiceStatus} aria-live="polite" role="status">
+                  <span class="voice-mode-active__pulse" aria-hidden="true"></span>
+                  <div class="voice-mode-active__body">
+                    <span class="voice-mode-active__label">{voiceActiveLabel(voiceStatus, voiceStarting)}</span>
+                    {#if voiceInterim}
+                      <span class="voice-mode-active__interim" data-voice-interim="1">{voiceInterim}</span>
+                    {/if}
+                  </div>
+                  <select
+                    class="voice-mode-tts"
+                    aria-label="TTS voice model"
+                    value={voiceTts.model}
+                    onchange={(e) => {
+                      const nextModel = (e.currentTarget as HTMLSelectElement).value;
+                      const opt = findVoiceTtsModel(nextModel);
+                      persistVoiceTts({ model: nextModel, speaker: opt?.defaultSpeaker ?? voiceTts.speaker });
+                    }}
+                  >
+                    {#each VOICE_TTS_MODELS as opt (opt.id)}
+                      <option value={opt.id}>{opt.label}</option>
+                    {/each}
+                  </select>
                 </div>
-              {/if}
-              {#if !voiceEnabled}
-              <textarea
-                bind:this={inputEl}
-                bind:value={composerText}
-                oninput={onInputInput}
-                onkeydown={onInputKeydown}
-                onpaste={onInputPaste}
-                rows={1}
-                placeholder={composerPromptPlaceholder}
-                aria-describedby={composerShortcutId}
-                class="grok-composer__textarea text-base sm:text-[15px]"
-                aria-label="Message"
-              ></textarea>
+              {:else if voiceStarting || voiceReconnecting}
+                <div class="voice-mode-active" data-voice-status={voiceReconnecting ? "reconnecting" : "idle"} aria-live="polite" role="status">
+                  <span class="voice-mode-active__pulse" aria-hidden="true"></span>
+                  <span class="voice-mode-active__label">{voiceReconnecting ? `Reconnecting audio… (${voiceReconnectAttempt}/${MAX_VOICE_RECONNECT_ATTEMPTS})` : voicePreparationLabel()}</span>
+                </div>
+              {:else}
+                {#if pendingFiles.length > 0 || pendingLargePastes.length > 0 || uploadingCount > 0}
+                  <div class="grok-composer__chips" data-pending-files="1">
+                    {#each pendingFiles as f, idx (`${f.path}-${idx}`)}
+                      <span class="grok-composer__chip" title={f.path}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                        <span class="truncate max-w-[14rem]">{f.name}</span>
+                        <button type="button" onclick={() => removePendingFile(idx)} aria-label={`Remove ${f.name}`}>×</button>
+                      </span>
+                    {/each}
+                    {#each pendingLargePastes as paste (paste.id)}
+                      <span class="grok-composer__chip" data-large-paste-chip="1" title={`${paste.name} · ${formatByteSize(paste.bytes)}`}>
+                        <span class="truncate max-w-[14rem]">{paste.name} ({formatByteSize(paste.bytes)})</span>
+                        <button type="button" onclick={() => inlineLargePaste(paste.id)} aria-label={`Paste ${paste.name} inline`}>inline</button>
+                        <button type="button" onclick={() => removeLargePaste(paste.id)} aria-label={`Remove ${paste.name}`}>×</button>
+                      </span>
+                    {/each}
+                    {#if uploadingCount > 0}
+                      <span class="grok-composer__chip grok-composer__chip--mut" data-uploading="1">Uploading {uploadingCount}…</span>
+                    {/if}
+                  </div>
+                {/if}
+                {#if pendingAttachments.length > 0}
+                  <div class="grok-composer__chips">
+                    {#each pendingAttachments as a, idx (`${a.key}-${idx}`)}
+                      <span class="grok-composer__chip">
+                        <span class="truncate max-w-[14rem]">{a.name || "image"}</span>
+                        <button
+                          type="button"
+                          onclick={() => removeAttachment(idx)}
+                          aria-label="Remove image"
+                        >×</button>
+                      </span>
+                    {/each}
+                  </div>
+                {/if}
+                <textarea
+                  bind:this={inputEl}
+                  bind:value={composerText}
+                  oninput={onInputInput}
+                  onkeydown={onInputKeydown}
+                  onpaste={onInputPaste}
+                  rows={1}
+                  placeholder={composerPromptPlaceholder}
+                  aria-describedby={composerShortcutId}
+                  class="grok-composer__textarea text-base sm:text-[15px]"
+                  aria-label="Message"
+                ></textarea>
               {/if}
             </div>
 
             <div class="grok-composer__right">
               <button
-                type="button"
-                onclick={toggleVoiceMode}
-                class="voice-mode-button grok-composer__circle"
-                data-active={voiceEnabled || voiceStarting ? "1" : "0"}
-                data-status={voiceStatus}
-                style={voiceEnabled ? `--voice-level: ${Math.max(0.16, Math.min(1, voiceOutputLevel * 8))}` : undefined}
-                aria-label={voiceEnabled ? "End voice conversation" : voiceReady ? "Start voice conversation, audio ready" : "Prepare voice conversation"}
-                title={voiceEnabled ? `Voice mode · ${voiceStarting ? "starting" : voiceStatus}` : voiceStarting ? voicePreparationLabel() : "Voice mode"}
-              >
-                {#if voiceEnabled}
-                  <span class="voice-mode-button__live" aria-hidden="true"></span>
-                {:else}
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="9" y="2" width="6" height="11" rx="3" />
-                    <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-                    <path d="M12 18v3" />
-                    <path d="M8 21h8" />
-                  </svg>
-                {/if}
-              </button>
-              <button
                 type={primaryAction === "send" ? "submit" : "button"}
                 onclick={onPrimaryButtonClick}
                 data-status={sendStatus}
                 data-primary-action={primaryAction}
-                disabled={wsState.conn === "reconnecting" || (sendStatus === "offline" && wsState.conn !== "offline")}
+                data-voice-active={voiceEnabled || voiceStarting ? "1" : "0"}
+                style={voiceEnabled ? `--voice-level: ${Math.max(0.16, Math.min(1, voiceOutputLevel * 8))}` : undefined}
+                disabled={primaryAction === "disabled" || primaryAction === "error-disabled"}
                 class="grok-composer__primary"
-                aria-label={wsState.conn === "offline" ? "Offline — tap to retry" : sendStatus === "thinking" || sendStatus === "running" ? "Cancel message" : primaryAction === "voice" ? (voiceEnabled ? "End voice conversation" : "Start voice conversation") : "Send message"}
-                title={sendStatus === "offline" ? (wsState.conn === "reconnecting" ? "Reconnecting…" : "Offline — tap to retry") : sendStatus === "thinking" || sendStatus === "running" ? "Cancel message (Esc)" : primaryAction === "voice" ? (voiceEnabled ? "End voice mode" : "Start voice mode") : "Send (Enter)"}
+                aria-label={primaryAction === "retry" ? (voiceError ? "Voice error — tap to reconnect" : "Offline — tap to retry") : primaryAction === "error-disabled" ? "Voice unavailable" : primaryAction === "disabled" ? "Connecting…" : primaryAction === "stop" ? "Cancel message" : primaryAction === "voice" ? (voiceEnabled ? "End voice conversation" : "Start voice conversation") : "Send message"}
+                title={primaryAction === "retry" ? (voiceError ? "Voice error — tap to reconnect" : "Offline — tap to retry") : primaryAction === "error-disabled" ? (voiceError || "Unavailable") : primaryAction === "disabled" ? "Reconnecting…" : primaryAction === "stop" ? "Cancel message (Esc)" : primaryAction === "voice" ? (voiceEnabled ? "End voice mode" : "Start voice mode") : "Send (Enter)"}
               >
                 {#if primaryAction === "stop"}
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <rect x="6" y="6" width="12" height="12" rx="2.5" />
                   </svg>
                 {:else if primaryAction === "send"}
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 19V5" />
-                    <path d="m6 11 6-6 6 6" />
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 2 11 13" />
+                    <path d="m22 2-7 20-4-9-9-4Z" />
                   </svg>
+                {:else if primaryAction === "retry"}
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                    <polyline points="21 3 21 9 15 9" />
+                  </svg>
+                {:else if primaryAction === "error-disabled"}
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <line x1="12" y1="8" x2="12" y2="12" />
+                    <line x1="12" y1="16" x2="12.01" y2="16" />
+                  </svg>
+                {:else if voiceEnabled}
+                  <span class="voice-mode-button__live" aria-hidden="true"></span>
                 {:else}
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
                     <line x1="4" y1="10" x2="4" y2="14" />

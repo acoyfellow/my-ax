@@ -1,5 +1,5 @@
 export type ComposerVisualState = "empty" | "single" | "multiline";
-export type PrimaryButtonAction = "voice" | "send" | "stop" | "offline";
+export type PrimaryButtonAction = "voice" | "send" | "stop" | "disabled" | "retry" | "error-disabled";
 
 export type ComposerVisualInput = {
   readonly text: string;
@@ -14,6 +14,10 @@ export type PrimaryActionInput = {
   readonly sendStatus: string;
   readonly composerEmptyIdle: boolean;
   readonly voiceActive: boolean;
+  readonly voiceError?: string | null;
+  readonly voiceErrorRetryable?: boolean;
+  readonly voiceReconnecting?: boolean;
+  readonly uploading?: boolean;
 };
 
 export type MultilineCheckInput = {
@@ -45,9 +49,16 @@ export function deriveComposerVisualState(input: ComposerVisualInput): ComposerV
 }
 
 export function derivePrimaryAction(input: PrimaryActionInput): PrimaryButtonAction {
-  if (input.conn === "offline") return "offline";
+  if (input.voiceError) {
+    if (input.voiceReconnecting || input.conn === "reconnecting" || input.voiceErrorRetryable === false) {
+      return "error-disabled";
+    }
+    return "retry";
+  }
+  if (input.conn === "offline") return "retry";
+  if (input.conn === "reconnecting" || input.voiceReconnecting || input.uploading) return "disabled";
   if (input.sendStatus === "thinking" || input.sendStatus === "running") return "stop";
-  if (input.composerEmptyIdle || input.voiceActive) return "voice";
+  if (input.voiceActive || input.composerEmptyIdle) return "voice";
   return "send";
 }
 

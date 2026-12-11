@@ -17,6 +17,7 @@ import {
   type TurnLayerMetrics,
 } from "../model-layers";
 import { generateText } from "ai";
+import { CLEF_2_MODEL, CLEF_FLASH_MODEL, runClefModel } from "../clef-model";
 import { resolveMyAxModel } from "../llm";
 import type { Env } from "../types";
 import { NarrationThrottle } from "../voice-narration";
@@ -93,7 +94,7 @@ export async function runClefJointRouter(
   userText: string,
   requestedModel: string,
   hasAttachments: boolean,
-  options?: { deadlineMs?: number; now?: () => number },
+  options?: { deadlineMs?: number; now?: () => number; model?: string },
 ): Promise<ClefRouteDecision> {
   const now = options?.now ?? Date.now;
   const started = now();
@@ -109,33 +110,33 @@ export async function runClefJointRouter(
   };
   if (!ai) return { ...fallback, ms: Math.max(0, now() - started) };
   const deadlineMs = options?.deadlineMs ?? LAYER_ROUTER_DEADLINE_MS;
+  const routerModel = options?.model ?? CLEF_FLASH_MODEL;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const reply = await Promise.race([
-      ai
-        .run("@cf/cloudflare/clef-flash", {
-          state: userText.slice(0, 600),
-          questions: {
-            topic: {
-              type: "choice",
-              instructions: "What is this assistant request mainly about?",
-              criteria: Object.fromEntries(Object.keys(MYAX_OPENER_TOPICS).map((topic) => [topic, `The request is mainly about ${topic}`])),
-            },
-            needs_worker: {
-              type: "noul",
-              instructions: "Does this request need tools, shell commands, reading files, web browsing, memory lookup, building code/widgets, or deep reasoning?",
-              criteria: {
-                true: "Needs tools, files, shell, computer, web, past chat context, code generation, or deep multi-step thinking.",
-                false: "A trivial self-contained question (simple definition, quick math, rephrasing, greeting) answerable in one shot with zero tools or context.",
-              },
+    const runResult = await Promise.race([
+      runClefModel(ai, routerModel, {
+        state: userText.slice(0, 600),
+        questions: {
+          topic: {
+            type: "choice",
+            instructions: "What is this assistant request mainly about?",
+            criteria: Object.fromEntries(Object.keys(MYAX_OPENER_TOPICS).map((topic) => [topic, `The request is mainly about ${topic}`])),
+          },
+          needs_worker: {
+            type: "noul",
+            instructions: "Does this request need tools, shell commands, reading files, web browsing, memory lookup, building code/widgets, or deep reasoning?",
+            criteria: {
+              true: "Needs tools, files, shell, computer, web, past chat context, code generation, or deep multi-step thinking.",
+              false: "A trivial self-contained question (simple definition, quick math, rephrasing, greeting) answerable in one shot with zero tools or context.",
             },
           },
-        })
-        .catch(() => null) as Promise<ClefReply | null>,
+        },
+      }),
       new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), deadlineMs);
       }),
     ]);
+    const reply = runResult?.reply as ClefReply | null;
     const ms = Math.max(0, now() - started);
     if (!reply?.answers) return { ...fallback, ms };
     const rawTopic = reply.answers.topic?.choice ?? "other";
@@ -173,7 +174,7 @@ async function callLayerOption(
   }
   if (!ai) return { text: "" };
   if (option.kind === "clef" || option.kind === "clef-router") {
-    const reply = (await ai.run(option.providerModel, {
+    const { reply } = await runClefModel(ai, option.providerModel, {
       state: userText.slice(0, 600),
       questions: {
         topic: {
@@ -182,7 +183,7 @@ async function callLayerOption(
           criteria: Object.fromEntries(Object.keys(MYAX_OPENER_TOPICS).map((topic) => [topic, `The request is mainly about ${topic}`])),
         },
       },
-    })) as ClefReply;
+    });
     const rawTopic = reply?.answers?.topic?.choice ?? "other";
     const topic = rawTopic in MYAX_OPENER_TOPICS ? rawTopic : "other";
     return { text: MYAX_OPENER_TOPICS[topic], reaction: MYAX_TOPIC_REACTIONS[topic], topic };

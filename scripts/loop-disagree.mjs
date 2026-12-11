@@ -121,7 +121,8 @@ export function verifyReceiptText(text) {
   }
   const lower = text.toLowerCase();
   for (const term of voteTerms) {
-    if (lower.includes(term)) failures.push(`forbidden voting language: ${term}`);
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`\\b${escaped}\\b`, "i").test(lower)) failures.push(`forbidden voting language: ${term}`);
   }
   if (!/(kind|evidence):|missing proof|run_id|path/.test(text)) failures.push("missing evidence or missing-proof reference");
   return { ok: failures.length === 0, failures };

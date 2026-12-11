@@ -7,6 +7,7 @@ import * as rpc from "../rpc/contract";
 import { sanitizeLayerIds } from "../model-layers";
 import { resolveOwnedVoiceTarget } from "../voice-session-ownership";
 import { parseVoiceDeskRequest, planVoiceDeskAction } from "../voice-command";
+import { sanitizeVoiceTtsConfig, VOICE_TTS_MODELS } from "../voice-tts";
 
 export function registerVoiceRoutes(app: Hono<AppEnv>) {
   app.post("/api/voice/layers", async (c) => {
@@ -23,6 +24,27 @@ export function registerVoiceRoutes(app: Hono<AppEnv>) {
       return c.json<ApiResponse>({ ok: false, command, error: { code: "NOT_FOUND", message: "Session not found or not owned" }, next_actions: [] }, 404);
     }
     return c.json<ApiResponse>({ ok: true, command, result: { layers }, next_actions: [] });
+  });
+
+  app.get("/api/voice/tts", async (c) => {
+    const command = "GET /api/voice/tts";
+    return c.json<ApiResponse>({ ok: true, command, result: { models: VOICE_TTS_MODELS }, next_actions: [] });
+  });
+
+  app.post("/api/voice/tts", async (c) => {
+    const command = "POST /api/voice/tts";
+    const body = (await c.req.json().catch(() => null)) as { sessionId?: unknown; model?: unknown; speaker?: unknown } | null;
+    if (!body || typeof body.sessionId !== "string" || !body.sessionId) {
+      return c.json<ApiResponse>({ ok: false, command, error: { code: "BAD_VOICE_TTS", message: "sessionId is required" }, next_actions: [] }, 400);
+    }
+    const tts = sanitizeVoiceTtsConfig({ model: body.model, speaker: body.speaker });
+    try {
+      const voiceName = await resolveOwnedVoiceTarget(c.env.DB, c.get("identity"), body.sessionId);
+      await rpc.command("VoiceThinkAgent.setTts", async () => (await getAgentByName(c.env.VoiceThinkAgent, voiceName)).setTts(tts));
+    } catch {
+      return c.json<ApiResponse>({ ok: false, command, error: { code: "NOT_FOUND", message: "Session not found or not owned" }, next_actions: [] }, 404);
+    }
+    return c.json<ApiResponse>({ ok: true, command, result: { tts }, next_actions: [] });
   });
 
   app.post("/api/voice/desk", async (c) => {

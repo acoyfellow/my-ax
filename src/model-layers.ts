@@ -40,6 +40,9 @@ export type ModelLayerOption = {
 
 export const MODEL_LAYER_OPTIONS: readonly ModelLayerOption[] = [
   { id: "fixed", label: "Fixed line + icon ack · 0.0s", providerModel: "none", kind: "fixed", p50Ms: 0, fast: true },
+  { id: "clef-2", label: "Clef-2 (topic opener) · 0.13s p50", providerModel: "@cf/cloudflare/clef-2", kind: "clef", p50Ms: 125, fast: true },
+  { id: "clef-2-router", label: "Clef-2 Router (opener + fast tier) · 0.14s", providerModel: "@cf/cloudflare/clef-2", kind: "clef-router", p50Ms: 140, fast: true },
+  { id: "clef-omni", label: "Clef Omni (30B MoE) · 0.16s p50", providerModel: "@cf/cloudflare/clef-omni", kind: "clef", p50Ms: 160, fast: true },
   { id: "clef-flash", label: "Clef Flash (topic opener) · 0.15s p50", providerModel: "@cf/cloudflare/clef-flash", kind: "clef", p50Ms: 150, fast: true },
   { id: "clef-router", label: "Clef Flash Router (opener + fast tier) · 0.18s", providerModel: "@cf/cloudflare/clef-flash", kind: "clef-router", p50Ms: 180, fast: true },
   { id: "clef", label: "Clef (topic opener) · 0.20s p50", providerModel: "@cf/cloudflare/clef", kind: "clef", p50Ms: 200, fast: true },

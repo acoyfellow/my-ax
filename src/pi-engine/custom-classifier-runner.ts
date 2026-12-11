@@ -1,7 +1,14 @@
 import { defineExtension, hook, ToolTask, type Extension, type ToolHookCall } from "@earendil-works/pi-durable";
-import type { ClassifierVerdict, CustomClassifierConfig } from "../custom-classifier";
+import { CLEF_2_MODEL, CLEF_FLASH_MODEL, CLEF_OMNI_MODEL, runClefModel } from "../clef-model";
+import type { ClassifierEngine, ClassifierVerdict, CustomClassifierConfig } from "../custom-classifier";
 import type { LayerAiBinding } from "./model-layers-runner";
 import { canonicalizeClassifierToolCall, decodeBase64Bytes, defaultWardenPackBytes, encodeBase64Bytes, parseWardenPack, stepFixedPoint } from "./warden-engine";
+
+function clefModelForEngine(engine: ClassifierEngine): string {
+  if (engine === "clef-2") return CLEF_2_MODEL;
+  if (engine === "clef-omni") return CLEF_OMNI_MODEL;
+  return CLEF_FLASH_MODEL;
+}
 
 export type PersistedWardenState = {
   hBase64: string;
@@ -93,7 +100,7 @@ export async function runCustomClassifier(input: RunCustomClassifierInput): Prom
       verdict: {
         at: now(),
         phase,
-        engine: "clef",
+        engine: config.engine,
         action: config.action,
         triggered: config.failClosed,
         enforced: "none",
@@ -108,29 +115,29 @@ export async function runCustomClassifier(input: RunCustomClassifierInput): Prom
   }
 
   const deadlineMs = input.deadlineMs ?? CLEF_DEADLINE_MS;
+  const clefModel = clefModelForEngine(config.engine);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const reply = await Promise.race([
-      input.ai
-        .run("@cf/cloudflare/clef-flash", {
-          state: input.text.slice(0, 800),
-          questions: {
-            match: {
-              type: "noul",
-              instructions: config.question,
-              criteria: {
-                true: config.triggerCriteria,
-                false: config.safeCriteria,
-              },
+    const runResult = await Promise.race([
+      runClefModel(input.ai, clefModel, {
+        state: input.text.slice(0, 800),
+        questions: {
+          match: {
+            type: "noul",
+            instructions: config.question,
+            criteria: {
+              true: config.triggerCriteria,
+              false: config.safeCriteria,
             },
           },
-        })
-        .catch(() => null) as Promise<ClefNoulReply | null>,
+        },
+      }),
       new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), deadlineMs);
       }),
     ]);
     if (timer) clearTimeout(timer);
+    const reply = runResult?.reply as ClefNoulReply | null;
     const answer = reply?.answers?.match;
     const hasNoul = typeof answer?.noul === "number" && Number.isFinite(answer.noul);
     const hasValue = typeof answer?.value === "boolean";
@@ -139,7 +146,7 @@ export async function runCustomClassifier(input: RunCustomClassifierInput): Prom
         verdict: {
           at: now(),
           phase,
-          engine: "clef",
+          engine: config.engine,
           action: config.action,
           triggered: config.failClosed,
           enforced: "none",
@@ -158,7 +165,7 @@ export async function runCustomClassifier(input: RunCustomClassifierInput): Prom
       verdict: {
         at: now(),
         phase,
-        engine: "clef",
+        engine: config.engine,
         action: config.action,
         triggered,
         enforced: "none",

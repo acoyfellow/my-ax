@@ -1,5 +1,6 @@
 import type { AccessIdentity } from "./auth";
 import { sanitizeLayerIds } from "./model-layers";
+import { sanitizeVoiceTtsConfig, type VoiceTtsConfig } from "./voice-tts";
 
 export const VOICE_STT_KEYTERMS = [
   "Workers",
@@ -22,12 +23,12 @@ export const VOICE_STT_KEYTERMS = [
 
 export const VOICE_CALL_GREETING = "Hi, I'm ready to help.";
 
-export type VoiceThinkConfig = { identity?: AccessIdentity; sessionId?: string; layers?: string[] };
+export type VoiceThinkConfig = { identity?: AccessIdentity; sessionId?: string; layers?: string[]; tts?: VoiceTtsConfig };
 
 export function lockVoiceThinkConfig(
   existing: VoiceThinkConfig | undefined,
   incoming: VoiceThinkConfig,
-): Required<Omit<VoiceThinkConfig, "layers">> & { layers?: string[] } {
+): Required<Omit<VoiceThinkConfig, "layers" | "tts">> & { layers?: string[]; tts?: VoiceTtsConfig } {
   const identity = incoming.identity;
   const sessionId = incoming.sessionId?.trim();
   if (!identity?.email || !identity.sub || !sessionId) {
@@ -37,6 +38,7 @@ export function lockVoiceThinkConfig(
     identity: { ...identity, email: identity.email.toLowerCase() },
     sessionId,
     ...(incoming.layers !== undefined ? { layers: sanitizeLayerIds(incoming.layers) } : {}),
+    ...(incoming.tts !== undefined ? { tts: sanitizeVoiceTtsConfig(incoming.tts) } : {}),
   };
   if (!existing?.identity || !existing.sessionId) return normalized;
   if (

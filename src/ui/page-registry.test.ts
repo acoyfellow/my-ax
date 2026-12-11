@@ -78,7 +78,37 @@ beforeEach(() => {
 
 test("catalog exposes the v1 verb set with resolution metadata", () => {
   const names = pageVerbCatalog().map((v) => v.name).sort();
-  assert.deepEqual(names, ["applyDeskBoard", "deskRead", "deskWrite", "getLocation", "invokeArtifactTool", "listArtifactTools", "listNotifications", "listSessions", "navigate", "notify", "openAttention", "openDesk", "openSessions", "openSettings", "openTerminal", "readHealth", "readTranscriptTail", "readVersion", "readViewport", "reload", "sendToSession", "setViewportDebug", "switchSession"]);
+  assert.deepEqual(names, [
+    "applyDeskBoard",
+    "deskRead",
+    "deskWrite",
+    "getAgentSettings",
+    "getLocation",
+    "getVoiceSettings",
+    "invokeArtifactTool",
+    "listArtifactTools",
+    "listNotifications",
+    "listSessions",
+    "navigate",
+    "notify",
+    "openAgentSettings",
+    "openAttention",
+    "openDesk",
+    "openSessions",
+    "openSettings",
+    "openTerminal",
+    "readDiagnostics",
+    "readHealth",
+    "readTranscriptTail",
+    "readVersion",
+    "readViewport",
+    "reload",
+    "sendToSession",
+    "setViewportDebug",
+    "setVoiceSettings",
+    "switchSession",
+    "updateAgentSettings",
+  ]);
   assert.equal(pageVerbCatalog().find((v) => v.name === "switchSession")?.resolution, "ack");
   assert.equal(pageVerbCatalog().find((v) => v.name === "listSessions")?.resolution, "receipt");
 });

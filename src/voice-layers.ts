@@ -57,7 +57,7 @@ function stripMarkdown(markdown: string): string {
 export function extractCompleteSentences(markdown: string, finished: boolean): string[] {
   const text = stripMarkdown(markdown).trimStart();
   const sentences: string[] = [];
-  const pattern = /[^.!?]*[.!?]+["')\]]*(?=\s)/gu;
+  const pattern = /(?:[^.!?]|[.!?](?=\S))+[.!?]+["')\]]*(?=\s|$)/gu;
   let consumed = 0;
   for (const match of text.matchAll(pattern)) {
     const sentence = match[0].trim();
@@ -98,8 +98,9 @@ function toolCallsOf(messages: readonly unknown[]): Array<{ id: string; name: st
 
 async function runOpener(options: VoiceLayerTurnOptions): Promise<string> {
   try {
-    if (options.layers.includes("clef-router")) {
-      const decision = await runClefJointRouter(options.ai, options.transcript, "", false, { now: options.now });
+    if (options.layers.includes("clef-2-router") || options.layers.includes("clef-router")) {
+      const model = options.layers.includes("clef-2-router") ? "@cf/cloudflare/clef-2" : "@cf/cloudflare/clef-flash";
+      const decision = await runClefJointRouter(options.ai, options.transcript, "", false, { now: options.now, model });
       return decision.opener || FALLBACK_LAYER_OPENER;
     }
     const opener = await runFrontLayerOpener(options.ai, options.layers[0], options.transcript, { deadlineMs: LAYER_OPENER_DEADLINE_MS, now: options.now });
