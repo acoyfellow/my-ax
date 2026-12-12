@@ -119,6 +119,7 @@ export const SET_TILE_PANEL_TOOL: ToolDef = {
       state: { type: "object", description: "Initial JSON state object pushed live into window.myAxTile.state." },
       bg: { type: "string", description: "Optional full-tile background color or CSS gradient (e.g. '#111827', '#f6821f', 'linear-gradient(135deg, #111, #1e293b)'). Pass empty string to reset." },
       fg: { type: "string", description: "Optional full-tile font color (e.g. '#ffffff', '#0a0a0a'). Pass empty string to reset." },
+      bgImage: { type: "string", description: "Optional full-bleed background image artifact/widget id or /api/artifacts/<id> path rendered on the parent tile card. Pass empty string to reset." },
       pin: { type: "boolean", description: "Pin the conversation to the sidebar tile grid so the panel is visible immediately." },
       size: { type: "string", enum: ["small", "medium", "large", "xlarge"], description: "Optional pinned tile size." },
     },
@@ -134,7 +135,8 @@ export const SET_TILE_PANEL_TOOL: ToolDef = {
         : {};
     if (args.bg !== undefined) stateObj.bg = args.bg;
     if (args.fg !== undefined) stateObj.fg = args.fg;
-    const hasStatePatch = args.state !== undefined || args.bg !== undefined || args.fg !== undefined;
+    if (args.bgImage !== undefined) stateObj.bgImage = args.bgImage;
+    const hasStatePatch = args.state !== undefined || args.bg !== undefined || args.fg !== undefined || args.bgImage !== undefined;
     const saved = await saveSessionTilePanel(ctx.env, ctx.identity, id, {
       source,
       title: typeof args.title === "string" ? args.title : undefined,
@@ -157,6 +159,7 @@ export const UPDATE_TILE_STATE_TOOL: ToolDef = {
       patch: { type: "object", description: "JSON key-value fields to merge into the tile's live state." },
       bg: { type: "string", description: "Optional full-tile background color or CSS gradient. Pass empty string to reset." },
       fg: { type: "string", description: "Optional full-tile font color. Pass empty string to reset." },
+      bgImage: { type: "string", description: "Optional full-bleed background image artifact/widget id or /api/artifacts/<id> path. Pass empty string to reset." },
     },
   },
   execute: async (args, ctx) => {
@@ -167,6 +170,7 @@ export const UPDATE_TILE_STATE_TOOL: ToolDef = {
         : {};
     if (args.bg !== undefined) patchObj.bg = args.bg;
     if (args.fg !== undefined) patchObj.fg = args.fg;
+    if (args.bgImage !== undefined) patchObj.bgImage = args.bgImage;
     const updated = await patchSessionTileState(ctx.env, ctx.identity, id, patchObj);
     if (!updated) return JSON.stringify({ ok: false, error: "conversation not found or not owned" });
     return JSON.stringify({ ok: true, ...updated });

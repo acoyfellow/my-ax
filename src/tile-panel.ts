@@ -163,3 +163,21 @@ export const TILE_RUNTIME_JS = `(function(){
   });
   try{window.parent.postMessage({type:'my-ax:tile-ready'},'*');}catch(e){}
 })();`;
+
+const TILE_BG_IMAGE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TILE_BG_IMAGE_PATH_RE = /^\/api\/(?:artifacts|widgets)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+export function sanitizeTileBgImage(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (TILE_BG_IMAGE_UUID_RE.test(trimmed)) return `/api/artifacts/${trimmed.toLowerCase()}`;
+  const m = TILE_BG_IMAGE_PATH_RE.exec(trimmed);
+  if (m) return `/api/artifacts/${m[1].toLowerCase()}`;
+  return null;
+}
+
+export function extractTileBgImage(state: TileStateObject | null | undefined): string | null {
+  if (!state || typeof state !== "object") return null;
+  return sanitizeTileBgImage((state as Record<string, unknown>).bgImage);
+}
