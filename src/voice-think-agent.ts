@@ -1,6 +1,5 @@
 import { Agent, type Connection } from "agents";
 import { withVoice, WorkersAIFluxSTT, WorkersAITTS, type Transcriber, type VoiceTurnContext } from "@cloudflare/voice";
-import { EchoGatedTranscriber, SpokenRecord } from "./voice-echo-gate";
 import { speakable } from "./voice-speakable";
 import * as rpc from "./rpc/contract";
 import { openPiChat } from "./pi-engine/routes";
@@ -11,25 +10,22 @@ import {
   lockVoiceThinkConfig,
   resolveVoiceThinkConfig,
   VOICE_CALL_GREETING,
-  VOICE_STT_KEYTERMS,
   type VoiceThinkConfig,
 } from "./voice-think-config";
 import { checkVoicePrompt } from "./voice-check-prompt";
 import type { LayerAiBinding } from "./pi-engine/model-layers-runner";
 import { runLayeredVoiceTurn } from "./voice-layers";
 import { sanitizeLayerIds } from "./model-layers";
-import { StillWorkingTimer, WORK_ACK, VOICE_ACK_THRESHOLD_MS } from "./voice-narration";
-import { splitSpeakableClauses, VOICE_FLUX_GOLDEN_OPTIONS, VoiceLatencyTracker } from "./voice-latency";
-import { ResilientTranscriber } from "./voice-resilient-transcriber";
-import { generateFastVoiceOpener, type FastOpenerAi } from "./voice-fast-opener";
-
-// If the turn resolves within this window, stay terse (just the reply). Only
-// past it do we speak the up-front ack and periodic "still working" check-ins,
-// so a quick "hi" is not prefaced with "I'll talk you through it."
-// How often we poll for the reply while emitting check-ins.
-const VOICE_CHECKIN_POLL_MS = 1000;
-// Idle gap between spoken "still working" check-ins during a long turn.
-const VOICE_CHECKIN_IDLE_MS = 20000;
+import {
+  ackedReply,
+  createVoicePipelineTranscriber,
+  SpokenRecord,
+  startFastOpener,
+  streamVoiceTurn,
+  VOICE_PIPELINE,
+  type FastOpenerAi,
+  type VoiceLatencyTracker,
+} from "./voice-pipeline";
 
 
 const VoiceAgent = withVoice(Agent);
@@ -75,13 +71,9 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
   private readonly spokenRecord = new SpokenRecord();
 
   override createTranscriber(): Transcriber {
-    const flux = new WorkersAIFluxSTT(this.env.AI, { keyterms: [...VOICE_STT_KEYTERMS], ...VOICE_FLUX_GOLDEN_OPTIONS });
-    const resilient = new ResilientTranscriber(flux, {
-      keepaliveIntervalMs: 4_000,
-      maxReconnects: 3,
-      onEvent: (event, detail) => console.info("voice_stt_resilient", { event, ...detail }),
-    });
-    return new EchoGatedTranscriber(resilient, this.spokenRecord, (event, heard) => console.info("voice_echo_gate", { event, heard: heard.slice(0, 120) }));
+    const { keyterms, ...eot } = VOICE_PIPELINE.stt;
+    const flux = new WorkersAIFluxSTT(this.env.AI, { keyterms: [...keyterms], ...eot });
+    return createVoicePipelineTranscriber(flux, this.spokenRecord, (event, detail) => console.info(event, detail));
   }
 
   override onInterrupt(): void {
@@ -132,23 +124,7 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
     const env = this.env;
     const record = this.spokenRecord;
     const signal = context.signal;
-    const latency = new VoiceLatencyTracker();
-    async function* stream(): AsyncGenerator<string> {
-      record.turnStarted();
-      try {
-        for await (const chunk of turn()) {
-          latency.markLlmFirstChunk();
-          for (const clause of splitSpeakableClauses(chunk)) {
-            latency.markTtsFirstSpeak();
-            yield clause;
-          }
-        }
-      } finally {
-        console.info("voice_latency_waterfall", { sessionId: cfg.sessionId ?? null, ...latency.snapshot() });
-        record.turnEnded();
-      }
-    }
-    async function* turn(): AsyncGenerator<string> {
+    async function* turn(latency: VoiceLatencyTracker): AsyncGenerator<string> {
       if (!cfg.identity || !cfg.sessionId) { yield "Voice session is not linked to a conversation yet."; return; }
 
       const safetyStart = Date.now();
@@ -182,42 +158,19 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
         return;
       }
 
-      let outcome: { reply: string } | { error: string } | null = null;
-      const fastOpenerPromise = generateFastVoiceOpener(env.AI as unknown as FastOpenerAi, transcript, { signal });
-      const runReply = (async () => {
-        try {
-          const reply = await runEngineVoiceTurn(env, cfg.identity!, cfg.sessionId!, transcript, signal);
-          outcome = { reply: reply || "Sorry, I didn't catch a response." };
-        } catch (e) {
-          console.error("voice_turn_failed", { err: e instanceof Error ? e.message : String(e) });
-          outcome = { error: "Voice turn error: " + (e instanceof Error ? e.message : String(e)) };
-        }
-      })();
-
-      // Fast path: if the turn resolves quickly, stay terse.
-      await settledWithin(runReply, VOICE_ACK_THRESHOLD_MS);
-      if (!outcome) {
-        // Slow turn: acknowledge, then emit bounded "still working" check-ins
-        // until the reply lands.
-        const now = Date.now();
-        const checkins = new StillWorkingTimer(VOICE_CHECKIN_IDLE_MS, now);
-        const fastOpener = await fastOpenerPromise;
-        if (!outcome && !signal.aborted) {
-          checkins.markSpoken(Date.now());
-          yield fastOpener ?? WORK_ACK;
-        }
-        while (!outcome && !signal.aborted) {
-          await settledWithin(runReply, VOICE_CHECKIN_POLL_MS);
-          if (outcome) break;
-          const line = checkins.tick(Date.now());
-          if (line) yield line;
-        }
-      }
-
-      if (signal.aborted || !outcome) return;
-      const settled = outcome as { reply: string } | { error: string };
-      yield "error" in settled ? settled.error : settled.reply;
+      // Primary reply and zero-thinking opener race in parallel; ackedReply
+      // stays terse for fast turns and speaks the opener for slow ones.
+      yield* ackedReply({
+        reply: runEngineVoiceTurn(env, cfg.identity, cfg.sessionId, transcript, signal),
+        opener: startFastOpener(env.AI as unknown as FastOpenerAi, transcript, signal),
+        signal,
+        onError: (err) => console.error("voice_turn_failed", { err }),
+      });
     }
-    return stream();
+    return streamVoiceTurn({
+      turn,
+      record,
+      onWaterfall: (waterfall) => console.info("voice_latency_waterfall", { sessionId: cfg.sessionId ?? null, ...waterfall }),
+    });
   }
 }
