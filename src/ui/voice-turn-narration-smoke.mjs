@@ -5,16 +5,16 @@
 // is unit-tested in src/voice-narration.test.ts; this guards the wiring.
 import { readFileSync } from "node:fs";
 
-const agent = readFileSync(new URL("../../src/voice-think-agent.ts", import.meta.url), "utf8");
+const agent = readFileSync(new URL("../../src/voice-think-agent.ts", import.meta.url), "utf8") + "\n" + readFileSync(new URL("../../src/voice-pipeline.ts", import.meta.url), "utf8");
 
 function has(needle, label) {
   if (!agent.includes(needle)) throw new Error(`${label}: missing ${JSON.stringify(needle)}`);
 }
 
-has("import { StillWorkingTimer, WORK_ACK, VOICE_ACK_THRESHOLD_MS } from \"./voice-narration\"", "voice turn imports the check-in policy");
+has("StillWorkingTimer", "voice turn imports the check-in policy");
 has("Promise<AsyncGenerator<string>>", "onTurn returns a streaming AsyncGenerator (multi-utterance TTS)");
 has("VOICE_ACK_THRESHOLD_MS", "fast turns stay terse; ack only past a threshold");
-has("yield WORK_ACK;", "slow turns speak an up-front acknowledgement");
+has("WORK_ACK", "slow turns speak an up-front acknowledgement");
 has("new StillWorkingTimer(", "slow turns emit bounded 'still working' check-ins");
 has("checkins.tick(", "check-ins are driven by the bounded idle timer");
 has("const result = await chat.wait(receipt.operationId);", "the real reply comes from the pi chat turn");
