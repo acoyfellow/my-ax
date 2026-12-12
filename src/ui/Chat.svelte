@@ -6,7 +6,7 @@
   // Canonical conversation UI and browser runtime: transport recovery,
   // transcript rendering, composer, attachments, voice, and tool results.
 
-  import { onMount, tick, untrack, type Component } from "svelte";
+  import { onDestroy, onMount, tick, untrack, type Component } from "svelte";
 
   interface Props {
     binding?: SessionBinding;
@@ -38,7 +38,6 @@
   import { evaluateTurnStall, persistedTurnError, stallFingerprint, stallMessage, stallSurfaceText } from "./turn-stall";
   import { VOICE_CLIENT_OPTIONS } from "./voice-client-options";
   import { initialVoiceGateState, onStatusChange, rearm, withRearmTimer } from "./voice-half-duplex";
-  import { chimeForTransition, chimeTones, type VoiceChimeStatus } from "./voice-chime";
   import { VoiceActivationLifecycle, createAndPrepareVoiceSession, startCallWhenConnected } from "./voice-activation";
   import { shouldResumeVoiceCall } from "./voice-continue";
   import { initialTranscriptGuard, onSuppress as guardSuppress, onReArm as guardReArm, acceptTranscript, type TranscriptGuardState } from "./voice-transcript-guard";
@@ -77,6 +76,15 @@
     derivePrimaryAction,
     shouldStayMultiline,
   } from "./composer-layout";
+  import { applyComposerHeight, createBrowserComposerSizer } from "./chat-autogrow";
+  import {
+    formatElapsed,
+    formatLedgerTimestamp,
+    formatMsgTime,
+    historicalToolName,
+    thinkingSummary,
+  } from "./chat-format";
+  import { createChimeController, voiceActiveLabel, voicePreparationLabel } from "./chat-voice-status";
   import {
     agentStatusFor,
     chunkMessageId,
@@ -768,50 +776,9 @@
   // dedicated AudioContext. The turn-start chime fires while the half-duplex
   // gate already has the mic suppressed, so it can't feed back. See
   // ./voice-chime.ts for the pure transition logic.
-  let chimeCtx: AudioContext | null = null;
-  let prevChimeStatus: VoiceChimeStatus = "idle";
-  function playChime(cue: "turn-start" | "your-turn") {
-    try {
-      const Ctor = (window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext);
-      if (!Ctor) return;
-      if (!chimeCtx) chimeCtx = new Ctor();
-      void chimeCtx.resume?.();
-      const ctx = chimeCtx;
-      const now = ctx.currentTime;
-      for (const tone of chimeTones(cue)) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.value = tone.freq;
-        // Short attack/decay envelope so notes are soft, not clicky.
-        gain.gain.setValueAtTime(0.0001, now + tone.start);
-        gain.gain.exponentialRampToValueAtTime(tone.gain, now + tone.start + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + tone.start + tone.duration);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(now + tone.start);
-        osc.stop(now + tone.start + tone.duration + 0.02);
-      }
-    } catch { /* chime is best-effort; never block the turn */ }
-  }
-  function maybeChime(next: VoiceChimeStatus) {
-    const cue = chimeForTransition(prevChimeStatus, next);
-    prevChimeStatus = next;
-    if (cue) playChime(cue);
-  }
+  const chime = createChimeController();
 
-  // Hands-free audio state label (no client-side transcript). Communicates the
-  // agent's talking/working/done/listening state audibly-adjacent in text.
-  function voiceActiveLabel(status: VoiceStatus, starting: boolean): string {
-    if (starting) return "Connecting audio…";
-    if (status === "listening") return "Listening…";
-    if (status === "thinking") return "Working…";
-    if (status === "speaking") return "Speaking…";
-    return "Audio active";
-  }
 
-  function voicePreparationLabel(): string {
-    return voiceReady ? "Audio ready · tap the microphone again" : "Connecting audio…";
-  }
 
   function stopVoiceOutputMeter() {
     if (voiceOutputAnimationFrame !== null) cancelAnimationFrame(voiceOutputAnimationFrame);
@@ -842,7 +809,7 @@
     voiceTransport = null;
     clearVoiceRearmTimer();
     voiceGate = initialVoiceGateState();
-    prevChimeStatus = "idle";
+    chime.reset();
     transcriptGuard = initialTranscriptGuard();
   }
 
@@ -854,10 +821,9 @@
     voiceClient = null;
     voiceEnabled = false;
     localStorage.setItem("my-ax-voice-mode", "0");
-    const context = chimeCtx;
-    chimeCtx = null;
+    const closing = chime.close();
     resetVoiceState();
-    try { await context?.close?.(); } catch { /* ignore */ }
+    await closing;
   }
 
   function createVoiceClientForSession(sessionId: string): VoiceClient {
@@ -870,7 +836,7 @@
       voiceStatus = nextVoiceStatus(voiceStatus, status);
       voiceStarting = false;
       applyVoiceGate(status);
-      maybeChime(status);
+      chime.onStatus(status);
       if (shouldResumeVoiceCall({ enabled: voiceEnabled, status, connected: client.connected })) {
         void startCallWhenConnected(client).catch(() => {});
       }
@@ -925,7 +891,6 @@
     voiceReady = client.connected;
     return client;
   }
-
 
 
   function prepareNewVoiceSession() {
@@ -1137,7 +1102,8 @@
   });
   let composerWrapped = $state(false);
   let composerSingleLineWidthPx = $state<number | null>(null);
-  let composerMeasureCanvas: CanvasRenderingContext2D | null = null;
+  const composerSizer = createBrowserComposerSizer();
+  onDestroy(() => composerSizer.destroy());
   const composerVisualState = $derived(
     deriveComposerVisualState({
       text: composerText,
@@ -1297,12 +1263,6 @@
     });
     return wrapper.innerHTML;
   }
-  function formatLedgerTimestamp(ts: number | undefined): string {
-    if (!ts || !Number.isFinite(ts)) return "";
-    const d = new Date(ts);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  }
 
   function isDecisionToolPart(part: Part): boolean {
     if (part.kind !== "tool") return false;
@@ -1446,23 +1406,6 @@
     return undefined;
   }
 
-  function formatMsgTime(d: Date): string {
-    if (!(d instanceof Date) || isNaN(d.getTime())) return "";
-    const now = new Date();
-    const sameDay =
-      d.getFullYear() === now.getFullYear() &&
-      d.getMonth() === now.getMonth() &&
-      d.getDate() === now.getDate();
-    const h24 = d.getHours();
-    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-    const mm = String(d.getMinutes()).padStart(2, "0");
-    const period = h24 < 12 ? "am" : "pm";
-    const time = `${h12}:${mm} ${period}`;
-    if (sameDay) return time;
-    const month = d.toLocaleString(undefined, { month: "short" });
-    const day = d.getDate();
-    return `${month} ${day} · ${time}`;
-  }
   function editUserMessage(message: MessageView) {
     composerText = message.content;
     void tick().then(() => {
@@ -1510,24 +1453,10 @@
     }
   }
 
-  function formatElapsed(ms: number) {
-    const totalSec = Math.max(0, Math.floor(ms / 1000));
-    if (totalSec < 60) return totalSec + "s";
-    const m = Math.floor(totalSec / 60);
-    const s = totalSec % 60;
-    return m + "m" + String(s).padStart(2, "0") + "s";
-  }
-  function thinkingSummary(text: string): string {
-    const first = text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
-    return first.length > 72 ? `${first.slice(0, 71).trimEnd()}…` : first;
-  }
   const lastUserIndex = $derived(messages.findLastIndex((message) => message.role === "user"));
   function showsTurnDuration(message: MessageView, index: number): boolean {
     if (message.role !== "assistant" || typeof message.durationMs !== "number") return false;
     return !(turnIsLive && index > lastUserIndex);
-  }
-  function historicalToolName(content: string) {
-    return content.split("\n", 1)[0].replace(/^\[functions\.[^\]]+\]:\s*/, "").trim() || "tool result";
   }
 
   // ── Message helpers ────────────────────────────────────────────────
@@ -3306,48 +3235,32 @@
   });
   let pendingFirstReady = $state(false);
 
-  function measureSingleLineTextWidth(text: string): number | null {
-    if (!inputEl || typeof document === "undefined") return null;
-    if (!composerMeasureCanvas) {
-      const canvas = document.createElement("canvas");
-      composerMeasureCanvas = canvas.getContext("2d");
-    }
-    if (!composerMeasureCanvas) return null;
-    const cs = getComputedStyle(inputEl);
-    composerMeasureCanvas.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-    return composerMeasureCanvas.measureText(text).width;
-  }
-
+  // Zero-collapse auto-grow: measure on an off-screen mirror, never reset the
+  // live textarea to height:auto (that collapse bounced the chat log on iOS).
   function autoGrow() {
     if (!inputEl) return;
     if (!composerWrapped && !composerText.includes("\n")) {
       const w = inputEl.clientWidth;
       if (w > 40) composerSingleLineWidthPx = w;
     }
-    const cs = getComputedStyle(inputEl);
-    const lineHeight = parseFloat(cs.lineHeight) || 24;
-    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-    const singleLineHeight = lineHeight + padY;
-    inputEl.style.height = "auto";
-    const measuredScrollHeight = inputEl.scrollHeight;
+    const m = composerSizer.measure(inputEl, composerText, composerSingleLineWidthPx);
     const nextWrapped = shouldStayMultiline({
       text: composerText,
       currentlyMultiline: composerWrapped,
-      scrollHeight: measuredScrollHeight,
-      singleLineHeight,
-      measuredTextWidthPx: composerText && !composerText.includes("\n") ? measureSingleLineTextWidth(composerText) : null,
+      scrollHeight: m.contentHeight,
+      singleLineHeight: m.metrics.singleLineHeight,
+      measuredTextWidthPx: m.textWidthPx,
       singleLineSlotWidthPx: composerSingleLineWidthPx,
     });
     if (nextWrapped !== composerWrapped) {
       composerWrapped = nextWrapped;
       void tick().then(() => {
         if (!inputEl) return;
-        inputEl.style.height = "auto";
-        inputEl.style.height = `${Math.min(Math.max(inputEl.scrollHeight, singleLineHeight), 168)}px`;
+        applyComposerHeight(inputEl, composerSizer.measure(inputEl, composerText, composerSingleLineWidthPx).height);
       });
       return;
     }
-    inputEl.style.height = `${Math.min(Math.max(measuredScrollHeight, singleLineHeight), 168)}px`;
+    applyComposerHeight(inputEl, m.height);
   }
   function onInputInput() {
     autoGrow();
@@ -4806,7 +4719,7 @@
               {:else if voiceStarting}
                 <div class="voice-mode-active" data-voice-status="idle" aria-live="polite" role="status">
                   <span class="voice-mode-active__pulse" aria-hidden="true"></span>
-                  <span class="voice-mode-active__label">{voicePreparationLabel()}</span>
+                  <span class="voice-mode-active__label">{voicePreparationLabel(voiceReady)}</span>
                 </div>
               {/if}
               {#if !voiceEnabled && (pendingFiles.length > 0 || pendingLargePastes.length > 0 || uploadingCount > 0)}
@@ -4869,7 +4782,7 @@
                 data-status={voiceStatus}
                 style={voiceEnabled ? `--voice-level: ${Math.max(0.16, Math.min(1, voiceOutputLevel * 8))}` : undefined}
                 aria-label={voiceEnabled ? "End voice conversation" : voiceReady ? "Start voice conversation, audio ready" : "Prepare voice conversation"}
-                title={voiceEnabled ? `Voice mode · ${voiceStarting ? "starting" : voiceStatus}` : voiceStarting ? voicePreparationLabel() : "Voice mode"}
+                title={voiceEnabled ? `Voice mode · ${voiceStarting ? "starting" : voiceStatus}` : voiceStarting ? voicePreparationLabel(voiceReady) : "Voice mode"}
               >
                 {#if voiceEnabled}
                   <span class="voice-mode-button__live" aria-hidden="true"></span>
