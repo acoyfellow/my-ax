@@ -95,23 +95,25 @@
   }
 </script>
 
-<section class="rounded-lg border border-line bg-bg px-3 py-3 sm:px-4" data-testid="skills-panel">
-  <div class="flex items-center justify-between gap-2 mb-2">
-    <span class="block text-xs font-medium text-fg-mut">Slash commands</span>
-    <label class="inline-flex items-center gap-2 text-xs">
-      <input type="checkbox" checked={enabled} onchange={toggleEnabled} data-testid="commands-enabled" />
-      Show the / and @ menu in the composer
+<section class="rounded-xl border border-line bg-bg px-4 py-3.5" data-testid="skills-panel">
+  <div class="flex items-center justify-between gap-3">
+    <div class="min-w-0">
+      <span class="block text-[13.5px] font-medium text-fg">Slash commands</span>
+      <p class="mt-0.5 text-xs text-fg-mut"><code>/</code> for commands and tools. <code>@</code> to tag.</p>
+    </div>
+    <label class="inline-flex min-h-[36px] cursor-pointer items-center gap-2.5 text-xs text-fg-mut">
+      <span class="hidden sm:inline">Show / and @ menu</span>
+      <input type="checkbox" role="switch" class="skills-switch" checked={enabled} onchange={toggleEnabled} data-testid="commands-enabled" aria-label="Show the / and @ menu in the composer" />
     </label>
   </div>
-  <p class="text-xs text-fg-mut"><code>/</code> for commands and tools. <code>@</code> to tag.</p>
 </section>
 
-<section class="rounded-lg border border-line bg-bg px-3 py-3 sm:px-4">
+<section class="rounded-xl border border-line bg-bg px-4 py-3.5">
   <div class="flex items-center justify-between gap-2 mb-2">
-    <span class="block text-xs font-medium text-fg-mut">Skills</span>
+    <span class="block text-[13.5px] font-medium text-fg">Skills</span>
     <div class="flex items-center gap-2">
-      <label class="text-xs text-fg-mut hover:text-fg cursor-pointer">Import .md<input type="file" accept=".md,text/markdown" class="hidden" onchange={importMarkdown} /></label>
-      <button type="button" class="text-xs rounded border border-line px-2 py-0.5 hover:bg-surface-2" onclick={() => (draft = emptyDraft())} data-testid="skill-new">New skill</button>
+      <label class="inline-flex min-h-[32px] items-center rounded-lg border border-line bg-bg-alt px-2.5 text-xs font-medium text-fg-mut hover:text-fg hover:bg-surface-2 cursor-pointer transition-colors">Import .md<input type="file" accept=".md,text/markdown" class="hidden" onchange={importMarkdown} /></label>
+      <button type="button" class="inline-flex min-h-[32px] items-center rounded-lg border border-line bg-bg-alt px-3 text-xs font-medium text-fg hover:border-brand/60 hover:bg-surface-2 transition-colors" onclick={() => (draft = emptyDraft())} data-testid="skill-new">New skill</button>
     </div>
   </div>
   <p class="mb-3 text-xs text-fg-mut">Saved instructions. Call with <code>/name</code>.</p>
@@ -146,3 +148,45 @@
     </ul>
   {/if}
 </section>
+
+<style>
+  .skills-switch {
+    position: relative;
+    flex: none;
+    width: 38px;
+    height: 24px;
+    margin: 0;
+    border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+    border-radius: 999px;
+    background: var(--surface-2);
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease;
+  }
+
+  .skills-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+    transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .skills-switch:checked {
+    background: var(--brand);
+    border-color: var(--brand);
+  }
+
+  .skills-switch:checked::after { transform: translateX(14px); }
+
+  .skills-switch:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--brand) 75%, transparent);
+    outline-offset: 2px;
+  }
+</style>

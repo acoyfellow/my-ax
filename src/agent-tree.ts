@@ -2,7 +2,7 @@ export const CHILD_WAIT_DEFAULT_SECONDS = 120;
 export const CHILD_WAIT_MAX_SECONDS = 600;
 export const CHILD_TASK_MAX_CHARS = 20_000;
 
-export type SpawnRequest = { task: string; name: string };
+export type SpawnRequest = { task: string; name: string; model?: string; reasoning?: string };
 
 export function parseSpawnArgs(args: Record<string, unknown>): SpawnRequest {
   const task = typeof args.task === "string" ? args.task.trim() : "";
@@ -10,7 +10,9 @@ export function parseSpawnArgs(args: Record<string, unknown>): SpawnRequest {
   if (task.length > CHILD_TASK_MAX_CHARS) throw new Error(`task is longer than ${CHILD_TASK_MAX_CHARS} characters`);
   const requested = typeof args.name === "string" ? args.name.replace(/\s+/g, " ").trim() : "";
   const name = (requested || task.replace(/\s+/g, " ")).slice(0, 80);
-  return { task, name };
+  const model = typeof args.model === "string" && args.model.trim() ? args.model.trim() : undefined;
+  const reasoning = typeof args.reasoning === "string" && args.reasoning.trim() ? args.reasoning.trim() : undefined;
+  return { task, name, ...(model ? { model } : {}), ...(reasoning ? { reasoning } : {}) };
 }
 
 export function waitSeconds(raw: unknown): number {

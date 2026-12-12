@@ -35,6 +35,7 @@ import type { Env } from "./types";
 import * as rpc from "./rpc/contract";
 import { normalizeMcpDisplayName } from "./oauth-store-names";
 import { encryptToken, decryptToken, looksEncrypted } from "./grant-crypto";
+import type { AgentSigningKeyRecord } from "./pi-engine/crew-signer";
 import { requirePublicHttpsUrl } from "./public-url";
 import { isConnectorHealth, type ConnectorHealth } from "./connector-health";
 import { freeConnectorId, sameMcpUrl } from "./mcp-probe";
@@ -302,6 +303,20 @@ export class OAuthClientDO extends DurableObject<Env> {
       const result = await this.removeUserMcpInternal(connectorId);
       return Response.json(result);
     }
+    if (path === "/signing-key/set" && req.method === "POST") {
+      const { connectorId, record } = await req.json<{ connectorId: string; record: AgentSigningKeyRecord }>();
+      return Response.json(await this.setSigningKeyInternal(connectorId, record));
+    }
+    if (path === "/signing-key/get" && req.method === "POST") {
+      const { connectorId } = await req.json<{ connectorId: string }>();
+      const record = await this.getSigningKeyInternal(connectorId);
+      return Response.json({ record });
+    }
+    if (path === "/signing-key/delete" && req.method === "POST") {
+      const { connectorId } = await req.json<{ connectorId: string }>();
+      await this.ctx.storage.delete(`signing_key:${connectorId}`);
+      return Response.json({ ok: true });
+    }
 
     return new Response("not found", { status: 404 });
   }
@@ -500,6 +515,10 @@ export class OAuthClientDO extends DurableObject<Env> {
     // Undecryptable token -> treat as unauthorized (fail soft, see decryptStoredSet).
     if (!decrypted) return null;
 
+    if (decrypted.expires_at === 0) {
+      return decrypted.access_token;
+    }
+
     const now = Math.floor(Date.now() / 1000);
     const expiringSoon = decrypted.expires_at - now < REFRESH_LEEWAY_SECONDS;
 
@@ -594,14 +613,14 @@ export class OAuthClientDO extends DurableObject<Env> {
     if (args.dynamicClientId && args.dynamicClientId.length > 256) {
       return { ok: false, error: "dynamic_client_id too long" };
     }
-    if (typeof args.expiresIn !== "number" || args.expiresIn < 1 || args.expiresIn > 60 * 60 * 24 * 90) {
-      return { ok: false, error: "expires_in out of bounds (1s..90d)" };
+    if (typeof args.expiresIn !== "number" || (args.expiresIn !== 0 && (args.expiresIn < 1 || args.expiresIn > 60 * 60 * 24 * 90))) {
+      return { ok: false, error: "expires_in out of bounds (0 or 1s..90d)" };
     }
 
     const plainSet: DecryptedTokenSet = {
       access_token: args.accessToken,
       refresh_token: args.refreshToken,
-      expires_at: Math.floor(Date.now() / 1000) + args.expiresIn,
+      expires_at: args.expiresIn === 0 ? 0 : Math.floor(Date.now() / 1000) + args.expiresIn,
       scope: args.scope,
       token_type: args.tokenType,
       resource: args.resource,
@@ -617,6 +636,7 @@ export class OAuthClientDO extends DurableObject<Env> {
     connectorId: ConnectorId,
   ): Promise<{ ok: true }> {
     await this.ctx.storage.delete(`tokens:${connectorId}`);
+    await this.ctx.storage.delete(`signing_key:${connectorId}`);
     await this.ctx.storage.delete(`health:${connectorId}`);
     // Also clear any pending authorizations for this connector
     const list = await this.ctx.storage.list({ prefix: "pending:" });
@@ -648,7 +668,7 @@ export class OAuthClientDO extends DurableObject<Env> {
         if (connector.auth.kind === "none") {
           return { id, authorized: true };
         }
-        if (connector.auth.kind !== "oauth-bearer") {
+        if (connector.auth.kind !== "oauth-bearer" && connector.auth.kind !== "bearer") {
           return { id, authorized: false };
         }
         const stored = await this.ctx.storage.get<StoredTokenSet>(
@@ -659,7 +679,7 @@ export class OAuthClientDO extends DurableObject<Env> {
         return {
           id,
           authorized: true,
-          expiresInSeconds: stored.expires_at - now,
+          expiresInSeconds: stored.expires_at === 0 ? undefined : stored.expires_at - now,
         };
       }),
     );
@@ -742,6 +762,7 @@ export class OAuthClientDO extends DurableObject<Env> {
     // disconnectInternal.
     await this.ctx.storage.delete(`mcps:${connectorId}`);
     await this.ctx.storage.delete(`tokens:${connectorId}`);
+    await this.ctx.storage.delete(`signing_key:${connectorId}`);
     const pendings = await this.ctx.storage.list({ prefix: "pending:" });
     for (const [key, value] of pendings) {
       const pending = value as PendingAuthorization;
@@ -750,6 +771,30 @@ export class OAuthClientDO extends DurableObject<Env> {
       }
     }
     return { ok: true };
+  }
+  private async setSigningKeyInternal(
+    connectorId: string,
+    record: AgentSigningKeyRecord,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!connectorId || !record?.agentId || !record?.privateKeyJwk) {
+      return { ok: false, error: "connectorId, agentId, and privateKeyJwk are required" };
+    }
+    const encrypted = await this.encrypt(JSON.stringify(record));
+    await this.ctx.storage.put(`signing_key:${connectorId}`, encrypted);
+    return { ok: true };
+  }
+
+  private async getSigningKeyInternal(
+    connectorId: string,
+  ): Promise<AgentSigningKeyRecord | null> {
+    const raw = await this.ctx.storage.get<string>(`signing_key:${connectorId}`);
+    if (!raw) return null;
+    try {
+      const plain = looksEncrypted(raw) ? await decryptToken(this.masterKey, this.userScope, raw) : raw;
+      return JSON.parse(plain) as AgentSigningKeyRecord;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -778,6 +823,22 @@ export interface OAuthClientStoreExt extends OAuthClientStore {
   listConnectorHealth(userEmail: string): Promise<Record<string, ConnectorHealth>>;
 
   renameUserMcp(userEmail: string, connectorId: string, displayName: string): Promise<Connector>;
+
+  setSigningKey(
+    userEmail: string,
+    connectorId: ConnectorId,
+    record: AgentSigningKeyRecord,
+  ): Promise<{ ok: true } | { ok: false; error: string }>;
+
+  getSigningKey(
+    userEmail: string,
+    connectorId: ConnectorId,
+  ): Promise<AgentSigningKeyRecord | null>;
+
+  deleteSigningKey(
+    userEmail: string,
+    connectorId: ConnectorId,
+  ): Promise<{ ok: true }>;
 }
 
 
@@ -923,6 +984,31 @@ export function makeOAuthClientStore(
         | { ok: false; error: string };
       if (!data.ok) throw new Error(data.error);
       return { ok: true };
+    },
+    async setSigningKey(userEmail, connectorId, record) {
+      const res = await stubFor(userEmail).fetch("http://internal/signing-key/set", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ connectorId, record }),
+      });
+      return (await res.json()) as { ok: true } | { ok: false; error: string };
+    },
+    async getSigningKey(userEmail, connectorId) {
+      const res = await stubFor(userEmail).fetch("http://internal/signing-key/get", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ connectorId }),
+      });
+      const data = (await res.json()) as { record: AgentSigningKeyRecord | null };
+      return data.record;
+    },
+    async deleteSigningKey(userEmail, connectorId) {
+      const res = await stubFor(userEmail).fetch("http://internal/signing-key/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ connectorId }),
+      });
+      return (await res.json()) as { ok: true };
     },
   };
 }

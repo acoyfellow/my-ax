@@ -24,6 +24,12 @@ export type ConnectorAuth =
       kind: "none";
     }
   | {
+      kind: "bearer";
+      scheme?: "blank-key" | "spore-crew" | "bearer";
+      box?: string;
+      agentId?: string;
+    }
+  | {
       kind: "oauth-bearer";
       authorizationEndpoint: string;
       tokenEndpoint: string;

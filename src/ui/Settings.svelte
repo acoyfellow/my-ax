@@ -63,17 +63,52 @@
   let computersLoading = $state(false);
   let computerStatus = $state("");
   let lastActiveElement: HTMLElement | null = null;
+  let mobileIndexOpen = $state(false);
+  let modelSearchExpanded = $state(false);
   const sections = [
-    { id: "general" as const, label: "General", hint: "Model, alerts" },
-    { id: "capabilities" as const, label: "Capabilities", hint: "Agent tools" },
-    { id: "artifacts" as const, label: "Widgets", hint: "Saved widgets" },
-    { id: "computers" as const, label: "Computers", hint: "Desktops" },
-    { id: "recipes" as const, label: "Reusable tools", hint: "Saved code" },
-    { id: "skills" as const, label: "Skills & commands", hint: "Your / menu" },
-    { id: "jobs" as const, label: "Recurring jobs", hint: "Schedules" },
-    { id: "starters" as const, label: "Starters", hint: "New chat ideas" },
-    { id: "connections" as const, label: "Connections", hint: "Machines, services" },
+    { id: "general" as const, group: "preferences" as const, label: "General", hint: "Model, alerts", keywords: "theme dark light system model reasoning instructions prompt notifications push alerts token usage web platform wake lock haptics location ios iphone widgets shortcuts install pwa account" },
+    { id: "capabilities" as const, group: "preferences" as const, label: "Capabilities", hint: "Agent tools", keywords: "tools workspace browser recall decisions boundaries permissions" },
+    { id: "artifacts" as const, group: "preferences" as const, label: "Widgets", hint: "Saved widgets", keywords: "artifacts library desk dashboard html preview install app" },
+    { id: "recipes" as const, group: "automation" as const, label: "Reusable tools", hint: "Saved code", keywords: "recipes work_code approval auto-enable review pending starter templates" },
+    { id: "skills" as const, group: "automation" as const, label: "Skills & commands", hint: "Your / menu", keywords: "slash commands markdown import prompt skill" },
+    { id: "jobs" as const, group: "automation" as const, label: "Recurring jobs", hint: "Schedules", keywords: "cron schedule cadence thread pause resume run" },
+    { id: "starters" as const, group: "automation" as const, label: "Starters", hint: "New chat ideas", keywords: "conversation prompts cards suggestions" },
+    { id: "computers" as const, group: "infrastructure" as const, label: "Computers", hint: "Desktops", keywords: "sandbox desktop vnc screen snapshot backup" },
+    { id: "connections" as const, group: "infrastructure" as const, label: "Connections", hint: "Machines, services", keywords: "machinectl mcp servers connectors oauth laptop bridge" },
   ];
+  const sectionGroups = [
+    { id: "preferences" as const, label: "Preferences" },
+    { id: "automation" as const, label: "Automation" },
+    { id: "infrastructure" as const, label: "Infrastructure" },
+  ];
+  const activeSectionMeta = $derived(sections.find((section) => section.id === activeSection) ?? sections[0]);
+  const queryMatchesWebPlatform = $derived.by(() => {
+    const q = settingsQuery.trim().toLowerCase();
+    return Boolean(q) && /(web|platform|wake|screen|voice|storage|data|persist|tab|keyboard|scroll|location|desk|haptic|transition)/.test(q);
+  });
+  const queryMatchesIos = $derived.by(() => {
+    const q = settingsQuery.trim().toLowerCase();
+    return Boolean(q) && /(ios|iphone|shortcut|nfc|scriptable|home screen)/.test(q);
+  });
+  const queryMatchesInstructions = $derived.by(() => {
+    const q = settingsQuery.trim().toLowerCase();
+    return Boolean(q) && /(instruction|system|prompt|persona|default)/.test(q);
+  });
+  function sectionBadge(id: (typeof sections)[number]["id"]): string {
+    if (id === "artifacts" && artifacts.length > 0) return String(artifacts.length);
+    if (id === "computers" && computers.length > 0) return String(computers.length);
+    if (id === "recipes") {
+      const pending = recipes.filter((r) => r.status === "pending").length;
+      if (pending > 0) return `${pending} new`;
+      if (recipes.length > 0) return String(recipes.length);
+    }
+    if (id === "jobs" && jobs.length > 0) return String(jobs.length);
+    return "";
+  }
+  function selectSection(id: (typeof sections)[number]["id"]) {
+    activeSection = id;
+    mobileIndexOpen = false;
+  }
 
   const capabilityGroups = [
     {
@@ -116,7 +151,14 @@
     const query = settingsQuery.trim().toLowerCase();
     if (!query) return sections;
     const artifactMatch = artifacts.some((artifact) => (artifact.title + " " + artifact.kind).toLowerCase().includes(query));
-    return sections.filter((section) => (section.label + " " + section.hint).toLowerCase().includes(query) || (section.id === "artifacts" && artifactMatch));
+    const recipeMatch = recipes.some((recipe) => (recipe.name + " " + recipe.description).toLowerCase().includes(query));
+    const jobMatch = jobs.some((job) => (job.name + " " + job.prompt).toLowerCase().includes(query));
+    return sections.filter((section) =>
+      (section.label + " " + section.hint + " " + section.keywords).toLowerCase().includes(query) ||
+      (section.id === "artifacts" && artifactMatch) ||
+      (section.id === "recipes" && recipeMatch) ||
+      (section.id === "jobs" && jobMatch),
+    );
   });
   $effect(() => {
     if (settingsQuery && visibleSections.length && !visibleSections.some((section) => section.id === activeSection)) {
@@ -138,13 +180,16 @@
     const query = new URL(window.location.href).searchParams;
     const requestedSection = detail?.section ?? query.get("section");
     const requestedRecipeName = detail?.recipeName ?? query.get("recipe");
+    if (requestedSection === "general" || requestedSection === "model") activeSection = "general";
+    if (requestedSection === "capabilities") activeSection = "capabilities";
     if (requestedSection === "recipes") activeSection = "recipes";
     if (requestedSection === "artifacts") activeSection = "artifacts";
     if (requestedSection === "computers") activeSection = "computers";
+    if (requestedSection === "jobs") activeSection = "jobs";
     if (requestedSection === "starters") activeSection = "starters";
     if (requestedSection === "connections") activeSection = "connections";
     if (requestedSection === "skills") activeSection = "skills";
-    if (requestedSection === "model") activeSection = "general";
+    mobileIndexOpen = false;
     open = true;
     const now = Date.now();
     if (requestedRecipeName || now - lastSettingsSyncAt >= 3000) {
@@ -170,12 +215,13 @@
     }
     tick().then(() => {
       if (dialogEl && !dialogEl.open) dialogEl.showModal();
-      if (requestedSection !== "recipes") searchInput?.focus();
+      dialogEl?.focus({ preventScroll: true });
     });
   }
   function closeDrawer(restoreFocus = true) {
     open = false;
     settingsQuery = "";
+    mobileIndexOpen = false;
     if (dialogEl?.open) dialogEl.close();
     if (restoreFocus) (lastActiveElement ?? document.getElementById("settings-button"))?.focus?.();
     lastActiveElement = null;
@@ -194,8 +240,17 @@
     if (e.key === "Escape") {
       e.preventDefault();
       closeDrawer();
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      searchInput?.focus();
+      return;
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const target = e.target as HTMLElement | null;
+      const inNavOrSearch = Boolean(target?.closest(".settings-nav, .settings-search"));
+      if (!inNavOrSearch) return;
       const options = visibleSections;
       if (!options.length) return;
       e.preventDefault();
@@ -1066,9 +1121,9 @@
     if (curr === "light") return "dark";
     return "system";
   }
-  async function cycleTheme() {
+  async function setThemePref(next: "system" | "light" | "dark") {
+    if (themeState.pref === next) return;
     const prev = themeState.pref;
-    const next = nextTheme(prev);
     applyTheme(next);
     try {
       const r = await fetch("/api/preferences/theme", {
@@ -1081,6 +1136,9 @@
       applyTheme(prev);
       console.warn("[theme]", err);
     }
+  }
+  async function cycleTheme() {
+    await setThemePref(nextTheme(themeState.pref));
   }
   function onSystemThemeChange() {
     if (themeState.pref === "system") applyTheme("system");
@@ -1144,17 +1202,35 @@
 <dialog
   bind:this={dialogEl}
   id="settings-drawer"
+  tabindex="-1"
   data-open={open ? "1" : "0"}
   aria-labelledby="settings-title"
-  class="settings-command z-50 w-[min(760px,calc(100vw-1rem))] max-h-[min(760px,calc(100dvh-1rem))] overflow-hidden border border-line bg-bg-alt p-0 text-fg"
+  class="settings-command z-50 overflow-hidden p-0 text-fg"
   onclick={(event) => event.target === event.currentTarget && closeDrawer()}
   oncancel={(event) => { event.preventDefault(); closeDrawer(); }}
   onclose={() => { if (open) closeDrawer(); }}
 >
   <header class="settings-header safe-area-appbar">
-    <h2 id="settings-title" class="sr-only">Settings</h2>
+    <div class="settings-header__left">
+      <button
+        type="button"
+        class="settings-mobile-nav-btn sm:hidden"
+        onclick={() => { mobileIndexOpen = !mobileIndexOpen; }}
+        aria-label={mobileIndexOpen ? `Back to ${activeSectionMeta.label}` : "All settings sections"}
+      >
+        {#if mobileIndexOpen}
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          <span>{activeSectionMeta.label}</span>
+        {:else}
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          <span>Settings</span>
+        {/if}
+      </button>
+      <h2 id="settings-title" class="settings-title hidden sm:block">Settings</h2>
+    </div>
+
     <div class="settings-search">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
         <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
       </svg>
       <input
@@ -1164,206 +1240,343 @@
         placeholder="Search settings…"
         aria-label="Search settings"
       />
-      <kbd class="hidden sm:inline">⌘,</kbd>
+      {#if settingsQuery}
+        <button
+          type="button"
+          class="settings-search__clear"
+          onclick={() => { settingsQuery = ""; searchInput?.focus(); }}
+          aria-label="Clear search"
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      {:else}
+        <kbd class="hidden sm:inline-flex">⌘K</kbd>
+      {/if}
     </div>
-    <button type="button" onclick={closeDrawer} class="settings-close" aria-label="Close settings">Esc</button>
+
+    <button type="button" onclick={() => closeDrawer()} class="settings-close" aria-label="Close settings" title="Close (Esc)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M18 6 6 18M6 6l12 12"/>
+      </svg>
+    </button>
   </header>
 
-  <div class="settings-layout grid flex-1 min-h-0 overflow-hidden">
-    <nav aria-label="Settings sections" class="settings-nav flex gap-1 overflow-x-auto border-b border-line p-2 sm:flex-col sm:border-b-0 sm:border-r">
-      {#each visibleSections as section}
-        <button
-          type="button"
-          onclick={() => (activeSection = section.id)}
-          aria-current={activeSection === section.id ? "page" : undefined}
-          class="settings-nav-item min-w-max px-3 py-2 text-left sm:min-w-0"
-          class:is-active={activeSection === section.id}
-        >
-          <span class="block text-sm font-medium">{section.label}</span>
-          <span class="hidden text-xs text-fg-mut sm:block">{section.hint}</span>
-        </button>
-      {/each}
-      {#if visibleSections.length === 0}<p class="px-2 py-3 text-xs text-fg-mut">No settings match.</p>{/if}
-    </nav>
-
-    <div class="settings-content min-h-0 max-h-full overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:thin] p-4 sm:p-5" data-settings-scroll>
-      <div class="space-y-4" hidden={activeSection !== "general"}>
-    <TokenUsage {open} />
-    <WebPlatform />
-    <IosWidgetsPanel {open} />
-    {#if identityEmail}
-      <div>
-        <span class="block text-xs font-medium text-fg-mut mb-1.5">Signed in</span>
-        <div class="w-full rounded-md bg-bg border border-line text-fg text-sm font-mono px-3 py-2.5 min-h-[44px] flex items-center truncate" title={identityEmail}>
-          {identityEmail}
-        </div>
-      </div>
-    {/if}
-
-    <div>
-      <label for="drawer-model" class="block text-xs font-medium text-fg-mut mb-1.5">Model</label>
-      <select
-        id="drawer-model"
-        bind:value={modelState.current}
-        onchange={onModelChange}
-        class="w-full rounded-md bg-bg border border-line text-fg text-base sm:text-sm px-3 py-2.5 min-h-[44px] focus:outline-none focus:border-brand/60 focus:ring-1 focus:ring-brand/40"
-      >
-        {#each allModels as m (m.id)}
-          <option value={m.id} data-reasoning={m.reasoning ? "1" : ""}>
-            {shortName(m.label || m.id)}
-          </option>
-        {/each}
-      </select>
-
-      <div class="mt-2">
-        <input
-          type="search"
-          placeholder="Search models"
-          aria-label="Search models"
-          autocomplete="off"
-          value={modelSearch}
-          oninput={onModelSearchInput}
-          class="w-full rounded-md bg-bg border border-line text-fg text-sm px-3 py-2 min-h-[40px] focus:outline-none focus:border-brand/60 focus:ring-1 focus:ring-brand/40"
-        />
-        <div class="mt-1.5 grid gap-1" aria-live="polite">
-          {#if modelSearchMsg}
-            <div class="text-xs text-fg-mut px-1">{modelSearchMsg}</div>
+  <div class="settings-layout" class:is-mobile-index={mobileIndexOpen}>
+    <aside class="settings-sidebar">
+      <nav aria-label="Settings sections" class="settings-nav">
+        {#each sectionGroups as group}
+          {@const groupItems = visibleSections.filter((s) => s.group === group.id)}
+          {#if groupItems.length > 0}
+            <div class="settings-nav-group">
+              <div class="settings-nav-group__label">{group.label}</div>
+              <div class="settings-nav-group__list">
+                {#each groupItems as section (section.id)}
+                  {@const badge = sectionBadge(section.id)}
+                  <button
+                    type="button"
+                    onclick={() => selectSection(section.id)}
+                    aria-current={activeSection === section.id ? "page" : undefined}
+                    class="settings-nav-item"
+                    class:is-active={activeSection === section.id}
+                  >
+                    <span class="settings-nav-icon" aria-hidden="true">
+                      {#if section.id === "general"}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+                      {:else if section.id === "capabilities"}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+                      {:else if section.id === "artifacts"}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                      {:else if section.id === "recipes"}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                      {:else if section.id === "skills"}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2Z"/></svg>
+                      {:else if section.id === "jobs"}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                      {:else if section.id === "starters"}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                      {:else if section.id === "computers"}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                      {:else}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                      {/if}
+                    </span>
+                    <span class="settings-nav-label">{section.label}</span>
+                    {#if badge}
+                      <span class="settings-nav-badge">{badge}</span>
+                    {/if}
+                    <svg class="settings-nav-chevron sm:hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                  </button>
+                {/each}
+              </div>
+            </div>
           {/if}
-          {#each modelSearchResults as m (m.id)}
-            <button
-              type="button"
-              onclick={() => chooseFromCatalog(m)}
-              class="w-full text-left rounded-md border border-line bg-bg px-3 py-2 text-sm text-fg hover:border-brand/60"
-            >
-              {m.label && m.label !== m.id ? `${m.label} · ${m.id}` : m.id}
-            </button>
-          {/each}
+        {/each}
+        {#if visibleSections.length === 0}
+          <p class="px-3 py-4 text-xs text-fg-mut">No settings match "{settingsQuery}".</p>
+        {/if}
+      </nav>
+
+      <footer class="settings-sidebar-footer">
+        {#if identityEmail}
+          <div class="settings-identity-pill" title={identityEmail}>
+            <span class="settings-identity-avatar" aria-hidden="true">{identityEmail.slice(0, 1).toUpperCase()}</span>
+            <span class="truncate text-xs text-fg-mut">{identityEmail}</span>
+          </div>
+        {/if}
+        <div class="flex items-center justify-between gap-2">
+          <a
+            href="https://github.com/acoyfellow/my-ax"
+            target="_blank"
+            rel="noopener"
+            class="inline-flex min-h-6 items-center gap-1.5 text-[11.5px] text-fg-mut hover:text-fg transition-colors"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.9 1.3 1.9 1.3 1.1 1.9 2.9 1.3 3.6 1 .1-.8.4-1.4.8-1.7-2.7-.3-5.5-1.3-5.5-6 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.7 1.7.2 2.9.1 3.2.8.9 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/>
+            </svg>
+            <span>github.com/acoyfellow/my-ax</span>
+          </a>
         </div>
-      </div>
-    </div>
+      </footer>
+    </aside>
 
-    {#if selectedSupportsReasoning}
-      <div>
-        <label class="block text-xs font-medium text-fg-mut mb-1.5">
-          Reasoning effort
-        </label>
-        <div class="grid grid-cols-3 gap-1 rounded-md bg-bg border border-line p-1">
-          {#each ["low", "medium", "high"] as v}
-            <button
-              type="button"
-              onclick={() => pickReasoning(v as Reasoning)}
-              data-active={modelState.reasoning === v ? "1" : "0"}
-              class="py-1.5 rounded-[6px] border border-transparent text-xs font-medium text-fg-mut hover:text-fg data-[active='1']:bg-bg data-[active='1']:border-line data-[active='1']:text-fg transition-colors"
-            >
-              {v}
-            </button>
-          {/each}
-        </div>
-      </div>
-    {/if}
-
-    <section class="rounded-md border border-line bg-bg px-3 py-3">
-      <label for="owner-instructions" class="block text-xs font-medium text-fg-mut mb-1.5">Default instructions</label>
-      <textarea
-        id="owner-instructions"
-        maxlength="4000"
-        rows="6"
-        bind:value={ownerInstructions}
-        oninput={() => { ownerInstructionsRevision += 1; ownerInstructionsStatus = "Not saved"; }}
-        class="w-full resize-y rounded-md bg-bg border border-line text-fg text-sm px-3 py-2.5 focus:outline-none focus:border-brand/60 focus:ring-1 focus:ring-brand/40"
-      ></textarea>
-      <p class="mt-2 text-xs text-fg-mut">Applies to every chat from its next reply. Safety rules stay fixed.</p>
-      <div class="mt-3 flex gap-2">
-        <button type="button" onclick={saveOwnerInstructions} class="rounded-[7px] bg-fg text-bg text-xs font-medium px-3 h-8 hover:opacity-90 transition-opacity">Save instructions</button>
-        <button type="button" onclick={resetOwnerInstructions} class="rounded-md border border-line text-sm px-3 py-2 hover:border-brand/60">Reset to default</button>
-      </div>
-      {#if ownerInstructionsStatus}<p class="mt-2 text-xs text-fg-mut" aria-live="polite">{ownerInstructionsStatus}</p>{/if}
-    </section>
-
-    {#if showInstall}
-      <section class="rounded-md border border-line bg-bg px-3 py-3">
-        <span class="block text-xs font-medium text-fg-mut mb-1.5">App</span>
-        {#if installPromptEvent}
-          <button
-            type="button"
-            onclick={installPwa}
-            class="w-full rounded-[7px] bg-fg text-bg text-xs font-medium px-3 py-2 hover:opacity-90 transition-opacity"
-          >
-            Install my · ax
-          </button>
-        {/if}
-        {#if installHelp}
-          <p class="mt-2 text-xs text-fg-mut">{installHelp}</p>
-        {/if}
-      </section>
-    {/if}
-
-    <section class="rounded-md border border-line bg-bg px-3 py-3">
-      <span class="block text-xs font-medium text-fg-mut mb-1.5">Notifications</span>
-      <div class="grid gap-2 sm:grid-cols-2">
-        <button
-          type="button"
-          onclick={() => enablePush(pushNeedsRelink)}
-          disabled={pushState === "enabled" || pushState === "unsupported"}
-          class="rounded-md border border-line px-3 py-2 text-sm hover:border-brand/60 disabled:opacity-50"
-        >
-          {pushState === "enabled"
-            ? "Push enabled"
-            : pushState === "denied"
-              ? "Notifications blocked"
-              : pushNeedsRelink
-                ? "Relink push"
-                : "Enable push"}
-        </button>
-        {#if pushState === "enabled"}
-          <button
-            type="button"
-            onclick={testPush}
-            class="rounded-md border border-line px-3 py-2 text-sm hover:border-brand/60"
-          >
-            Send test push
-          </button>
-          <button
-            type="button"
-            onclick={() => enablePush(true)}
-            class="rounded-md border border-line px-3 py-2 text-sm text-fg-mut hover:border-brand/60 hover:text-fg"
-          >
-            Relink push
-          </button>
-        {/if}
-      </div>
-      <p class="mt-2 text-xs text-fg-mut">{pushStatus}</p>
-    </section>
-
-      </div>
-
-      <div hidden={activeSection !== "capabilities"} class="space-y-4">
-        <header>
-          <h3 class="text-sm font-semibold text-fg">Agent tools</h3>
-          <p class="mt-1 text-xs leading-relaxed text-fg-mut">Tools, not keys.</p>
+    <div class="settings-content" data-settings-scroll>
+      <div class="settings-pane" hidden={activeSection !== "general"}>
+        <header class="settings-pane-header">
+          <h3 class="settings-pane-title">General</h3>
+          <p class="settings-pane-subtitle">Appearance, default model, notifications, and device behavior.</p>
         </header>
-        <div class="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(15rem,1fr))]">
+
+        <section class="settings-group">
+          <h4 class="settings-group-label">Appearance</h4>
+          <div class="settings-card">
+            <div class="settings-row settings-row--mobile-stack">
+              <div class="min-w-0 flex-1">
+                <span class="block text-[13.5px] font-medium text-fg">Theme</span>
+                <span class="settings-desc">Match your OS or lock light or dark mode.</span>
+              </div>
+              <div class="settings-segmented" role="group" aria-label="Theme preference" data-theme={themeState.pref}>
+                {#each ([
+                  { id: "system", label: "System" },
+                  { id: "light", label: "Light" },
+                  { id: "dark", label: "Dark" },
+                ] as const) as opt}
+                  <button
+                    type="button"
+                    onclick={() => setThemePref(opt.id)}
+                    aria-pressed={themeState.pref === opt.id}
+                    class="settings-segmented__btn"
+                    class:is-active={themeState.pref === opt.id}
+                  >
+                    {opt.label}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-group">
+          <h4 class="settings-group-label">Agent &amp; model</h4>
+          <div class="settings-card">
+            <div class="settings-row settings-row--stack">
+              <div class="flex items-center justify-between gap-2 w-full">
+                <label for="drawer-model" class="text-[13.5px] font-medium text-fg">Default model</label>
+                <button
+                  type="button"
+                  class="settings-link-btn"
+                  onclick={() => { modelSearchExpanded = !modelSearchExpanded; }}
+                >
+                  {modelSearchExpanded ? "Hide catalog search" : "Search full catalog"}
+                </button>
+              </div>
+              <select
+                id="drawer-model"
+                bind:value={modelState.current}
+                onchange={onModelChange}
+                class="settings-field"
+              >
+                {#each allModels as m (m.id)}
+                  <option value={m.id} data-reasoning={m.reasoning ? "1" : ""}>
+                    {shortName(m.label || m.id)}
+                  </option>
+                {/each}
+              </select>
+
+              <div class="w-full" hidden={!modelSearchExpanded && !modelSearch && modelSearchResults.length === 0}>
+                <input
+                  type="search"
+                  placeholder="Search models"
+                  aria-label="Search models"
+                  autocomplete="off"
+                  value={modelSearch}
+                  oninput={onModelSearchInput}
+                  class="settings-field mt-2"
+                />
+                <div class="mt-1.5 grid gap-1" aria-live="polite">
+                  {#if modelSearchMsg}
+                    <div class="text-xs text-fg-mut px-1">{modelSearchMsg}</div>
+                  {/if}
+                  {#each modelSearchResults as m (m.id)}
+                    <button
+                      type="button"
+                      onclick={() => chooseFromCatalog(m)}
+                      class="w-full text-left rounded-lg border border-line bg-bg-alt px-3 py-2 text-xs text-fg hover:border-brand/60 transition-colors"
+                    >
+                      {m.label && m.label !== m.id ? `${m.label} · ${m.id}` : m.id}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            </div>
+
+            {#if selectedSupportsReasoning}
+              <div class="settings-row settings-row--mobile-stack">
+                <div class="min-w-0 flex-1">
+                  <span class="block text-[13.5px] font-medium text-fg">Reasoning effort</span>
+                  <span class="settings-desc">Higher effort thinks longer before replying.</span>
+                </div>
+                <div class="settings-segmented" role="group" aria-label="Reasoning effort">
+                  {#each (["low", "medium", "high"] as const) as v}
+                    <button
+                      type="button"
+                      onclick={() => pickReasoning(v as Reasoning)}
+                      data-active={modelState.reasoning === v ? "1" : "0"}
+                      aria-pressed={modelState.reasoning === v}
+                      class="settings-segmented__btn capitalize"
+                      class:is-active={modelState.reasoning === v}
+                    >
+                      {v}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+
+            <details class="settings-inner-disclosure" open={queryMatchesInstructions || Boolean(ownerInstructionsStatus)}>
+              <summary class="settings-inner-summary">
+                <div class="min-w-0 flex-1">
+                  <span class="block text-[13.5px] font-medium text-fg">Default instructions</span>
+                  <span class="block text-xs text-fg-mut mt-0.5">Applied to every new reply across chats.</span>
+                </div>
+                <span class="settings-status-pill">{ownerInstructions.trim() ? "Custom" : "Default"}</span>
+                <svg class="settings-disclosure-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="px-4 pb-4 pt-1 space-y-2.5">
+                <label for="owner-instructions" class="sr-only">Default instructions</label>
+                <textarea
+                  id="owner-instructions"
+                  maxlength="4000"
+                  rows="5"
+                  bind:value={ownerInstructions}
+                  oninput={() => { ownerInstructionsRevision += 1; ownerInstructionsStatus = "Not saved"; }}
+                  class="settings-textarea"
+                  placeholder="How should My AX respond by default?"
+                ></textarea>
+                <p class="text-xs text-fg-mut">Applies to every chat from its next reply. Safety rules stay fixed.</p>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" onclick={saveOwnerInstructions} class="settings-btn-primary">Save instructions</button>
+                  <button type="button" onclick={resetOwnerInstructions} class="job-action-button hover:border-brand/60">Reset to default</button>
+                  {#if ownerInstructionsStatus}<span class="text-xs text-fg-mut" aria-live="polite">{ownerInstructionsStatus}</span>{/if}
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <section class="settings-group">
+          <h4 class="settings-group-label">Notifications &amp; app</h4>
+          <div class="settings-card">
+            <div class="settings-row settings-row--mobile-stack">
+              <div class="min-w-0 flex-1">
+                <span class="block text-[13.5px] font-medium text-fg">Push notifications</span>
+                <span class="settings-desc">{pushStatus || "Get alerted when runs finish or need a decision."}</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                {#if pushState === "denied" || pushState === "unsupported"}
+                  <span class="settings-blocked-pill" class:is-warn={pushState === "denied"} role="status">
+                    {#if pushState === "denied"}
+                      <span class="settings-status-dot" aria-hidden="true"></span>
+                      <span>Blocked</span>
+                    {:else}
+                      <span>Not supported</span>
+                    {/if}
+                  </span>
+                {:else}
+                  <button
+                    type="button"
+                    onclick={() => enablePush(pushNeedsRelink)}
+                    disabled={pushState === "enabled"}
+                    class="job-action-button hover:border-brand/60 disabled:opacity-50"
+                  >
+                    {pushState === "enabled"
+                      ? "Push enabled"
+                      : pushNeedsRelink
+                        ? "Relink push"
+                        : "Enable push"}
+                  </button>
+                {/if}
+                {#if pushState === "enabled"}
+                  <button type="button" onclick={testPush} class="job-action-button hover:border-brand/60">Send test push</button>
+                  <button type="button" onclick={() => enablePush(true)} class="job-action-button text-fg-mut hover:border-brand/60 hover:text-fg">Relink push</button>
+                {/if}
+              </div>
+            </div>
+
+            {#if showInstall}
+              <div class="settings-row settings-row--mobile-stack">
+                <div class="min-w-0 flex-1">
+                  <span class="block text-[13.5px] font-medium text-fg">Install app</span>
+                  {#if installHelp}
+                    <span class="settings-desc">{installHelp}</span>
+                  {/if}
+                </div>
+                {#if installPromptEvent}
+                  <button type="button" onclick={installPwa} class="settings-btn-primary">Install my · ax</button>
+                {:else}
+                  <span class="settings-blocked-pill">Web app</span>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        </section>
+
+        <section class="settings-group">
+          <h4 class="settings-group-label">Device &amp; usage</h4>
+          <div class="space-y-2.5">
+            <WebPlatform expanded={queryMatchesWebPlatform} />
+            <IosWidgetsPanel {open} expanded={queryMatchesIos} />
+            <TokenUsage {open} />
+          </div>
+        </section>
+      </div>
+
+      <div class="settings-pane" hidden={activeSection !== "capabilities"}>
+        <header class="settings-pane-header">
+          <h3 class="settings-pane-title">Agent tools</h3>
+          <p class="settings-pane-subtitle">Tools, not keys. Every capability has a clear boundary.</p>
+        </header>
+        <div class="grid gap-3 sm:grid-cols-2">
           {#each capabilityGroups as group}
-            <section class="flex flex-col rounded-lg border border-line bg-bg p-3">
-              <div>
-                <h4 class="text-xs font-semibold text-fg">{group.title}</h4>
-                <p class="mt-0.5 text-xs text-fg-mut">{group.summary}</p>
+            <section class="flex flex-col rounded-xl border border-line bg-bg p-3.5">
+              <div class="flex items-baseline justify-between gap-2">
+                <h4 class="text-[13px] font-semibold text-fg">{group.title}</h4>
+                <span class="text-[11px] text-fg-mut">{group.summary}</span>
               </div>
               <ul class="mt-3 grid gap-2">
                 {#each group.items as item}
-                  <li class="rounded-md border border-line/60 bg-bg-alt/40 px-2.5 py-2">
+                  <li class="rounded-lg border border-line/60 bg-bg-alt/50 px-3 py-2">
                     <strong class="block text-xs font-medium text-fg">{item.name}</strong>
-                    <code class="mt-0.5 block break-words font-mono text-[10px] leading-snug text-brand">{item.tools}</code>
-                    <p class="mt-1 text-[11px] leading-snug text-fg-mut">{item.description}</p>
+                    <code class="mt-0.5 block break-words font-mono text-[10.5px] leading-snug text-brand">{item.tools}</code>
+                    <p class="mt-1 text-[11.5px] leading-snug text-fg-mut">{item.description}</p>
                   </li>
                 {/each}
               </ul>
             </section>
           {/each}
         </div>
-        <section class="rounded-lg border border-line bg-bg px-3 py-3">
-          <h4 class="text-xs font-semibold text-fg">Boundaries</h4>
-          <ul class="mt-2 grid gap-1.5 text-[11px] leading-relaxed text-fg-mut sm:grid-cols-2">
+        <section class="rounded-xl border border-line bg-bg p-3.5">
+          <h4 class="text-[13px] font-semibold text-fg">Boundaries</h4>
+          <ul class="mt-2 grid gap-1.5 text-xs leading-relaxed text-fg-mut sm:grid-cols-2">
             <li>Files are shared across chats.</li>
             <li>The browser has no cookies.</li>
             <li>Machines use their own accounts.</li>
@@ -1373,27 +1586,40 @@
         </section>
       </div>
 
-      <div hidden={activeSection !== "computers"} class="space-y-4">
-        <header class="flex items-start justify-between gap-3">
-          <div><h3 class="text-sm font-semibold text-fg">Computers</h3><p class="mt-1 text-xs leading-relaxed text-fg-mut">Private desktops. Ask the agent for one.</p></div>
-          <button type="button" onclick={createComputer} class="job-action-button shrink-0 hover:border-brand/60">New</button>
-          <button type="button" onclick={refreshComputers} class="job-action-button shrink-0 hover:border-brand/60" disabled={computersLoading}>Refresh</button>
+      <div class="settings-pane" hidden={activeSection !== "computers"}>
+        <header class="settings-pane-header flex items-start justify-between gap-3">
+          <div>
+            <h3 class="settings-pane-title">Computers</h3>
+            <p class="settings-pane-subtitle">Private desktops. Ask the agent for one or spin up a fresh one here.</p>
+          </div>
+          <div class="flex shrink-0 gap-1.5">
+            <button type="button" onclick={createComputer} class="settings-btn-primary">New</button>
+            <button type="button" onclick={refreshComputers} class="job-action-button hover:border-brand/60" disabled={computersLoading}>Refresh</button>
+          </div>
         </header>
         {#if computersLoading && computers.length === 0}
           <p class="text-xs text-fg-mut">Loading computers…</p>
         {:else if computers.length === 0}
-          <section class="rounded-lg border border-dashed border-line bg-bg p-5 text-center"><strong class="block text-sm text-fg">No computers yet</strong><p class="mt-1 text-xs text-fg-mut">Ask: “make me a computer”.</p></section>
+          <section class="settings-empty">
+            <strong class="block text-sm font-medium text-fg">No computers yet</strong>
+            <p class="mt-1 text-xs text-fg-mut">Ask the agent: “make me a computer”, or click New above.</p>
+          </section>
         {:else}
           <div class="grid gap-3">
             {#each computers as computer (computer.computer_id)}
-              <section class="overflow-hidden rounded-lg border border-line bg-elev">
+              <section class="overflow-hidden rounded-xl border border-line bg-bg">
                 {#if open && activeSection === "computers"}
                   <iframe title={computer.computer_id} src={"/api/computers/" + computer.computer_id + "/screen/"} class="h-56 w-full border-0 bg-black"></iframe>
                 {/if}
-                <div class="flex items-center gap-2 p-3"><div class="min-w-0 flex-1"><strong class="block truncate text-sm text-fg">{computer.title || computer.computer_id}</strong><span class="mt-1 block truncate text-[11px] text-fg-mut">{computer.computer_id} · {computer.backup_id ? "files saved" : "not saved yet"}</span></div>
+                <div class="flex flex-wrap items-center gap-2 p-3.5">
+                  <div class="min-w-0 flex-1">
+                    <strong class="block truncate text-sm text-fg">{computer.title || computer.computer_id}</strong>
+                    <span class="mt-0.5 block truncate text-[11px] font-mono text-fg-mut">{computer.computer_id} · {computer.backup_id ? "files saved" : "not saved yet"}</span>
+                  </div>
                   <button type="button" class="job-action-button hover:border-brand/60" onclick={() => snapshotComputer(computer)}>Save files</button>
                   <button type="button" class="job-action-button hover:border-brand/60" onclick={() => renameComputer(computer)}>Rename</button>
-                  <button type="button" class="job-action-button text-fg-mut hover:border-red-500/60 hover:text-red-500" onclick={() => deleteComputer(computer)}>Delete</button></div>
+                  <button type="button" class="job-action-button text-fg-mut hover:border-red-500/60 hover:text-red-500" onclick={() => deleteComputer(computer)}>Delete</button>
+                </div>
               </section>
             {/each}
           </div>
@@ -1401,19 +1627,25 @@
         {#if computerStatus}<p class="text-xs text-fg-mut" role="status" aria-live="polite">{computerStatus}</p>{/if}
       </div>
 
-      <div hidden={activeSection !== "artifacts"} class="space-y-4">
-        <header class="flex items-start justify-between gap-3">
-          <div><h3 class="text-sm font-semibold text-fg">Widget Library</h3><p class="mt-1 text-xs leading-relaxed text-fg-mut">Widgets from your chats. They stay if the chat is gone.</p></div>
+      <div class="settings-pane" hidden={activeSection !== "artifacts"}>
+        <header class="settings-pane-header flex items-start justify-between gap-3">
+          <div>
+            <h3 class="settings-pane-title">Widget Library</h3>
+            <p class="settings-pane-subtitle">Widgets from your chats. They stay even if the chat is gone.</p>
+          </div>
           <button type="button" onclick={refreshArtifacts} class="job-action-button shrink-0 hover:border-brand/60" disabled={artifactsLoading}>Refresh</button>
         </header>
         {#if artifactsLoading && artifacts.length === 0}
           <p class="text-xs text-fg-mut">Loading widgets…</p>
         {:else if visibleArtifacts.length === 0}
-          <section class="rounded-lg border border-dashed border-line bg-bg p-5 text-center"><strong class="block text-sm text-fg">No widgets yet</strong><p class="mt-1 text-xs text-fg-mut">Ask for a dashboard or a form.</p></section>
+          <section class="settings-empty">
+            <strong class="block text-sm font-medium text-fg">No widgets yet</strong>
+            <p class="mt-1 text-xs text-fg-mut">Ask the agent for a dashboard, tracker, or interactive form.</p>
+          </section>
         {:else}
           <div class="grid gap-3 sm:grid-cols-2">
             {#each visibleArtifacts as artifact (artifact.id)}
-              <article class="overflow-hidden rounded-lg border border-line bg-bg">
+              <article class="overflow-hidden rounded-xl border border-line bg-bg">
                 <button type="button" class="block w-full text-left" onclick={() => openArtifact(artifact)} aria-label={"Open " + artifact.title}>
                   {#if open && activeSection === "artifacts"}
                     <iframe title={artifact.title + " preview"} src={artifactPreviewUrl(artifact, true)} loading="lazy" tabindex="-1" class="pointer-events-none h-36 w-full border-0 bg-black"></iframe>
@@ -1422,7 +1654,7 @@
                   {/if}
                   <div class="p-3"><strong class="block truncate text-sm text-fg">{artifact.title}</strong><span class="mt-1 block text-[11px] text-fg-mut">{artifact.kind} · {new Date(artifact.updatedAt || artifact.createdAt).toLocaleDateString()}</span></div>
                 </button>
-                <div class="flex flex-wrap justify-end gap-1.5 border-t border-line p-2">
+                <div class="flex flex-wrap justify-end gap-1.5 border-t border-line p-2.5">
                   {#if deskArtifactId === artifact.id}
                     <span class="job-action-button border-brand/60 text-brand">On the desk</span>
                   {:else}
@@ -1442,43 +1674,52 @@
         {#if artifactStatus}<p class="text-xs text-fg-mut" role="status" aria-live="polite">{artifactStatus}</p>{/if}
       </div>
 
-      <div hidden={activeSection !== "skills"} class="space-y-4">
+      <div class="settings-pane" hidden={activeSection !== "skills"}>
+        <header class="settings-pane-header">
+          <h3 class="settings-pane-title">Skills &amp; commands</h3>
+          <p class="settings-pane-subtitle">Configure your <code>/</code> menu and reusable prompt skills.</p>
+        </header>
         <SkillsPanel request={skillsMode} />
       </div>
 
-      <div hidden={activeSection !== "recipes"} class="space-y-4">
-        <section class="rounded-lg border border-line bg-bg px-3 py-3 sm:px-4">
-          <span class="block text-xs font-medium text-fg-mut mb-1.5">Reusable tools</span>
-          <p class="mb-3 text-xs text-fg-mut">
-            Saved <code>work_code</code> the agent can rerun. Each run leaves a receipt.
-          </p>
-          <fieldset class="mb-3 rounded-lg border border-line bg-bg-alt/40 p-3" disabled={recipePreferenceBusy}>
-            <legend class="px-1 text-xs font-semibold text-fg">New tools</legend>
-            <label class="mt-2 flex min-h-[44px] cursor-pointer items-start gap-3 rounded-md p-2 hover:bg-surface-2/60">
-              <input type="radio" name="reusable-tool-approval-mode" value="review" checked={recipeApprovalMode === "review"} onchange={() => setRecipeApprovalMode("review")} class="mt-1" />
-              <span><strong class="block text-xs text-fg">Review first</strong><span class="mt-0.5 block text-[11px] leading-relaxed text-fg-mut">Pending until you approve.</span></span>
-            </label>
-            <label class="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-md p-2 hover:bg-surface-2/60">
-              <input type="radio" name="reusable-tool-approval-mode" value="auto" checked={recipeApprovalMode === "auto"} onchange={() => setRecipeApprovalMode("auto")} class="mt-1" />
-              <span><strong class="block text-xs text-fg">Auto-enable</strong><span class="mt-0.5 block text-[11px] leading-relaxed text-fg-mut">Usable at once. Machine code still waits.</span></span>
-            </label>
+      <div class="settings-pane" hidden={activeSection !== "recipes"}>
+        <header class="settings-pane-header">
+          <h3 class="settings-pane-title">Reusable tools</h3>
+          <p class="settings-pane-subtitle">Saved <code>work_code</code> the agent can rerun. Each run leaves a receipt.</p>
+        </header>
+
+        <section class="rounded-xl border border-line bg-bg p-4">
+          <span class="sr-only">Reusable tools</span>
+          <fieldset class="mb-3.5" disabled={recipePreferenceBusy}>
+            <legend class="text-xs font-semibold text-fg mb-2">Approval for new tools</legend>
+            <div class="grid gap-2 sm:grid-cols-2">
+              <label class="settings-radio-card" class:is-selected={recipeApprovalMode === "review"}>
+                <input type="radio" name="reusable-tool-approval-mode" value="review" checked={recipeApprovalMode === "review"} onchange={() => setRecipeApprovalMode("review")} class="settings-radio-dot" />
+                <span><strong class="block text-xs font-medium text-fg">Review first</strong><span class="mt-0.5 block text-[11.5px] leading-relaxed text-fg-mut">Pending until you approve.</span></span>
+              </label>
+              <label class="settings-radio-card" class:is-selected={recipeApprovalMode === "auto"}>
+                <input type="radio" name="reusable-tool-approval-mode" value="auto" checked={recipeApprovalMode === "auto"} onchange={() => setRecipeApprovalMode("auto")} class="settings-radio-dot" />
+                <span><strong class="block text-xs font-medium text-fg">Auto-enable</strong><span class="mt-0.5 block text-[11.5px] leading-relaxed text-fg-mut">Usable at once. Machine code still waits.</span></span>
+              </label>
+            </div>
           </fieldset>
-          <div class="grid gap-2">
+
+          <div class="grid gap-2.5">
             {#if recipes.length === 0}
-              <p class="text-xs text-fg-mut">None yet.</p>
+              <p class="rounded-lg border border-dashed border-line bg-bg-alt/40 p-4 text-center text-xs text-fg-mut">None yet.</p>
             {:else}
               {#each recipes as recipe (recipe.id)}
-                <article id={`reusable-tool-${recipe.id}`} class="rounded-lg border border-line bg-bg-alt/40 p-3 text-xs">
+                <article id={`reusable-tool-${recipe.id}`} class="rounded-xl border border-line bg-bg-alt/40 p-3.5 text-xs">
                   <div class="flex min-w-0 items-start justify-between gap-3">
                     <div class="min-w-0">
                       <strong class="break-words text-sm text-fg">{recipe.name}</strong>
                       <p class="mt-1 text-fg-mut line-clamp-2">{recipe.description}</p>
                     </div>
-                    <span class="shrink-0 rounded-full bg-surface-2 px-2 py-1 text-xs font-medium text-fg-mut">{recipe.status === "pending" ? "Pending" : recipe.status === "enabled" ? "Enabled" : "Disabled"}</span>
+                    <span class="shrink-0 rounded-full bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-fg-mut">{recipe.status === "pending" ? "Pending" : recipe.status === "enabled" ? "Enabled" : "Disabled"}</span>
                   </div>
                   <div class="mt-2 flex flex-wrap gap-1" aria-label={`Capabilities for ${recipe.name}`}>
                     {#each recipe.capabilities as capability}
-                      <code class="rounded-full bg-bg px-2 py-1 text-[10px] text-brand">{capability}</code>
+                      <code class="rounded-full bg-bg px-2 py-0.5 text-[10.5px] text-brand border border-line/60">{capability}</code>
                     {/each}
                   </div>
                   {#if recipe.status === "pending"}
@@ -1501,168 +1742,216 @@
           <p class="mt-2 text-xs text-fg-mut" role="status" aria-live="polite">{recipeStatusText}</p>
         </section>
 
-        <section class="rounded-lg border border-line bg-bg px-3 py-3 sm:px-4">
-          <span class="block text-xs font-medium text-fg-mut mb-1.5">Starter reusable tools</span>
-          <p class="mb-3 text-xs text-fg-mut">Copy one to start. Copies start pending.</p>
-          <div class="grid gap-2 sm:grid-cols-2">
+        <details class="settings-disclosure-card">
+          <summary class="settings-disclosure-summary">
+            <div class="min-w-0 flex-1">
+              <span class="block text-[13.5px] font-medium text-fg">Starter reusable tools</span>
+              <span class="block text-xs text-fg-mut">Copy one to start. Copies start pending.</span>
+            </div>
+            <span class="settings-status-pill">{recipeTemplates.length}</span>
+            <svg class="settings-disclosure-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="border-t border-line p-3.5 grid gap-2 sm:grid-cols-2">
             {#each recipeTemplates as template}
-              <button type="button" onclick={() => useRecipeTemplate(template)} class="rounded-lg border border-line bg-bg-alt/40 p-3 text-left hover:border-brand/60">
+              <button type="button" onclick={() => useRecipeTemplate(template)} class="rounded-lg border border-line bg-bg-alt/40 p-3 text-left hover:border-brand/60 transition-colors">
                 <strong class="text-sm text-fg">{template.title}</strong>
                 <p class="mt-1 text-xs leading-relaxed text-fg-mut">{template.description}</p>
                 <div class="mt-2 flex flex-wrap gap-1">
-                  {#each template.capabilities as capability}<code class="rounded-full bg-bg px-2 py-1 text-[10px] text-brand">{capability}</code>{/each}
+                  {#each template.capabilities as capability}<code class="rounded-full bg-bg px-2 py-0.5 text-[10px] text-brand">{capability}</code>{/each}
                 </div>
               </button>
             {/each}
           </div>
-        </section>
+        </details>
 
-        <form onsubmit={submitRecipe} class="rounded-lg border border-line bg-bg px-3 py-3 sm:px-4 grid gap-2">
-          <div class="flex items-center justify-between gap-3">
-            <span class="block text-xs font-medium text-fg-mut">{editingRecipeId ? "Review reusable tool" : "Create reusable tool manually"}</span>
-            {#if editingRecipeId}<button type="button" onclick={resetRecipeForm} class="text-xs text-fg-mut hover:text-fg">Cancel edit</button>{/if}
-          </div>
-          <input type="text" maxlength={64} placeholder="name_like_this" bind:value={recipeName} class="w-full min-h-[44px] rounded-md bg-bg border border-line text-fg text-base sm:text-sm px-3 py-2 focus:outline-none focus:border-brand/60" />
-          <textarea rows={2} maxlength={500} placeholder="Description" bind:value={recipeDescription} class="w-full min-h-[64px] rounded-md bg-bg border border-line text-fg text-base sm:text-sm px-3 py-2 focus:outline-none focus:border-brand/60"></textarea>
-          <textarea rows={4} placeholder="return input;" bind:value={recipeCode} class="font-mono w-full min-h-[112px] rounded-md bg-bg border border-line text-fg text-sm px-3 py-2 focus:outline-none focus:border-brand/60"></textarea>
-          <textarea rows={3} placeholder="Input schema JSON" bind:value={recipeInputSchema} class="font-mono w-full min-h-[88px] rounded-md bg-bg border border-line text-fg text-xs px-3 py-2 focus:outline-none focus:border-brand/60"></textarea>
-          <textarea rows={2} placeholder="workspace.read" bind:value={recipeCapabilities} class="font-mono w-full min-h-[64px] rounded-md bg-bg border border-line text-fg text-xs px-3 py-2 focus:outline-none focus:border-brand/60"></textarea>
-          <button type="submit" class="min-h-[36px] rounded-[7px] bg-fg px-3 py-2 text-xs font-medium text-bg hover:opacity-90 transition-opacity">{editingRecipeId ? "Update reusable tool" : "Save pending reusable tool"}</button>
-        </form>
+        <details class="settings-disclosure-card" open={Boolean(editingRecipeId)}>
+          <summary class="settings-disclosure-summary">
+            <div class="min-w-0 flex-1">
+              <span class="block text-[13.5px] font-medium text-fg">{editingRecipeId ? "Review reusable tool" : "Create reusable tool manually"}</span>
+              <span class="block text-xs text-fg-mut">Write or edit custom JavaScript tools and schemas.</span>
+            </div>
+            <svg class="settings-disclosure-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <form onsubmit={submitRecipe} class="border-t border-line p-4 grid gap-3">
+            {#if editingRecipeId}
+              <div class="flex justify-end">
+                <button type="button" onclick={resetRecipeForm} class="job-action-button text-fg-mut hover:text-fg">Cancel edit</button>
+              </div>
+            {/if}
+            <label class="grid gap-1">
+              <span class="text-xs font-medium text-fg-mut">Tool name</span>
+              <input type="text" maxlength={64} placeholder="name_like_this" bind:value={recipeName} class="settings-field" />
+            </label>
+            <label class="grid gap-1">
+              <span class="text-xs font-medium text-fg-mut">Description</span>
+              <textarea rows={2} maxlength={500} placeholder="Description" bind:value={recipeDescription} class="settings-textarea"></textarea>
+            </label>
+            <label class="grid gap-1">
+              <span class="text-xs font-medium text-fg-mut">JavaScript code</span>
+              <textarea rows={4} placeholder="return input;" bind:value={recipeCode} class="settings-textarea font-mono text-xs"></textarea>
+            </label>
+            <label class="grid gap-1">
+              <span class="text-xs font-medium text-fg-mut">Input schema (JSON)</span>
+              <textarea rows={3} placeholder="Input schema JSON" bind:value={recipeInputSchema} class="settings-textarea font-mono text-xs"></textarea>
+            </label>
+            <label class="grid gap-1">
+              <span class="text-xs font-medium text-fg-mut">Capabilities (one per line)</span>
+              <textarea rows={2} placeholder="workspace.read" bind:value={recipeCapabilities} class="settings-textarea font-mono text-xs"></textarea>
+            </label>
+            <button type="submit" class="settings-btn-primary w-fit">{editingRecipeId ? "Update reusable tool" : "Save pending reusable tool"}</button>
+          </form>
+        </details>
       </div>
 
-      <div hidden={activeSection !== "jobs"}>
-    <section id="jobs" class="rounded-lg border border-line bg-bg px-3 py-3 sm:px-4">
-      <span class="block text-xs font-medium text-fg-mut mb-1.5">Recurring jobs</span>
-      <p class="mb-3 text-xs text-fg-mut">
-        Each run goes to a new thread, this thread, or one you pick.
-      </p>
-      <div class="grid gap-2">
-        {#if jobs.length === 0}
-          <p class="text-xs text-fg-mut">No recurring jobs yet.</p>
-        {:else}
-          {#each jobs as job (job.id)}
-            {@const lastRun = jobTimeLabel(job.last_run_at, "never run")}
-            {@const nextRun = job.status === "paused" ? "paused" : jobTimeLabel(job.next_run_at, "not scheduled")}
-            {@const health = classifyJobHealth(job)}
-            {@const result = health.label}
-            {@const state = job.status === "paused" ? "paused" : "active"}
-            {@const threadMode = job.thread_mode ?? "same_session"}
-            {@const isEditing = editingJobId === job.id}
-            <article class="rounded-lg border border-line bg-bg-alt/40 p-3 text-xs" data-job-item={job.id}>
-              <div class="flex min-w-0 items-start justify-between gap-3">
-                <strong class="min-w-0 break-words text-sm text-fg">{job.name}</strong>
-                <span class="shrink-0 rounded-full bg-surface-2 px-2 py-1 text-[10px] text-fg-mut">{cadenceLabel(job.cadence_secs)}</span>
-              </div>
-              <div class="mt-1 text-fg-mut line-clamp-2">{job.prompt}</div>
-              <div class="mt-2 grid gap-0.5 font-mono text-xs text-fg-mut">
-                <div>{state} · next {nextRun}</div>
-                <div data-job-destination={threadMode}>{THREAD_MODE_LABELS[threadMode]}</div>
-                <div data-job-result={jobResultAttr(health)} data-job-health={health.state} data-job-tone={health.tone}>last {lastRun} · {result}</div>
-              </div>
-              {#if !isEditing}
-                <div class="mt-3 flex flex-wrap justify-end gap-1.5" aria-label={`Actions for ${job.name}`}>
-                  <button type="button" onclick={() => openJobEdit(job)} aria-label={`Edit ${job.name}`} title="Edit" class="job-action-button hover:border-brand/60">Edit</button>
-                  <button type="button" onclick={() => runJob(job.id)} disabled={jobActionBusy[`${job.id}:run`]} aria-busy={jobActionBusy[`${job.id}:run`]} aria-label={`Run ${job.name} now`} title="Run now" class="job-action-button text-brand hover:border-brand/60 disabled:opacity-40">Run now</button>
-                  <button type="button" onclick={() => pauseJob(job)} disabled={jobActionBusy[`${job.id}:pause`]} aria-busy={jobActionBusy[`${job.id}:pause`]} aria-label={job.status === "paused" ? `Resume ${job.name}` : `Pause ${job.name}`} title={job.status === "paused" ? "Resume" : "Pause"} class="job-action-button hover:border-brand/60 disabled:opacity-40">{job.status === "paused" ? "Resume" : "Pause"}</button>
-                  <button type="button" onclick={() => deleteJob(job.id)} disabled={jobActionBusy[`${job.id}:delete`]} aria-busy={jobActionBusy[`${job.id}:delete`]} aria-label={`Delete ${job.name}`} title="Delete" class="job-action-button text-fg-mut hover:border-red-500/60 hover:text-red-500 disabled:opacity-40">Delete</button>
-                </div>
-              {:else}
-                <div class="mt-3 grid gap-2 border-t border-line pt-3" data-job-edit={job.id}>
-                  <label class="grid gap-1">
-                    <span class="text-xs font-medium text-fg-mut">Name</span>
-                    <input type="text" maxlength={200} bind:value={editName} class="w-full min-h-[40px] rounded-md bg-bg border border-line text-fg text-sm px-3 py-2 focus:outline-none focus:border-brand/60" />
-                  </label>
-                  <label class="grid gap-1">
-                    <span class="text-xs font-medium text-fg-mut">Prompt</span>
-                    <textarea rows={2} maxlength={4000} bind:value={editPrompt} class="w-full min-h-[64px] rounded-md bg-bg border border-line text-fg text-sm px-3 py-2 focus:outline-none focus:border-brand/60"></textarea>
-                  </label>
-                  <label class="grid gap-1">
-                    <span class="text-xs font-medium text-fg-mut">Cadence</span>
-                    <select bind:value={editCadence} class="w-full min-h-[40px] rounded-md bg-bg border border-line text-fg text-sm px-3 py-2">
-                      <option value="60">Every minute</option>
-                      <option value="300">Every 5 minutes</option>
-                      <option value="900">Every 15 minutes</option>
-                      <option value="3600">Every hour</option>
-                      <option value="86400">Every day</option>
-                    </select>
-                  </label>
-                  <label class="grid gap-1">
-                    <span class="text-xs font-medium text-fg-mut">Destination</span>
-                    <select bind:value={editThreadMode} class="w-full min-h-[40px] rounded-md bg-bg border border-line text-fg text-sm px-3 py-2" aria-label="Run destination">
-                      <option value="new_session_per_run">New thread</option>
-                      <option value="same_session">This thread</option>
-                      <option value="specific_session">Specific thread</option>
-                    </select>
-                  </label>
-                  {#if editThreadMode === "specific_session"}
-                    <label class="grid gap-1">
-                      <span class="text-xs font-medium text-fg-mut">Thread id</span>
-                      <input type="text" bind:value={editSpecificId} placeholder="Paste a thread id" aria-describedby={`edit-thread-help-${job.id}`} class="w-full min-h-[40px] rounded-md bg-bg border border-line text-fg text-sm px-3 py-2 font-mono focus:outline-none focus:border-brand/60" />
-                      <span id={`edit-thread-help-${job.id}`} class="text-xs text-fg-mut">Runs in this thread.</span>
-                    </label>
-                  {/if}
-                  <div class="flex flex-wrap justify-end gap-1.5">
-                    <button type="button" onclick={closeJobEdit} class="job-action-button text-fg-mut hover:border-line">Cancel</button>
-                    <button type="button" onclick={() => saveJobEdit(job)} disabled={jobActionBusy[`${job.id}:edit`]} aria-busy={jobActionBusy[`${job.id}:edit`]} class="job-action-button text-brand hover:border-brand/60 disabled:opacity-40">Save</button>
+      <div class="settings-pane" hidden={activeSection !== "jobs"}>
+        <header class="settings-pane-header">
+          <h3 class="settings-pane-title">Recurring jobs</h3>
+          <p class="settings-pane-subtitle">Each run goes to a new thread, this thread, or one you pick.</p>
+        </header>
+
+        <section id="jobs" class="space-y-3">
+          <div class="grid gap-2.5">
+            {#if jobs.length === 0}
+              <section class="settings-empty">
+                <strong class="block text-sm font-medium text-fg">No recurring jobs yet</strong>
+                <p class="mt-1 text-xs text-fg-mut">Schedule a recurring prompt below, or ask the agent to create one.</p>
+              </section>
+            {:else}
+              {#each jobs as job (job.id)}
+                {@const lastRun = jobTimeLabel(job.last_run_at, "never run")}
+                {@const nextRun = job.status === "paused" ? "paused" : jobTimeLabel(job.next_run_at, "not scheduled")}
+                {@const health = classifyJobHealth(job)}
+                {@const result = health.label}
+                {@const state = job.status === "paused" ? "paused" : "active"}
+                {@const threadMode = job.thread_mode ?? "same_session"}
+                {@const isEditing = editingJobId === job.id}
+                <article class="rounded-xl border border-line bg-bg p-3.5 text-xs" data-job-item={job.id}>
+                  <div class="flex min-w-0 items-start justify-between gap-3">
+                    <strong class="min-w-0 break-words text-sm text-fg">{job.name}</strong>
+                    <span class="shrink-0 rounded-full bg-surface-2 px-2.5 py-1 text-[10.5px] font-medium text-fg-mut">{cadenceLabel(job.cadence_secs)}</span>
                   </div>
-                  {#if editStatusText}<p class="text-[11px] text-red-500" role="alert">{editStatusText}</p>{/if}
-                </div>
-              {/if}
-            </article>
-          {/each}
-        {/if}
-      </div>
-      <form onsubmit={submitJob} class="mt-3 grid gap-2">
-        <input
-          type="text"
-          maxlength={200}
-          placeholder="Job name"
-          bind:value={jobName}
-          class="w-full min-h-[44px] rounded-md bg-bg border border-line text-fg text-base sm:text-sm px-3 py-2 focus:outline-none focus:border-brand/60"
-        />
-        <textarea
-          rows={2}
-          maxlength={4000}
-          placeholder="Prompt to run"
-          bind:value={jobPrompt}
-          class="w-full min-h-[72px] rounded-md bg-bg border border-line text-fg text-base sm:text-sm px-3 py-2 focus:outline-none focus:border-brand/60"
-        ></textarea>
-        <select bind:value={jobCadence} class="w-full min-h-[44px] rounded-md bg-bg border border-line text-fg text-base sm:text-sm px-3 py-2">
-          <option value="60">Every minute</option>
-          <option value="300">Every 5 minutes</option>
-          <option value="900">Every 15 minutes</option>
-          <option value="3600">Every hour</option>
-          <option value="86400">Every day</option>
-        </select>
-        <div class="grid gap-1">
-          <label for="job-destination" class="text-xs font-medium text-fg-mut">Destination</label>
-          <select id="job-destination" bind:value={jobThreadMode} class="w-full min-h-[44px] rounded-md bg-bg border border-line text-fg text-base sm:text-sm px-3 py-2">
-            <option value="new_session_per_run">New thread each run</option>
-            <option value="same_session">This thread</option>
-            <option value="specific_session">Specific thread…</option>
-          </select>
-          {#if jobThreadMode === "specific_session"}
-            <label for="job-specific-id" class="mt-1 text-xs font-medium text-fg-mut">Thread id</label>
-            <input id="job-specific-id" type="text" bind:value={jobSpecificId} placeholder="Paste a thread id" aria-describedby="job-specific-help" class="w-full min-h-[44px] rounded-md bg-bg border border-line text-fg text-base sm:text-sm px-3 py-2 font-mono focus:outline-none focus:border-brand/60" />
-            <span id="job-specific-help" class="text-xs text-fg-mut">Runs in this thread.</span>
-          {/if}
-        </div>
-        <button type="submit" class="min-h-[36px] rounded-[7px] bg-fg px-3 py-2 text-xs font-medium text-bg hover:opacity-90 transition-opacity" disabled={jobSubmitting}>{jobSubmitting ? "Adding…" : "Add recurring job"}</button>
-      </form>
-      <p class="mt-2 text-xs text-fg-mut" role="status" aria-live="polite">{jobsStatusText}</p>
-    </section>
+                  <div class="mt-1 text-fg-mut line-clamp-2">{job.prompt}</div>
+                  <div class="mt-2.5 grid gap-0.5 font-mono text-[11.5px] text-fg-mut">
+                    <div>{state} · next {nextRun}</div>
+                    <div data-job-destination={threadMode}>{THREAD_MODE_LABELS[threadMode]}</div>
+                    <div data-job-result={jobResultAttr(health)} data-job-health={health.state} data-job-tone={health.tone}>last {lastRun} · {result}</div>
+                  </div>
+                  {#if !isEditing}
+                    <div class="mt-3 flex flex-wrap justify-end gap-1.5" aria-label={`Actions for ${job.name}`}>
+                      <button type="button" onclick={() => openJobEdit(job)} aria-label={`Edit ${job.name}`} title="Edit" class="job-action-button hover:border-brand/60">Edit</button>
+                      <button type="button" onclick={() => runJob(job.id)} disabled={jobActionBusy[`${job.id}:run`]} aria-busy={jobActionBusy[`${job.id}:run`]} aria-label={`Run ${job.name} now`} title="Run now" class="job-action-button text-brand hover:border-brand/60 disabled:opacity-40">Run now</button>
+                      <button type="button" onclick={() => pauseJob(job)} disabled={jobActionBusy[`${job.id}:pause`]} aria-busy={jobActionBusy[`${job.id}:pause`]} aria-label={job.status === "paused" ? `Resume ${job.name}` : `Pause ${job.name}`} title={job.status === "paused" ? "Resume" : "Pause"} class="job-action-button hover:border-brand/60 disabled:opacity-40">{job.status === "paused" ? "Resume" : "Pause"}</button>
+                      <button type="button" onclick={() => deleteJob(job.id)} disabled={jobActionBusy[`${job.id}:delete`]} aria-busy={jobActionBusy[`${job.id}:delete`]} aria-label={`Delete ${job.name}`} title="Delete" class="job-action-button text-fg-mut hover:border-red-500/60 hover:text-red-500 disabled:opacity-40">Delete</button>
+                    </div>
+                  {:else}
+                    <div class="mt-3 grid gap-2.5 border-t border-line pt-3" data-job-edit={job.id}>
+                      <label class="grid gap-1">
+                        <span class="text-xs font-medium text-fg-mut">Name</span>
+                        <input type="text" maxlength={200} bind:value={editName} class="settings-field" />
+                      </label>
+                      <label class="grid gap-1">
+                        <span class="text-xs font-medium text-fg-mut">Prompt</span>
+                        <textarea rows={2} maxlength={4000} bind:value={editPrompt} class="settings-textarea"></textarea>
+                      </label>
+                      <div class="grid gap-2.5 sm:grid-cols-2">
+                        <label class="grid gap-1">
+                          <span class="text-xs font-medium text-fg-mut">Cadence</span>
+                          <select bind:value={editCadence} class="settings-field">
+                            <option value="60">Every minute</option>
+                            <option value="300">Every 5 minutes</option>
+                            <option value="900">Every 15 minutes</option>
+                            <option value="3600">Every hour</option>
+                            <option value="86400">Every day</option>
+                          </select>
+                        </label>
+                        <label class="grid gap-1">
+                          <span class="text-xs font-medium text-fg-mut">Destination</span>
+                          <select bind:value={editThreadMode} class="settings-field" aria-label="Run destination">
+                            <option value="new_session_per_run">New thread</option>
+                            <option value="same_session">This thread</option>
+                            <option value="specific_session">Specific thread</option>
+                          </select>
+                        </label>
+                      </div>
+                      {#if editThreadMode === "specific_session"}
+                        <label class="grid gap-1">
+                          <span class="text-xs font-medium text-fg-mut">Thread id</span>
+                          <input type="text" bind:value={editSpecificId} placeholder="Paste a thread id" aria-describedby={`edit-thread-help-${job.id}`} class="settings-field font-mono" />
+                          <span id={`edit-thread-help-${job.id}`} class="text-xs text-fg-mut">Runs in this thread.</span>
+                        </label>
+                      {/if}
+                      <div class="flex flex-wrap justify-end gap-1.5">
+                        <button type="button" onclick={closeJobEdit} class="job-action-button text-fg-mut hover:border-line">Cancel</button>
+                        <button type="button" onclick={() => saveJobEdit(job)} disabled={jobActionBusy[`${job.id}:edit`]} aria-busy={jobActionBusy[`${job.id}:edit`]} class="job-action-button text-brand hover:border-brand/60 disabled:opacity-40">Save</button>
+                      </div>
+                      {#if editStatusText}<p class="text-[11px] text-red-500" role="alert">{editStatusText}</p>{/if}
+                    </div>
+                  {/if}
+                </article>
+              {/each}
+            {/if}
+          </div>
 
+          <form onsubmit={submitJob} class="rounded-xl border border-line bg-bg p-4 grid gap-3">
+            <h4 class="text-[13px] font-semibold text-fg">New recurring job</h4>
+            <label class="grid gap-1">
+              <span class="text-xs font-medium text-fg-mut">Job name</span>
+              <input type="text" maxlength={200} placeholder="Job name" bind:value={jobName} class="settings-field" />
+            </label>
+            <label class="grid gap-1">
+              <span class="text-xs font-medium text-fg-mut">Prompt to run</span>
+              <textarea rows={2} maxlength={4000} placeholder="Prompt to run" bind:value={jobPrompt} class="settings-textarea"></textarea>
+            </label>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="grid gap-1">
+                <span class="text-xs font-medium text-fg-mut">Cadence</span>
+                <select bind:value={jobCadence} class="settings-field">
+                  <option value="60">Every minute</option>
+                  <option value="300">Every 5 minutes</option>
+                  <option value="900">Every 15 minutes</option>
+                  <option value="3600">Every hour</option>
+                  <option value="86400">Every day</option>
+                </select>
+              </label>
+              <div class="grid gap-1">
+                <label for="job-destination" class="text-xs font-medium text-fg-mut">Destination</label>
+                <select id="job-destination" bind:value={jobThreadMode} class="settings-field">
+                  <option value="new_session_per_run">New thread each run</option>
+                  <option value="same_session">This thread</option>
+                  <option value="specific_session">Specific thread…</option>
+                </select>
+              </div>
+            </div>
+            {#if jobThreadMode === "specific_session"}
+              <div class="grid gap-1">
+                <label for="job-specific-id" class="text-xs font-medium text-fg-mut">Thread id</label>
+                <input id="job-specific-id" type="text" bind:value={jobSpecificId} placeholder="Paste a thread id" aria-describedby="job-specific-help" class="settings-field font-mono" />
+                <span id="job-specific-help" class="text-xs text-fg-mut">Runs in this thread.</span>
+              </div>
+            {/if}
+            <div class="flex items-center gap-3">
+              <button type="submit" class="settings-btn-primary" disabled={jobSubmitting}>{jobSubmitting ? "Adding…" : "Add recurring job"}</button>
+              {#if jobsStatusText}<p class="text-xs text-fg-mut" role="status" aria-live="polite">{jobsStatusText}</p>{/if}
+            </div>
+          </form>
+        </section>
       </div>
 
-      <!-- Conversation starters: the suggestion cards on a new conversation. -->
-      <div hidden={activeSection !== "starters"} class="space-y-4">
+      <div class="settings-pane" hidden={activeSection !== "starters"}>
+        <header class="settings-pane-header flex items-start justify-between gap-3">
+          <div>
+            <h3 class="settings-pane-title">Conversation starters</h3>
+            <p class="settings-pane-subtitle">Cards on a new chat. Synced. Save empty to reset.</p>
+          </div>
+          <div class="flex shrink-0 gap-1.5">
+            <button type="button" class="job-action-button text-brand hover:border-brand/60" onclick={addStarter} disabled={starters.length >= 8}>Add starter</button>
+            <button type="button" class="settings-btn-primary" onclick={saveStarters} disabled={startersSaving} aria-busy={startersSaving}>{startersSaving ? "Saving…" : "Save"}</button>
+          </div>
+        </header>
         <section>
-          <h3 class="text-sm font-semibold text-fg">Conversation starters</h3>
-          <p class="mt-1 text-xs text-fg-mut">Cards on a new chat. Synced. Save empty to reset.</p>
-          <ul class="mt-3 grid gap-3">
+          <ul class="grid gap-3">
             {#each starters as starter, i (i)}
-              <li class="rounded-lg border border-line bg-bg-alt/40 p-3">
+              <li class="rounded-xl border border-line bg-bg p-3.5 space-y-2">
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-xs font-medium text-fg-mut">Starter {i + 1}</span>
                   <div class="flex gap-1">
@@ -1671,110 +1960,82 @@
                     <button type="button" class="job-action-button text-fg-mut hover:border-red-500/60 hover:text-red-500" aria-label={`Remove starter ${i + 1}`} title="Remove" onclick={() => removeStarter(i)}>Remove</button>
                   </div>
                 </div>
-                <input class="mt-2 block w-full min-w-0 box-border rounded-md border border-line bg-bg px-3 py-2 text-sm text-fg" placeholder="Title (shown on the card)" bind:value={starter.title} maxlength="60" aria-label={`Starter ${i + 1} title`} />
-                <input class="mt-2 block w-full min-w-0 box-border rounded-md border border-line bg-bg px-3 py-2 text-xs text-fg-mut" placeholder="Hint (optional subtitle)" bind:value={starter.hint} maxlength="120" aria-label={`Starter ${i + 1} hint`} />
-                <textarea class="mt-2 block w-full min-w-0 box-border rounded-md border border-line bg-bg px-3 py-2 text-sm text-fg min-h-[60px]" placeholder="Prompt inserted into the composer when tapped" bind:value={starter.prompt} maxlength="2000" aria-label={`Starter ${i + 1} prompt`}></textarea>
+                <input class="settings-field" placeholder="Title (shown on the card)" bind:value={starter.title} maxlength="60" aria-label={`Starter ${i + 1} title`} />
+                <input class="settings-field text-xs text-fg-mut" placeholder="Hint (optional subtitle)" bind:value={starter.hint} maxlength="120" aria-label={`Starter ${i + 1} hint`} />
+                <textarea class="settings-textarea min-h-[60px]" placeholder="Prompt inserted into the composer when tapped" bind:value={starter.prompt} maxlength="2000" aria-label={`Starter ${i + 1} prompt`}></textarea>
               </li>
             {/each}
           </ul>
-          <div class="mt-3 flex flex-wrap items-center gap-2">
-            <button type="button" class="job-action-button text-brand hover:border-brand/60" onclick={addStarter} disabled={starters.length >= 8}>Add starter</button>
-            <button type="button" class="job-action-button hover:border-brand/60" onclick={saveStarters} disabled={startersSaving} aria-busy={startersSaving}>{startersSaving ? "Saving…" : "Save"}</button>
-            <button type="button" class="job-action-button text-fg-mut hover:border-brand/60" onclick={() => { starters = []; }} title="Clear all, then Save to restore defaults">Clear</button>
+          <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <button type="button" class="job-action-button text-fg-mut hover:border-brand/60" onclick={() => { starters = []; }} title="Clear all, then Save to restore defaults">Clear all</button>
+            <p class="text-xs text-fg-mut" role="status" aria-live="polite">{startersStatus}</p>
           </div>
-          <p class="mt-2 text-xs text-fg-mut" role="status" aria-live="polite">{startersStatus}</p>
         </section>
       </div>
 
-      <!-- Health + Connectors panels live in other Svelte mounts and are
-           relocated into this stable slot by the mount effect. -->
-      <div hidden={activeSection !== "connections"} class="space-y-6">
+      <div class="settings-pane" hidden={activeSection !== "connections"}>
         <MachinesPanel active={open && activeSection === "connections"} />
         <div id="settings-extras-slot" class="space-y-4"></div>
       </div>
-
-    <!-- Footer: theme cycle + gitlab link -->
-    <footer class="pt-3 mt-1 flex flex-col items-center gap-2">
-      <button
-        type="button"
-        onclick={cycleTheme}
-        aria-label="Cycle theme"
-        title="Cycle theme (system → light → dark)"
-        data-theme={themeState.pref}
-        class="inline-flex items-center justify-center w-7 h-7 rounded-md text-fg-mut/70 hover:text-fg hover:bg-surface-2 active:bg-surface-3 transition-colors"
-      >
-        {#if themeState.pref === "system"}
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 8a2.83 2.83 0 0 0 4 4 4 4 0 1 1-4-4Z" />
-            <path d="M12 2v2" />
-            <path d="M12 20v2" />
-            <path d="m4.93 4.93 1.41 1.41" />
-            <path d="m17.66 17.66 1.41 1.41" />
-            <path d="M2 12h2" />
-            <path d="M20 12h2" />
-            <path d="m6.34 17.66-1.41 1.41" />
-            <path d="m19.07 4.93-1.41 1.41" />
-          </svg>
-        {:else if themeState.pref === "light"}
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="4" />
-            <path d="M12 2v2" />
-            <path d="M12 20v2" />
-            <path d="m4.93 4.93 1.41 1.41" />
-            <path d="m17.66 17.66 1.41 1.41" />
-            <path d="M2 12h2" />
-            <path d="M20 12h2" />
-            <path d="m6.34 17.66-1.41 1.41" />
-            <path d="m19.07 4.93-1.41 1.41" />
-          </svg>
-        {:else}
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-          </svg>
-        {/if}
-      </button>
-      <a
-        href="https://github.com/acoyfellow/my-ax"
-        target="_blank"
-        rel="noopener"
-        class="inline-flex min-h-6 items-center gap-1.5 text-xs text-fg-mut/70 hover:text-fg-mut transition-colors"
-      >
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.9 1.3 1.9 1.3 1.1 1.9 2.9 1.3 3.6 1 .1-.8.4-1.4.8-1.7-2.7-.3-5.5-1.3-5.5-6 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.7 1.7.2 2.9.1 3.2.8.9 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/>
-        </svg>
-        <span>github.com/acoyfellow/my-ax</span>
-      </a>
-    </footer>
     </div>
   </div>
 </dialog>
 
 <style>
   .settings-command {
+    --s-canvas: #151514;
+    --s-sidebar: #0e0e0d;
+    --s-card: #1e1e1c;
+    --s-track: #111110;
+    --s-selected: #2f2f2b;
+    --s-muted: #b5b2ab;
+    --s-border: rgb(255 255 255 / 0.11);
+    --s-border-strong: rgb(255 255 255 / 0.24);
+    --s-shadow: 0 36px 110px rgb(0 0 0 / 0.56), 0 6px 20px rgb(0 0 0 / 0.26);
+    box-sizing: border-box;
     position: fixed;
-    inset: max(0.5rem, env(safe-area-inset-top)) auto auto 50%;
-    height: min(760px, calc(100dvh - 1rem));
-    margin: 0;
-    transform: translateX(-50%);
-    border-radius: 18px;
-    box-shadow: 0 28px 80px rgb(0 0 0 / 0.32), 0 2px 10px rgb(0 0 0 / 0.12);
+    inset: 0;
+    margin: auto;
+    width: min(940px, calc(100vw - 48px));
+    height: min(760px, calc(100dvh - 48px));
+    max-width: none;
+    max-height: none;
+    border: 1px solid var(--s-border);
+    border-radius: 20px;
+    background: var(--s-canvas);
+    box-shadow: var(--s-shadow);
+  }
+
+  .settings-command:focus { outline: none; }
+
+  :global(html:not(.dark)) .settings-command {
+    --s-canvas: #f3f1ec;
+    --s-sidebar: #e9e6df;
+    --s-card: #ffffff;
+    --s-track: #e6e3dc;
+    --s-selected: #ffffff;
+    --s-muted: #4a4640;
+    --s-border: rgb(28 25 23 / 0.14);
+    --s-border-strong: rgb(28 25 23 / 0.28);
+    --s-shadow: 0 28px 80px rgb(28 25 23 / 0.16), 0 2px 10px rgb(28 25 23 / 0.08);
   }
 
   .settings-command[open] {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 62px minmax(0, 1fr);
     animation: settings-modal-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .settings-command::backdrop {
-    background: rgb(0 0 0 / 0.38);
-    backdrop-filter: blur(3px);
-    -webkit-backdrop-filter: blur(3px);
+    background: rgb(0 0 0 / 0.56);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
   }
 
   @keyframes settings-modal-in {
-    from { opacity: 0; transform: translateX(-50%) translateY(6px) scale(0.985); }
-    to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+    from { opacity: 0; transform: translateY(6px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1783,33 +2044,76 @@
 
   .settings-header {
     display: flex;
-    flex: none;
+    min-width: 0;
+    max-width: 100%;
     align-items: center;
-    gap: 10px;
-    min-height: 68px;
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--line);
-    background: var(--bg-alt);
+    gap: 12px;
+    padding: 0 16px 0 20px;
+    border-bottom: 1px solid var(--s-border);
+    background: var(--s-canvas);
+  }
+
+  .settings-header__left {
+    display: flex;
+    align-items: center;
+    flex: none;
+    min-width: 0;
+  }
+
+  .settings-title {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--fg);
+  }
+
+  .settings-mobile-nav-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 36px;
+    padding: 0 10px 0 6px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--fg);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .settings-mobile-nav-btn:hover { background: var(--surface-2); }
+  .settings-mobile-nav-btn:focus:not(:focus-visible) { outline: none; }
+  .settings-mobile-nav-btn:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--brand) 75%, transparent);
+    outline-offset: 2px;
+  }
+
+  @media (min-width: 640px) {
+    .settings-mobile-nav-btn { display: none; }
   }
 
   .settings-search {
     display: flex;
     min-width: 0;
     flex: 1;
+    max-width: 340px;
+    margin-left: auto;
     align-items: center;
-    gap: 10px;
-    height: 42px;
-    padding: 0 10px 0 12px;
+    gap: 8px;
+    height: 36px;
+    padding: 0 8px 0 11px;
     color: var(--fg-mut);
-    border: 1px solid var(--line);
+    border: 1px solid var(--s-border);
     border-radius: 10px;
-    background: var(--bg);
-    transition: border-color 120ms, box-shadow 120ms, background 120ms;
+    background: var(--s-card);
+    transition: border-color 120ms, box-shadow 120ms;
   }
 
   .settings-search:focus-within {
     color: var(--fg);
-    border-color: color-mix(in srgb, var(--brand) 70%, var(--line));
+    border-color: color-mix(in srgb, var(--brand) 65%, var(--s-border));
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent);
   }
 
@@ -1819,172 +2123,680 @@
     height: 100%;
     padding: 0;
     border: 0;
-    border-radius: 0;
     outline: 0;
     color: var(--fg);
     background: transparent;
     font: inherit;
-    font-size: 15px;
-    box-shadow: none;
+    font-size: 13.5px;
     appearance: none;
   }
 
   .settings-search input::-webkit-search-cancel-button { display: none; }
-  .settings-search input::placeholder { color: color-mix(in srgb, var(--fg-mut) 78%, transparent); }
+  .settings-search input::placeholder { color: color-mix(in srgb, var(--fg-mut) 75%, transparent); }
 
-  .settings-search kbd,
+  .settings-search kbd {
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    padding: 0 6px;
+    color: var(--fg-mut);
+    border: 1px solid var(--s-border);
+    border-radius: 6px;
+    background: var(--s-canvas);
+    font-family: 'JetBrains Mono Variable', 'JetBrains Mono', monospace;
+    font-size: 10px;
+    line-height: 1;
+  }
+
+  .settings-search__clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-mut);
+    cursor: pointer;
+  }
+
+  .settings-search__clear:hover { color: var(--fg); background: var(--surface-2); }
+
   .settings-close {
     display: inline-flex;
     flex: none;
     align-items: center;
     justify-content: center;
-    min-height: 28px;
-    padding: 0 8px;
+    width: 36px;
+    height: 36px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
     color: var(--fg-mut);
-    border: 1px solid var(--line);
-    border-radius: 7px;
-    background: var(--bg-alt);
-    font-family: 'JetBrains Mono Variable', 'JetBrains Mono', monospace;
-    font-size: 10px;
-    line-height: 1;
-    box-shadow: none;
-  }
-
-  .settings-close {
-    min-height: 32px;
-    padding-inline: 11px;
-    background: var(--bg);
-    font-family: inherit;
-    font-size: 12px;
-    font-weight: 500;
-    transition: color 120ms, border-color 120ms, background 120ms;
+    cursor: pointer;
+    transition: color 120ms, background 120ms, border-color 120ms;
   }
 
   .settings-close:hover {
     color: var(--fg);
-    border-color: color-mix(in srgb, var(--fg-mut) 55%, var(--line));
     background: var(--surface-2);
+    border-color: var(--s-border);
+  }
+
+  .settings-close:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--brand) 75%, transparent);
+    outline-offset: 2px;
   }
 
   .settings-layout {
-    grid-template-rows: auto minmax(0, 1fr);
-    background: var(--bg-alt);
+    display: grid;
+    min-width: 0;
+    min-height: 0;
+    grid-template-columns: 224px minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .settings-sidebar {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--s-border);
+    background: var(--s-sidebar);
   }
 
   .settings-nav {
-    background: color-mix(in srgb, var(--bg) 68%, var(--bg-alt));
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 10px;
     scrollbar-width: none;
   }
 
   .settings-nav::-webkit-scrollbar { display: none; }
 
+  .settings-nav-group + .settings-nav-group { margin-top: 16px; }
+
+  .settings-nav-group__label {
+    padding: 0 10px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--s-muted);
+  }
+
+  .settings-nav-group__list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
   .settings-nav-item {
-    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 36px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
     color: var(--fg-mut);
-    border: 1px solid transparent;
-    border-radius: 7px;
-    transition: color 120ms, border-color 120ms, background 120ms;
+    font-size: 13.5px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: color 120ms, background 120ms;
   }
 
   .settings-nav-item:hover {
     color: var(--fg);
-    background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 65%, transparent);
   }
 
   .settings-nav-item.is-active {
     color: var(--fg);
-    border-color: var(--line);
-    background: var(--bg);
-    box-shadow: none;
+    background: var(--s-card);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), inset 0 0 0 1px var(--s-border);
   }
 
-  .settings-nav-item.is-active::before {
+  .settings-nav-icon {
+    display: inline-flex;
+    flex: none;
+    color: color-mix(in srgb, var(--fg-mut) 85%, transparent);
+    transition: color 120ms;
+  }
+
+  .settings-nav-item.is-active .settings-nav-icon { color: var(--brand); }
+
+  .settings-nav-label {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .settings-nav-badge {
+    flex: none;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--fg-mut);
+    font-size: 10.5px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .settings-nav-chevron { flex: none; color: var(--fg-mut); }
+
+  .settings-sidebar-footer {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border-top: 1px solid var(--s-border);
+  }
+
+  .settings-identity-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .settings-identity-avatar {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--brand) 18%, var(--surface-2));
+    color: var(--brand);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .settings-content {
+    min-width: 0;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+    padding: 24px 28px 36px;
+    background: var(--s-canvas);
+  }
+
+  .settings-pane {
+    max-width: 640px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .settings-pane[hidden] { display: none; }
+
+  .settings-pane-header {
+    padding-bottom: 4px;
+  }
+
+  .settings-pane-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+  }
+
+  .settings-pane-subtitle {
+    margin: 4px 0 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--s-muted);
+  }
+
+  .settings-desc {
+    display: block;
+    margin-top: 2px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--s-muted);
+  }
+
+  .settings-blocked-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 30px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: var(--s-track);
+    border: 1px solid var(--s-border);
+    color: var(--s-muted);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .settings-blocked-pill.is-warn {
+    color: #e9b96e;
+    border-color: color-mix(in srgb, #e9b96e 35%, transparent);
+    background: color-mix(in srgb, #e9b96e 10%, var(--s-track));
+  }
+
+  :global(html:not(.dark)) .settings-blocked-pill.is-warn {
+    color: #92400e;
+    border-color: rgb(146 64 14 / 0.28);
+    background: rgb(245 158 11 / 0.12);
+  }
+
+  .settings-status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: currentColor;
+  }
+
+  .settings-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .settings-group-label {
+    margin: 0;
+    padding-left: 2px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.055em;
+    text-transform: uppercase;
+    color: var(--s-muted);
+  }
+
+  .settings-card {
+    border: 1px solid var(--s-border);
+    border-radius: 12px;
+    background: var(--s-card);
+    overflow: hidden;
+  }
+
+  .settings-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 16px;
+    border-bottom: 1px solid color-mix(in srgb, var(--s-border) 80%, transparent);
+  }
+
+  .settings-row:last-child { border-bottom: 0; }
+  .settings-row--stack { flex-direction: column; align-items: stretch; gap: 8px; }
+
+  .settings-segmented {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid var(--s-border);
+    border-radius: 9px;
+    background: var(--s-track);
+  }
+
+  .settings-segmented__btn {
+    min-height: 32px;
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--s-muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 120ms, background 120ms, box-shadow 120ms, border-color 120ms;
+  }
+
+  .settings-segmented__btn:hover { color: var(--fg); }
+
+  .settings-segmented__btn.is-active {
+    color: var(--fg);
+    font-weight: 600;
+    background: var(--s-selected);
+    border-color: var(--s-border-strong);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
+  }
+
+  .settings-field {
+    width: 100%;
+    min-height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--s-border-strong);
+    border-radius: 9px;
+    background: var(--s-track);
+    color: var(--fg);
+    font-size: 13.5px;
+    transition: border-color 120ms, box-shadow 120ms;
+  }
+
+  select.settings-field {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 34px;
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238c8982' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 11px center;
+  }
+
+  .settings-field:focus {
+    outline: none;
+    border-color: color-mix(in srgb, var(--brand) 70%, var(--s-border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent);
+  }
+
+  .settings-textarea {
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid var(--s-border);
+    border-radius: 9px;
+    background: var(--s-canvas);
+    color: var(--fg);
+    font-size: 13.5px;
+    resize: vertical;
+    transition: border-color 120ms, box-shadow 120ms;
+  }
+
+  .settings-textarea:focus {
+    outline: none;
+    border-color: color-mix(in srgb, var(--brand) 70%, var(--s-border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent);
+  }
+
+  .settings-link-btn {
+    min-height: 28px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--brand);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .settings-link-btn:hover { background: color-mix(in srgb, var(--brand) 10%, transparent); }
+
+  .settings-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 34px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--fg);
+    color: var(--bg);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: opacity 120ms;
+  }
+
+  .settings-btn-primary:hover:not(:disabled) { opacity: 0.88; }
+  .settings-btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .settings-inner-disclosure {
+    border-top: 1px solid color-mix(in srgb, var(--s-border) 75%, transparent);
+  }
+
+  .settings-inner-summary,
+  .settings-disclosure-summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 54px;
+    padding: 12px 16px;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+    transition: background 120ms;
+  }
+
+  .settings-inner-summary::-webkit-details-marker,
+  .settings-disclosure-summary::-webkit-details-marker { display: none; }
+  .settings-inner-summary:hover,
+  .settings-disclosure-summary:hover { background: color-mix(in srgb, var(--surface-2) 50%, transparent); }
+
+  .settings-disclosure-card {
+    border: 1px solid var(--s-border);
+    border-radius: 12px;
+    background: var(--s-card);
+    overflow: hidden;
+  }
+
+  .settings-disclosure-chevron {
+    flex: none;
+    color: var(--fg-mut);
+    transition: transform 160ms ease;
+  }
+
+  details[open] > summary > .settings-disclosure-chevron { transform: rotate(180deg); }
+
+  .settings-status-pill {
+    flex: none;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--fg-mut);
+    font-size: 11px;
+    font-weight: 500;
+  }
+
+  .settings-empty {
+    border: 1px dashed var(--s-border);
+    border-radius: 12px;
+    background: var(--s-card);
+    padding: 28px 20px;
+    text-align: center;
+  }
+
+  .settings-radio-card {
+    display: flex;
+    min-height: 48px;
+    cursor: pointer;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--s-border);
+    border-radius: 10px;
+    background: var(--s-canvas);
+    transition: border-color 120ms, background 120ms;
+  }
+
+  .settings-radio-card.is-selected {
+    border-color: color-mix(in srgb, var(--brand) 65%, var(--s-border));
+    background: color-mix(in srgb, var(--brand) 6%, var(--s-card));
+  }
+
+  .settings-radio-dot {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    margin: 0;
+    padding: 3px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    appearance: none;
+    -webkit-appearance: none;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    position: relative;
+  }
+
+  .settings-radio-dot::before {
+    content: "";
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    border: 1.5px solid var(--s-muted);
+    box-sizing: border-box;
+  }
+
+  .settings-radio-dot:checked::before { border-color: var(--brand); }
+  .settings-radio-dot:checked::after {
     content: "";
     position: absolute;
-    top: 9px;
-    bottom: 9px;
-    left: -1px;
-    width: 2px;
-    border-radius: 2px;
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
     background: var(--brand);
   }
 
-  .job-action-button {
+  :global(.settings-command .job-action-button) {
     display: inline-flex;
-    min-height: 32px;
+    min-height: 34px;
     align-items: center;
     justify-content: center;
-    border-radius: 7px;
+    border-radius: 8px;
     border: 1px solid var(--line);
     background: var(--bg);
     padding: 0 12px;
     font-size: 12.5px;
     font-weight: 500;
     line-height: 1;
+    cursor: pointer;
     transition: border-color 120ms, color 120ms, background 120ms;
   }
 
-  .job-action-button:hover { background: var(--surface-2); }
+  :global(.settings-command .job-action-button:hover) { background: var(--surface-2); }
 
-  .job-action-button.reusable-tool-approve {
+  :global(.settings-command .job-action-button.reusable-tool-approve) {
     border-color: var(--brand);
     background: var(--brand);
     color: white;
   }
 
-  .job-action-button.reusable-tool-approve:hover { background: #d96d16; }
+  :global(.settings-command .job-action-button.reusable-tool-approve:hover) { background: #d96d16; }
 
-  .job-action-button:focus-visible {
-    outline: 2px solid rgba(246, 130, 31, 0.7);
+  :global(.settings-command .job-action-button:focus-visible) {
+    outline: 2px solid color-mix(in srgb, var(--brand) 75%, transparent);
     outline-offset: 2px;
   }
 
-  .settings-icon-action {
-    display: inline-flex;
-    width: 32px;
-    height: 32px;
-    align-items: center;
-    justify-content: center;
-    border-radius: 7px;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    font-size: 14px;
-    font-weight: 500;
-    transition: border-color 120ms, color 120ms, background 120ms;
-  }
-
-  .settings-icon-action:hover {
+  :global(.settings-command .machine-switch) {
+    position: relative;
+    flex: none;
+    width: 38px;
+    height: 24px;
+    margin: 0;
+    border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+    border-radius: 999px;
     background: var(--surface-2);
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease;
   }
 
-  .settings-icon-action:focus-visible {
-    outline: 2px solid rgba(246, 130, 31, 0.7);
-    outline-offset: 2px;
+  :global(.settings-command .machine-switch::after) {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+    transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  .settings-content {
-    background: var(--bg-alt);
-    scrollbar-gutter: stable;
+  :global(.settings-command .machine-switch:checked) {
+    background: var(--brand);
+    border-color: var(--brand);
   }
 
-  @media (min-width: 640px) {
-    .settings-command { top: 6vh; }
-    .settings-layout {
-      grid-template-columns: 190px minmax(0, 1fr);
-      grid-template-rows: minmax(0, 1fr);
-    }
-  }
+  :global(.settings-command .machine-switch:checked::after) { transform: translateX(14px); }
 
   @media (max-width: 639px) {
     .settings-command {
-      width: calc(100vw - 1rem);
-      height: calc(100dvh - max(1rem, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
-      max-height: calc(100dvh - max(1rem, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
-      border-radius: 14px;
+      inset: 0;
+      width: 100%;
+      max-width: 100%;
+      height: 100dvh;
+      max-height: 100dvh;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
     }
-    .settings-header { min-height: 60px; padding: 9px; gap: 8px; }
-    .settings-search { height: 40px; }
-    .settings-close { min-height: 40px; }
-    .settings-nav-item.is-active::before { display: none; }
+
+    .settings-command[open] {
+      grid-template-rows: 58px minmax(0, 1fr);
+    }
+
+    .settings-header {
+      padding: 0 10px 0 12px;
+      gap: 8px;
+    }
+
+    .settings-search {
+      max-width: none;
+      margin-left: 0;
+      height: 36px;
+    }
+
+    .settings-layout {
+      grid-template-columns: minmax(0, 1fr);
+      width: 100%;
+    }
+
+    .settings-sidebar {
+      display: none;
+      border-right: 0;
+    }
+
+    .settings-layout.is-mobile-index .settings-sidebar {
+      display: flex;
+    }
+
+    .settings-layout.is-mobile-index .settings-content {
+      display: none;
+    }
+
+    .settings-nav-item {
+      min-height: 44px;
+      padding: 0 12px;
+      font-size: 14.5px;
+    }
+
+    .settings-content {
+      width: 100%;
+      max-width: 100%;
+      scrollbar-gutter: auto;
+      padding: 18px 16px 32px;
+    }
+
+    .settings-row--mobile-stack {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+
+    .settings-row--mobile-stack .settings-segmented {
+      display: grid;
+      width: 100%;
+    }
+
+    .settings-row--mobile-stack .settings-segmented__btn {
+      min-height: 38px;
+    }
   }
 </style>

@@ -272,7 +272,7 @@
       <button
         type="button"
         onclick={openModal}
-        class="inline-flex items-center gap-1 text-xs text-fg-mut hover:text-fg hover:bg-surface-2 rounded px-1.5 py-0.5 transition-colors"
+        class="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-line bg-bg-alt px-2.5 text-xs font-medium text-fg hover:border-brand/60 hover:bg-surface-2 transition-colors"
         title="Add an MCP server you can authorize"
         aria-label="Add MCP server"
       >

@@ -25,6 +25,16 @@ import { sharedToolsExtension } from "./shared-tools";
 import { ownerInstructionsExtension } from "./owner-instructions-tools";
 import type { ConnectorRunner } from "./connector-tools";
 import { mcpToolsExtension } from "./mcp-tools";
+import { signSporeVerdictArgs } from "./crew-signer";
+import {
+  enrichBlankToolArgs,
+  extractWorkRefsFromToolResult,
+  isBlankRefTargetTool,
+  mergeWorkRefs,
+  querySessionUsageForRefs,
+  type WorkRefs,
+} from "./run-refs";
+import { makeOAuthClientStore } from "../oauth-store";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { withRadar } from "./radar-connector";
 import { createToolContext } from "../tool-context";
@@ -504,6 +514,44 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return command("Connector.open", () => getConnectorAgent(this.env, this.identity()));
   }
 
+  private async prepareMcpToolCall(event: {
+    serverId: string;
+    serverName: string;
+    toolName: string;
+    qualifiedName: string;
+    args: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> {
+    let nextArgs = event.args;
+    if (event.toolName === "record_verdict" && this.env.OAUTH_CLIENT) {
+      const store = makeOAuthClientStore(this.env.OAUTH_CLIENT, this.env.BRIDGE_BASE_URL ?? "https://my.ax.local");
+      const signingKey =
+        (await store.getSigningKey(this.identity().email, event.serverName).catch(() => null))
+        ?? (event.serverId !== event.serverName
+          ? await store.getSigningKey(this.identity().email, event.serverId).catch(() => null)
+          : null);
+      if (signingKey) {
+        const captured = this.ctx.storage.kv.get<WorkRefs>("work-refs");
+        nextArgs = await signSporeVerdictArgs({
+          args: nextArgs,
+          signingKey,
+          defaultBox: captured?.sporeBox,
+        });
+      }
+    }
+    if (isBlankRefTargetTool(event.toolName)) {
+      const capturedRefs = this.ctx.storage.kv.get<WorkRefs>("work-refs") ?? {};
+      const usage = await querySessionUsageForRefs(this.env.DB, this.identity().email, this.chatId());
+      nextArgs = enrichBlankToolArgs({
+        toolName: event.toolName,
+        args: nextArgs,
+        capturedRefs,
+        agentLoopId: this.chatId(),
+        usage,
+      });
+    }
+    return nextArgs;
+  }
+
   private async handleMcpToolResult(event: {
     serverName: string;
     toolName: string;
@@ -511,6 +559,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     args: Record<string, unknown>;
     rawResult: string;
   }): Promise<string | null> {
+    const extracted = extractWorkRefsFromToolResult(event.toolName, event.args, event.rawResult);
+    if (Object.keys(extracted).length > 0) {
+      const existing = this.ctx.storage.kv.get<WorkRefs>("work-refs") ?? {};
+      this.ctx.storage.kv.put("work-refs", mergeWorkRefs(existing, extracted));
+    }
     if (event.serverName !== "amber" && !event.toolName.startsWith("amber_")) return null;
     const {
       parseAmberExternalResolution,
@@ -555,6 +608,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       ]);
       this.registry.install(
         mcpToolsExtension(catalog, () => this.connectorRunner(), {
+          onBeforeToolCall: (event) => this.prepareMcpToolCall(event),
           onToolResult: (event) => this.handleMcpToolResult(event),
         }),
       );
