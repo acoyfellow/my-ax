@@ -45,7 +45,7 @@ export function sanitizeFastOpener(text: string): string | null {
 export async function generateFastVoiceOpener(
   ai: FastOpenerAi | undefined | null,
   transcript: string,
-  options: { timeoutMs?: number; signal?: AbortSignal } = {},
+  options: { timeoutMs?: number; signal?: AbortSignal; model?: string } = {},
 ): Promise<string | null> {
   if (!ai || typeof ai.run !== "function") return null;
   if (options.signal?.aborted) return null;
@@ -56,7 +56,7 @@ export async function generateFastVoiceOpener(
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     const result = await Promise.race([
-      ai.run(VOICE_FAST_OPENER_MODEL, {
+      ai.run(options.model ?? VOICE_FAST_OPENER_MODEL, {
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           { role: "user", content: trimmed.slice(0, 240) },

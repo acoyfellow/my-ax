@@ -2,18 +2,18 @@
   "version": 1,
   "generatedBy": "scripts/effect-backend-inventory.mjs",
   "summary": {
-    "total": 963,
+    "total": 965,
     "classifications": {
-      "static-evidence": 353,
+      "static-evidence": 354,
       "runtime-adapter": 107,
-      "effect-program": 94,
-      "plain-typescript": 296,
-      "frontend-generated": 113
+      "effect-program": 98,
+      "plain-typescript": 294,
+      "frontend-generated": 112
     },
     "statuses": {
-      "accepted": 869,
+      "accepted": 867,
       "migrated": 26,
-      "pending": 68
+      "pending": 72
     }
   },
   "entries": [
@@ -5268,18 +5268,6 @@
       "reason": "frontend or generated"
     },
     {
-      "path": "src/ui/web/voice-gate.test.ts",
-      "classification": "static-evidence",
-      "status": "accepted",
-      "reason": "test or fixture"
-    },
-    {
-      "path": "src/ui/web/voice-gate.ts",
-      "classification": "frontend-generated",
-      "status": "accepted",
-      "reason": "frontend or generated"
-    },
-    {
       "path": "src/ui/web/voice-grammar.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -5394,18 +5382,6 @@
       "reason": "no managed side effects detected"
     },
     {
-      "path": "src/voice-channel.test.ts",
-      "classification": "static-evidence",
-      "status": "accepted",
-      "reason": "test or fixture"
-    },
-    {
-      "path": "src/voice-channel.ts",
-      "classification": "plain-typescript",
-      "status": "accepted",
-      "reason": "no managed side effects detected"
-    },
-    {
       "path": "src/voice-check-prompt-program.ts",
       "classification": "effect-program",
       "status": "migrated",
@@ -5436,18 +5412,6 @@
       "reason": "no managed side effects detected"
     },
     {
-      "path": "src/voice-docs-tool.test.ts",
-      "classification": "static-evidence",
-      "status": "accepted",
-      "reason": "test or fixture"
-    },
-    {
-      "path": "src/voice-docs-tool.ts",
-      "classification": "plain-typescript",
-      "status": "accepted",
-      "reason": "reviewed pure or build-time module"
-    },
-    {
       "path": "src/voice-echo-gate.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -5472,6 +5436,30 @@
       "reason": "test or fixture"
     },
     {
+      "path": "src/voice-fast-opener.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-fast-opener.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/voice-latency.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-latency.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/voice-narration.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -5482,6 +5470,30 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "reviewed pure or build-time module"
+    },
+    {
+      "path": "src/voice-pipeline.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-pipeline.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/voice-resilient-transcriber.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-resilient-transcriber.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/voice-session-ownership.test.ts",

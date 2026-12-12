@@ -118,7 +118,6 @@ const pureFiles = new Set([
   "src/turn-visible-receipt.ts",
   "src/types.ts",
   "src/upstream-rate-limit.ts",
-  "src/voice-docs-tool.ts",
   "src/voice-narration.ts",
   "src/voice-session-ownership.ts",
   "src/voice-think-config.ts",

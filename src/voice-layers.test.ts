@@ -74,5 +74,7 @@ test("one layer speaks opener first, narrates tools once, flags approval, stream
 test("voice agent keeps the legacy path when no layers are set", () => {
   const source = readFileSync(new URL("./voice-think-agent.ts", import.meta.url), "utf8");
   assert.ok(source.includes("if (layers.length > 0)"));
-  assert.ok(source.includes("WORK_ACK"));
+  assert.ok(source.includes("ackedReply("), "legacy path delegates to the unified pipeline");
+  const pipeline = readFileSync(new URL("./voice-pipeline.ts", import.meta.url), "utf8");
+  assert.ok(pipeline.includes("WORK_ACK"));
 });
