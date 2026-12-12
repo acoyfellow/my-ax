@@ -47,8 +47,13 @@ assertIncludes(chat, 'await addImageFile(new File([blob], frameFilename()', "a c
 assertIncludes(chat, 'getUserMedia({ video: { facingMode: "user" }, audio: false })', "camera opens video-only in an explicit gesture (privacy)");
 assertIncludes(chat, 'data-camera-preview="1"', "a live preview shows what will be captured before sending");
 // #1 C2: turn-boundary chime wired on the voice statuschange edge.
-assertIncludes(chat, 'maybeChime(status)', "voice statuschange drives the turn-boundary chime");
-assertIncludes(chat, 'chimeForTransition(prevChimeStatus, next)', "chime fires only on a status edge");
+// The chime controller lives in ./chat-voice-status.ts (Slice A extraction).
+const voiceStatusModule = readFileSync(new URL("./chat-voice-status.ts", import.meta.url), "utf8");
+assertIncludes(chat, 'chime.onStatus(status)', "voice statuschange drives the turn-boundary chime");
+assertIncludes(voiceStatusModule, 'chimeForTransition(prev, next)', "chime fires only on a status edge");
+// iOS zero-bounce: the live composer textarea is never collapsed to height:auto.
+assertNotIncludes(chat, 'style.height = "auto"', "autoGrow must not collapse the live textarea (iOS typing bounce)");
+assertIncludes(chat, 'composerSizer.measure(inputEl', "autoGrow measures through the off-screen mirror sizer");
 assertNotIncludes(chat, 'data-[status=done]', "composer must not carry dedicated done/checkmark styling");
 assertNotIncludes(chat, '{:else if sendStatus === "done"}', "composer must not render a done/checkmark branch");
 assertNotIncludes(chat, 'stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">\n                <polyline points="20 6 9 17 4 12" />', "composer must not render a checkmark as its action glyph");
