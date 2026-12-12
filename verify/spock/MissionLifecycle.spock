@@ -1,7 +1,9 @@
 const MAX_TICKS: Int;
+const BUDGET_UNITS: Int;
 const ENFORCE_CONTRACT: Bool;
 const ENFORCE_PROOF: Bool;
 const UNLINK_ON_EXTERNAL_RESOLVE: Bool;
+const ISOLATE_SESSION_BASELINE: Bool;
 
 type Status =
     | Draft
@@ -15,7 +17,9 @@ type Status =
 struct State {
     status: Status,
     contract_locked: Bool,
+    has_started: Bool,
     ticks_used: Int,
+    spent_units: Int,
     alarm_active: Bool,
     decision_linked: Bool,
     proof_verified: Bool,
@@ -26,7 +30,9 @@ impl State {
         State {
             status: Draft,
             contract_locked: false,
+            has_started: false,
             ticks_used: 0,
+            spent_units: if ISOLATE_SESSION_BASELINE { 0 } else { BUDGET_UNITS },
             alarm_active: false,
             decision_linked: false,
             proof_verified: false,
@@ -47,9 +53,11 @@ impl State {
         require self.status == Armed || !ENFORCE_CONTRACT && self.status == Draft;
         require !ENFORCE_CONTRACT || self.contract_locked;
         require self.ticks_used < MAX_TICKS;
+        require self.spent_units < BUDGET_UNITS;
         Self {
             ..self,
             status: Running,
+            has_started: true,
             alarm_active: true,
         }
     }
@@ -57,15 +65,25 @@ impl State {
     action tick(self) -> State {
         require self.status == Running;
         require self.ticks_used < MAX_TICKS;
+        require self.spent_units < BUDGET_UNITS;
         Self {
             ..self,
             ticks_used: self.ticks_used + 1,
         }
     }
 
+    action record_spend(self) -> State {
+        require self.status == Running;
+        require self.spent_units < BUDGET_UNITS;
+        Self {
+            ..self,
+            spent_units: self.spent_units + 1,
+        }
+    }
+
     action budget_exhaust(self) -> State {
         require self.status == Running;
-        require self.ticks_used >= MAX_TICKS;
+        require self.ticks_used >= MAX_TICKS || self.spent_units >= BUDGET_UNITS;
         Self {
             ..self,
             status: Halted,
@@ -84,9 +102,11 @@ impl State {
 
     action request_decision(self) -> State {
         require self.status == Running;
+        let next_ticks = if self.ticks_used == 0 { 1 } else { self.ticks_used };
         Self {
             ..self,
             status: WaitingDecision,
+            ticks_used: next_ticks,
             alarm_active: true,
             decision_linked: true,
         }
@@ -117,6 +137,7 @@ impl State {
         require self.status == WaitingDecision;
         require self.contract_locked;
         require self.ticks_used < MAX_TICKS;
+        require self.spent_units < BUDGET_UNITS;
         Self {
             ..self,
             status: Running,
@@ -138,9 +159,11 @@ impl State {
         require self.status == Halted;
         require self.contract_locked;
         require self.ticks_used < MAX_TICKS;
+        require self.spent_units < BUDGET_UNITS;
         Self {
             ..self,
             status: Running,
+            has_started: true,
             alarm_active: true,
         }
     }
@@ -182,6 +205,7 @@ impl State {
             self.lock_contract(),
             self.start(),
             self.tick(),
+            self.record_spend(),
             self.budget_exhaust(),
             self.link_decision(),
             self.request_decision(),
@@ -232,6 +256,22 @@ impl State {
         self.ticks_used >= 0 && self.ticks_used <= MAX_TICKS
     }
 
+    fn spend_within_budget(self) -> Bool {
+        self.spent_units >= 0 && self.spent_units <= BUDGET_UNITS
+    }
+
+    fn unstarted_mission_has_zero_spend(self) -> Bool {
+        !self.has_started ==> self.spent_units == 0
+    }
+
+    fn running_marks_started(self) -> Bool {
+        (self.status == Running || self.status == WaitingDecision || self.status == Verifying || self.status == Done) ==> self.has_started
+    }
+
+    fn ticks_require_started(self) -> Bool {
+        self.ticks_used > 0 ==> self.has_started
+    }
+
     fn done_is_terminal(self, next: State) -> Bool {
         self.status == Done ==> next.status == Done
     }
@@ -240,17 +280,27 @@ impl State {
         self.ticks_used <= next.ticks_used
     }
 
+    fn spend_monotonic(self, next: State) -> Bool {
+        self.spent_units <= next.spent_units
+    }
+
     fn positive_max_ticks() -> Bool {
         MAX_TICKS >= 1
+    }
+
+    fn positive_budget_units() -> Bool {
+        BUDGET_UNITS >= 1
     }
 }
 
 model bounded {
     const MAX_TICKS = 3;
+    const BUDGET_UNITS = 3;
     const ENFORCE_CONTRACT = true;
     const ENFORCE_PROOF = true;
     const UNLINK_ON_EXTERNAL_RESOLVE = true;
-    assumptions = [State::positive_max_ticks];
+    const ISOLATE_SESSION_BASELINE = true;
+    assumptions = [State::positive_max_ticks, State::positive_budget_units];
     init = State::init;
     next = State::next;
     invariants = [
@@ -261,10 +311,15 @@ model bounded {
         State::waiting_decision_has_linked_decision,
         State::done_has_no_linked_decision,
         State::ticks_within_budget,
+        State::spend_within_budget,
+        State::unstarted_mission_has_zero_spend,
+        State::running_marks_started,
+        State::ticks_require_started,
     ];
     step_properties = [
         State::done_is_terminal,
         State::ticks_monotonic,
+        State::spend_monotonic,
         State::external_resolve_clears_link,
     ];
     terminal = State::is_done;
@@ -274,7 +329,8 @@ model unbounded_proof {
     const ENFORCE_CONTRACT = true;
     const ENFORCE_PROOF = true;
     const UNLINK_ON_EXTERNAL_RESOLVE = true;
-    assumptions = [State::positive_max_ticks];
+    const ISOLATE_SESSION_BASELINE = true;
+    assumptions = [State::positive_max_ticks, State::positive_budget_units];
     init = State::init;
     next = State::next;
     invariants = [
@@ -285,6 +341,10 @@ model unbounded_proof {
         State::waiting_decision_has_linked_decision,
         State::done_has_no_linked_decision,
         State::ticks_within_budget,
+        State::spend_within_budget,
+        State::unstarted_mission_has_zero_spend,
+        State::running_marks_started,
+        State::ticks_require_started,
     ];
     deadlock = false;
 }
@@ -305,4 +365,10 @@ model mutant_stale_external_decision {
     ..bounded;
     const UNLINK_ON_EXTERNAL_RESOLVE = false;
     expect = step_property(State::external_resolve_clears_link);
+}
+
+model mutant_inherit_parent_spend {
+    ..bounded;
+    const ISOLATE_SESSION_BASELINE = false;
+    expect = invariant(State::unstarted_mission_has_zero_spend);
 }
