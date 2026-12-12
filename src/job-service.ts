@@ -92,10 +92,10 @@ export class JobService {
       const saved = await saveJobEdit(this.env.DB, { id, ownerEmail: this.owner }, old.status, { sessionId: parsed.sessionId, threadMode: parsed.threadMode, name: parsed.name, prompt: parsed.prompt, cadenceSecs: parsed.cadenceSecs, maxRuns: parsed.maxRuns, status, nextRunAt: next, scheduleId: replacement });
       if (!saved) throw new JobServiceError("Conflict", "job status changed during the edit");
     } catch (error) {
-      if (replacement) await this.runtime.cancel(this.env, { owner_email: this.owner, session_id: parsed.sessionId, schedule_id: replacement }).catch(() => undefined);
+      if (replacement && replacement !== old.schedule_id) await this.runtime.cancel(this.env, { owner_email: this.owner, session_id: parsed.sessionId, schedule_id: replacement }).catch(() => undefined);
       throw error;
     }
-    if (old.schedule_id) {
+    if (old.schedule_id && old.schedule_id !== replacement) {
       try { await this.runtime.cancel(this.env, old); }
       catch (error) {
         // A possibly orphaned old alarm may double-fire once until reconciliation;

@@ -25,6 +25,7 @@ function makeDb() {
       id TEXT PRIMARY KEY,
       owner_email TEXT NOT NULL,
       title TEXT NOT NULL DEFAULT 'New chat',
+      name TEXT NOT NULL DEFAULT 'New chat',
       status TEXT NOT NULL DEFAULT 'active',
       pinned INTEGER NOT NULL DEFAULT 0,
       amber INTEGER NOT NULL DEFAULT 0,
@@ -148,6 +149,7 @@ test("forced heartbeat re-arms dropped DO alarms and beats stalled active missio
   let seq = 0;
 
   const userAgentStub = {
+    __unsafe_ensureInitialized: async () => {},
     async scheduleMissionAlarm(payload: { missionId: string; ownerEmail: string; cadenceSecs: number }) {
       seq += 1;
       const id = `alarm_${seq}`;

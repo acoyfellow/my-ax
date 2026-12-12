@@ -39,6 +39,7 @@ function createAmberExternalEnv() {
       id TEXT PRIMARY KEY,
       owner_email TEXT NOT NULL,
       title TEXT NOT NULL DEFAULT 'New chat',
+      name TEXT NOT NULL DEFAULT 'New chat',
       status TEXT NOT NULL DEFAULT 'active',
       pinned INTEGER NOT NULL DEFAULT 0,
       amber INTEGER NOT NULL DEFAULT 0,
@@ -92,10 +93,11 @@ function createAmberExternalEnv() {
     );
     CREATE TABLE IF NOT EXISTS owner_preferences (
       owner_email TEXT NOT NULL,
-      key TEXT NOT NULL,
+      preference_key TEXT NOT NULL,
       value_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-      PRIMARY KEY (owner_email, key)
+      PRIMARY KEY (owner_email, preference_key)
     );
     ${MIGRATION_0055}
     ${MIGRATION_0056}
@@ -104,6 +106,10 @@ function createAmberExternalEnv() {
   const env = {
     DB: db as unknown as D1Database,
     BRIDGE_BASE_URL: "https://my.example.com",
+    USER_AGENT: {
+      idFromName: () => "ua-id",
+      get: () => ({ __unsafe_ensureInitialized: async () => {}, broadcastDeskBoard: async () => {}, broadcastOwnerEvent: async () => {}, scheduleMissionAlarm: async () => ({ id: "a1" }), cancelJobAlarm: async () => true }),
+    },
   } as unknown as Env;
   return { env };
 }
