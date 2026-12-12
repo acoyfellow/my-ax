@@ -30,6 +30,7 @@ function createFullMissionEnv() {
       id TEXT PRIMARY KEY,
       owner_email TEXT NOT NULL,
       title TEXT NOT NULL DEFAULT 'New chat',
+      name TEXT NOT NULL DEFAULT 'New chat',
       status TEXT NOT NULL DEFAULT 'active',
       pinned INTEGER NOT NULL DEFAULT 0,
       amber INTEGER NOT NULL DEFAULT 0,

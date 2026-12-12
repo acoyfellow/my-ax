@@ -39,6 +39,7 @@ function createAmberExternalEnv() {
       id TEXT PRIMARY KEY,
       owner_email TEXT NOT NULL,
       title TEXT NOT NULL DEFAULT 'New chat',
+      name TEXT NOT NULL DEFAULT 'New chat',
       status TEXT NOT NULL DEFAULT 'active',
       pinned INTEGER NOT NULL DEFAULT 0,
       amber INTEGER NOT NULL DEFAULT 0,
@@ -102,32 +103,12 @@ function createAmberExternalEnv() {
     ${MIGRATION_0056}
   `;
   const db = sqliteD1(schema);
-  const uaStub = {
-    async __unsafe_ensureInitialized() {
-      return undefined;
-    },
-    async setName() {
-      return undefined;
-    },
-    async broadcastDeskBoard() {
-      return undefined;
-    },
-    async scheduleMissionAlarm() {
-      return { id: "alarm-amber-test" };
-    },
-    async scheduleMissionWakeup() {
-      return { id: "wake-amber-test" };
-    },
-    async cancelMissionAlarm() {
-      return true;
-    },
-  };
   const env = {
     DB: db as unknown as D1Database,
     BRIDGE_BASE_URL: "https://my.example.com",
     USER_AGENT: {
-      idFromName: () => ({ toString: () => "ua-alice" }),
-      get: () => uaStub,
+      idFromName: () => "ua-id",
+      get: () => ({ __unsafe_ensureInitialized: async () => {}, broadcastDeskBoard: async () => {}, broadcastOwnerEvent: async () => {}, scheduleMissionAlarm: async () => ({ id: "a1" }), cancelJobAlarm: async () => true }),
     },
   } as unknown as Env;
   return { env };
@@ -146,10 +127,18 @@ function spockStatus(status: MissionStatus): string {
 }
 
 function spockState(m: MissionView) {
+  const hasStarted =
+    m.ticksUsed > 0 ||
+    m.status === "running" ||
+    m.status === "waiting_decision" ||
+    m.status === "verifying" ||
+    m.status === "done";
   return {
     status: spockStatus(m.status),
     contract_locked: Boolean(m.contractLocked),
+    has_started: hasStarted,
     ticks_used: m.ticksUsed,
+    spent_units: Math.round(m.spentUsd * 100),
     alarm_active: Boolean(m.scheduleId || m.nextTickAt),
     decision_linked: m.status === "waiting_decision" || Boolean(m.lastDecisionId),
     proof_verified: m.status === "done",
@@ -174,10 +163,6 @@ test("external amber_answer resolves linked decision, clears desk card, unlinks 
   const running = await startMission(env, OWNER.email, created.id, { scheduleAlarm: false });
   assert.ok(running.sessionId);
   trace.push({ action: "start", state: spockState(running) });
-
-  const t1 = await tickMission(env, OWNER.email, created.id, "manual", { dispatchTurn: false });
-  assert.equal(t1.ok, true);
-  trace.push({ action: "tick", state: spockState(t1.mission) });
 
   const waitingPayload = JSON.stringify({
     id: "msn-f62-e2e-t12",

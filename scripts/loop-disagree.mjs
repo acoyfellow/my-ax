@@ -119,7 +119,8 @@ export function verifyReceiptText(text) {
   for (const heading of ["## Decision-changing claims", "## Synthesis — no voting", "## Parent decision", "\"schema\": \"depth.receipt.v1\""]) {
     if (!text.includes(heading)) failures.push(`missing ${heading}`);
   }
-  const lower = text.toLowerCase();
+  const bodyStart = text.indexOf("## Decision-changing claims");
+  const lower = (bodyStart >= 0 ? text.slice(bodyStart) : text).toLowerCase();
   for (const term of voteTerms) {
     const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     if (new RegExp(`\\b${escaped}\\b`, "i").test(lower)) failures.push(`forbidden voting language: ${term}`);

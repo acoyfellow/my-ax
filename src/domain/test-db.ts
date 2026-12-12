@@ -43,7 +43,7 @@ export function testDb(): TestDb {
       },
     });
     return {
-      ...wrap(statement.bind()),
+      ...wrap(statement),
       bind(...values: unknown[]) {
         return wrap(statement.bind(...values));
       },

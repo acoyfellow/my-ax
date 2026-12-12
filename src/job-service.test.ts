@@ -167,3 +167,19 @@ test("deleted job history remains available through owner-scoped evidence", asyn
   assert.equal(history.length, 1);
   assert.equal(history[0].action, "delete");
 });
+
+test("update does NOT cancel the alarm when idempotent scheduleEvery returns the same schedule_id", async () => {
+  const { env } = fakeEnv();
+  const cancelled: string[] = [];
+  const runtime = {
+    schedule: async () => row.schedule_id!,
+    cancel: async (_env: unknown, r: { schedule_id: string | null }) => {
+      if (r.schedule_id) cancelled.push(r.schedule_id);
+    },
+    run: async () => ({ ok: true }),
+  } as any;
+  const service = new JobService(env, row.owner_email, () => new Date("2026-01-01T00:00:00Z"), runtime);
+  const updated = await service.update(row.id, { prompt: "updated prompt with same cadence" });
+  assert.equal(updated.schedule_id, row.schedule_id);
+  assert.deepEqual(cancelled, [], "must not cancel the live schedule when replacement === old.schedule_id");
+});

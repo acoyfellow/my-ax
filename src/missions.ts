@@ -48,6 +48,8 @@ export interface MissionRow {
   ticks_used: number;
   budget_usd: number;
   spent_usd: number;
+  baseline_spent_usd?: number | null;
+  spend_started_ms?: number | null;
   session_id: string | null;
   parent_session_id?: string | null;
   schedule_id: string | null;
@@ -609,20 +611,65 @@ async function sumSessionSpanCostUsd(
   }
 }
 
+async function writeMissionSpendBaseline(
+  env: Env,
+  ownerEmail: string,
+  missionId: string,
+  sessionId: string | null | undefined,
+  startedMs: number,
+  markStarted = true,
+): Promise<{ baselineSpentUsd: number; spendStartedMs: number }> {
+  const effectiveStartMs = Math.floor(startedMs);
+  const storedStartMs = markStarted ? effectiveStartMs : 0;
+  const baselineSpentUsd = await sumSessionSpanCostUsd(env, ownerEmail, sessionId, effectiveStartMs);
+  try {
+    await env.DB.prepare(
+      `UPDATE missions SET baseline_spent_usd = ?, spend_started_ms = ? WHERE id = ? AND owner_email = ?`,
+    ).bind(baselineSpentUsd, storedStartMs, missionId, ownerEmail.toLowerCase()).run();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.includes("no such column")) {
+      console.error("mission_spend_baseline_update_failed", { missionId, err: msg });
+    }
+  }
+  return { baselineSpentUsd, spendStartedMs: storedStartMs };
+}
+
+function hasRecordedSpendStart(row: Pick<MissionRow, "spend_started_ms">): boolean {
+  return typeof row.spend_started_ms === "number" && Number.isFinite(row.spend_started_ms) && row.spend_started_ms > 0;
+}
+
+function isUnstartedMission(row: Pick<MissionRow, "status" | "ticks_used" | "spend_started_ms">): boolean {
+  return (
+    row.ticks_used === 0 &&
+    !hasRecordedSpendStart(row) &&
+    (row.status === "draft" || row.status === "armed" || row.status === "halted")
+  );
+}
+
 async function syncMissionSpend(
   env: Env,
   row: MissionRow,
   fallbackSessionId?: string | null,
 ): Promise<MissionRow> {
-  let observed = await sumSessionSpanCostUsd(env, row.owner_email, row.session_id);
+  if (isUnstartedMission(row)) {
+    return row;
+  }
+  const recordedStartMs =
+    typeof row.spend_started_ms === "number" && Number.isFinite(row.spend_started_ms) && row.spend_started_ms > 0
+      ? Math.floor(row.spend_started_ms)
+      : undefined;
+  const createdMs = Date.parse(row.created_at);
+  const sinceMs = recordedStartMs ?? (Number.isFinite(createdMs) ? createdMs : undefined);
+  const baselineUsd =
+    typeof row.baseline_spent_usd === "number" && Number.isFinite(row.baseline_spent_usd) && row.baseline_spent_usd > 0
+      ? row.baseline_spent_usd
+      : 0;
+
+  const primaryTotal = await sumSessionSpanCostUsd(env, row.owner_email, row.session_id, sinceMs);
+  let observed = Math.max(0, Math.round((primaryTotal - baselineUsd) * 10000) / 10000);
   if (observed === 0 && fallbackSessionId && fallbackSessionId !== row.session_id) {
-    const createdMs = Date.parse(row.created_at);
-    observed = await sumSessionSpanCostUsd(
-      env,
-      row.owner_email,
-      fallbackSessionId,
-      Number.isFinite(createdMs) ? createdMs - 5_000 : undefined,
-    );
+    observed = await sumSessionSpanCostUsd(env, row.owner_email, fallbackSessionId, sinceMs);
   }
   const current = Number(row.spent_usd);
   if (observed <= current) return row;
@@ -935,7 +982,8 @@ export async function createMission(env: Env, ownerEmail: string, input: CreateM
   const budgetUsd = clampBudgetUsd(input.budgetUsd, 0);
   const status: MissionStatus = hasCompleteContract({ goal, gate, proof }) ? "armed" : "draft";
   const id = `msn_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
   const initialSessionId =
     (typeof input.sessionId === "string" && input.sessionId.trim() ? input.sessionId.trim() : null) ??
     (typeof input.parentSessionId === "string" && input.parentSessionId.trim() ? input.parentSessionId.trim() : null);
@@ -968,6 +1016,7 @@ export async function createMission(env: Env, ownerEmail: string, input: CreateM
   if (input.parentSessionId) {
     await writeMissionParentSession(env, email, id, input.parentSessionId);
   }
+  await writeMissionSpendBaseline(env, email, id, initialSessionId, nowMs, false);
 
   const created = await getMissionRow(env, email, id);
   if (!created) throw new Error("Failed to read created mission");
@@ -1120,7 +1169,8 @@ export async function startMission(
   if (!hasCompleteContract(row)) {
     throw new Error("Lock mission contract (goal, gate, proof) before starting");
   }
-  const exhausted = budgetExhaustedReason(row);
+  const isInitialStart = isUnstartedMission(row);
+  const exhausted = budgetExhaustedReason(isInitialStart ? { ...row, spent_usd: 0 } : row);
   if (exhausted) throw new Error(exhausted);
 
   const event: MissionEvent = row.status === "waiting_decision" || row.status === "halted" ? "resume" : "start";
@@ -1162,13 +1212,24 @@ export async function startMission(
 
   const now = new Date();
   const nextTickAt = new Date(now.getTime() + row.cadence_secs * 1000).toISOString();
-  await env.DB.prepare(
-    `UPDATE missions
-       SET status = ?, session_id = ?, schedule_id = ?, last_error = NULL,
-           last_decision_id = CASE WHEN status = 'waiting_decision' THEN NULL ELSE last_decision_id END,
-           next_tick_at = ?, updated_at = ?
-     WHERE id = ? AND owner_email = ?`,
-  ).bind(nextStatus, sessionId, scheduleId, nextTickAt, now.toISOString(), id, email).run();
+  if (isInitialStart) {
+    await env.DB.prepare(
+      `UPDATE missions
+         SET status = ?, session_id = ?, schedule_id = ?, spent_usd = 0.0, last_error = NULL,
+             last_decision_id = CASE WHEN status = 'waiting_decision' THEN NULL ELSE last_decision_id END,
+             next_tick_at = ?, updated_at = ?
+       WHERE id = ? AND owner_email = ?`,
+    ).bind(nextStatus, sessionId, scheduleId, nextTickAt, now.toISOString(), id, email).run();
+    await writeMissionSpendBaseline(env, email, id, sessionId, now.getTime());
+  } else {
+    await env.DB.prepare(
+      `UPDATE missions
+         SET status = ?, session_id = ?, schedule_id = ?, last_error = NULL,
+             last_decision_id = CASE WHEN status = 'waiting_decision' THEN NULL ELSE last_decision_id END,
+             next_tick_at = ?, updated_at = ?
+       WHERE id = ? AND owner_email = ?`,
+    ).bind(nextStatus, sessionId, scheduleId, nextTickAt, now.toISOString(), id, email).run();
+  }
 
   const updated = await getMissionRow(env, email, id);
   if (!updated) throw new Error(`Mission ${id} vanished after start`);
@@ -1568,13 +1629,13 @@ export async function recordMissionTickOutcome(
       href,
       dedupeKey: `mission:tick_fail:${row.id}:${nextTicksUsed}`,
     }).catch(() => undefined);
-    if (nextSpent >= row.budget_usd) {
+    if (row.budget_usd > 0 && nextSpent >= row.budget_usd) {
       nextStatus = "halted";
       await cancelScheduleBestEffort(env, email, row.schedule_id);
       scheduleId = null;
       nextTickAt = null;
     }
-  } else if (nextSpent >= row.budget_usd) {
+  } else if (row.budget_usd > 0 && nextSpent >= row.budget_usd) {
     nextStatus = "halted";
     await cancelScheduleBestEffort(env, email, row.schedule_id);
     scheduleId = null;

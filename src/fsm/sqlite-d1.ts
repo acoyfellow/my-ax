@@ -18,24 +18,23 @@ export function sqliteD1(schema: string) {
       }
     },
     prepare(sql: string) {
-      const bound = (...values: unknown[]) => {
-        const params = values as (string | number | null)[];
-        return {
-          async run() {
-            const result = database.prepare(sql).run(...params);
-            return { meta: { changes: Number(result.changes) } };
-          },
-          async first<T>() {
-            return (database.prepare(sql).get(...params) ?? null) as T | null;
-          },
-          async all<T>() {
-            return { results: database.prepare(sql).all(...params) as T[] };
-          },
-        };
-      };
+      const exec = (params: (string | number | null)[]) => ({
+        async run() {
+          const result = database.prepare(sql).run(...params);
+          return { meta: { changes: Number(result.changes) } };
+        },
+        async first<T>() {
+          return (database.prepare(sql).get(...params) ?? null) as T | null;
+        },
+        async all<T>() {
+          return { results: database.prepare(sql).all(...params) as T[] };
+        },
+      });
       return {
-        ...bound(),
-        bind: bound,
+        ...exec([]),
+        bind(...values: unknown[]) {
+          return exec(values as (string | number | null)[]);
+        },
       };
     },
   };
