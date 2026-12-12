@@ -982,6 +982,8 @@
       class="artifact-card__frame"
       data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
       src={widgetCardPreviewSrc(card.artifactId)}
+      data-surface-frame="widget"
+      data-artifact-id={card.artifactId}
       title={card.title}
       loading="lazy"
       sandbox="allow-scripts"

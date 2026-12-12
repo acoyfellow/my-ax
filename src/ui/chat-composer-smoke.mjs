@@ -64,7 +64,8 @@ assertIncludes(chat, 'Authorization failed for ${connector}. Tap "Authorize" to 
 assertNotIncludes(chat, 'Authorization failed for ${connector}${reason', "OAuth callback toast must not include raw reason query text");
 // FR-1: interactive artifacts can post an answer back to the chat composer.
 assertIncludes(chat, 'my-ax:artifact-submit', "chat listens for artifact form submissions");
-assertIncludes(chat, 'artifactWindows()', "artifact submits are accepted only from live artifact iframes (anti-spoof)");
+// Anti-spoof (source must be a live surface iframe) is enforced + unit-tested in surface-bridge.ts.
+assertIncludes(chat, 'surfaceBridge.handleMessage(event.source, event.data)', "artifact submits are accepted only from live artifact iframes (anti-spoof via SurfaceBridge)");
 assertIncludes(chat, 'window.addEventListener("message", onArtifactMessage)', "the artifact message bridge is wired");
 
 // FR-2: a silently-stalled turn (socket healthy, no frames) must self-recover
