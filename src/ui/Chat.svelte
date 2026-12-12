@@ -61,7 +61,7 @@
   import { createPendingSendQueue, RECONNECTING_SEND_ERROR } from "./pending-send";
   import { accessReauthenticationHref, responseRequiresAuthentication } from "./auth-recovery";
   import { handlePageCall, setArtifactBridge, type PageCallFrame } from "./page-registry";
-  import { ArtifactToolRegistry } from "./artifact-tools";
+  import { SurfaceBridge, SURFACE_FRAME_SELECTOR } from "./surface-bridge";
   import { ArtifactOutboundBridge, type OutboundVerb } from "./artifact-outbound";
   import { formatShareDraft, installLaunchQueueConsumer, parseShareTargetQuery, stripShareQueryFromUrl } from "./pwa-launch";
   import { activeTurnIsRestorable, pendingFirstBelongsHere } from "./session-latch";
@@ -4076,34 +4076,15 @@
     // value is non-trivial — the human stays in the loop (no silent turns from
     // sandboxed code). This is the previously-missing return path for
     // create_svelte_artifact forms.
-    const artifactFrames = () => [...document.querySelectorAll('iframe[data-tool-widget-frame="svelte-artifact"], iframe.svelte-artifact-frame')] as HTMLIFrameElement[];
-    const artifactWindows = () => new Set(artifactFrames().map((f) => f.contentWindow).filter(Boolean));
-    // page connector v2: artifact-proposed tool registry. G1 trust anchor —
-    // resolve the artifactId FROM the source window (data-artifact-id, server-minted),
-    // never from the message. postToArtifact routes ONLY to that bound window.
-    const artifactRegistry = new ArtifactToolRegistry({
-      artifactIdForWindow: (source) => {
-        const frame = artifactFrames().find((f) => f.contentWindow === source);
-        return frame?.getAttribute("data-artifact-id") || null;
-      },
-      postToArtifact: (artifactId, frame) => {
-        const el = artifactFrames().find((f) => f.getAttribute("data-artifact-id") === artifactId);
-        const win = el?.contentWindow;
-        if (!win) return false;
-        try { win.postMessage(frame, "*"); return true; } catch { return false; }
-      },
-    });
+    const artifactFrames = () => [...document.querySelectorAll(SURFACE_FRAME_SELECTOR)] as HTMLIFrameElement[];
+    // page connector v2: ONE canonical SurfaceBridge owns message parsing, the
+    // G1 trust anchor (artifactId resolved FROM the source window's server-minted
+    // data-artifact-id, never from the message), the artifact tool registry, and
+    // ready-gated invokes (waits for iframe (re-)registration before dispatch).
+    const surfaceBridge = new SurfaceBridge({ frames: artifactFrames });
     const outboundBridge = new ArtifactOutboundBridge({
-      artifactIdForWindow: (source) => {
-        const frame = artifactFrames().find((f) => f.contentWindow === source);
-        return frame?.getAttribute("data-artifact-id") || null;
-      },
-      postToArtifact: (artifactId, frame) => {
-        const el = artifactFrames().find((f) => f.getAttribute("data-artifact-id") === artifactId);
-        const win = el?.contentWindow;
-        if (!win) return false;
-        try { win.postMessage(frame, "*"); return true; } catch { return false; }
-      },
+      artifactIdForWindow: surfaceBridge.frameHost.artifactIdForWindow,
+      postToArtifact: (artifactId, frame) => surfaceBridge.post(artifactId, frame),
       runVerb: async (verb: OutboundVerb, args) => {
         const outcome = await handlePageCall({ type: "page_call", requestId: `artifact-${verb}`, verb, args } as PageCallFrame);
         if (!outcome.frame.ok) throw new Error(outcome.frame.error || "host_invoke_failed");
@@ -4117,53 +4098,34 @@
         if (!response.ok) return;
         const body = await response.json();
         const state = body?.result ?? { cards: [] };
-        const ids = artifactId ? [artifactId] : artifactRegistry.listTools().filter((tool) => tool.name === "setBoard").map((tool) => tool.artifactId);
-        for (const id of [...new Set(ids)]) artifactRegistry.pushState(id, state);
+        const ids = artifactId ? [artifactId] : surfaceBridge.listTools().filter((tool) => tool.name === "setBoard").map((tool) => tool.artifactId);
+        for (const id of [...new Set(ids)]) surfaceBridge.pushState(id, state);
       } catch {}
     };
     if (binding.followsTab) setArtifactBridge({
-      listTools: () => artifactRegistry.listTools(),
-      invokeTool: (artifactId, name, args) => artifactRegistry.invoke(artifactId, name, args),
-      pushState: (artifactId, state) => artifactRegistry.pushState(artifactId, state),
+      listTools: () => surfaceBridge.listTools(),
+      invokeTool: (artifactId, name, args) => surfaceBridge.invoke(artifactId, name, args),
+      pushState: (artifactId, state) => surfaceBridge.pushState(artifactId, state),
     });
     const onArtifactMessage = (event: MessageEvent) => {
-      const incoming = event.data;
-      // Widgets built from a renamed tool description may speak my-ax:widget-*;
-      // treat those as the canonical my-ax:artifact-* frames.
-      const data = incoming && typeof incoming.type === "string" && incoming.type.startsWith("my-ax:widget-")
-        ? { ...incoming, type: "my-ax:artifact-" + incoming.type.slice("my-ax:widget-".length) }
-        : incoming;
-      if (data && data.type === "my-ax:artifact-resize") {
-        const frame = artifactFrames().find((f) => f.contentWindow === event.source);
-        const height = Number(data.height);
-        if (!frame || !Number.isFinite(height)) return;
-        // +2px for the frame border (border-box), bounded so a runaway widget cannot take over the page.
-        const bounded = Math.min(8000, Math.max(48, Math.ceil(height)));
-        frame.style.setProperty("--artifact-frame-height", `${bounded + 2}px`);
+      // SurfaceBridge validates shape + source (must be one of THIS page's
+      // surface iframes) and handles register / invoke-result internally.
+      const action = surfaceBridge.handleMessage(event.source, event.data);
+      if (action.kind === "resize") {
+        // +2px for the frame border (border-box); height is already bounded.
+        (action.frame as HTMLIFrameElement).style.setProperty("--artifact-frame-height", `${action.height + 2}px`);
         return;
       }
-      // page connector v2 handshake frames (register / invoke-result).
-      if (data && data.type === "my-ax:artifact-register") {
-        if (!artifactWindows().has(event.source as Window)) return;
-        const registered = artifactRegistry.register(event.source, data.tools);
-        if (registered.ok && registered.registered?.includes("setBoard") && registered.artifactId) void hydrateDesk(registered.artifactId);
+      if (action.kind === "registered") {
+        if (action.tools.includes("setBoard")) void hydrateDesk(action.artifactId);
         return;
       }
-      if (data && data.type === "my-ax:host-invoke") {
-        void outboundBridge.handleCall(event.source, data);
+      if (action.kind === "host-invoke") {
+        void outboundBridge.handleCall(event.source, action.frame);
         return;
       }
-      if (data && data.type === "my-ax:artifact-invoke-result") {
-        if (!artifactWindows().has(event.source as Window)) return;
-        artifactRegistry.resolveResult(String(data.callId ?? ""), data.ok === true, data.result, typeof data.error === "string" ? data.error : undefined);
-        return;
-      }
-      if (!data || data.type !== "my-ax:artifact-submit") return;
-      // Source must be one of THIS page's artifact iframes (not an arbitrary window).
-      if (!artifactWindows().has(event.source as Window)) return;
-      const raw = typeof data.value === "string" ? data.value : "";
-      const value = raw.slice(0, 4000).trim();
-      if (!value) return;
+      if (action.kind !== "submit") return;
+      const value = action.value;
       if (composerLocked) return; // don't stomp an in-flight turn
       composerText = value;
       autoGrow();
@@ -4172,7 +4134,7 @@
       // Use the real form submit path (requestSubmit) — onSendClick is the
       // cancel-active-turn CLICK handler and early-returns while idle, so it
       // never actually sent the message (FR-1/L2 R3 defect).
-      if (data.send === true && value.length >= 1 && !composerLocked) {
+      if (action.send && value.length >= 1 && !composerLocked) {
         queueMicrotask(() => formEl?.requestSubmit());
       }
     };
@@ -4226,6 +4188,7 @@
       window.removeEventListener("my-ax:palette-open", onPaletteTrigger);
       document.removeEventListener("keydown", onPaletteShortcut);
       window.removeEventListener("message", onArtifactMessage);
+      surfaceBridge.dispose();
       if (binding.followsTab) setArtifactBridge(null);
       navigator.serviceWorker?.removeEventListener("message", onServiceWorkerMessage);
       window.removeEventListener("online", onVisibilityChange);

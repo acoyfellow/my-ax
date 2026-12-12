@@ -447,10 +447,11 @@ export async function reconcileExternalAmberProgram(
           getConnectorAgent(env, { email: ownerEmail.toLowerCase(), sub: `mission:${ownerEmail.toLowerCase()}` } as AccessIdentity),
         );
       })());
+    let snapshotTimer: ReturnType<typeof setTimeout> | undefined;
     const rawResult = await Promise.race([
       caller.connectorCallByName("amber", "amber_snapshot", { id: cleanId }),
-      new Promise<string>((_, reject) => setTimeout(() => reject(new Error("amber_snapshot timeout")), 3000)),
-    ]);
+      new Promise<string>((_, reject) => { snapshotTimer = setTimeout(() => reject(new Error("amber_snapshot timeout")), 3000); }),
+    ]).finally(() => clearTimeout(snapshotTimer));
     const resolution = parseAmberExternalResolution("amber_snapshot", rawResult, { id: cleanId });
     if (!resolution) return null;
     return await resolveExternalAmberDecisions(env, ownerEmail, resolution);
