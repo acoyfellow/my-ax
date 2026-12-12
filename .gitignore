@@ -58,3 +58,4 @@ proof/recipe-dogfood-learning-curve*.json
 proof/experiments/
 verify/tla/.tlc/
 verify/tla/states/
+.tear-failures/

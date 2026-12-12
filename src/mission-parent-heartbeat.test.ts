@@ -148,7 +148,8 @@ test("mission waiting_decision routes to parentSessionId (never Desk), keeps wat
   const running = await startMission(env, OWNER.email, created.id, { scheduleAlarm: true });
   assert.equal(running.status, "running");
   assert.equal(running.parentSessionId, parentSessionId);
-  assert.ok(running.sessionId && running.sessionId !== parentSessionId);
+  assert.ok(running.sessionId);
+  assert.equal(running.sessionId, parentSessionId);
   assert.equal(scheduledAlarms.length, 1);
   assert.equal(scheduledAlarms[0]?.cadenceSecs, 180);
 

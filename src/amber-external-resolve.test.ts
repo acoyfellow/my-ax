@@ -92,18 +92,43 @@ function createAmberExternalEnv() {
     );
     CREATE TABLE IF NOT EXISTS owner_preferences (
       owner_email TEXT NOT NULL,
-      key TEXT NOT NULL,
+      preference_key TEXT NOT NULL,
       value_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-      PRIMARY KEY (owner_email, key)
+      PRIMARY KEY (owner_email, preference_key)
     );
     ${MIGRATION_0055}
     ${MIGRATION_0056}
   `;
   const db = sqliteD1(schema);
+  const uaStub = {
+    async __unsafe_ensureInitialized() {
+      return undefined;
+    },
+    async setName() {
+      return undefined;
+    },
+    async broadcastDeskBoard() {
+      return undefined;
+    },
+    async scheduleMissionAlarm() {
+      return { id: "alarm-amber-test" };
+    },
+    async scheduleMissionWakeup() {
+      return { id: "wake-amber-test" };
+    },
+    async cancelMissionAlarm() {
+      return true;
+    },
+  };
   const env = {
     DB: db as unknown as D1Database,
     BRIDGE_BASE_URL: "https://my.example.com",
+    USER_AGENT: {
+      idFromName: () => ({ toString: () => "ua-alice" }),
+      get: () => uaStub,
+    },
   } as unknown as Env;
   return { env };
 }
@@ -149,6 +174,10 @@ test("external amber_answer resolves linked decision, clears desk card, unlinks 
   const running = await startMission(env, OWNER.email, created.id, { scheduleAlarm: false });
   assert.ok(running.sessionId);
   trace.push({ action: "start", state: spockState(running) });
+
+  const t1 = await tickMission(env, OWNER.email, created.id, "manual", { dispatchTurn: false });
+  assert.equal(t1.ok, true);
+  trace.push({ action: "tick", state: spockState(t1.mission) });
 
   const waitingPayload = JSON.stringify({
     id: "msn-f62-e2e-t12",
