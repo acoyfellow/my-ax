@@ -21,6 +21,7 @@ import { sanitizeLayerIds } from "./model-layers";
 import { StillWorkingTimer, WORK_ACK, VOICE_ACK_THRESHOLD_MS } from "./voice-narration";
 import { splitSpeakableClauses, VOICE_FLUX_GOLDEN_OPTIONS, VoiceLatencyTracker } from "./voice-latency";
 import { ResilientTranscriber } from "./voice-resilient-transcriber";
+import { generateFastVoiceOpener, type FastOpenerAi } from "./voice-fast-opener";
 
 // If the turn resolves within this window, stay terse (just the reply). Only
 // past it do we speak the up-front ack and periodic "still working" check-ins,
@@ -182,6 +183,7 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
       }
 
       let outcome: { reply: string } | { error: string } | null = null;
+      const fastOpenerPromise = generateFastVoiceOpener(env.AI as unknown as FastOpenerAi, transcript, { signal });
       const runReply = (async () => {
         try {
           const reply = await runEngineVoiceTurn(env, cfg.identity!, cfg.sessionId!, transcript, signal);
@@ -199,8 +201,11 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
         // until the reply lands.
         const now = Date.now();
         const checkins = new StillWorkingTimer(VOICE_CHECKIN_IDLE_MS, now);
-        checkins.markSpoken(now);
-        yield WORK_ACK;
+        const fastOpener = await fastOpenerPromise;
+        if (!outcome && !signal.aborted) {
+          checkins.markSpoken(Date.now());
+          yield fastOpener ?? WORK_ACK;
+        }
         while (!outcome && !signal.aborted) {
           await settledWithin(runReply, VOICE_CHECKIN_POLL_MS);
           if (outcome) break;
