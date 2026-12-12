@@ -19,6 +19,9 @@ import type { LayerAiBinding } from "./pi-engine/model-layers-runner";
 import { runLayeredVoiceTurn } from "./voice-layers";
 import { sanitizeLayerIds } from "./model-layers";
 import { StillWorkingTimer, WORK_ACK, VOICE_ACK_THRESHOLD_MS } from "./voice-narration";
+import { splitSpeakableClauses, VOICE_FLUX_GOLDEN_OPTIONS, VoiceLatencyTracker } from "./voice-latency";
+import { ResilientTranscriber } from "./voice-resilient-transcriber";
+import { generateFastVoiceOpener, type FastOpenerAi } from "./voice-fast-opener";
 
 // If the turn resolves within this window, stay terse (just the reply). Only
 // past it do we speak the up-front ack and periodic "still working" check-ins,
@@ -72,8 +75,13 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
   private readonly spokenRecord = new SpokenRecord();
 
   override createTranscriber(): Transcriber {
-    const flux = new WorkersAIFluxSTT(this.env.AI, { keyterms: [...VOICE_STT_KEYTERMS], eotThreshold: 0.75, eotTimeoutMs: 3500 });
-    return new EchoGatedTranscriber(flux, this.spokenRecord, (event, heard) => console.info("voice_echo_gate", { event, heard: heard.slice(0, 120) }));
+    const flux = new WorkersAIFluxSTT(this.env.AI, { keyterms: [...VOICE_STT_KEYTERMS], ...VOICE_FLUX_GOLDEN_OPTIONS });
+    const resilient = new ResilientTranscriber(flux, {
+      keepaliveIntervalMs: 4_000,
+      maxReconnects: 3,
+      onEvent: (event, detail) => console.info("voice_stt_resilient", { event, ...detail }),
+    });
+    return new EchoGatedTranscriber(resilient, this.spokenRecord, (event, heard) => console.info("voice_echo_gate", { event, heard: heard.slice(0, 120) }));
   }
 
   override onInterrupt(): void {
@@ -124,19 +132,30 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
     const env = this.env;
     const record = this.spokenRecord;
     const signal = context.signal;
+    const latency = new VoiceLatencyTracker();
     async function* stream(): AsyncGenerator<string> {
       record.turnStarted();
       try {
-        yield* turn();
+        for await (const chunk of turn()) {
+          latency.markLlmFirstChunk();
+          for (const clause of splitSpeakableClauses(chunk)) {
+            latency.markTtsFirstSpeak();
+            yield clause;
+          }
+        }
       } finally {
+        console.info("voice_latency_waterfall", { sessionId: cfg.sessionId ?? null, ...latency.snapshot() });
         record.turnEnded();
       }
     }
     async function* turn(): AsyncGenerator<string> {
       if (!cfg.identity || !cfg.sessionId) { yield "Voice session is not linked to a conversation yet."; return; }
 
+      const safetyStart = Date.now();
+      const enginePromise = sessionEngine(env, cfg.identity.email, cfg.sessionId).catch(() => null);
       try {
         const promptCheck = await checkVoicePrompt(env, transcript);
+        latency.markSafety(safetyStart);
         if (!promptCheck.safe) {
           console.warn("voice_prompt_blocked", { categories: promptCheck.categories });
           yield "I can't help with that.";
@@ -150,8 +169,10 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
 
       const layers = sanitizeLayerIds(cfg.layers);
       if (layers.length > 0) {
-        if (await sessionEngine(env, cfg.identity.email, cfg.sessionId) !== "pi") { yield "Voice needs a conversation on the pi engine."; return; }
+        const doStart = Date.now();
+        if (await enginePromise !== "pi") { yield "Voice needs a conversation on the pi engine."; return; }
         const chat = await openPiChat(env, cfg.identity.email, cfg.sessionId);
+        latency.markDoOpen(doStart);
         try {
           yield* runLayeredVoiceTurn({ layers, transcript, chat, ai: env.AI as unknown as LayerAiBinding, signal });
         } catch (e) {
@@ -162,6 +183,7 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
       }
 
       let outcome: { reply: string } | { error: string } | null = null;
+      const fastOpenerPromise = generateFastVoiceOpener(env.AI as unknown as FastOpenerAi, transcript, { signal });
       const runReply = (async () => {
         try {
           const reply = await runEngineVoiceTurn(env, cfg.identity!, cfg.sessionId!, transcript, signal);
@@ -179,8 +201,11 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
         // until the reply lands.
         const now = Date.now();
         const checkins = new StillWorkingTimer(VOICE_CHECKIN_IDLE_MS, now);
-        checkins.markSpoken(now);
-        yield WORK_ACK;
+        const fastOpener = await fastOpenerPromise;
+        if (!outcome && !signal.aborted) {
+          checkins.markSpoken(Date.now());
+          yield fastOpener ?? WORK_ACK;
+        }
         while (!outcome && !signal.aborted) {
           await settledWithin(runReply, VOICE_CHECKIN_POLL_MS);
           if (outcome) break;
