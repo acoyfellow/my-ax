@@ -117,6 +117,7 @@
   import { annotateTurnDurations, formatTurnDuration } from "./turn-duration";
   import { TOOL_ROW_STATUS_LABEL, formatToolResult, toolArgFields, toolArgSummary, toolRowState, unescapeIfEscaped, type ToolRowState } from "./tool-row";
   import { classifyLookup, isOfflineFailure, planResume, type LookupOutcome } from "./bootstrap-resume";
+  import { createChatStreamState, reconcileMessages, reduceChatStream } from "./chat-stream-state";
   import { PiTranscript, type PiCompactionNote, type PiSnapshot } from "./pi-transcript";
   import {
     activeLayerIds,
@@ -461,6 +462,14 @@
   }
   let savingSnapshots = false;
   let piOlderCount = $state(0);
+  let streamState = $state(createChatStreamState());
+  function isThinkingDrawerOpen(key: string): boolean {
+    return streamState.openDrawers.has(key);
+  }
+  function onThinkingDrawerToggle(key: string, messageId: string, open: boolean) {
+    streamState = reduceChatStream(streamState, { type: "drawer_toggle", key, open });
+    if (open) void loadFullMessageEntries(messageId);
+  }
   let loadingOlderEntries = $state(false);
   async function loadOlderPiEntries(): Promise<boolean> {
     const transcript = piTranscript;
@@ -2177,7 +2186,7 @@
         reactionsChanged = true;
       }
     }
-    messages = annotateTurnDurations([...rendered, ...pendingUsers]);
+    messages = reconcileMessages(messages, annotateTurnDurations([...rendered, ...pendingUsers]));
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i];
       if (msg.role !== "user" || migratedReactions[msg.id]) continue;
