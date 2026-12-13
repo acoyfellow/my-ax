@@ -1,6 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { collide } from '../idea-collider';
+  import { comparisonApp } from '../comparison-app';
+  let calculators = $state<Record<string,string>>({});
+  async function createCalculator(idea: ReturnType<typeof collide>[number]) {
+    if (busy || calculators[idea.metric]) return;
+    busy = true;
+    try {
+      if (!await confirmDialog({title:'Create private calculator?',body:idea.metric + '. Save a static Personal App. No experiment, model call or job. No chat text copied.',confirmLabel:'Create calculator'})) return;
+      const app = comparisonApp(idea);
+      const response = await fetch('/api/personal-apps',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(app)});
+      if (!response.ok || (await response.json()).result?.app?.slug !== app.slug) throw Error();
+      calculators[idea.metric] = app.slug;
+    } catch {notice='Creation not confirmed. Check Personal Apps before retrying.'}
+    finally {busy=false}
+  }
   import { confirmDialog } from './alert-store.svelte';
   type State = 'saved'|'dismissed'|'inbox';
   type Row = {triage:State; id:string; name:string; status:string; files:number; checkpoints:number; receipts:number; outcome:string|null};
@@ -79,6 +93,11 @@
         <article class="mt-3">
           <strong>{idea.hypothesis}</strong>
           <p>{idea.disproof}</p>
+          {#if calculators[idea.metric]}
+            <a href={'/p/'+calculators[idea.metric]+'/live/'} target="_blank" rel="noopener noreferrer">Open calculator</a>
+          {:else}
+            <button disabled={busy} onclick={()=>createCalculator(idea)}>Create calculator</button>
+          {/if}
           {#each [idea.left,idea.right] as source}
             <a href={'/?session='+encodeURIComponent(source.id)}>{source.name}</a>
           {/each}

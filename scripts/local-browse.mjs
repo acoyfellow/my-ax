@@ -23,6 +23,13 @@ try {
     server.once('exit',()=>{clearTimeout(timer);reject(Error('server stopped'))});
   });
   await import('./computer-browse-smoke.mjs');
+  try {
+    db('execute',['--command',`INSERT INTO sessions(id,name,status,owner_email,created_at,updated_at) VALUES ('mc-cost','Cost tracking','active','dev@localhost',datetime('now'),datetime('now')),('mc-route','Model routing','active','dev@localhost',datetime('now'),datetime('now'));
+    INSERT INTO session_spore_files(session_id,owner_email,path,content) VALUES ('mc-cost','dev@localhost','a','fixture'),('mc-route','dev@localhost','b','fixture');`]);
+    await import('./comparison-smoke.mjs');
+  } finally {
+    db('execute',['--command',`DELETE FROM session_spore_files WHERE owner_email='dev@localhost' AND session_id IN ('mc-cost','mc-route'); DELETE FROM sessions WHERE owner_email='dev@localhost' AND id IN ('mc-cost','mc-route');`]);
+  }
 } finally {
   if(server.exitCode===null) server.kill();
 }
