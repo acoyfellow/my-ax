@@ -68,6 +68,10 @@
     { id: "route_fast", label: "Fast" },
   ];
 
+  import type { replayReplies } from "../reply-replay";
+  type Comparison = ReturnType<typeof replayReplies>;
+  let { compareReplies }: { compareReplies?: (id: string) => Comparison | null } = $props();
+  let comparison = $state<Comparison | null | undefined>(undefined);
   let open = $state(false);
   let voiceTts = $state<VoiceTtsConfig>(defaultVoiceTtsConfig());
   let classifier = $state<CustomClassifierConfig>(defaultCustomClassifierConfig());
@@ -393,6 +397,7 @@
 
   async function loadFor(id: string, nextTitle?: string) {
     const epoch = ++modalLoadEpoch;
+    comparison = undefined;
     sessionId = id;
     title = nextTitle || sessionState.title || "Untitled";
     error = "";
@@ -680,6 +685,17 @@
         <option value="off">Off</option>
       </select>
     </label>
+
+    {#if compareReplies}
+      <div class="agent-settings__field">
+        <button type="button" onclick={() => comparison = compareReplies?.(sessionId)}>Compare drafts on this chat</button>
+        {#if comparison}
+          <small role="status">{comparison.suggested} suggestions across {comparison.opportunities} short replies. Estimated characters saved: Standard {comparison.standard}, Short {comparison.short}. Based on up to 100 loaded messages, assuming you accept only helpful drafts. No messages sent.</small>
+        {:else if comparison === null}
+          <small role="status">Open this chat and wait for the turn to finish.</small>
+        {/if}
+      </div>
+    {/if}
 
     <div class="agent-settings__field" data-astra-persistent-toggle>
       <label class="agent-settings__check">

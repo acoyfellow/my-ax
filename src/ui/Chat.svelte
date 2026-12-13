@@ -1332,15 +1332,23 @@
   import { replyAction, suggestReply } from "../reply-suggestion";
   let dismissedReply = $state("");
   const replyKey = $derived(JSON.stringify([currentSessionId(), messages.at(-1)?.id]));
-  const replyGuess = $derived.by(() => {
-    const last = messages.at(-1);
-    if (!composerEmptyIdle || composerText || pendingDecision || voiceEnabled || voiceStarting || agentIsBusy() || queuedMessages.length || dismissedReply === replyKey || last?.streaming || last?.id === "pi-partial") return "";
-    return suggestReply(messages.slice(-6).map(message => ({
+  import { replayReplies } from "../reply-replay";
+  function replyTurns(limit: number) {
+    return messages.slice(-limit).map(message => ({
       role: message.role,
       text: message.role === "assistant" && message.parts.length
         ? message.parts.map(part => part.kind === "text" ? part.text : "").join(" ")
         : message.content || "",
-    })), agentSettings?.replyStyle);
+    }));
+  }
+  function compareReplies(id: string) {
+    if (id !== currentSessionId() || id !== sessionState.id || agentIsBusy()) return null;
+    return replayReplies(replyTurns(100));
+  }
+  const replyGuess = $derived.by(() => {
+    const last = messages.at(-1);
+    if (!composerEmptyIdle || composerText || pendingDecision || voiceEnabled || voiceStarting || agentIsBusy() || queuedMessages.length || dismissedReply === replyKey || last?.streaming || last?.id === "pi-partial") return "";
+    return suggestReply(replyTurns(6), agentSettings?.replyStyle);
   });
   const composerPromptPlaceholder = $derived(replyGuess ? replyGuess + "   ⇥ Tab" : composerPlaceholder("My AX"));
 
@@ -4374,7 +4382,7 @@
   <CommandPaletteComp />
 {/if}
 {#if AgentSettingsModal}
-  <AgentSettingsModal />
+  <AgentSettingsModal {compareReplies} />
 {/if}
 <div class="h-full flex flex-col">
   {#if authenticationRecovery.accessRequired}
