@@ -104,7 +104,7 @@
   let layerIds = $state<string[]>([...DEFAULT_LAYER_IDS]);
   let instructions = $state("");
   let showMetrics = $state(false);
-  let replyStyle = $state<"default" | "short" | "off">("default");
+  let replyStyle = $state<"default" | "short" | "off" | "semantic">("default");
   type Hook = { id: string; label: string; baseUrl: string };
   let hooks = $state<Hook[]>([]);
   let hookLabel = $state("");
@@ -203,7 +203,7 @@
   });
   const barScale = $derived(snapshot ? Math.max(snapshot.compactAtTokens, snapshot.activeTokens, 1) : 1);
 
-  function applySettings(settings: { model: string | null; reasoning: string | null; persistentReasoning?: boolean; layers: string[] | null; instructions: string | null; showMetrics: boolean; replyStyle?: "short" | "off"; context?: ContextPolicy; classifier?: CustomClassifierConfig }) {
+  function applySettings(settings: { model: string | null; reasoning: string | null; persistentReasoning?: boolean; layers: string[] | null; instructions: string | null; showMetrics: boolean; replyStyle?: "short" | "off" | "semantic"; context?: ContextPolicy; classifier?: CustomClassifierConfig }) {
     const context = settings.context;
     autoCompact = boolToTri(context?.autoCompact ?? null);
     compactAt = context?.compactAtTokens ?? null;
@@ -682,6 +682,7 @@
       <select bind:value={replyStyle}>
         <option value="default">Standard</option>
         <option value="short">Short</option>
+        <option value="semantic">Standard + Workers AI (last exchange)</option>
         <option value="off">Off</option>
       </select>
     </label>

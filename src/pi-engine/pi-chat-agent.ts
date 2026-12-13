@@ -3,6 +3,8 @@ import { applySessionEvent } from "../fsm/session-status";
 import { createRegistry, Harness, type EntryRecord } from "@earendil-works/pi-durable";
 import { Agent, type Connection, type WSMessage } from "agents-pi";
 import type { ConversationWatch, Report } from "@earendil-works/pi-durable";
+import { exchangeInput, intentDraft } from "../reply-intent";
+import { CLEF_MODEL, runClefModel } from "../clef-model";
 import { agentModel, inboxLength, isCompacting, liveDoc, viewEvents, type ViewEvent, type WatchedView } from "./view-events";
 import { FAST_ROUTED_MODEL_ID, sanitizeLayerIds } from "../model-layers";
 import { combineInstructions, defaultAgentSettings, resolveEffectiveSettings, sanitizeAgentSettings, type AgentSettings } from "../agent-settings";
@@ -240,6 +242,24 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return this.publishing;
   }
 
+  private lastIntentAt = 0;
+
+  private async offerReply(view: WatchedView) {
+    const session = this.state?.chatId;
+    const ai = this.env.AI as unknown as LayerAiBinding | undefined;
+    if (!session || !ai || this.readAgentSettings().replyStyle !== "semantic" || ![...this.getConnections()].length) return;
+    if (liveDoc(view).runFailure || inboxLength(view) || Date.now() - this.lastIntentAt < 10000) return;
+    const exchange = exchangeInput(view.entries);
+    if (!exchange) return;
+    const started = Date.now();
+    this.lastIntentAt = started;
+    const { reply } = await runClefModel(ai, CLEF_MODEL, exchange.input);
+    const result = reply?.answers?.reply;
+    if (!result || !intentDraft(result.choice, result.confidence) || Date.now() - started > 2500) return;
+    if (this.watchedView?.entries.at(-1)?.id !== exchange.id || liveDoc(this.watchedView).run || this.readAgentSettings().replyStyle !== "semantic") return;
+    this.broadcast(JSON.stringify({ type: "pi_reply_intent", session, entry: exchange.id, choice: result.choice, confidence: result.confidence }));
+  }
+
   private async ensureEventStream(): Promise<void> {
     if (this.eventStream) return;
     const stream = await this.harness.session().watch();
@@ -257,6 +277,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.broadcast(JSON.stringify({ type: "pi_events", events: events.map(slimEvent), entryTimes }));
       if (this.activeLayerTurn?.onViewEvents(events, this.emitLayerFrame)) this.activeLayerTurn = null;
       if (events.some((event) => (event as { entry?: unknown }).entry)) this.ctx.waitUntil(this.indexConversation().catch((error) => console.error("pi_conversation_index_failed", { err: String(error) })));
+      if (events.some(event => event.type === "run_end")) this.ctx.waitUntil(this.offerReply(next).catch(() => undefined));
       if (compactionFinished(events)) this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("compaction")));
     });
     void stream.closed.finally(() => {

@@ -69,7 +69,8 @@ test("modal is wired into Sessions and Chat", () => {
   assert.match(modal, /Reset all to defaults/);
   assert.match(read("./ui/Sessions.svelte"), /Agent settings…/);
   const chat = read("./ui/Chat.svelte");
-  assert.match(chat, /<AgentSettingsModal \/>/);
+  assert.match(chat, /<AgentSettingsModal \{compareReplies\} \/>/);
+  assert.ok(modal.includes("compareReplies?.(sessionId)"));
   assert.match(chat, /model: modelState\.current \}\)\);/);
 });
 

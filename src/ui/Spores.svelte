@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { collide } from '../idea-collider';
   import { confirmDialog } from './alert-store.svelte';
   type State = 'saved'|'dismissed'|'inbox';
   type Row = {triage:State; id:string; name:string; status:string; files:number; checkpoints:number; receipts:number; outcome:string|null};
@@ -70,6 +71,23 @@
     {/each}
   </div>
   <p class="my-2 text-fg-mut" role="status">{notice || (view==='Proven' ? 'Receipt integrity checked this visit, not proof of success.' : view==='Germinating' ? 'Saved to your account. No jobs started.' : 'Recent Spore sessions · up to 100')}</p>
+  {#if view === 'For you' && rows.length}
+    <details class="mb-2 rounded-xl border border-line p-3">
+      <summary class="cursor-pointer py-3">Idea Collider</summary>
+      <p class="text-fg-mut">Suggestions based on session titles and activity. No experiments run.</p>
+      {#each collide(rows) as idea}
+        <article class="mt-3">
+          <strong>{idea.hypothesis}</strong>
+          <p>{idea.disproof}</p>
+          {#each [idea.left,idea.right] as source}
+            <a href={'/?session='+encodeURIComponent(source.id)}>{source.name}</a>
+          {/each}
+        </article>
+      {:else}
+        <p>No complementary sessions found.</p>
+      {/each}
+    </details>
+  {/if}
   {#each visible as row (row.id)}
     <article class="mb-2 rounded-xl border border-line p-3">
       <strong>{row.name || row.id}</strong>

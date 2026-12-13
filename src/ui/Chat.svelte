@@ -1330,6 +1330,8 @@
     }),
   );
   import { replyAction, suggestReply } from "../reply-suggestion";
+  import { intentDraft } from "../reply-intent";
+  let semanticReply = $state<{session: string; entry: number; text: string} | null>(null);
   let dismissedReply = $state("");
   const replyKey = $derived(JSON.stringify([currentSessionId(), messages.at(-1)?.id]));
   import { replayReplies } from "../reply-replay";
@@ -1348,7 +1350,11 @@
   const replyGuess = $derived.by(() => {
     const last = messages.at(-1);
     if (!composerEmptyIdle || composerText || pendingDecision || voiceEnabled || voiceStarting || agentIsBusy() || queuedMessages.length || dismissedReply === replyKey || last?.streaming || last?.id === "pi-partial") return "";
-    return suggestReply(replyTurns(6), agentSettings?.replyStyle);
+    const style = agentSettings?.replyStyle;
+    if (style !== "semantic") return suggestReply(replyTurns(6), style);
+    const hint = semanticReply;
+    const valid = hint && hint.session === currentSessionId() && hint.entry === piTranscript?.latestEntryId();
+    return suggestReply(replyTurns(6)) || (valid ? hint.text : "");
   });
   const composerPromptPlaceholder = $derived(replyGuess ? replyGuess + "   ⇥ Tab" : composerPlaceholder("My AX"));
 
@@ -2404,7 +2410,14 @@
   function onPiFrame(frame: any): boolean {
     if (!piTranscript) return false;
     lastTurnFrameAt = Date.now();
+    if (frame.type === "pi_reply_intent") {
+      if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId()) {
+        semanticReply = {session: frame.session, entry: frame.entry, text: intentDraft(frame.choice, frame.confidence)};
+      }
+      return true;
+    }
     if (frame.type === "pi_snapshot") {
+      semanticReply = null;
       savingSnapshots = true;
       whenIdle(() => void prefetchRecentChats());
       piTranscript.applySnapshot(frame.view as PiSnapshot);
@@ -2414,6 +2427,7 @@
     }
     if (frame.type === "pi_events") {
       const evs = frame.events ?? [];
+      if (evs.some((event: {type:string}) => event.type === "agent_start" || event.type === "run_start" || event.type === "message_end")) semanticReply = null;
       piTranscript.recordEntryTimes(frame.entryTimes);
       piTranscript.applyEvents(evs);
       schedulePiTranscriptRender(eventsNeedImmediateRender(evs));
@@ -2523,7 +2537,7 @@
   let connectionWatchdogId: ReturnType<typeof setInterval> | null = null;
   const ACTIVE_TURN_KEY_PREFIX = "my-ax-active-turn:";
 
-  type AgentSettingsView = { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean; replyStyle?: "short" | "off" };
+  type AgentSettingsView = { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean; replyStyle?: "short" | "off" | "semantic" };
   let agentSettings = $state<AgentSettingsView | null>(null);
 
   const agentSettingsGuard = createSessionAsyncGuard();

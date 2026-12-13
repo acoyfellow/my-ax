@@ -107,6 +107,12 @@ export class PiTranscript {
     for (const [id, at] of Object.entries(times)) if (typeof at === "number") this.entryTimes.set(Number(id), at);
   }
 
+  latestEntryId(): number {
+    let latest = -1;
+    for (const id of this.entries.keys()) latest = Math.max(latest, id);
+    return latest;
+  }
+
   applySnapshot(snapshot: PiSnapshot): void {
     this.streamError = null;
     this.recordEntryTimes(snapshot.entryTimes);
