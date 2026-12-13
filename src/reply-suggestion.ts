@@ -16,7 +16,8 @@ export function suggestReply(turns: readonly Turn[]): string {
   const request = [...turns].reverse().find(turn => turn.role === "user")?.text.trim();
   if (!request || /merge|push|ship/i.test(text)) return "";
   if (/\b(no|never|avoid|skip|without|not|only|stop|wait|hold|don't|don’t)\b/i.test(request)) return "";
-  const outcome = text.split(/[.!?\n]+/).filter(line => line.trim()).at(-1) ?? "";
+  const unresolved = /(?:not investigated|haven't investigated|still unresolved)[.!\s]*$/i.test(text);
+  const outcome = unresolved ? text : text.split(/[.!?\n]+/).filter(line => line.trim()).at(-1) ?? "";
   if (/approv|permission|confirm|deploy|credential|password|secret|api.key|token|authorize|delete|publish/i.test(text)) return "";
   if (/\b(build|test[s]?|typecheck|compilation) (failed|failing)\b/i.test(outcome)) return "diagnose the failure and show me why";
   if (/\btests? (?:were |have )?not (?:been )?run\b|haven't run (?:the )?tests/i.test(outcome)) return "run the tests and report any failures";
