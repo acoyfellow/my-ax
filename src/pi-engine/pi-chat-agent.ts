@@ -70,6 +70,13 @@ import { machineToolsExtension, type MachineToolRunner } from "./machine-tools";
 import { MACHINECTL_CODE_TOOL, MACHINECTL_TOOL } from "../routes/machinectl";
 import type { ToolContext } from "../types";
 import { installGatewayModels, isGatewayProvider, PI_ENGINE_GATEWAY_DEFAULT_MODEL, PI_GATEWAY_PROVIDER_ID, resolvePiModelChoice, gatewayModelWindows } from "./gateway-models";
+import {
+  buildPublicPersistentStatus,
+  createPersistentReasoningRuntime,
+  isPersistentReasoningActive,
+  persistentWatchdogLimits,
+  type PersistentReasoningPublicStatus,
+} from "./persistent-reasoning";
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -100,6 +107,7 @@ export type PiChatLiveView = {
   retry: { at: number; error: string } | null;
   entryTimes: Record<number, number>;
   agentSettings: AgentSettings;
+  persistentReasoning?: PersistentReasoningPublicStatus;
 };
 
 export type PiChatSlimView = PiChatLiveView & { olderCount: number };
@@ -131,11 +139,20 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
 
   private cachedAgentSettings: AgentSettings | null = null;
 
+  private readonly persistentReasoning = createPersistentReasoningRuntime(
+    {
+      get: <T>(key: string) => this.ctx.storage.kv.get<T>(key),
+      put: (key: string, value: unknown) => this.ctx.storage.kv.put(key, value),
+      delete: (key: string) => { this.ctx.storage.kv.delete(key); },
+    },
+    () => this.readAgentSettings().persistentReasoning,
+  );
+
   harness = new PiHarness({
     harness: ({ storage, context, onWake }) => {
       const models = createModels();
       models.setProvider(this.ai.provider);
-      installGatewayModels(models, this.env);
+      installGatewayModels(models, this.env, { persistentReasoning: this.persistentReasoning });
       this.registry.install(chatWorkspaceExtension(() => this.chatWorkspace(), PI_ENGINE_INSTRUCTIONS));
       this.registry.install(siblingWorkspaceExtension(() => createWorkspaceDirectory(this.env, this.identity().email, { openChat: openPiChat, forkChat: forkPiChat, workspace: workspaceFor, publish: (change) => publishWorkspaceChange(this.env, this.identity().email, change) }), () => this.chatId()));
       this.registry.install(machineToolsExtension(() => this.machineRunner()));
@@ -639,6 +656,17 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return this.readAgentSettings();
   }
 
+  async getPersistentReasoningStatus(): Promise<PersistentReasoningPublicStatus> {
+    const settings = this.readAgentSettings();
+    const view = await this.currentView().catch(() => null);
+    const activeModel = settings.model ?? (view ? agentModel(view) : undefined);
+    return buildPublicPersistentStatus({
+      enabled: settings.persistentReasoning,
+      modelId: activeModel,
+      meta: this.persistentReasoning.readMeta(),
+    });
+  }
+
   async setAgentSettings(patch: unknown): Promise<AgentSettings> {
     const merged = sanitizeAgentSettings({ ...this.readAgentSettings(), ...(patch && typeof patch === "object" ? patch : {}) });
     this.ctx.storage.kv.put("agent-settings", merged);
@@ -875,6 +903,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (!raw) throw new Error("harness unavailable");
     const conversation = await raw.root(BACKGROUND_CONTEXT);
     await conversation.reset(handoff?.trim() || undefined, BACKGROUND_CONTEXT);
+    this.persistentReasoning.clearHistory();
     return { ok: true };
   }
 
@@ -882,6 +911,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (await this.isBusy()) throw new Error("TURN_RUNNING");
     const conversation = await this.harness.conversation("1");
     await conversation.reset(undefined, BACKGROUND_CONTEXT);
+    this.persistentReasoning.clearHistory();
     return { cleared: true };
   }
 
@@ -984,6 +1014,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       retry: live.generation?.retry ?? null,
       entryTimes: this.entryTimes(),
       agentSettings: this.readAgentSettings(),
+      persistentReasoning: buildPublicPersistentStatus({
+        enabled: this.readAgentSettings().persistentReasoning,
+        modelId: this.readAgentSettings().model ?? agentModel(view),
+        meta: this.persistentReasoning.readMeta(),
+      }),
     };
   }
 
@@ -1051,7 +1086,12 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     const now = Date.now();
     const signature = JSON.stringify([view.entries.length, view.partial, view.tools, view.queued, view.retry]);
     this.progressSample = nextProgressSample(this.progressSample, signature, now);
-    const verdict = judgeTurn({ active: view.busy, lastProgressAt: this.progressSample.at, toolsRunning: view.tools.length }, now, turnLimitsFromEnv((this.env as { TURN_WATCHDOG_LIMIT_SECONDS?: string }).TURN_WATCHDOG_LIMIT_SECONDS));
+    const baseLimits = turnLimitsFromEnv((this.env as { TURN_WATCHDOG_LIMIT_SECONDS?: string }).TURN_WATCHDOG_LIMIT_SECONDS);
+    const settings = this.readAgentSettings();
+    const effectiveLimits = isPersistentReasoningActive(settings.persistentReasoning, settings.model ?? view.model)
+      ? persistentWatchdogLimits(baseLimits, this.persistentReasoning.readMeta(), now)
+      : baseLimits;
+    const verdict = judgeTurn({ active: view.busy, lastProgressAt: this.progressSample.at, toolsRunning: view.tools.length }, now, effectiveLimits);
     await this.indexConversation().catch((error) => console.error("pi_conversation_index_failed", { err: String(error) }));
     if (verdict === "healthy") return;
     await this.disarmTurnWatchdog();

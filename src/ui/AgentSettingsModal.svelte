@@ -83,6 +83,19 @@
   let title = $state("");
   let model = $state("");
   let reasoning = $state<string>("");
+  let persistentReasoning = $state(false);
+  type PersistentReasoningStatusView = {
+    enabled: boolean;
+    active: boolean;
+    modelSupported: boolean;
+    deadline: string | null;
+    reason: string | null;
+    expired: boolean;
+    lastIncompleteReason: string | null;
+  };
+  let persistentStatus = $state<PersistentReasoningStatusView | null>(null);
+  const effectiveModelId = $derived(model || modelState.selected || "");
+  const astraPersistentAvailable = $derived(effectiveModelId === "gpt-6.3-astra");
   let layerMode = $state<LayerMode>("default");
   let layerIds = $state<string[]>([...DEFAULT_LAYER_IDS]);
   let instructions = $state("");
@@ -185,7 +198,7 @@
   });
   const barScale = $derived(snapshot ? Math.max(snapshot.compactAtTokens, snapshot.activeTokens, 1) : 1);
 
-  function applySettings(settings: { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean; context?: ContextPolicy; classifier?: CustomClassifierConfig }) {
+  function applySettings(settings: { model: string | null; reasoning: string | null; persistentReasoning?: boolean; layers: string[] | null; instructions: string | null; showMetrics: boolean; context?: ContextPolicy; classifier?: CustomClassifierConfig }) {
     const context = settings.context;
     autoCompact = boolToTri(context?.autoCompact ?? null);
     compactAt = context?.compactAtTokens ?? null;
@@ -196,6 +209,7 @@
     showMetrics = settings.showMetrics;
     model = settings.model ?? "";
     reasoning = settings.reasoning ?? "";
+    persistentReasoning = settings.persistentReasoning === true;
     instructions = settings.instructions ?? "";
     if (settings.layers === null) {
       layerMode = "default";
@@ -210,6 +224,7 @@
     return {
       model: model || null,
       reasoning: reasoning || null,
+      persistentReasoning,
       layers: count === null ? null : layerIds.slice(0, count),
       instructions: instructions.trim() || null,
       showMetrics,
@@ -398,6 +413,7 @@
       if (epoch !== modalLoadEpoch || sessionId !== id) return;
       if (!response.ok || !body?.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
       applySettings(body.result.settings);
+      persistentStatus = body.result.persistentReasoningStatus ?? null;
     } catch (err) {
       if (epoch === modalLoadEpoch && sessionId === id) error = err instanceof Error ? err.message : String(err);
     }
@@ -455,7 +471,10 @@
       });
       const json = await response.json();
       if (!response.ok || !json?.ok) throw new Error(json?.error?.message ?? `HTTP ${response.status}`);
-      if (epoch === modalLoadEpoch && sessionId === targetId) applySettings(json.result.settings);
+      if (epoch === modalLoadEpoch && sessionId === targetId) {
+        applySettings(json.result.settings);
+        persistentStatus = json.result.persistentReasoningStatus ?? null;
+      }
       window.dispatchEvent(new CustomEvent("my-ax:agent-settings-saved", { detail: { sessionId: targetId, settings: json.result.settings } }));
       return true;
     } catch (err) {
@@ -478,6 +497,7 @@
       await persist({
         model: null,
         reasoning: null,
+        persistentReasoning: false,
         layers: null,
         instructions: null,
         showMetrics: false,
@@ -641,11 +661,38 @@
     <div class="agent-settings__field">
       <span>Reasoning effort</span>
       <div class="agent-settings__seg" role="radiogroup" aria-label="Reasoning effort">
-        <button type="button" role="radio" aria-checked={reasoning === ""} onclick={() => (reasoning = "")}>Default</button>
+        <button type="button" role="radio" aria-checked={reasoning === ""} disabled={persistentReasoning && astraPersistentAvailable} onclick={() => (reasoning = "")}>Default</button>
         {#each REASONING_CHOICES as level (level)}
-          <button type="button" role="radio" aria-checked={reasoning === level} onclick={() => (reasoning = level)}>{level}</button>
+          <button type="button" role="radio" aria-checked={reasoning === level} disabled={persistentReasoning && astraPersistentAvailable} onclick={() => (reasoning = level)}>{level}</button>
         {/each}
       </div>
+    </div>
+
+    <div class="agent-settings__field" data-astra-persistent-toggle>
+      <label class="agent-settings__check">
+        <input
+          type="checkbox"
+          bind:checked={persistentReasoning}
+          disabled={!astraPersistentAvailable && !persistentReasoning}
+        />
+        <span>Persistent reasoning (24h · GPT-6.3 Astra)</span>
+      </label>
+      {#if !astraPersistentAvailable}
+        <small>Opt-in per chat. Select GPT-6.3 Astra to activate 24h persistent reasoning with the hosted clock tool.</small>
+      {:else if persistentReasoning}
+        <small>
+          Active for GPT-6.3 Astra (reasoning effort stays unset; hosted clock enabled).
+          {#if persistentStatus?.deadline}
+            {#if persistentStatus.expired}
+              Deadline expired ({persistentStatus.deadline}); renews automatically on the next turn.
+            {:else}
+              Active deadline: {persistentStatus.deadline}{#if persistentStatus.reason} ({persistentStatus.reason}){/if}.
+            {/if}
+          {/if}
+        </small>
+      {:else}
+        <small>Off by default. Enables 24h persistent reasoning with lossless replay and the hosted clock tool for this chat.</small>
+      {/if}
     </div>
 
     <label class="agent-settings__field">

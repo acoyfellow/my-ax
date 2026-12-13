@@ -14,6 +14,14 @@ import {
   PI_OPENAI_GATEWAY_PROVIDER_ID,
   type PiModelChoice,
 } from "./pi-model-choices";
+import {
+  buildPersistentReasoningPayload,
+  isPersistentReasoningActive,
+  wrapPersistentReasoningFetch,
+  type PersistentOutputItem,
+  type PersistentReasoningRuntime,
+  type PersistentTranscriptMessage,
+} from "./persistent-reasoning";
 
 export const PI_GATEWAY_PROVIDER_ID = "myax-gateway";
 export const PI_GATEWAY_MODEL_IDS = [
@@ -108,7 +116,11 @@ export function gatewayRequestHeaders(headers: Record<string, string>): Record<s
   return accessToken ? { ...headers, authorization: `Bearer ${accessToken}` } : headers;
 }
 
-export function installGatewayModels(models: MutableModels, env: Env): boolean {
+export type GatewayInstallOptions = {
+  persistentReasoning?: PersistentReasoningRuntime;
+};
+
+export function installGatewayModels(models: MutableModels, env: Env, options?: GatewayInstallOptions): boolean {
   let config: { baseURL: string; headers: Record<string, string> };
   try {
     config = gatewayConfig(env);
@@ -128,7 +140,7 @@ export function installGatewayModels(models: MutableModels, env: Env): boolean {
     models: catalog.map((model) => ({ ...model, provider: PI_GATEWAY_PROVIDER_ID, baseUrl })),
     api: anthropicMessagesApi(),
   })));
-  installOpenAIGatewayModels(models, config);
+  installOpenAIGatewayModels(models, config, options);
   installGoogleGatewayModels(models, config);
   return true;
 }
@@ -136,6 +148,7 @@ export function installGatewayModels(models: MutableModels, env: Env): boolean {
 export function installOpenAIGatewayModels(
   models: MutableModels,
   config: { baseURL: string; headers: Record<string, string> },
+  installOptions?: GatewayInstallOptions,
 ): boolean {
   const baseUrl = openaiGatewayBaseUrl(config.baseURL);
   const headers = openaiGatewayHeaders(config.headers);
@@ -160,10 +173,72 @@ export function installOpenAIGatewayModels(
   models.setProvider({
     ...baseProvider,
     getModels: () => baseProvider.getModels(),
-    streamSimple: (model, context, options) => baseProvider.streamSimple(model, context, {
-      ...options,
-      fetch: withoutPlaceholderOpenAIAuthorization(options?.fetch ?? globalThis.fetch),
-    }),
+    streamSimple: (model, context, options) => {
+      const baseFetch = withoutPlaceholderOpenAIAuthorization(options?.fetch ?? globalThis.fetch);
+      const persistent = installOptions?.persistentReasoning;
+      if (!persistent || !isPersistentReasoningActive(persistent.isEnabled(), model.id)) {
+        return baseProvider.streamSimple(model, context, {
+          ...options,
+          fetch: baseFetch,
+        });
+      }
+      const doneItems = new Map<number, PersistentOutputItem>();
+      const priorOnPayload = options?.onPayload;
+      const priorOnProviderStreamEvent = options?.onProviderStreamEvent;
+      const persistentFetch = wrapPersistentReasoningFetch(baseFetch, {
+        onExpiredRejected: () => {
+          const updated = persistent.markPendingRenewal("reasoning_deadline_exceeded");
+          console.info("astra_persistent_deadline_renewal_queued", {
+            model: model.id,
+            deadline: updated.deadline,
+          });
+        },
+      });
+      return baseProvider.streamSimple(model, context, {
+        ...options,
+        reasoning: undefined,
+        fetch: persistentFetch,
+        onPayload: async (rawPayload, targetModel) => {
+          const upstreamPayload = priorOnPayload ? await priorOnPayload(rawPayload, targetModel) : undefined;
+          const current = (upstreamPayload ?? rawPayload) as Record<string, unknown>;
+          const transformed = buildPersistentReasoningPayload({
+            params: current,
+            messages: (context?.messages ?? []) as readonly PersistentTranscriptMessage[],
+            modelId: targetModel.id,
+            meta: persistent.readMeta(),
+            readRecord: persistent.readRecord,
+            now: persistent.now(),
+          });
+          console.info("astra_persistent_request", {
+            model: targetModel.id,
+            replayedResponses: transformed.replayedResponses,
+            renewalAppended: transformed.renewalAppended,
+            inputCount: Array.isArray(transformed.params.input) ? transformed.params.input.length : 0,
+            toolCount: Array.isArray(transformed.params.tools) ? transformed.params.tools.length : 0,
+          });
+          return transformed.params;
+        },
+        onProviderStreamEvent: async (rawEvent, targetModel) => {
+          await priorOnProviderStreamEvent?.(rawEvent, targetModel);
+          if (!rawEvent || typeof rawEvent !== "object") return;
+          const event = rawEvent as Record<string, unknown>;
+          if (event.type === "response.output_item.done" && typeof event.output_index === "number" && event.item && typeof event.item === "object") {
+            doneItems.set(event.output_index, structuredClone(event.item as PersistentOutputItem));
+          } else if (event.type === "response.completed" || event.type === "response.incomplete") {
+            const updated = persistent.recordResponse(event.response, doneItems);
+            console.info("astra_persistent_response", {
+              model: targetModel.id,
+              responseId: updated.lastResponseId,
+              status: updated.lastStatus,
+              incompleteReason: updated.lastIncompleteReason,
+              deadline: updated.deadline,
+              deadlineReason: updated.deadlineReason,
+              outputCount: updated.lastOutputCount,
+            });
+          }
+        },
+      });
+    },
   });
   return true;
 }

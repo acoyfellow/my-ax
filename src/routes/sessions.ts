@@ -236,8 +236,10 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
     }
     const { openPiChat } = await import("../pi-engine/routes");
-    const settings = await (await openPiChat(c.env, identity.email, id)).getAgentSettings();
-    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { settings }, next_actions: [] });
+    const chat = await openPiChat(c.env, identity.email, id);
+    const settings = await rpc.query("PiChat.getAgentSettings", async () => chat.getAgentSettings());
+    const persistentReasoningStatus = await rpc.query("PiChat.getPersistentReasoningStatus", async () => chat.getPersistentReasoningStatus());
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { settings, persistentReasoningStatus }, next_actions: [] });
   });
 
   app.get("/api/sessions/:id/context", async (c) => {
@@ -295,8 +297,10 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "settings object is required" }, next_actions: [] }, 400);
     }
     const { openPiChat } = await import("../pi-engine/routes");
-    const settings = await (await openPiChat(c.env, identity.email, id)).setAgentSettings(body);
-    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { settings }, next_actions: [] });
+    const chat = await openPiChat(c.env, identity.email, id);
+    const settings = await rpc.command("PiChat.setAgentSettings", async () => chat.setAgentSettings(body));
+    const persistentReasoningStatus = await rpc.query("PiChat.getPersistentReasoningStatus", async () => chat.getPersistentReasoningStatus());
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { settings, persistentReasoningStatus }, next_actions: [] });
   });
 
   app.get("/api/sessions/:id/classifier", async (c) => {
