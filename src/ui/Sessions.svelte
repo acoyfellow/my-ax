@@ -1123,7 +1123,7 @@
     </div>
   </div>
 
-  <div class="flex gap-2 px-3 py-2" role="group" aria-label="Sidebar view">
+  <div class="sidebar-views flex gap-2 px-3 py-2" role="group" aria-label="Sidebar view">
     <button type="button" class="session-archive-toggle" aria-pressed={!sporesOpen} onclick={() => sporesOpen = false}>Chats</button>
     <button type="button" class="session-archive-toggle" aria-pressed={sporesOpen} onclick={() => sporesOpen = true}>Spores</button>
   </div>
@@ -1564,6 +1564,9 @@
 {/snippet}
 
 <style>
+  .sidebar-views button {min-height:44px; padding:0 12px; border-radius:8px}
+  .sidebar-views button[aria-pressed=true] {background:var(--fg); color:var(--bg)}
+  .sidebar-views button:focus-visible {outline:2px solid currentColor}
   .session-group-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px; padding: 0; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
   .session-group-toggle:hover { color: var(--fg); }
   .session-group-chevron { flex: none; transition: transform 160ms ease; }

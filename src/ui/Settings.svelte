@@ -1606,7 +1606,7 @@
             <p class="mt-1 text-xs text-fg-mut">Ask the agent: “make me a computer”, or click New above.</p>
           </section>
         {:else}
-          <div class="grid gap-3">
+          <div class="computer-list grid gap-3">
             {#each computers as computer (computer.computer_id)}
               <section class="overflow-hidden rounded-xl border border-line bg-bg">
                 <div class="flex flex-wrap items-center gap-2 p-3.5">
@@ -1987,6 +1987,10 @@
 </dialog>
 
 <style>
+  @media (pointer:coarse) {
+    .computer-list .job-action-button {min-height:44px; min-width:44px}
+  }
+  .computer-list summary:focus-visible {outline:2px solid currentColor}
   .settings-command {
     --s-canvas: #151514;
     --s-sidebar: #0e0e0d;
