@@ -1329,7 +1329,20 @@
       uploading: uploadingCount > 0,
     }),
   );
-  const composerPromptPlaceholder = $derived(composerPlaceholder("My AX"));
+  import { replyAction, suggestReply } from "../reply-suggestion";
+  let dismissedReply = $state("");
+  const replyKey = $derived(JSON.stringify([currentSessionId(), messages.at(-1)?.id]));
+  const replyGuess = $derived.by(() => {
+    const last = messages.at(-1);
+    if (!composerEmptyIdle || composerText || pendingDecision || voiceEnabled || voiceStarting || agentIsBusy() || queuedMessages.length || dismissedReply === replyKey || last?.streaming || last?.id === "pi-partial") return "";
+    return suggestReply(messages.slice(-6).map(message => ({
+      role: message.role,
+      text: message.role === "assistant" && message.parts.length
+        ? message.parts.map(part => part.kind === "text" ? part.text : "").join(" ")
+        : message.content || "",
+    })));
+  });
+  const composerPromptPlaceholder = $derived(replyGuess ? replyGuess + "   ⇥ Tab" : composerPlaceholder("My AX"));
 
   // Keep the phone display awake only while the user is actively watching a
   // foreground turn. This is display polish, not a background execution
@@ -3471,6 +3484,7 @@
     applyComposerHeight(inputEl, m.height);
   }
   function onInputInput() {
+    if (inputEl?.value) dismissedReply = replyKey;
     autoGrow();
   }
   function onInputKeydown(e: KeyboardEvent) {
@@ -3478,6 +3492,19 @@
       forceInlinePasteUntil = Date.now() + 500;
     }
     if (slashMenu?.handleKey(e)) return;
+    const action = replyAction(e, replyGuess);
+    if (action) {
+      e.preventDefault();
+      if (action === "accept") {
+        composerText = replyGuess;
+        void tick().then(() => {
+          autoGrow();
+          inputEl?.setSelectionRange(composerText.length, composerText.length);
+        });
+      }
+      dismissedReply = replyKey;
+      return;
+    }
     if (shouldRecallQueue({ key: e.key, composerText, queued: localQueue.size, modifier: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
       e.preventDefault();
       recallQueueForEditing();
