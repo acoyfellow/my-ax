@@ -10,6 +10,8 @@ function run(command, args, cwd = root) {
 for (const task of ['build:assets','typecheck','test:composer-keys','test:inventory']) run('npm',['run',task]);
 run('node',['--import','tsx','--test','src/agent-settings.test.ts','src/ui/pi-transcript.test.ts']);
 run('node',['--import','tsx',resolve(evidence,'semantic-score.mjs')]);
+run('node',['--import','tsx',resolve(evidence,'compare-calls.mjs')]);
+run('node',[resolve(evidence,'collider-gate.mjs'),'HEAD']);
 run('spock',['test','Reply.spock'],evidence);
 run('node_modules/.bin/tear',['test','reply.tear.ts','--runs','100'],evidence);
 run('node',['keyboard.mjs'],evidence);
