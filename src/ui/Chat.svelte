@@ -1340,7 +1340,7 @@
       text: message.role === "assistant" && message.parts.length
         ? message.parts.map(part => part.kind === "text" ? part.text : "").join(" ")
         : message.content || "",
-    })));
+    })), agentSettings?.replyStyle);
   });
   const composerPromptPlaceholder = $derived(replyGuess ? replyGuess + "   ⇥ Tab" : composerPlaceholder("My AX"));
 
@@ -2515,7 +2515,7 @@
   let connectionWatchdogId: ReturnType<typeof setInterval> | null = null;
   const ACTIVE_TURN_KEY_PREFIX = "my-ax-active-turn:";
 
-  type AgentSettingsView = { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean };
+  type AgentSettingsView = { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean; replyStyle?: "short" | "off" };
   let agentSettings = $state<AgentSettingsView | null>(null);
 
   const agentSettingsGuard = createSessionAsyncGuard();

@@ -9,7 +9,18 @@ interface Turn {
   text: string;
 }
 
-export function suggestReply(turns: readonly Turn[]): string {
+export function suggestReply(turns: readonly Turn[], style?: "short" | "off"): string {
+  if (style === "off") return "";
+  const draft = predictReply(turns);
+  if (style !== "short") return draft;
+  if (draft.startsWith("diagnose")) return "why did it fail?";
+  if (draft.startsWith("run the tests")) return "run the tests";
+  if (draft.startsWith("compare")) return "compare with baseline";
+  if (draft.startsWith("show me")) return "show the screenshot";
+  return draft;
+}
+
+function predictReply(turns: readonly Turn[]): string {
   const last = turns.at(-1);
   if (last?.role !== "assistant" || !turns.some(turn => turn.role === "user" && turn.text.trim())) return "";
   const text = last.text;

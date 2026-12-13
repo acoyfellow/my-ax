@@ -100,6 +100,7 @@
   let layerIds = $state<string[]>([...DEFAULT_LAYER_IDS]);
   let instructions = $state("");
   let showMetrics = $state(false);
+  let replyStyle = $state<"default" | "short" | "off">("default");
   type Hook = { id: string; label: string; baseUrl: string };
   let hooks = $state<Hook[]>([]);
   let hookLabel = $state("");
@@ -198,7 +199,7 @@
   });
   const barScale = $derived(snapshot ? Math.max(snapshot.compactAtTokens, snapshot.activeTokens, 1) : 1);
 
-  function applySettings(settings: { model: string | null; reasoning: string | null; persistentReasoning?: boolean; layers: string[] | null; instructions: string | null; showMetrics: boolean; context?: ContextPolicy; classifier?: CustomClassifierConfig }) {
+  function applySettings(settings: { model: string | null; reasoning: string | null; persistentReasoning?: boolean; layers: string[] | null; instructions: string | null; showMetrics: boolean; replyStyle?: "short" | "off"; context?: ContextPolicy; classifier?: CustomClassifierConfig }) {
     const context = settings.context;
     autoCompact = boolToTri(context?.autoCompact ?? null);
     compactAt = context?.compactAtTokens ?? null;
@@ -207,6 +208,7 @@
     compactionNotes = context?.compactionNotes ?? "";
     classifier = settings.classifier ? { ...defaultCustomClassifierConfig(), ...settings.classifier } : defaultCustomClassifierConfig();
     showMetrics = settings.showMetrics;
+    replyStyle = settings.replyStyle ?? "default";
     model = settings.model ?? "";
     reasoning = settings.reasoning ?? "";
     persistentReasoning = settings.persistentReasoning === true;
@@ -228,6 +230,7 @@
       layers: count === null ? null : layerIds.slice(0, count),
       instructions: instructions.trim() || null,
       showMetrics,
+      replyStyle: replyStyle === "default" ? null : replyStyle,
       context: contextPayload(),
       classifier: { ...classifier },
     };
@@ -501,6 +504,7 @@
         layers: null,
         instructions: null,
         showMetrics: false,
+        replyStyle: null,
         context: { autoCompact: null, compactAtTokens: null, keepRecentTokens: null, preserveFirstMessage: null, compactionNotes: null },
         classifier: defaultCustomClassifierConfig(),
       })
@@ -667,6 +671,15 @@
         {/each}
       </div>
     </div>
+
+    <label class="agent-settings__field">
+      <span>Tab replies in this chat</span>
+      <select bind:value={replyStyle}>
+        <option value="default">Standard</option>
+        <option value="short">Short</option>
+        <option value="off">Off</option>
+      </select>
+    </label>
 
     <div class="agent-settings__field" data-astra-persistent-toggle>
       <label class="agent-settings__check">

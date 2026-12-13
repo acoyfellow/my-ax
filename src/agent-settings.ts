@@ -16,6 +16,7 @@ export type AgentSettings = {
   layers: string[] | null;
   instructions: string | null;
   showMetrics: boolean;
+  replyStyle?: "short" | "off";
   context: ContextPolicySettings;
   classifier: CustomClassifierConfig;
 };
@@ -68,6 +69,7 @@ export function sanitizeAgentSettings(raw: unknown): AgentSettings {
     layers: Array.isArray(source.layers) ? sanitizeLayerIds(source.layers) : null,
     instructions: sanitizeInstructions(source.instructions),
     showMetrics: source.showMetrics === true,
+    ...(source.replyStyle === "short" || source.replyStyle === "off" ? { replyStyle: source.replyStyle } : {}),
     context: sanitizeContextPolicy(source.context),
     classifier: sanitizeCustomClassifierConfig(source.classifier),
   };
@@ -81,6 +83,7 @@ export function hasAgentOverrides(settings: AgentSettings): boolean {
     settings.layers !== null ||
     settings.instructions !== null ||
     settings.showMetrics ||
+    settings.replyStyle !== undefined ||
     hasContextOverrides(settings.context) ||
     hasClassifierOverrides(settings.classifier)
   );

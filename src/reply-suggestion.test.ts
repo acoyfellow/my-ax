@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { suggestReply } from './reply-suggestion';
+import { sanitizeAgentSettings } from './agent-settings';
+
+test('chat preference overrides and resets without affecting another chat', () => {
+  const turns = [{role:'user', text:'fix layout'}, {role:'assistant', text:'Tests not run.'}];
+  const short = sanitizeAgentSettings({replyStyle:'short'});
+  const off = sanitizeAgentSettings({...short,replyStyle:'off'});
+  const reset = sanitizeAgentSettings({...off,replyStyle:null});
+  assert.equal(suggestReply(turns, off.replyStyle), '');
+  assert.equal(suggestReply(turns, short.replyStyle), 'run the tests');
+  assert.equal(suggestReply(turns, reset.replyStyle), 'run the tests and report any failures');
+  assert.equal(sanitizeAgentSettings({replyStyle:'invalid'}).replyStyle, undefined);
+});
 
 const predict = (request: string, result: string) => suggestReply([
   {role: 'user', text: request},
