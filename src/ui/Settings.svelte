@@ -379,6 +379,7 @@
     }
   }
   async function snapshotComputer(computer: ComputerSummary) {
+    if (!(await confirmDialog({ title: "Save files?", body: "This runs a backup and may wake this desktop. Compute charges may apply.", confirmLabel: "Run backup" }))) return;
     computerStatus = "Saving " + (computer.title || computer.computer_id) + "…";
     try {
       const response = await fetch("/api/computers/" + encodeURIComponent(computer.computer_id) + "/snapshot", { method: "POST", credentials: "include" });
@@ -1590,7 +1591,7 @@
         <header class="settings-pane-header flex items-start justify-between gap-3">
           <div>
             <h3 class="settings-pane-title">Computers</h3>
-            <p class="settings-pane-subtitle">Private desktops. Ask the agent for one or spin up a fresh one here.</p>
+            <p class="settings-pane-subtitle">Browsing does not wake desktops. Open starts a live view in a new tab.</p>
           </div>
           <div class="flex shrink-0 gap-1.5">
             <button type="button" onclick={createComputer} class="settings-btn-primary">New</button>
@@ -1608,17 +1609,21 @@
           <div class="grid gap-3">
             {#each computers as computer (computer.computer_id)}
               <section class="overflow-hidden rounded-xl border border-line bg-bg">
-                {#if open && activeSection === "computers"}
-                  <iframe title={computer.computer_id} src={"/api/computers/" + computer.computer_id + "/screen/"} class="h-56 w-full border-0 bg-black"></iframe>
-                {/if}
                 <div class="flex flex-wrap items-center gap-2 p-3.5">
                   <div class="min-w-0 flex-1">
-                    <strong class="block truncate text-sm text-fg">{computer.title || computer.computer_id}</strong>
-                    <span class="mt-0.5 block truncate text-[11px] font-mono text-fg-mut">{computer.computer_id} · {computer.backup_id ? "files saved" : "not saved yet"}</span>
+                    <strong class="block truncate text-sm text-fg" title={computer.title || computer.computer_id}>{computer.title || computer.computer_id}</strong>
+                    <span class="block text-xs text-fg-mut">{computer.backup_id ? "Saved snapshot" : "No snapshot"} · Status unknown</span>
+                    <span class="block text-xs text-fg-mut">Updated {computer.updated_at}</span>
                   </div>
-                  <button type="button" class="job-action-button hover:border-brand/60" onclick={() => snapshotComputer(computer)}>Save files</button>
-                  <button type="button" class="job-action-button hover:border-brand/60" onclick={() => renameComputer(computer)}>Rename</button>
-                  <button type="button" class="job-action-button text-fg-mut hover:border-red-500/60 hover:text-red-500" onclick={() => deleteComputer(computer)}>Delete</button>
+                  <button type="button" aria-label={"Open " + (computer.title || computer.computer_id)} class="job-action-button" onclick={() => window.open("/api/computers/" + encodeURIComponent(computer.computer_id) + "/screen/", "_blank", "noopener,noreferrer")}>Open</button>
+                  <details>
+                    <summary class="job-action-button cursor-pointer" aria-label={"More actions for " + (computer.title || computer.computer_id)}>•••</summary>
+                    <div class="flex flex-wrap gap-2 py-2">
+                      <button type="button" class="job-action-button" onclick={() => snapshotComputer(computer)}>Save files</button>
+                      <button type="button" class="job-action-button" onclick={() => renameComputer(computer)}>Rename</button>
+                      <button type="button" class="job-action-button text-red-500" onclick={() => deleteComputer(computer)}>Delete</button>
+                    </div>
+                  </details>
                 </div>
               </section>
             {/each}

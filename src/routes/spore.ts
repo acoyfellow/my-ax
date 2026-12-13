@@ -42,6 +42,21 @@ function notFound(c: Context<AppEnv>) {
 }
 
 export function registerSporeRoutes(app: Hono<AppEnv>) {
+  app.get("/api/spores", async (c) => {
+    const owner = c.get("identity").email.toLowerCase();
+    const rows = await c.env.DB.prepare(`SELECT s.id, s.name, s.status,
+      (SELECT count(*) FROM session_spore_files f WHERE f.owner_email=s.owner_email AND f.session_id=s.id) AS files,
+      (SELECT count(*) FROM session_spore_checkpoints p WHERE p.owner_email=s.owner_email AND p.session_id=s.id) AS checkpoints,
+      (SELECT count(*) FROM session_spore_receipts r WHERE r.owner_email=s.owner_email AND r.session_id=s.id) AS receipts,
+      (SELECT outcome FROM session_spore_receipts r WHERE r.owner_email=s.owner_email AND r.session_id=s.id ORDER BY seq DESC LIMIT 1) AS outcome
+      FROM sessions s WHERE s.owner_email=? AND s.id IN (
+        SELECT session_id FROM session_spore_files WHERE owner_email=? UNION
+        SELECT session_id FROM session_spore_checkpoints WHERE owner_email=? UNION
+        SELECT session_id FROM session_spore_receipts WHERE owner_email=?
+      ) ORDER BY s.updated_at DESC LIMIT 100`).bind(owner,owner,owner,owner).all();
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ok:true, result:rows.results});
+  });
   app.get("/api/sessions/:id/spore/files", async (c) => {
     const sessionId = c.req.param("id");
     if (!(await assertOwnedSession(c, sessionId))) return notFound(c);
