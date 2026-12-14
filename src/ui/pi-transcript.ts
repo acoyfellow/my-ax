@@ -289,6 +289,12 @@ export class PiTranscript {
         continue;
       }
       if (entry.kind === "pi.stopped") {
+        for (const tool of tools.values()) {
+          if (tool.state !== "pending") continue;
+          tool.state = "error";
+          tool.isError = true;
+          tool.result = "Turn stopped. Tool completion was not confirmed.";
+        }
         const previous = out[out.length - 1];
         if (previous?.role === "system" && previous.compaction?.kind === "stopped") {
           continue;

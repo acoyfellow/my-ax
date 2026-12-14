@@ -2,6 +2,22 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PiTranscript } from "./pi-transcript";
 
+test("a new turn never reanimates tools from before User Stopped", () => {
+  const t = new PiTranscript();
+  const calls = (id: number, names: string[]) => ({ id, kind: "pi.assistant", model: [{ role: "assistant", content: names.map(name => ({ type: "toolCall", id: name, name, arguments: {} })) }] });
+  const result = (id: number, toolCallId: string) => ({ id, kind: "pi.tool", model: [{ role: "toolResult", toolCallId, content: "ok" }] });
+  t.applySnapshot({ busy: true, model: "test", partial: null, tools: [], queued: 0, entries: [
+    calls(1, ["exec", "machinectl_call", "read"]), result(2, "read"),
+    { id: 3, kind: "pi.stopped" },
+    { id: 4, kind: "pi.user", model: [{ role: "user", content: "next" }] },
+    calls(5, ["current"]),
+  ] });
+  const states = () => t.messages().flatMap(m => m.parts.flatMap(p => p.kind === "tool" ? [p.tool.state] : []));
+  assert.deepEqual(states(), ["error", "error", "done", "pending"]);
+  t.applyEvents([{ type: "message_end", entry: result(6, "exec") }]);
+  assert.deepEqual(states(), ["done", "error", "done", "pending"]);
+});
+
 test("snapshot plus streamed deltas produce one growing assistant message", () => {
   const t = new PiTranscript();
   t.applySnapshot({ busy: false, model: "claude-opus-5-5", entries: [{ id: 1, kind: "pi.user", model: [{ role: "user", content: "hi" }] }], partial: null, tools: [], queued: 0 });
