@@ -17,6 +17,7 @@ import {
   rewindSporeCheckpoint,
   writeSporeFile,
 } from "../spore/cell";
+import { setSporeTriage } from "../domain/Session/SporeTriage.store";
 import { vfsList, vfsRead, vfsWrite } from "../spore/vfs";
 import { IFC_LABELS } from "../spore/vendor/ifc-lattice.mjs";
 import { buildBoxPreviewManifest, serveBoxLivePreview } from "../spore/vendor/box-preview.mjs";
@@ -49,11 +50,7 @@ export function registerSporeRoutes(app: Hono<AppEnv>) {
     const state = body?.state;
     if (state !== "saved" && state !== "dismissed" && state !== "inbox") return c.json({ok:false},400);
     if (!(await assertOwnedSession(c,id))) return notFound(c);
-    if (state === "inbox") {
-      await c.env.DB.prepare("DELETE FROM spore_triage WHERE owner_email=? AND session_id=?").bind(owner,id).run();
-    } else {
-      await c.env.DB.prepare("INSERT INTO spore_triage(owner_email,session_id,state) VALUES (?,?,?) ON CONFLICT(owner_email,session_id) DO UPDATE SET state=excluded.state").bind(owner,id,state).run();
-    }
+    await setSporeTriage(c.env.DB, owner, id, state);
     return c.json({ok:true,result:{state}});
   });
 
