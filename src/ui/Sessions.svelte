@@ -1,6 +1,5 @@
 <script lang="ts">
-  import Spores from "./Spores.svelte";
-  let sporesOpen = $state(false);
+
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
   import { activeAppDocument, activeAppWindow, PIP_HOST_CHANGE_EVENT } from "./portal";
   import SessionSignalDot from "./SessionSignal.svelte";
@@ -1123,17 +1122,12 @@
     </div>
   </div>
 
-  <div class="sidebar-views flex gap-2 px-3 py-2" role="group" aria-label="Sidebar view">
-    <button type="button" class="session-archive-toggle" aria-pressed={!sporesOpen} onclick={() => sporesOpen = false}>Chats</button>
-    <button type="button" class="session-archive-toggle" aria-pressed={sporesOpen} onclick={() => sporesOpen = true}>Spores</button>
-  </div>
+
   <div
     bind:this={scrollEl}
     class="sessions-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden [scrollbar-width:thin] pb-3"
   >
-    {#if sporesOpen}
-      <Spores />
-    {:else if loading}
+    {#if loading}
       <div class="px-3 py-4 text-center text-xs text-fg-mut">Loading…</div>
     {:else if errorText}
       <ul class="flex flex-col gap-0.5" aria-live="polite">
@@ -1564,9 +1558,7 @@
 {/snippet}
 
 <style>
-  .sidebar-views button {min-height:44px; padding:0 12px; border-radius:8px}
-  .sidebar-views button[aria-pressed=true] {background:var(--fg); color:var(--bg)}
-  .sidebar-views button:focus-visible {outline:2px solid currentColor}
+
   .session-group-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px; padding: 0; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
   .session-group-toggle:hover { color: var(--fg); }
   .session-group-chevron { flex: none; transition: transform 160ms ease; }
