@@ -269,7 +269,31 @@ export class SwappableWorkersAITTS implements TTSProvider {
     private readonly pinnedSpeaker = false,
   ) {}
 
-  async synthesize(text: string, signal?: AbortSignal): Promise<ArrayBuffer | null> {
+  private prepared=new Map<string,Promise<ArrayBuffer|null>>();
+  private cacheKey(text:string) {
+    const {model,speaker}=sanitizeVoiceTtsConfig(this.readConfig());
+    return JSON.stringify([model,speaker,text]);
+  }
+  async prepare(lines:readonly string[]) {
+    this.prepared.clear();
+    await Promise.all(lines.map(async text=>{
+      const key=this.cacheKey(text);
+      const pending=this.render(text);
+      this.prepared.set(key,pending);
+      if(!(await pending)?.byteLength && this.prepared.get(key)===pending) this.prepared.delete(key);
+    }));
+  }
+  async synthesize(text:string,signal?:AbortSignal):Promise<ArrayBuffer|null> {
+    if(signal?.aborted)return null;
+    const prepared=this.prepared.get(this.cacheKey(text));
+    if(prepared){
+      const audio=await prepared;
+      if(signal?.aborted)return null;
+      if(audio?.byteLength)return audio.slice(0);
+    }
+    return this.render(text,signal);
+  }
+  private async render(text: string, signal?: AbortSignal): Promise<ArrayBuffer | null> {
     if (signal?.aborted) return null;
     const config = sanitizeVoiceTtsConfig(this.readConfig());
     const option = findVoiceTtsModel(config.model) ?? VOICE_TTS_MODELS[0];

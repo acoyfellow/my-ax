@@ -61,3 +61,22 @@ test('live Pi submission identity binds speech to visible text across queued key
     console.log('matched UI partials:',pairs.length,'spoken segments:',segments.length);
   } finally { await watch.stop(); await raw.close(ctx); }
 });
+
+test('contact replies commit one matching visible pair without a second model turn',async()=>{
+ const faux=fauxProvider(); const models=createModels(); models.setProvider(faux.provider);
+ const raw=await Harness.open(new MemoryStorage(),{models,registry:createRegistry()},ctx);
+ const m=faux.getModel();const root=await raw.root(ctx,{agent:{model:{provider:m.provider,modelId:m.id}}});
+ const watch=await root.watch(ctx);let current=watch.value as unknown as WatchedView;
+ const ui=new PiTranscript();watch.start(async call=>{if(call.kind==='value'){const next=call.value as unknown as WatchedView;ui.applyEvents(viewEvents(current,next,call.ops));current=next;}});
+ const state={rawHarness:Promise.resolve(raw),isBusy:async()=>false};
+ const answer=(input:string)=>PiChatAgent.prototype.voiceContact.call(state as unknown as PiChatAgent,input);
+ try{
+   assert.equal(await answer('Hey. What\'s up?'),'I’m here. What’s up?');
+   assert.equal(await answer('Can you hear me?'),'Yes, I can hear you.');
+   assert.equal(await answer('Can you hear me? Send a text.'),null);
+   state.isBusy=async()=>true;assert.equal(await answer('Hello'),null);
+   await new Promise(r=>setTimeout(r,60));
+   assert.deepEqual(ui.messages().map(m=>[m.role,m.content || m.parts.flatMap(p=>p.kind==='text'?[p.text]:[]).join('')]),[['user',"Hey. What's up?"],['assistant','I’m here. What’s up?'],['user','Can you hear me?'],['assistant','Yes, I can hear you.']]);
+   assert.equal((await raw.inspect(ctx)).submissions.length,0);
+ }finally{await watch.stop();await raw.close(ctx)}
+});

@@ -1,3 +1,4 @@
+import {contactLines,contactReply} from './voice-contact';
 import { VoicePrefix } from "./voice-prefix";
 import { admitVoice } from "./voice-admission";
 import { VoiceMirror } from "./voice-mirror";
@@ -172,6 +173,7 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
       this.mirror.update({ draft: "", caption: "" });
     }
     try {
+      this.ctx.waitUntil(this.tts.prepare(contactLines.map(t=>speakable(t))));
       await this.speak(connection, VOICE_CALL_GREETING);
     } catch (error) {
       console.error("voice_greeting_failed", { err: error instanceof Error ? error.message : String(error) });
@@ -230,18 +232,18 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
     chat: Awaited<ReturnType<typeof openPiChat>>,
     transcript: string,
     reopen: () => ReturnType<typeof openPiChat>,
-    silent: boolean,
   ): void {
-    const generation = ++this.backgroundWorkGeneration;
-    this.backgroundWorkActive = true;
-    const startedAt = Date.now();
-    this.nextProactiveSpeakAt = silent ? startedAt : startedAt + 1_800;
-    if (silent) {
-      this.openerSpeaking = false;
-      this.spokenRecord.turnEnded();
-    }
+    const stream=this.relayVoice(chat,transcript,reopen);
+    const generation=this.backgroundWorkGeneration+1;
+    this.nextProactiveSpeakAt=Date.now();
+    this.ctx.waitUntil((async()=>{
+      for await(const part of stream) await this.speakProactively(generation,part);
+    })());
+  }
 
-    const task = (async () => {
+  private async *relayVoice(chat:Awaited<ReturnType<typeof openPiChat>>,transcript:string,reopen:()=>ReturnType<typeof openPiChat>) {
+    const generation=++this.backgroundWorkGeneration;
+    this.backgroundWorkActive=true;
       try {
         const receipt = await admitVoice(chat, reopen, transcript);
         chat = receipt.chat;
@@ -273,7 +275,7 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
             ]);
             if (settled || generation !== this.backgroundWorkGeneration) break;
             const segment = prefix.take(text);
-            if (segment) await this.speakProactively(generation, segment);
+            if (segment) yield segment+' ';
           } catch {}
         }
 
@@ -284,23 +286,20 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
         if (!answer) return;
         for (const part of answer.match(/.{1,480}(?:\s+|$)|.{1,480}/gu) ?? []) {
           if (generation !== this.backgroundWorkGeneration || !this.activeConnection) return;
-          await this.speakProactively(generation, part);
+          yield part;
         }
       } catch (error) {
         if (generation !== this.backgroundWorkGeneration) return;
-        const message = error instanceof Error ? error.message : String(error);
-        await this.speakProactively(generation, `The background task hit an error: ${message.slice(0, 120)}`);
+        console.warn("voice_relay_error");
+        yield "I couldn't retrieve that reply.";
       } finally {
         if (generation === this.backgroundWorkGeneration) {
           this.backgroundWorkActive = false;
         }
       }
-    })();
-
-    this.ctx.waitUntil(task);
   }
 
-  async onTurn(transcript: string, context: VoiceTurnContext): Promise<string> {
+  async onTurn(transcript: string, context: VoiceTurnContext): Promise<string | AsyncIterable<string>> {
     if (context.connection.id !== this.activeConnection?.id) return "";
     const startedAt = Date.now();
     const cfg = resolveVoiceThinkConfig((this.state ?? {}) as VoiceThinkConfig, this.name);
@@ -351,6 +350,13 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
         return finish(describeLiveWorkStatus(progress), { mode: "fast_status", chatBusy });
       }
 
+      if (!chatBusy && contactReply(transcript)) {
+        const guard=await boundedPromptSafetyCheck(env,transcript);
+        if(!guard.safe) return finish("I can't help with that.",{mode:'blocked'});
+        if(signal.aborted || context.connection.id!==this.activeConnection?.id)return '';
+        const line=await chat.voiceContact(transcript);
+        if(line) return signal.aborted || context.connection.id!==this.activeConnection?.id ? '' : finish(line,{mode:'contact'});
+      }
       const layers = sanitizeLayerIds(cfg.layers);
       if (layers.length > 0) {
         const frontLayer = layers[0];
@@ -375,9 +381,10 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
         }
 
         if (context.connection.id !== this.activeConnection?.id) return "";
-        this.dispatchBackgroundWork(chat, transcript, reopen, frontReply.intent === "quick_reply");
+        if (frontReply.intent === "quick_reply") return this.relayVoice(chat,transcript,reopen);
+        this.dispatchBackgroundWork(chat, transcript, reopen);
         return finish(
-          frontReply.intent === "quick_reply" ? "" : frontReply.opener || (chatBusy ? "Got it, steering that now." : WORK_ACK),
+          frontReply.opener || (chatBusy ? "Got it, steering that now." : WORK_ACK),
           { mode: "layered_dual_brain", layer: frontLayer, layersCount: layers.length, chatBusy },
         );
       }
@@ -418,9 +425,10 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
       }
 
       if (context.connection.id !== this.activeConnection?.id) return "";
-      this.dispatchBackgroundWork(chat, transcript, reopen, decision.intent === "quick_reply");
-      return finish(
-        decision.intent === "quick_reply" ? "" : decision.opener || (chatBusy ? "Got it, steering that now." : WORK_ACK),
+      if (decision.intent === "quick_reply") return this.relayVoice(chat,transcript,reopen);
+        this.dispatchBackgroundWork(chat, transcript, reopen);
+        return finish(
+        decision.opener || (chatBusy ? "Got it, steering that now." : WORK_ACK),
         { mode: "dual_brain_async", intent: decision.intent, routerMs: decision.ms, chatBusy },
       );
     } catch (error) {

@@ -1,3 +1,5 @@
+import { UserEntry, AssistantEntry, LiveDoc } from '@earendil-works/pi-durable';
+import { contactReply } from '../voice-contact';
 import { ownedPartial } from "../voice-prefix";
 import { VoiceReplay } from "../voice-mirror";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -1011,6 +1013,23 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   private voiceBinding?: {operationId: string; id: unknown};
+
+  async voiceContact(text:string):Promise<string|null> {
+    const reply=contactReply(text);
+    if (!reply || await this.isBusy()) return null;
+    const raw=await this.rawHarness;
+    if (!raw) return null;
+    const root=await raw.root(BACKGROUND_CONTEXT);
+    return root.commit(async tx=>{
+      const live=await tx.doc(LiveDoc,root.id);
+      if(live.run || live.compactions?.length) return null;
+      const timestamp=Date.now();
+      await tx.appendEntry(UserEntry,root.id,{model:[{role:'user',content:[{type:'text',text}],timestamp}]});
+      const usage={input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}};
+      await tx.appendEntry(AssistantEntry,root.id,{model:[{role:'assistant',content:[{type:'text',text:reply}],timestamp,usage,api:'openai-completions',provider:'my-ax',model:'voice-contact',stopReason:'stop'}]});
+      return reply;
+    },BACKGROUND_CONTEXT);
+  }
 
   async voicePartial(operationId: string): Promise<string> {
     if (!operationId.startsWith("voice-")) return "";

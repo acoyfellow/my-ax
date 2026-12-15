@@ -20,7 +20,8 @@ const a=new VoiceThinkAgent(),connection={id:'c'};
 await a.onCallStart(connection);
 const opener=await a.onTurn('Can you see me?',{connection,signal:new AbortController().signal});
 assert.notEqual(opener,'Do not speak me');
-assert.equal(opener,'');
+async function drain(stream){assert.notEqual(typeof stream,'string');for await(const line of stream)await a.speak(connection,line.trim())}
+await drain(opener);
 for(const t of tasks) await t;
 assert.deepEqual(submitted,['Can you see me?']);
 assert.equal(spoken.at(-1),'One actual answer.');
@@ -30,10 +31,26 @@ console.log('PASS quick reply → 1 submit → same answer and caption');
 let finish,op;
 chat.wait=id=>{op=id;return new Promise(resolve=>{finish=resolve})};
 chat.voicePartial=async id=>id===op?'First sentence. Next':'Foreign reply. Wrong';
-await a.onTurn('Two sentences please.',{connection,signal:new AbortController().signal});
+const pumping=drain(await a.onTurn('Two sentences please.',{connection,signal:new AbortController().signal}));
 await Bun.sleep(650);
 assert.equal(spoken.at(-1),'First sentence.');
 finish({text:'First sentence. Next sentence.'});
-for(const task of tasks) await task;
+await pumping; for(const task of tasks) await task;
 assert.deepEqual(spoken.slice(-2),['First sentence.','Next sentence.']);
 console.log('PASS first sentence before final resolution, suffix only on completion');
+const {SwappableWorkersAITTS}=await import('../src/voice-tts');
+const {contactLines,contactReply}=await import('../src/voice-contact');
+let calls=0,speaker='asteria';
+const tts=new SwappableWorkersAITTS({run:async()=>{calls++;await Bun.sleep(45);return new Response(new Uint8Array([7,8,9]))}},()=>({model:'@cf/deepgram/aura-2-en',speaker}),undefined,fetch,true);
+await tts.prepare(contactLines);
+assert.equal(calls,3);
+chat.voiceContact=async text=>contactReply(text);
+const t=performance.now();
+for(const input of ["Hey. What's up?",'Can you hear me?']){
+ const reply=await a.onTurn(input,{connection,signal:new AbortController().signal});
+ assert.equal(reply,contactReply(input));
+ const audio=await tts.synthesize(a.beforeSynthesize(reply));assert.equal(audio.byteLength,3);
+}
+assert.equal(calls,3);console.log('PASS both contact turns, no new TTS request, mock ms',performance.now()-t);
+assert.equal(await tts.synthesize(contactLines[0],AbortSignal.abort()),null);
+speaker='luna';await tts.synthesize(contactLines[0]);assert.equal(calls,4);
