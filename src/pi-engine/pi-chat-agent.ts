@@ -3,6 +3,7 @@ import { applySessionEvent } from "../fsm/session-status";
 import { createRegistry, Harness, type EntryRecord } from "@earendil-works/pi-durable";
 import { Agent, type Connection, type WSMessage } from "agents-pi";
 import type { ConversationWatch, Report } from "@earendil-works/pi-durable";
+import { cleanPrediction, predictionInput } from "../predictive-reply";
 import { exchangeInput, intentDraft } from "../reply-intent";
 import { CLEF_MODEL, runClefModel } from "../clef-model";
 import { agentModel, inboxLength, isCompacting, liveDoc, viewEvents, type ViewEvent, type WatchedView } from "./view-events";
@@ -242,9 +243,29 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return this.publishing;
   }
 
+  private lastPredictionId = -1;
+
+  private async generateReplyDraft(view: WatchedView) {
+    const session = this.state?.chatId;
+    const ai = this.env.AI as unknown as LayerAiBinding | undefined;
+    const style = this.readAgentSettings().replyStyle;
+    if (!session || !ai || style === "off" || style === "semantic" || ![...this.getConnections()].length) return;
+    if (liveDoc(view).runFailure || inboxLength(view)) return;
+    const input = predictionInput(view.entries, style === "short");
+    if (!input || input.id === this.lastPredictionId) return;
+    this.lastPredictionId = input.id;
+    const started = Date.now();
+    const result = await ai.run("@cf/meta/llama-3.1-8b-instruct-fast", { messages: input.messages, max_tokens: 48, temperature: 0.25 }) as {response?:unknown};
+    const text = cleanPrediction(result?.response);
+    if (!text || Date.now() - started > 8000 || this.readAgentSettings().replyStyle !== style) return;
+    if (this.watchedView?.entries.at(-1)?.id !== input.id || liveDoc(this.watchedView).run) return;
+    this.broadcast(JSON.stringify({type:"pi_reply_draft",session,entry:input.id,text}));
+  }
+
   private lastIntentAt = 0;
 
   private async offerReply(view: WatchedView) {
+    if (this.readAgentSettings().replyStyle !== "semantic") return this.generateReplyDraft(view);
     const session = this.state?.chatId;
     const ai = this.env.AI as unknown as LayerAiBinding | undefined;
     if (!session || !ai || this.readAgentSettings().replyStyle !== "semantic" || ![...this.getConnections()].length) return;

@@ -1330,6 +1330,7 @@
     }),
   );
   import { replyAction, suggestReply } from "../reply-suggestion";
+  import { cleanPrediction } from "../predictive-reply";
   import { intentDraft } from "../reply-intent";
   let semanticReply = $state<{session: string; entry: number; text: string} | null>(null);
   let dismissedReply = $state("");
@@ -1351,10 +1352,10 @@
     const last = messages.at(-1);
     if (!composerEmptyIdle || composerText || pendingDecision || voiceEnabled || voiceStarting || agentIsBusy() || queuedMessages.length || dismissedReply === replyKey || last?.streaming || last?.id === "pi-partial") return "";
     const style = agentSettings?.replyStyle;
-    if (style !== "semantic") return suggestReply(replyTurns(6), style);
+    if (style === "off") return "";
     const hint = semanticReply;
     const valid = hint && hint.session === currentSessionId() && hint.entry === piTranscript?.latestEntryId();
-    return suggestReply(replyTurns(6)) || (valid ? hint.text : "");
+    return valid ? hint.text : suggestReply(replyTurns(6), style);
   });
   const composerPromptPlaceholder = $derived(replyGuess ? replyGuess + "   ⇥ Tab" : composerPlaceholder("My AX"));
 
@@ -2410,6 +2411,12 @@
   function onPiFrame(frame: any): boolean {
     if (!piTranscript) return false;
     lastTurnFrameAt = Date.now();
+    if (frame.type === "pi_reply_draft") {
+      if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId() && !composerText) {
+        semanticReply = {session:frame.session,entry:frame.entry,text:cleanPrediction(frame.text)};
+      }
+      return true;
+    }
     if (frame.type === "pi_reply_intent") {
       if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId()) {
         semanticReply = {session: frame.session, entry: frame.entry, text: intentDraft(frame.choice, frame.confidence)};
@@ -3504,6 +3511,16 @@
       return;
     }
     applyComposerHeight(inputEl, m.height);
+  }
+  function acceptMobileReply() {
+    if (!replyGuess || composerText) return;
+    composerText = replyGuess;
+    dismissedReply = replyKey;
+    inputEl?.focus();
+    void tick().then(() => {
+      autoGrow();
+      inputEl?.setSelectionRange(composerText.length, composerText.length);
+    });
   }
   function onInputInput() {
     if (inputEl?.value) dismissedReply = replyKey;
@@ -5050,6 +5067,9 @@
                     {/each}
                   </div>
                 {/if}
+                {#if replyGuess && isMobileComposer()}
+                  <button type="button" class="text-left text-sm text-fg-mut" style="min-height:44px;overflow-wrap:anywhere" onclick={acceptMobileReply}>{replyGuess}</button>
+                {/if}
                 <textarea
                   bind:this={inputEl}
                   bind:value={composerText}
@@ -5057,7 +5077,7 @@
                   onkeydown={onInputKeydown}
                   onpaste={onInputPaste}
                   rows={1}
-                  placeholder={composerPromptPlaceholder}
+                  placeholder={replyGuess && isMobileComposer() ? "" : composerPromptPlaceholder}
                   aria-describedby={composerShortcutId}
                   class="grok-composer__textarea text-base sm:text-[15px]"
                   aria-label="Message"

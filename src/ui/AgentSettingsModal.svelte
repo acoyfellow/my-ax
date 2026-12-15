@@ -679,10 +679,11 @@
 
     <label class="agent-settings__field">
       <span>Tab replies in this chat</span>
+      <small>Standard and Short use Workers AI with the latest answer and up to three recent messages from you. Accept to edit, then send.</small>
       <select bind:value={replyStyle}>
-        <option value="default">Standard</option>
+        <option value="default">Standard · Workers AI</option>
         <option value="short">Short</option>
-        <option value="semantic">Standard + Workers AI (last exchange)</option>
+        <option value="semantic">Limited suggestions · Clef</option>
         <option value="off">Off</option>
       </select>
     </label>
