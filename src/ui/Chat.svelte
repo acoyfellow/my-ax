@@ -20,7 +20,16 @@
   let imageFileEl: HTMLInputElement | null = $state(null);
   const readTabSession = () => binding.read();
   const readLastUsedSession = () => binding.lastUsed();
-  const writeTabSession = (id: string | null) => binding.write(id);
+  const writeTabSession = (id: string | null) => {
+    const changed = draftRestored && id !== draftSession;
+    if (changed) drafts.flush();
+    binding.write(id);
+    if (changed) {
+      composerText = "";
+      pendingAttachments = [];
+      restoreDraft();
+    }
+  };
   const setActiveSession = (id: string | null, title?: string | null) => { if (binding.followsTab) setPageActiveSession(id, title); };
   const embeddedWsState = $state({ conn: pageWsState.conn, status: pageWsState.status });
   const wsState = binding.followsTab ? pageWsState : embeddedWsState;
@@ -638,6 +647,9 @@
   const DRAFT_KEY_PREFIX = "my-ax-draft:";
   const DRAFT_MAX_AGE_MS = 60 * 60 * 1000;
 
+  import { draftSync } from "./draft-sync";
+  const drafts = draftSync();
+  let draftSession: string | null = null;
   let draftRestored = false;
 
   function draftKey(): string {
@@ -646,18 +658,22 @@
   }
 
   function saveDraft() {
-    if (!draftRestored) return;
+    if (!draftRestored || readTabSession() !== draftSession) return;
+    const at = drafts.update(draftSession,composerText);
     try {
-      if (!composerText && pendingAttachments.length === 0) localStorage.removeItem(draftKey());
-      else localStorage.setItem(draftKey(), JSON.stringify({ at: Date.now(), text: composerText, attachments: pendingAttachments }));
+      if (!composerText && pendingAttachments.length === 0 && !draftSession) localStorage.removeItem(draftKey());
+      else localStorage.setItem(draftKey(), JSON.stringify({ at, text: composerText, attachments: pendingAttachments }));
     } catch {}
   }
 
   function restoreDraft() {
+    const id = draftSession = readTabSession();
+    let at = 0;
     try {
       const raw = localStorage.getItem(draftKey());
       if (!raw) return;
       const draft = JSON.parse(raw) as { at?: number; text?: string; attachments?: Attachment[] };
+      at = draft.at || 0;
       if (!draft.at || Date.now() - draft.at > DRAFT_MAX_AGE_MS) {
         localStorage.removeItem(draftKey());
         return;
@@ -666,6 +682,12 @@
       if (!pendingAttachments.length && Array.isArray(draft.attachments)) pendingAttachments = draft.attachments;
     } catch {} finally {
       draftRestored = true;
+      const initial = composerText;
+      drafts.open(id,initial,at,text=>{
+        if (id !== readTabSession() || initial !== composerText) return;
+        composerText = text;
+        void tick().then(() => autoGrow());
+      });
     }
   }
   let deployRefreshPending = $state(false);
@@ -1351,7 +1373,7 @@
   let semanticReply = $state<{session: string; entry: number; text: string} | null>(null);
   let dismissedReply = $state("");
   function rememberSuggestion(session: string, entry: number, text: string) {
-    if (!text || !Number.isSafeInteger(entry) || session === "unknown" || composerText || dismissedReply === replyKey) return;
+    if (!text || !Number.isSafeInteger(entry) || session === "unknown" || dismissedReply === replyKey) return;
     semanticReply = {session,entry,text};
     try { sessionStorage.setItem("ax-reply:" + session, JSON.stringify({entry,text,expires:Date.now()+3600000})); } catch {}
   }
@@ -1393,7 +1415,7 @@
     const valid = hint && hint.session === currentSessionId() && hint.entry === piTranscript?.latestEntryId();
     return valid ? hint.text : suggestReply(replyTurns(6), style);
   });
-  const composerPromptPlaceholder = $derived(replyGuess ? replyGuess + "   ⇥ Tab" : composerPlaceholder("My AX"));
+  const composerPromptPlaceholder = $derived(replyGuess ? replyGuess + (isMobileComposer() ? "" : "   ⇥ Tab") : composerPlaceholder("My AX"));
 
   // Keep the phone display awake only while the user is actively watching a
   // foreground turn. This is display polish, not a background execution
@@ -2450,7 +2472,7 @@
     if (!piTranscript) return false;
     lastTurnFrameAt = Date.now();
     if (frame.type === "pi_reply_draft") {
-      if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId() && !composerText) {
+      if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId()) {
         rememberSuggestion(frame.session, frame.entry, cleanPrediction(frame.text));
       }
       return true;
@@ -3564,7 +3586,6 @@
   function acceptMobileReply() {
     if (!replyGuess || composerText) return;
     composerText = replyGuess;
-    dismissSuggestion();
     inputEl?.focus();
     void tick().then(() => {
       autoGrow();
@@ -3572,7 +3593,6 @@
     });
   }
   function onInputInput() {
-    if (inputEl?.value) dismissSuggestion();
     autoGrow();
   }
   function onInputKeydown(e: KeyboardEvent) {
@@ -3590,7 +3610,7 @@
           inputEl?.setSelectionRange(composerText.length, composerText.length);
         });
       }
-      dismissSuggestion();
+      if (action === "dismiss") dismissSuggestion();
       return;
     }
     if (shouldRecallQueue({ key: e.key, composerText, queued: localQueue.size, modifier: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
@@ -4115,8 +4135,11 @@
   $effect(() => {
     void composerText;
     void pendingAttachments;
-    const timer = setTimeout(saveDraft, 300);
-    return () => clearTimeout(timer);
+    untrack(saveDraft);
+  });
+  onMount(() => {
+    window.addEventListener("pagehide", drafts.flush);
+    return () => {window.removeEventListener("pagehide", drafts.flush); drafts.flush();};
   });
 
   const taskRunning = $derived(sendStatus === "thinking" || sendStatus === "running");
@@ -4610,7 +4633,7 @@
           </div>
         {/if}
         {#if !bootstrapPending && !onboardingHidden && timelineRows.length === 0}
-          <div class="w-full min-w-0 mt-6 sm:mt-12 px-1 sm:px-6 text-center">
+          <div class="w-full min-w-0 max-w-3xl mx-auto mt-6 sm:mt-12 px-1 sm:px-6 text-center">
             <div class="grid sm:grid-cols-2 gap-2 text-left">
               {#each prompts.slice(0, 5) as p (p.title)}
                 <button type="button" class="prompt-card" onclick={() => pickPrompt(p.prompt)}>
@@ -4954,7 +4977,7 @@
       <!-- Composer -->
       <div bind:this={composerEl} class="flex-none bg-bg" class:hidden={composerHidden} inert={bootstrapPending || sessionResumeVisible} data-composer-target={binding.followsTab ? composerRoute.target : "embedded"}>
         {#if queuedMessages.length > 0}
-          <div class="w-full min-w-0 px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
+          <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
             {#each queuedMessages as queued (queued.id)}
               <div class="flex items-start gap-2 rounded-xl ring ring-line bg-bg-alt px-3 py-1.5 text-sm">
                 <span class="flex-none text-[11px] uppercase tracking-wide text-fg-mut pt-0.5">Queued</span>
@@ -4968,7 +4991,7 @@
         <form
           bind:this={formEl}
           onsubmit={onSubmit}
-          class="safe-area-composer w-full min-w-0 px-3 sm:px-6 lg:px-8 pt-1.5 pb-2.5 sm:pb-3"
+          class="safe-area-composer w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-1.5 pb-2.5 sm:pb-3"
           autocomplete="off"
         >
           <input
@@ -5113,9 +5136,6 @@
                     {/each}
                   </div>
                 {/if}
-                {#if replyGuess && isMobileComposer()}
-                  <button type="button" class="text-left text-sm text-fg-mut" style="min-height:44px;overflow-wrap:anywhere" onclick={acceptMobileReply}>{replyGuess}</button>
-                {/if}
                 <textarea
                   bind:this={inputEl}
                   bind:value={composerText}
@@ -5123,11 +5143,14 @@
                   onkeydown={onInputKeydown}
                   onpaste={onInputPaste}
                   rows={1}
-                  placeholder={replyGuess && isMobileComposer() ? "" : composerPromptPlaceholder}
+                  placeholder={composerPromptPlaceholder}
                   aria-describedby={composerShortcutId}
                   class="grok-composer__textarea text-base sm:text-[15px]"
                   aria-label="Message"
                 ></textarea>
+                {#if replyGuess && isMobileComposer()}
+                  <button type="button" class="shrink-0 text-xs text-brand" style="min-height:44px;min-width:44px" aria-label="Use suggested reply" onclick={acceptMobileReply}>Use</button>
+                {/if}
               {/if}
             </div>
 

@@ -234,6 +234,23 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
   // POST /api/sessions/:id/pin  { pinned: boolean }
   // Pin (to the top of the pinned group) or unpin a conversation. Server holds
   // the authoritative pinned flag + fractional rank so it syncs across devices.
+  app.on(["GET", "PUT"], "/api/sessions/:id/composer-draft", async c => {
+    const id = c.req.param("id");
+    const {email} = c.get("identity");
+    c.header("Cache-Control", "private, no-store");
+    if (!(await requireOwnedSession(c.env,id,email))) return c.json({ok:false},404);
+    const {openPiChat} = await import("../pi-engine/routes");
+    const chat = await openPiChat(c.env,email,id);
+    if (c.req.method === "GET") {
+      const result = await rpc.query("PiChat.readComposerDraft", () => chat.readComposerDraft());
+      return c.json({ok:true,result});
+    }
+    const body = await c.req.json<{text:string;at:number}>().catch(()=>null);
+    if (!body || typeof body.text !== "string" || new TextEncoder().encode(body.text).length > 48000 || !Number.isSafeInteger(body.at) || body.at <= 0 || body.at > Date.now()+60000) return c.json({ok:false},400);
+    const saved = await rpc.command("PiChat.saveComposerDraft", () => chat.saveComposerDraft(body.text,body.at));
+    return c.json({ok:true,result:{saved}});
+  });
+
   app.get("/api/sessions/:id/agent-settings", async (c) => {
     const id = c.req.param("id");
     const identity = c.get("identity");

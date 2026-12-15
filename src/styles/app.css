@@ -944,6 +944,7 @@ html {
  * and floating mid-screen. Make the mount a flex child that fills its slot so
  * the composer footer always sits at the frame bottom. */
 #svelte-hono-chat-root {
+  min-width: 0;
   flex: 1 1 0%;
   min-height: 0;
   display: flex;
@@ -1067,7 +1068,7 @@ html {
   .prompt-card__title { display: block; }
 
   .msg {
-    width: 100%; min-width: 0; margin: 0 auto 18px; overflow-x: hidden;
+    width: 100%; max-width: 48rem; min-width: 0; margin: 0 auto 18px; overflow-x: hidden;
     /* NOTE: content-visibility:auto was tried here (PR #20) as browser-native
      * virtualization, but on real variable-height threads the fixed
      * contain-intrinsic-size estimate was wildly wrong, so scrollHeight ballooned

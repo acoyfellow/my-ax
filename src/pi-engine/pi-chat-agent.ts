@@ -733,6 +733,17 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return this.cachedAgentSettings;
   }
 
+  async readComposerDraft() {
+    return this.ctx.storage.kv.get<{text:string;at:number}>("composer-draft") ?? {text:"",at:0};
+  }
+
+  async saveComposerDraft(text:string, at:number) {
+    const current = this.ctx.storage.kv.get<{text:string;at:number}>("composer-draft");
+    if (current && current.at >= at) return false;
+    this.ctx.storage.kv.put("composer-draft", {text,at});
+    return true;
+  }
+
   async getAgentSettings(): Promise<AgentSettings> {
     return this.readAgentSettings();
   }
