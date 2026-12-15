@@ -3,7 +3,7 @@
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
   import { activeAppDocument, activeAppWindow, PIP_HOST_CHANGE_EVENT } from "./portal";
   import SessionSignalDot from "./SessionSignal.svelte";
-  import { sessionSignalOf, type SessionSignal } from "./session-signal";
+  import { runningAncestors, sessionSignalOf, type SessionSignal } from "./session-signal";
   import { recurringJobCount, recurringJobText } from "./session-job-indicator";
   import { emptyListView } from "./session-list-empty";
   import { fetchSessionsShared, invalidateSessionsCache } from "./session-list-cache";
@@ -434,6 +434,8 @@
     const d = new Date(s);
     return isNaN(d.getTime()) ? null : d;
   }
+
+  const delegated = $derived(runningAncestors(sessions, row => sessionSignal(row, row.id === currentId) === "running"));
 
   function sessionSignal(row: SessionRow, active: boolean): SessionSignal {
     if (active && (wsState.status === "thinking" || wsState.status === "running")) return "running";
@@ -1245,7 +1247,7 @@
           ondragend={pinnedGroup ? onPinDragEnd : undefined}
         >
           <span class="session-row__status" data-testid="session-row-status">
-            <SessionSignalDot {signal} />
+            <SessionSignalDot signal={signal === "idle" && delegated.has(row.id) ? "delegated" : signal} />
             {#if hasRecurringJob(row)}
               <span class="session-row__job" data-testid="session-job-indicator" role="img" aria-label={recurringJobLabel(row)} title={recurringJobLabel(row)}>
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/><path d="M12 7v5l3 2"/></svg>
