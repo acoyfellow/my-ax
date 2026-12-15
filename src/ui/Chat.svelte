@@ -1334,6 +1334,26 @@
   import { intentDraft } from "../reply-intent";
   let semanticReply = $state<{session: string; entry: number; text: string} | null>(null);
   let dismissedReply = $state("");
+  function rememberSuggestion(session: string, entry: number, text: string) {
+    if (!text || !Number.isSafeInteger(entry) || session === "unknown" || composerText || dismissedReply === replyKey) return;
+    semanticReply = {session,entry,text};
+    try { sessionStorage.setItem("ax-reply:" + session, JSON.stringify({entry,text,expires:Date.now()+3600000})); } catch {}
+  }
+  function restoreSuggestion(session: string, entry: number) {
+    if (session === "unknown" || entry < 0 || composerText) return;
+    if (semanticReply?.session === session && semanticReply.entry === entry) return;
+    try {
+      const item = JSON.parse(sessionStorage.getItem("ax-reply:" + session) || "null");
+      if (item?.entry !== entry || item.expires <= Date.now()) return;
+      const text = cleanPrediction(item.text);
+      if (text) semanticReply = {session,entry,text};
+    } catch {}
+  }
+  function dismissSuggestion() {
+    dismissedReply = replyKey;
+    semanticReply = null;
+    try { sessionStorage.removeItem("ax-reply:" + currentSessionId()); } catch {}
+  }
   const replyKey = $derived(JSON.stringify([currentSessionId(), messages.at(-1)?.id]));
   import { replayReplies } from "../reply-replay";
   function replyTurns(limit: number) {
@@ -2288,6 +2308,7 @@
     }
     piOlderCount = piTranscript.olderCount;
     const sessionId = currentSessionId();
+    if (!piBusy) restoreSuggestion(sessionId, piTranscript.latestEntryId());
     const optimistic = messages.filter((message) => message.pending && message.role === "user");
     const prevById = new Map<string, MessageView>();
     for (const prev of messages) {
@@ -2413,18 +2434,17 @@
     lastTurnFrameAt = Date.now();
     if (frame.type === "pi_reply_draft") {
       if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId() && !composerText) {
-        semanticReply = {session:frame.session,entry:frame.entry,text:cleanPrediction(frame.text)};
+        rememberSuggestion(frame.session, frame.entry, cleanPrediction(frame.text));
       }
       return true;
     }
     if (frame.type === "pi_reply_intent") {
       if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId()) {
-        semanticReply = {session: frame.session, entry: frame.entry, text: intentDraft(frame.choice, frame.confidence)};
+        rememberSuggestion(frame.session, frame.entry, intentDraft(frame.choice, frame.confidence));
       }
       return true;
     }
     if (frame.type === "pi_snapshot") {
-      semanticReply = null;
       savingSnapshots = true;
       whenIdle(() => void prefetchRecentChats());
       piTranscript.applySnapshot(frame.view as PiSnapshot);
@@ -2434,7 +2454,6 @@
     }
     if (frame.type === "pi_events") {
       const evs = frame.events ?? [];
-      if (evs.some((event: {type:string}) => event.type === "agent_start" || event.type === "run_start" || event.type === "message_end")) semanticReply = null;
       piTranscript.recordEntryTimes(frame.entryTimes);
       piTranscript.applyEvents(evs);
       schedulePiTranscriptRender(eventsNeedImmediateRender(evs));
@@ -3515,7 +3534,7 @@
   function acceptMobileReply() {
     if (!replyGuess || composerText) return;
     composerText = replyGuess;
-    dismissedReply = replyKey;
+    dismissSuggestion();
     inputEl?.focus();
     void tick().then(() => {
       autoGrow();
@@ -3523,7 +3542,7 @@
     });
   }
   function onInputInput() {
-    if (inputEl?.value) dismissedReply = replyKey;
+    if (inputEl?.value) dismissSuggestion();
     autoGrow();
   }
   function onInputKeydown(e: KeyboardEvent) {
@@ -3541,7 +3560,7 @@
           inputEl?.setSelectionRange(composerText.length, composerText.length);
         });
       }
-      dismissedReply = replyKey;
+      dismissSuggestion();
       return;
     }
     if (shouldRecallQueue({ key: e.key, composerText, queued: localQueue.size, modifier: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
