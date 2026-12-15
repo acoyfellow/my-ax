@@ -19,7 +19,7 @@ import { classifierGateExtension, runCustomClassifier, type PersistedWardenState
 import { decodeBase64Bytes, defaultWardenPackBytes, parseWardenPack } from "./warden-engine";
 import { sanitizeThinkingLevel, type ThinkingLevel } from "./thinking-level";
 import { createLayerModelCompleter, LayerTurnController, runClefJointRouter, type LayerAiBinding, type LayerFrame } from "./model-layers-runner";
-import { readUploadBytes } from "../uploads";
+import { imageReferences, imageExtension } from "./image-references";
 import { judgeTurn, turnLimitsFromEnv, nextProgressSample, STUCK_TURN_NOTE, TURN_WATCHDOG_INTERVAL_SECONDS, type ProgressSample } from "../turn-watchdog";
 import type { Attachment } from "../types";
 import { PiHarness } from "agents-pi/harness/pi";
@@ -174,6 +174,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.registry.install(siblingWorkspaceExtension(() => createWorkspaceDirectory(this.env, this.identity().email, { openChat: openPiChat, forkChat: forkPiChat, workspace: workspaceFor, publish: (change) => publishWorkspaceChange(this.env, this.identity().email, change) }), () => this.chatId()));
       this.registry.install(machineToolsExtension(() => this.machineRunner()));
       this.registry.install(memoryToolsExtension(() => this.conversationMemory()));
+      this.registry.install(imageExtension(this.env,()=>this.identity(),bytesToBase64));
       this.registry.install(sharedToolsExtension({ context: (signal) => this.sharedToolContext(signal), instructions: widgetWording(PUBLIC_SYSTEM) }));
       this.registry.install(ownerInstructionsExtension(() => this.ownerInstructions()));
       this.registry.install(mcpToolsExtension([], () => this.connectorRunner()));
@@ -527,15 +528,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
 
   async submitInput(text: string, attachments: Attachment[], operationId?: string,voice=false): Promise<PiChatSubmitResult> {
     await this.ensureAvailableModel();
-    const images = await Promise.all(attachments.map(async (attachment) => ({
-      type: "image" as const,
-      data: bytesToBase64(await readUploadBytes(this.env, this.identity(), attachment)),
-      mimeType: attachment.mime || "image/png",
-      // Kept beside the image so the transcript can show a thumbnail from the
-      // upload after the slim view drops the image bytes. Providers read only
-      // data and mimeType, so this never reaches the model.
-      uploadKey: attachment.key,
-    })));
+    const images = imageReferences(attachments,this.identity());
     const content = images.length ? [{ type: "text" as const, text: text || "Describe the attached image." }, ...images] : text;
     await this.ensureEventStream();
     await this.refreshMcpTools();

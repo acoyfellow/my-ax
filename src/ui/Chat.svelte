@@ -240,7 +240,10 @@
   // ── State ──────────────────────────────────────────────────────────
   type Role = "user" | "assistant" | "system" | "error" | "tool";
 
+  import {visionCopy} from "./vision-copy";
   interface Attachment {
+    visionKey?: string;
+    visionBytes?: number;
     key: string;
     name?: string;
     mime?: string;
@@ -3666,7 +3669,7 @@
       inputEl?.focus();
     });
   }
-  async function addImageFile(file: File) {
+  async function uploadImage(file: File) {
     const formData = new FormData();
     formData.set("file", file);
     formData.set("sessionId", readTabSession() || "draft");
@@ -3680,7 +3683,19 @@
       pushError(body?.error?.message || "Image upload failed");
       return;
     }
-    pendingAttachments = [...pendingAttachments, body.result];
+    return body.result;
+  }
+  async function addImageFile(file:File){
+    const session=readTabSession();
+    try {
+      const original=await uploadImage(file);
+      if(!original || session!==readTabSession())return;
+      const copy=await visionCopy(file).catch(()=>file);
+      if (session!==readTabSession()) return;
+      const vision=copy===file?original:await uploadImage(copy);
+      if(!vision || session!==readTabSession())return;
+      pendingAttachments=[...pendingAttachments,{...original,visionKey:vision.key,visionBytes:vision.bytes}];
+    } catch {pushError('Image upload failed. Please reattach the image.');}
   }
   async function addWorkspaceFile(file: File) {
     const sessionId = readTabSession();
@@ -3700,11 +3715,25 @@
   }
   async function attachDroppedFiles(dropped: File[]) {
     const plan = planDroppedFiles(dropped);
+    if (pendingAttachments.length+plan.images.length>32) {
+      pushError('Select up to 32 images per message. Nothing from this batch was uploaded.');
+      return;
+    }
+    if (plan.files.some(file=>file.type.startsWith('image/'))) {
+      pushError('Images must be PNG, JPEG, WebP or GIF up to 10 MB each. Nothing from this batch was uploaded.');
+      return;
+    }
     for (const { reason } of plan.rejected) pushError(reason);
     uploadingCount += plan.images.length + plan.files.length;
     try {
       await Promise.all([
-        ...plan.images.map((file) => addImageFile(file).finally(() => { uploadingCount -= 1; })),
+        (async () => {
+          const session=readTabSession();
+          for (const file of plan.images) {
+            if (session===readTabSession()) await addImageFile(file);
+            uploadingCount -= 1;
+          }
+        })(),
         ...plan.files.map((file) => addWorkspaceFile(file).finally(() => { uploadingCount -= 1; })),
       ]);
     } finally {
@@ -3832,6 +3861,10 @@
     }
     if (agentIsBusy() && ws) {
       if (composerText.trim()) queueComposerText();
+      return;
+    }
+    if (pendingAttachments.length>32 || pendingAttachments.reduce((sum,a)=>sum+(a.visionBytes??0),0)>12*1024*1024) {
+      pushError('Send up to 32 images and 12 MiB of optimized images per message. Remove some and send them separately.');
       return;
     }
     if (uploadingCount > 0) {
@@ -5123,6 +5156,7 @@
                   </div>
                 {/if}
                 {#if pendingAttachments.length > 0}
+                  <span class="text-xs text-fg-mut" role="status">{pendingAttachments.length}/32 images · {((pendingAttachments.reduce((sum,a)=>sum+(a.visionBytes??0),0))/1048576).toFixed(1)} / 12 MiB optimized</span>
                   <div class="grok-composer__chips">
                     {#each pendingAttachments as a, idx (`${a.key}-${idx}`)}
                       <span class="grok-composer__chip">

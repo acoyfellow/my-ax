@@ -146,6 +146,7 @@ export interface RadarService {
 // agent's UI-message conversion code touch it.
 // ---------------------------------------------------------------------------
 export interface Attachment {
+  visionKey?: string;
   id: string;
   kind: 'image';
   mime: string;
