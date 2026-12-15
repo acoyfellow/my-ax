@@ -1,3 +1,4 @@
+import { sanitizeLayerIds } from "./model-layers";
 import {contactLines,contactReply} from './voice-contact';
 import { VoicePrefix } from "./voice-prefix";
 import { admitVoice } from "./voice-admission";
@@ -18,19 +19,14 @@ import {
   type VoiceThinkConfig,
 } from "./voice-think-config";
 import { checkVoicePrompt } from "./voice-check-prompt";
-import { runFrontLayerOpener, type LayerAiBinding } from "./pi-engine/model-layers-runner";
-import { sanitizeLayerIds } from "./model-layers";
-import { WORK_ACK } from "./voice-narration";
 import {
   describeLiveWorkStatus,
   matchFastVoiceCommand,
-  routeVoiceUtterance,
 } from "./voice-dual-brain";
 import { sanitizeVoiceTtsConfig, SwappableWorkersAITTS, type VoiceTtsConfig } from "./voice-tts";
 import { gatewayConfig } from "./llm";
 
 const VOICE_GUARD_FAST_TIMEOUT_MS = 550;
-const VOICE_FRONT_LAYER_TIMEOUT_MS = 750;
 const VOICE_BG_POLL_MS = 250;
 const VOICE_FLUX_EOT_THRESHOLD = 0.7;
 const VOICE_FLUX_EAGER_EOT_THRESHOLD = 0.45;
@@ -93,8 +89,6 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
   private activeConnection: Connection | null = null;
   private backgroundWorkGeneration = 0;
   private backgroundWorkActive = false;
-  private openerSpeaking = false;
-  private nextProactiveSpeakAt = 0;
 
   private mirror: VoiceMirror | undefined;
 
@@ -130,19 +124,19 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
     this.mirror?.update({ caption: "" });
     this.backgroundWorkGeneration += 1;
     this.backgroundWorkActive = false;
+    this.spokenRecord.turnEnded();
     this.spokenRecord.silenced();
   }
 
   override beforeSynthesize(text: string): string | null {
     const spoken = speakable(text);
-    if (spoken !== "") this.spokenRecord.spoke(spoken);
+    if (spoken !== "") { this.spokenRecord.turnStarted(); this.spokenRecord.spoke(spoken); }
     return spoken === "" ? null : spoken;
   }
 
   override afterSynthesize(audio: ArrayBuffer | null, text: string, connection: Connection): ArrayBuffer | null {
     if (this.activeConnection?.id !== connection.id) return null;
     if (audio?.byteLength) this.mirror?.update({ caption: text });
-    this.openerSpeaking = false;
     this.spokenRecord.turnEnded();
     return audio;
   }
@@ -162,6 +156,7 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
 
   async onCallStart(connection: Connection): Promise<void> {
     this.activeConnection = connection;
+    connection.send(JSON.stringify({type:'blue_voice_ready',revision:'single-stream-1'}));
     const cfg = resolveVoiceThinkConfig((this.state ?? {}) as VoiceThinkConfig, this.name);
     if (cfg.identity && cfg.sessionId) {
       const owner = cfg.identity.email, sessionId = cfg.sessionId;
@@ -189,73 +184,23 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
     }
   }
 
-  private async speakProactively(generation: number, line: string): Promise<void> {
-    if (generation !== this.backgroundWorkGeneration) return;
-    let waitSteps = 0;
-    while (this.openerSpeaking && waitSteps < 15 && generation === this.backgroundWorkGeneration) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, 150);
-        });
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
-      }
-      waitSteps += 1;
-    }
-    const paceWaitMs = this.nextProactiveSpeakAt - Date.now();
-    if (paceWaitMs > 0 && generation === this.backgroundWorkGeneration) {
-      let paceTimer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await new Promise<void>((resolve) => {
-          paceTimer = setTimeout(resolve, Math.min(paceWaitMs, 4_000));
-        });
-      } finally {
-        if (paceTimer !== undefined) clearTimeout(paceTimer);
-      }
-    }
-    if (generation !== this.backgroundWorkGeneration) return;
-    const connection = this.activeConnection;
-    if (!connection) return;
-    const cleaned = speakable(line);
-    if (!cleaned) return;
-    const estimatedMs = Math.max(1_000, Math.min(5_500, cleaned.split(/\s+/u).length * 320));
-    this.nextProactiveSpeakAt = Date.now() + estimatedMs;
-    try {
-      await this.speak(connection, cleaned);
-    } catch (error) {
-      console.warn("voice_proactive_speak_failed", { err: error instanceof Error ? error.message : String(error) });
-    }
-  }
-
-  private dispatchBackgroundWork(
-    chat: Awaited<ReturnType<typeof openPiChat>>,
-    transcript: string,
-    reopen: () => ReturnType<typeof openPiChat>,
-  ): void {
-    const stream=this.relayVoice(chat,transcript,reopen);
-    const generation=this.backgroundWorkGeneration+1;
-    this.nextProactiveSpeakAt=Date.now();
-    this.ctx.waitUntil((async()=>{
-      for await(const part of stream) await this.speakProactively(generation,part);
-    })());
-  }
-
-  private async *relayVoice(chat:Awaited<ReturnType<typeof openPiChat>>,transcript:string,reopen:()=>ReturnType<typeof openPiChat>) {
+  private async *relayVoice(chat:Awaited<ReturnType<typeof openPiChat>>,transcript:string,reopen:()=>ReturnType<typeof openPiChat>,signal:AbortSignal) {
     const generation=++this.backgroundWorkGeneration;
     this.backgroundWorkActive=true;
+    const active=()=>!signal.aborted && generation===this.backgroundWorkGeneration && !!this.activeConnection;
+    let emitted=false;
       try {
         const receipt = await admitVoice(chat, reopen, transcript);
         chat = receipt.chat;
         const prefix = new VoicePrefix();
-        if (generation !== this.backgroundWorkGeneration) return;
+        if (!active()) return;
 
         let settled = false;
         const waitPromise = chat.wait(receipt.operationId).finally(() => {
           settled = true;
         });
         waitPromise.catch(() => undefined);
-        while (!settled && generation === this.backgroundWorkGeneration && this.activeConnection) {
+        while (!settled && active()) {
           let pollTimer: ReturnType<typeof setTimeout> | undefined;
           try {
             await Promise.race([
@@ -267,29 +212,32 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
           } finally {
             if (pollTimer !== undefined) clearTimeout(pollTimer);
           }
-          if (settled || generation !== this.backgroundWorkGeneration || !this.activeConnection) break;
+          if (settled || !active()) break;
           try {
             const text = await Promise.race([
               chat.voicePartial(receipt.operationId),
               waitPromise.then(() => ""),
             ]);
-            if (settled || generation !== this.backgroundWorkGeneration) break;
+            if (settled || !active()) break;
             const segment = prefix.take(text);
-            if (segment) yield segment+' ';
+            if (segment) { emitted=true; yield segment+' '; }
           } catch {}
         }
 
-        if (generation !== this.backgroundWorkGeneration) return;
+        if (!active()) return;
         const result = await waitPromise;
-        if (generation !== this.backgroundWorkGeneration) return;
+        if (!active()) return;
         const answer = prefix.take(result.text ?? "", true);
-        if (!answer) return;
+        if (!answer) {
+          if (!emitted) yield "That turn ended without a spoken answer.";
+          return;
+        }
         for (const part of answer.match(/.{1,480}(?:\s+|$)|.{1,480}/gu) ?? []) {
-          if (generation !== this.backgroundWorkGeneration || !this.activeConnection) return;
+          if (!active()) return;
           yield part;
         }
       } catch (error) {
-        if (generation !== this.backgroundWorkGeneration) return;
+        if (!active()) return;
         console.warn("voice_relay_error");
         yield "I couldn't retrieve that reply.";
       } finally {
@@ -308,8 +256,7 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
     }
     const env = this.env;
     const signal = context.signal;
-    this.spokenRecord.turnStarted();
-    this.openerSpeaking = true;
+
 
     const finish = (line: string, meta: Record<string, unknown>): string => {
       console.info("voice_turn_latency", { firstSpokenMs: Date.now() - startedAt, ...meta });
@@ -324,7 +271,6 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
         return finish("Voice needs a conversation on the pi engine.", { mode: "wrong_engine" });
       }
 
-      const ai = env.AI as unknown as LayerAiBinding | undefined;
       const chat = await openPiChat(env, cfg.identity.email, cfg.sessionId);
       const owner = cfg.identity.email, pinned = cfg.sessionId;
       const reopen = () => openPiChat(env, owner, pinned);
@@ -350,92 +296,19 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
         return finish(describeLiveWorkStatus(progress), { mode: "fast_status", chatBusy });
       }
 
-      if (!chatBusy && contactReply(transcript)) {
-        const guard=await boundedPromptSafetyCheck(env,transcript);
-        if(!guard.safe) return finish("I can't help with that.",{mode:'blocked'});
-        if(signal.aborted || context.connection.id!==this.activeConnection?.id)return '';
+      const guard=await boundedPromptSafetyCheck(env,transcript);
+      if (!guard.safe) return finish("I can't help with that.",{mode:'blocked'});
+      if (signal.aborted || context.connection.id!==this.activeConnection?.id) return '';
+      if (contactReply(transcript)) {
         const line=await chat.voiceContact(transcript);
-        if(line) return signal.aborted || context.connection.id!==this.activeConnection?.id ? '' : finish(line,{mode:'contact'});
+        if (signal.aborted || context.connection.id!==this.activeConnection?.id) return '';
+        if (line) return finish(line,{mode:'contact'});
       }
-      const layers = sanitizeLayerIds(cfg.layers);
-      if (layers.length > 0) {
-        const frontLayer = layers[0];
-        const isClefLayer = frontLayer === "clef-2-router" || frontLayer === "clef-router" || frontLayer === "clef-flash";
-        const [safety, frontReply] = await Promise.all([
-          boundedPromptSafetyCheck(env, transcript),
-          isClefLayer
-            ? routeVoiceUtterance(ai, transcript, chatBusy).then((d) => ({ intent: d.intent, opener: d.opener }))
-            : runFrontLayerOpener(ai, frontLayer, transcript, { deadlineMs: VOICE_FRONT_LAYER_TIMEOUT_MS })
-                .then((r) => ({ intent: "dispatch_work" as const, opener: r.text }))
-                .catch(() => ({ intent: "dispatch_work" as const, opener: WORK_ACK })),
-        ]);
-
-        if (!safety.safe) {
-          console.warn("voice_prompt_blocked", { categories: safety.categories });
-          return finish("I can't help with that.", { mode: "blocked", layer: frontLayer });
-        }
-        if (signal.aborted) {
-          this.openerSpeaking = false;
-          this.spokenRecord.turnEnded();
-          return "";
-        }
-
-        if (context.connection.id !== this.activeConnection?.id) return "";
-        if (frontReply.intent === "quick_reply") return this.relayVoice(chat,transcript,reopen);
-        this.dispatchBackgroundWork(chat, transcript, reopen);
-        return finish(
-          frontReply.opener || (chatBusy ? "Got it, steering that now." : WORK_ACK),
-          { mode: "layered_dual_brain", layer: frontLayer, layersCount: layers.length, chatBusy },
-        );
-      }
-
-      const [safety, decision] = await Promise.all([
-        boundedPromptSafetyCheck(env, transcript),
-        routeVoiceUtterance(ai, transcript, chatBusy),
-      ]);
-
-      if (!safety.safe) {
-        console.warn("voice_prompt_blocked", { categories: safety.categories });
-        return finish("I can't help with that.", { mode: "blocked" });
-      }
-      if (signal.aborted) {
-        this.openerSpeaking = false;
-        this.spokenRecord.turnEnded();
-        return "";
-      }
-
-      if (decision.intent === "stop") {
-        this.backgroundWorkGeneration += 1;
-        this.backgroundWorkActive = false;
-        await chat.abortAll().catch(() => undefined);
-        return finish("Stopped.", { mode: "clef_stop" });
-      }
-
-      if (decision.intent === "status") {
-        let progress: { busy: boolean; lastEntryId: number; entries: Array<{ id: number; model?: unknown[] }>; partial: unknown | null } = {
-          busy: chatBusy,
-          lastEntryId: 0,
-          entries: [],
-          partial: null,
-        };
-        try {
-          progress = (await chat.voiceTurnProgress(0)) as typeof progress;
-        } catch {}
-        return finish(describeLiveWorkStatus(progress), { mode: "clef_status" });
-      }
-
-      if (context.connection.id !== this.activeConnection?.id) return "";
-      if (decision.intent === "quick_reply") return this.relayVoice(chat,transcript,reopen);
-        this.dispatchBackgroundWork(chat, transcript, reopen);
-        return finish(
-        decision.opener || (chatBusy ? "Got it, steering that now." : WORK_ACK),
-        { mode: "dual_brain_async", intent: decision.intent, routerMs: decision.ms, chatBusy },
-      );
+      return this.relayVoice(chat,transcript,reopen,signal);
     } catch (error) {
-      this.openerSpeaking = false;
       this.spokenRecord.turnEnded();
       console.error("voice_turn_failed", { err: error instanceof Error ? error.message : String(error) });
-      return "Voice turn error: " + (error instanceof Error ? error.message : String(error));
+      return "I couldn’t connect that turn to the conversation.";
     }
   }
 }

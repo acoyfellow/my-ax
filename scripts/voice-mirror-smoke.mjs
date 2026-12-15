@@ -16,7 +16,7 @@ mock.module('../src/voice-check-prompt',()=>({checkVoicePrompt:async()=>({safe:t
 mock.module('../src/llm',()=>({gatewayConfig:()=>null}));
 mock.module('../src/voice-dual-brain',()=>({matchFastVoiceCommand:()=>null,routeVoiceUtterance:async()=>({intent:'quick_reply',opener:'Do not speak me'}),extractPendingVoiceQuestion:()=>null,extractRecentToolCalls:()=>[],describeLiveWorkStatus:()=>''}));
 const {VoiceThinkAgent}=await import('../src/voice-think-agent');
-const a=new VoiceThinkAgent(),connection={id:'c'};
+const a=new VoiceThinkAgent(),connection={id:'c',send:frame=>assert.equal(JSON.parse(frame).revision,'single-stream-1')};
 await a.onCallStart(connection);
 const opener=await a.onTurn('Can you see me?',{connection,signal:new AbortController().signal});
 assert.notEqual(opener,'Do not speak me');
@@ -54,3 +54,14 @@ for(const input of ["Hey. What's up?",'Can you hear me?']){
 assert.equal(calls,3);console.log('PASS both contact turns, no new TTS request, mock ms',performance.now()-t);
 assert.equal(await tts.synthesize(contactLines[0],AbortSignal.abort()),null);
 speaker='luna';await tts.synthesize(contactLines[0]);assert.equal(calls,4);
+
+chat.wait=async()=>({text:'The actual task answer.'});
+const count=spoken.length;
+await drain(await a.onTurn('Please check the computer.',{connection,signal:new AbortController().signal}));
+assert.deepEqual(spoken.slice(count),['The actual task answer.']);
+const abort=new AbortController();
+chat.wait=()=>new Promise(resolve=>{finish=resolve});
+const delayed=await a.onTurn('Long running query.',{connection,signal:abort.signal});
+const pending=drain(delayed);await Bun.sleep(20);abort.abort();finish({text:'Stale response.'});await pending;
+assert.equal(spoken.at(-1),'The actual task answer.');
+console.log('PASS one task stream without steering filler; stale response muted');
