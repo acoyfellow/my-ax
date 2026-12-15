@@ -24,5 +24,6 @@ export const PI_ENGINE_MODEL_CHOICES: readonly PiModelChoice[] = [
   { provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
   { provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, id: "gemini-4-argon", label: "Gemini 4 Argon" },
   { provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, id: "gemini-4-carbon", label: "Gemini 4 Carbon" },
+  { provider: "cloudflare", id: "@cf/deepseek-ai/deepseek-v4.1-flash-1214", label: "DeepSeek V4.1 Flash 1214" },
   { provider: "cloudflare", id: "@cf/zai-org/glm-5.3", label: "GLM 5.3" },
 ];

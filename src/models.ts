@@ -216,6 +216,16 @@ export const MODELS: ModelEntry[] = [
     label: "Kimi K2.7 Code",
   },
   {
+    id: "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+    route: "workers-ai",
+    owned_by: "deepseek-ai",
+    context: 1_048_576,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "DeepSeek V4.1 Flash 1214",
+  },
+  {
     id: "@cf/zai-org/glm-5.3",
     route: "workers-ai",
     owned_by: "zai",

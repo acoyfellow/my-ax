@@ -264,6 +264,7 @@ export function gatewayModelWindows(): Array<{ provider: string; id: string; con
   const wanted = new Set<string>(PI_GATEWAY_MODEL_IDS);
   const google = new Set<string>(PI_GOOGLE_GATEWAY_MODEL_IDS);
   return [
+    { provider: "cloudflare", id: "@cf/deepseek-ai/deepseek-v4.1-flash-1214", contextWindow: 1_048_576 },
     ...anthropicProvider().getModels().filter((model) => wanted.has(model.id)).map((model) => ({ provider: PI_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
     ...buildOpenAIGatewayCatalog("https://gateway.invalid/openai").map((model) => ({ provider: PI_OPENAI_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
     ...googleProvider().getModels().filter((model) => google.has(model.id)).map((model) => ({ provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),

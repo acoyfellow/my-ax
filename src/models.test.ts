@@ -22,6 +22,7 @@ describe("model catalog", () => {
   });
   it("keeps Workers AI and AI Gateway rows in the full catalog", () => {
     assert.ok(findModel("@cf/moonshotai/kimi-k2.7-code"));
+    assert.equal(findModel("@cf/deepseek-ai/deepseek-v4.1-flash-1214")?.context, 1_048_576);
     assert.equal(findModel("@cf/zai-org/glm-5.3")?.context, 1_310_720);
     assert.equal(findModel("@cf/zai-org/glm-5.2"), undefined);
     assert.equal(findModel("gpt-5.5"), undefined);
@@ -35,7 +36,7 @@ describe("model catalog", () => {
   });
 
   it("shows gateway rows only when the installation has gateway config", () => {
-    assert.deepEqual(availableModels(minimalEnv).map((m) => m.id), ["@cf/moonshotai/kimi-k2.7-code", "@cf/zai-org/glm-5.3"]);
+    assert.deepEqual(availableModels(minimalEnv).map((m) => m.id), ["@cf/moonshotai/kimi-k2.7-code", "@cf/deepseek-ai/deepseek-v4.1-flash-1214", "@cf/zai-org/glm-5.3"]);
     assert.deepEqual(availableModels(gatewayEnv).map((m) => m.id), [
       "gpt-6.3-astra",
       "gpt-6.2-astra",
@@ -54,6 +55,7 @@ describe("model catalog", () => {
       "@cf/zai-org/glm-5.3-flash",
       "@cf/moonshotai/kimi-k3",
       "@cf/moonshotai/kimi-k2.7-code",
+      "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
       "@cf/zai-org/glm-5.3",
       "claude-opus-5-5",
       "claude-opus-5",
