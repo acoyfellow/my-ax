@@ -4561,7 +4561,7 @@
           </div>
         {/if}
         {#if !bootstrapPending && !onboardingHidden && messages.length === 0}
-          <div class="max-w-3xl mx-auto mt-6 sm:mt-12 px-1 sm:px-6 text-center">
+          <div class="w-full min-w-0 mt-6 sm:mt-12 px-1 sm:px-6 text-center">
             <div class="grid sm:grid-cols-2 gap-2 text-left">
               {#each prompts.slice(0, 5) as p (p.title)}
                 <button type="button" class="prompt-card" onclick={() => pickPrompt(p.prompt)}>
@@ -4905,7 +4905,7 @@
       <!-- Composer -->
       <div bind:this={composerEl} class="flex-none bg-bg" class:hidden={composerHidden} inert={bootstrapPending || sessionResumeVisible} data-composer-target={binding.followsTab ? composerRoute.target : "embedded"}>
         {#if queuedMessages.length > 0}
-          <div class="w-full max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
+          <div class="w-full min-w-0 px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
             {#each queuedMessages as queued (queued.id)}
               <div class="flex items-start gap-2 rounded-xl ring ring-line bg-bg-alt px-3 py-1.5 text-sm">
                 <span class="flex-none text-[11px] uppercase tracking-wide text-fg-mut pt-0.5">Queued</span>
@@ -4919,7 +4919,7 @@
         <form
           bind:this={formEl}
           onsubmit={onSubmit}
-          class="safe-area-composer w-full max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-1.5 pb-2.5 sm:pb-3"
+          class="safe-area-composer w-full min-w-0 px-3 sm:px-6 lg:px-8 pt-1.5 pb-2.5 sm:pb-3"
           autocomplete="off"
         >
           <input
