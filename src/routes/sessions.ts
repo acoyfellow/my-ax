@@ -146,7 +146,12 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
         }
       }
       const sessions = [...pinned, ...unpinned];
+      const activeMissions = await c.env.DB.prepare(
+        "SELECT session_id, parent_session_id FROM missions WHERE owner_email = ? AND status = 'running'",
+      ).bind(email).all<{session_id:string|null; parent_session_id:string|null}>();
+      const runningSessions = new Set(activeMissions.results.flatMap(m => [m.session_id, m.parent_session_id]).filter(Boolean));
       for (const row of sessions as Array<Record<string, unknown>>) {
+        row.mission_running = runningSessions.has(String(row.id));
         row.tile_state = parseTileState(row.tile_state_json);
       }
       // Cursor tracks the UNPINNED tail only, so pinned rows never affect paging.

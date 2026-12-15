@@ -4,7 +4,7 @@
   const { signal }: { signal: SessionSignal } = $props();
 </script>
 
-<span class="session-row__signal" data-signal={signal} role="img" aria-label={sessionSignalLabel(signal)} title={sessionSignalLabel(signal)}></span>
+<span class="session-row__signal" data-signal={signal === "mission" ? "running" : signal} role="img" aria-label={sessionSignalLabel(signal)} title={sessionSignalLabel(signal)}></span>
 
 <style>
   :global(.session-row__signal) { flex: none; width: 7px; height: 7px; border-radius: 999px; background: color-mix(in srgb, var(--fg-mut) 45%, transparent); }
@@ -16,5 +16,5 @@
   }
   @keyframes -global-session-child-pulse { 50% { opacity: .55; transform: scale(.86); } }
   @keyframes -global-session-signal-spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { :global(.session-row__signal[data-signal="running"]) { animation-duration: 1.8s; } }
+  @media (prefers-reduced-motion: reduce) { :global(.session-row__signal[data-signal="running"]) { animation: none; } }
 </style>

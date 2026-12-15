@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SessionSignalDot from "./SessionSignal.svelte";
   import { onMount } from "svelte";
   import { sessionState } from "@my-ax/store";
   import Terminal from "./Terminal.svelte";
@@ -87,7 +88,6 @@
   let personalApps = $state<Array<{ slug: string; title: string; description: string; liveUrl: string; pwaUrl: string }>>([]);
   let personalAppsLoaded = false;
   let missions = $state<Array<{ id: string; title: string; status: string; ticksUsed: number; maxTicks: number; boardUrl: string }>>([]);
-  let missionsLoaded = false;
 
   async function loadMissions() {
     try {
@@ -96,7 +96,6 @@
       const body = (await res.json()) as { result?: { missions?: typeof missions } };
       if (Array.isArray(body?.result?.missions)) {
         missions = body.result.missions;
-        missionsLoaded = true;
       }
     } catch {}
   }
@@ -756,7 +755,7 @@
     if (addMenuOpen) {
       picker = null;
       if (!personalAppsLoaded) void loadPersonalApps();
-      if (!missionsLoaded) void loadMissions();
+      void loadMissions();
     }
   }
 
@@ -1103,7 +1102,7 @@
                 <span class="artifact-add-menu__icon">{@render kindIcon("app")}</span>
                 <span class="artifact-add-menu__copy">
                   <strong>{msn.title}</strong>
-                  <span>{msn.status} · {msn.ticksUsed}/{msn.maxTicks} ticks</span>
+                  <span class="flex items-center gap-2">{#if msn.status === "running"}<SessionSignalDot signal="mission" />{/if}{msn.status} · {msn.ticksUsed}/{msn.maxTicks} ticks</span>
                 </span>
               </button>
             {/each}

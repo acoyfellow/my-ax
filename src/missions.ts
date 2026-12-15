@@ -1904,6 +1904,9 @@ export function renderMissionBoardHtml(
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--line); background: var(--bg2); text-transform: uppercase; letter-spacing: 0.04em; }
   .pill[data-status="running"] { border-color: #22c55e; color: #16a34a; }
+  .pill[data-status="running"]::before { content: ""; width: 10px; height: 10px; box-sizing: border-box; margin-right: 6px; border-radius: 50%; border: 2px solid #16a34a40; border-top-color: currentColor; }
+  @media (prefers-reduced-motion: no-preference) { .pill[data-status="running"]::before { animation: mission-spin 700ms linear infinite; } }
+  @keyframes mission-spin { to { transform: rotate(360deg); } }
   .pill[data-status="done"], .pill[data-status="verified"] { border-color: #16a34a; }
   .pill[data-status="waiting_decision"] { border-color: #f59e0b; color: #d97706; }
   .pill[data-status="halted"], .pill[data-status="failed"] { border-color: #ef4444; color: #dc2626; }

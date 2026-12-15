@@ -69,6 +69,7 @@
     pin_size?: string | null;
     engine?: string | null;
     active_jobs?: number | null;
+    mission_running?: boolean;
     amber?: number | null;
     parent_session_id?: string | null;
     pulse?: SeismoPulse | null;
@@ -435,12 +436,13 @@
     return isNaN(d.getTime()) ? null : d;
   }
 
-  const delegated = $derived(runningAncestors(sessions, row => sessionSignal(row, row.id === currentId) === "running"));
+  const delegated = $derived(runningAncestors(sessions, row => row.mission_running === true || sessionSignal(row, row.id === currentId) === "running"));
 
   function sessionSignal(row: SessionRow, active: boolean): SessionSignal {
     if (active && (wsState.status === "thinking" || wsState.status === "running")) return "running";
     const status = (row.status || "active").toLowerCase();
     if (status === "running" || status === "thinking") return "running";
+    if (row.mission_running && status !== "archived") return "mission";
     return sessionSignalOf(row.status);
   }
 
@@ -1276,7 +1278,7 @@
                     artifactId={row.tile_artifact_id}
                     sourceHash={row.tile_artifact_hash ?? undefined}
                     tileState={row.tile_state ?? {}}
-                    running={signal === "running"}
+                    running={signal === "running" || signal === "mission"}
                     blocked={row.amber === 1}
                     size={legacyTileSize}
                     updatedAt={shortSessionTime(row.updated_at)}
@@ -1287,7 +1289,7 @@
                     onContextMenu={(x, y) => { closeMenu(); contextMenu = { open: true, x, y, row }; }}
                   />
                 {:else}
-                  <Seismograph pulse={row.pulse ?? null} running={signal === "running"} blocked={row.amber === 1} size={legacyTileSize} />
+                  <Seismograph pulse={row.pulse ?? null} running={signal === "running" || signal === "mission"} blocked={row.amber === 1} size={legacyTileSize} />
                 {/if}
               </span>
             {/if}

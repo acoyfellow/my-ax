@@ -1,4 +1,4 @@
-export type SessionSignal = "idle" | "running" | "error" | "delegated";
+export type SessionSignal = "idle" | "running" | "error" | "delegated" | "mission";
 
 export function runningAncestors<T extends {id:string; parent_session_id?:string|null}>(rows: readonly T[], running: (row:T)=>boolean): Set<string> {
   const parents = new Map(rows.map(row => [row.id,row.parent_session_id?.trim()]));
@@ -24,6 +24,7 @@ export function sessionSignalOf(status: string | null | undefined): SessionSigna
 export function sessionSignalLabel(signal: SessionSignal): string {
   if (signal === "running") return "Response in progress";
   if (signal === "error") return "Last turn failed";
+  if (signal === "mission") return "Mission running";
   if (signal === "delegated") return "Child thread running";
   return "Idle";
 }
