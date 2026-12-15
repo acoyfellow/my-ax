@@ -228,6 +228,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   private activeLayerTurn: LayerTurnController | null = null;
 
   private emitLayerFrame = (frame: LayerFrame): void => {
+    if(frame.kind==='opener' && !frame.fellBack){
+      const lines=this.voiceTurnLines.get(frame.turnId);
+      const text=frame.slots?`${frame.slots.action} ${frame.slots.thing} now.`:frame.text.trim();
+      if(lines && text && !lines.includes(text))lines.push(text);
+    }
     this.broadcast(JSON.stringify(frame));
   };
 
@@ -385,98 +390,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
     if (frame.type === "pi_submit") {
       try {
-        const effective = resolveEffectiveSettings(this.readAgentSettings(), { model: frame.model as string | undefined, reasoning: frame.reasoning as string | undefined, layers: frame.layers });
-        const layers = effective.layers;
-        const turnId = typeof frame.operationId === "string" && frame.operationId ? frame.operationId : crypto.randomUUID();
-        const aiBinding = this.env.AI as unknown as LayerAiBinding | undefined;
-        const routerIdx = layers.findIndex((id) => id === "clef-2-router" || id === "clef-router");
-        const routerLayerId = routerIdx >= 0 ? layers[routerIdx] : null;
-        const requestedModel = effective.model ? effective.model : (await this.live()).model;
-        this.activeLayerTurn?.stop();
-        let targetModel = effective.model;
-        let routedModel: string | null = null;
-        let routerDecision: Awaited<ReturnType<typeof runClefJointRouter>> | null = null;
-        const classifierConfig = this.readAgentSettings().classifier;
-        if (classifierConfig.enabled && (classifierConfig.hook === "turn" || classifierConfig.hook === "both")) {
-          const { verdict, nextWardenState } = await runCustomClassifier({
-            ai: aiBinding,
-            config: classifierConfig,
-            phase: "turn",
-            text: frame.text ?? "",
-            wardenPackBytes: this.readClassifierWeights(),
-            wardenState: this.readClassifierWardenState(),
-            mutateState: true,
-          });
-          if (nextWardenState) this.writeClassifierWardenState(nextWardenState);
-          if (verdict.triggered && classifierConfig.action === "block") {
-            const enforced: ClassifierVerdict = { ...verdict, enforced: "blocked" };
-            this.appendClassifierVerdict(enforced);
-            connection.send(
-              JSON.stringify({
-                type: "pi_error",
-                operationId: frame.operationId,
-                message: `Blocked by custom classifier (${verdict.engine}:${verdict.label}).`,
-              }),
-            );
-            return;
-          }
-          if (verdict.triggered && classifierConfig.action === "ask") {
-            const decision = await this.requestClassifierDecision(
-              `Allow this turn? Classifier (${verdict.engine}:${verdict.label}) flagged: ${(frame.text ?? "").slice(0, 140)}`,
-            );
-            const enforced: ClassifierVerdict = { ...verdict, enforced: "asked" };
-            this.appendClassifierVerdict(enforced);
-            connection.send(
-              JSON.stringify({
-                type: "pi_error",
-                operationId: frame.operationId,
-                message: `Approval requested (decision ${decision.id}) before running this turn.`,
-              }),
-            );
-            return;
-          }
-          if (verdict.triggered && classifierConfig.action === "route_fast") {
-            targetModel = FAST_ROUTED_MODEL_ID;
-            routedModel = FAST_ROUTED_MODEL_ID;
-            this.appendClassifierVerdict({ ...verdict, enforced: "routed_fast" });
-            this.emitLayerFrame({
-              type: "pi_layer",
-              kind: "route",
-              turnId,
-              route: "fast",
-              targetModel: FAST_ROUTED_MODEL_ID,
-              topic: `classifier:${verdict.engine}`,
-              ms: verdict.ms,
-            });
-          } else {
-            this.appendClassifierVerdict(verdict);
-          }
-        }
-        if (routerIdx >= 0 && routerLayerId && !routedModel) {
-          routerDecision = await runClefJointRouter(aiBinding, frame.text ?? "", requestedModel, (frame.attachments ?? []).length > 0, {
-            model: routerLayerId === "clef-2-router" ? "@cf/cloudflare/clef-2" : "@cf/cloudflare/clef-flash",
-          });
-          if (routerDecision.route === "fast") {
-            targetModel = routerDecision.targetModel;
-            routedModel = routerDecision.targetModel;
-          }
-        }
-        if (targetModel) await this.applyModelChoice(targetModel);
-        if (layers.length > 0) {
-          const controller = new LayerTurnController(turnId, layers, { routedModel });
-          this.activeLayerTurn = controller;
-          if (routerDecision && routerLayerId) {
-            this.emitLayerFrame({ type: "pi_layer", kind: "route", turnId, route: routerDecision.route, targetModel: routerDecision.targetModel, topic: routerDecision.topic, ms: routerDecision.ms });
-            controller.recordPrecomputedOpener(routerIdx + 1, routerLayerId, routerDecision.opener, routerDecision.reaction, routerDecision.ms, routerDecision.fellBack, this.emitLayerFrame, routerDecision.topic);
-          }
-          const skip = routerDecision ? new Set([routerIdx + 1]) : undefined;
-          const completeModel = createLayerModelCompleter(this.env);
-          this.ctx.waitUntil(controller.start(aiBinding, frame.text ?? "", this.emitLayerFrame, undefined, skip, completeModel).catch(() => {}));
-        } else {
-          this.activeLayerTurn = null;
-        }
-        await this.applyThinkingLevel(effective.reasoning);
-        const receipt = await this.submitInput(frame.text ?? "", frame.attachments ?? [], frame.operationId);
+        const receipt=await this.submitWithLayers(frame);
         connection.send(JSON.stringify({ type: "pi_receipt", operationId: receipt.operationId, accepted: receipt.accepted }));
       } catch (error) {
         this.activeLayerTurn?.stop();
@@ -484,6 +398,109 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         connection.send(JSON.stringify({ type: "pi_error", operationId: frame.operationId, message: error instanceof Error ? error.message : String(error) }));
       }
     }
+  }
+
+  private async submitWithLayers(frame:{text?:string;operationId?:string;attachments?:Attachment[];model?:string;reasoning?:unknown;layers?:unknown},voice=false) {
+    const effective = resolveEffectiveSettings(this.readAgentSettings(), { model: frame.model as string | undefined, reasoning: frame.reasoning as string | undefined, layers: frame.layers });
+    const layers = effective.layers;
+    const turnId = typeof frame.operationId === "string" && frame.operationId ? frame.operationId : crypto.randomUUID();
+    const aiBinding = this.env.AI as unknown as LayerAiBinding | undefined;
+    const routerIdx = layers.findIndex((id) => id === "clef-2-router" || id === "clef-router");
+    const routerLayerId = routerIdx >= 0 ? layers[routerIdx] : null;
+    const requestedModel = effective.model ? effective.model : (await this.live()).model;
+    this.activeLayerTurn?.stop();
+    let targetModel = effective.model;
+    let routedModel: string | null = null;
+    let routerDecision: Awaited<ReturnType<typeof runClefJointRouter>> | null = null;
+    const classifierConfig = this.readAgentSettings().classifier;
+    if (classifierConfig.enabled && (classifierConfig.hook === "turn" || classifierConfig.hook === "both")) {
+      const { verdict, nextWardenState } = await runCustomClassifier({
+        ai: aiBinding,
+        config: classifierConfig,
+        phase: "turn",
+        text: frame.text ?? "",
+        wardenPackBytes: this.readClassifierWeights(),
+        wardenState: this.readClassifierWardenState(),
+        mutateState: true,
+      });
+      if (nextWardenState) this.writeClassifierWardenState(nextWardenState);
+      if (verdict.triggered && classifierConfig.action === "block") {
+        const enforced: ClassifierVerdict = { ...verdict, enforced: "blocked" };
+        this.appendClassifierVerdict(enforced);
+        throw new Error(`Blocked by custom classifier (${verdict.engine}:${verdict.label}).`);
+      }
+      if (verdict.triggered && classifierConfig.action === "ask") {
+        const decision = await this.requestClassifierDecision(
+          `Allow this turn? Classifier (${verdict.engine}:${verdict.label}) flagged: ${(frame.text ?? "").slice(0, 140)}`,
+        );
+        const enforced: ClassifierVerdict = { ...verdict, enforced: "asked" };
+        this.appendClassifierVerdict(enforced);
+        throw new Error(`Approval requested (decision ${decision.id}) before running this turn.`);
+      }
+      if (verdict.triggered && classifierConfig.action === "route_fast") {
+        targetModel = FAST_ROUTED_MODEL_ID;
+        routedModel = FAST_ROUTED_MODEL_ID;
+        this.appendClassifierVerdict({ ...verdict, enforced: "routed_fast" });
+        this.emitLayerFrame({
+          type: "pi_layer",
+          kind: "route",
+          turnId,
+          route: "fast",
+          targetModel: FAST_ROUTED_MODEL_ID,
+          topic: `classifier:${verdict.engine}`,
+          ms: verdict.ms,
+        });
+      } else {
+        this.appendClassifierVerdict(verdict);
+      }
+    }
+    if (routerIdx >= 0 && routerLayerId && !routedModel) {
+      routerDecision = await runClefJointRouter(aiBinding, frame.text ?? "", requestedModel, (frame.attachments ?? []).length > 0, {
+        model: routerLayerId === "clef-2-router" ? "@cf/cloudflare/clef-2" : "@cf/cloudflare/clef-flash",
+      });
+      if (routerDecision.route === "fast") {
+        targetModel = routerDecision.targetModel;
+        routedModel = routerDecision.targetModel;
+      }
+    }
+    if (targetModel) await this.applyModelChoice(targetModel);
+    if (layers.length > 0) {
+      const controller = new LayerTurnController(turnId, layers, { routedModel });
+      this.activeLayerTurn = controller;
+      if (routerDecision && routerLayerId) {
+        this.emitLayerFrame({ type: "pi_layer", kind: "route", turnId, route: routerDecision.route, targetModel: routerDecision.targetModel, topic: routerDecision.topic, ms: routerDecision.ms });
+        controller.recordPrecomputedOpener(routerIdx + 1, routerLayerId, routerDecision.opener, routerDecision.reaction, routerDecision.ms, routerDecision.fellBack, this.emitLayerFrame, routerDecision.topic);
+      }
+      const skip = routerDecision ? new Set([routerIdx + 1]) : undefined;
+      const completeModel = createLayerModelCompleter(this.env);
+      this.ctx.waitUntil(controller.start(aiBinding, frame.text ?? "", this.emitLayerFrame, undefined, skip, completeModel).catch(() => {}));
+    } else {
+      this.activeLayerTurn = null;
+    }
+    await this.applyThinkingLevel(effective.reasoning);
+    return this.submitInput(frame.text??'',frame.attachments??[],frame.operationId,voice);
+  }
+
+  private voiceTurnLines=new Map<string,string[]>();
+  private voiceAdmissions=new Map<string,{text:string; receipt:Promise<PiChatSubmitResult>}>();
+
+  async voiceOpeners(id:string):Promise<string[]>{return this.voiceTurnLines.get(id)?.slice()??[];}
+
+  async submitVoice(text:string,operationId:string,layers?:string[]):Promise<PiChatSubmitResult>{
+    if(!/^voice-[0-9a-f-]{36}$/.test(operationId)) throw new Error('Invalid voice turn');
+    const prior=this.voiceAdmissions.get(operationId);
+    if(prior){
+      if(prior.text!==text)throw new Error('Conflicting voice turn');
+      return {...await prior.receipt,accepted:false};
+    }
+    while(this.voiceAdmissions.size>=32){
+      const oldest=this.voiceAdmissions.keys().next().value!;
+      this.voiceAdmissions.delete(oldest);this.voiceTurnLines.delete(oldest);
+    }
+    this.voiceTurnLines.set(operationId,[]);
+    const receipt=this.submitWithLayers({operationId,text,layers},true);
+    this.voiceAdmissions.set(operationId,{text,receipt});
+    return receipt;
   }
 
   private async ensureAvailableModel(): Promise<void> {
@@ -508,7 +525,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (current !== choice.id) await this.setModel(choice.provider, choice.id);
   }
 
-  async submitInput(text: string, attachments: Attachment[], operationId?: string): Promise<PiChatSubmitResult> {
+  async submitInput(text: string, attachments: Attachment[], operationId?: string,voice=false): Promise<PiChatSubmitResult> {
     await this.ensureAvailableModel();
     const images = await Promise.all(attachments.map(async (attachment) => ({
       type: "image" as const,
@@ -522,7 +539,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     const content = images.length ? [{ type: "text" as const, text: text || "Describe the attached image." }, ...images] : text;
     await this.ensureEventStream();
     await this.refreshMcpTools();
-    const receipt = await this.harness.submit(content, { whenBusy: "followUp", ...(operationId ? { operationId } : {}) });
+    const receipt = await this.harness.submit(content, { whenBusy: "followUp", ...(voice && operationId ? {entry:{kind:'voice.user',data:{voiceId:operationId}}}:{}), ...(operationId ? { operationId } : {}) });
     this.progressSample = undefined;
     await this.publishCurrentRunStatus();
     await this.armTurnWatchdog();
@@ -1014,7 +1031,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
 
   private voiceBinding?: {operationId: string; id: unknown};
 
-  async voiceContact(text:string):Promise<string|null> {
+  async voiceContact(text:string,voiceId?:string):Promise<string|null> {
     const reply=contactReply(text);
     if (!reply || await this.isBusy()) return null;
     const raw=await this.rawHarness;
@@ -1024,7 +1041,8 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       const live=await tx.doc(LiveDoc,root.id);
       if(live.run || live.compactions?.length) return null;
       const timestamp=Date.now();
-      await tx.appendEntry(UserEntry,root.id,{model:[{role:'user',content:[{type:'text',text}],timestamp}]});
+      if(voiceId) await tx.appendEntry(root.id,{kind:'voice.user',data:{voiceId},model:[{role:'user',content:[{type:'text',text}],timestamp}]});
+      else await tx.appendEntry(UserEntry,root.id,{model:[{role:'user',content:[{type:'text',text}],timestamp}]});
       const usage={input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}};
       await tx.appendEntry(AssistantEntry,root.id,{model:[{role:'assistant',content:[{type:'text',text:reply}],timestamp,usage,api:'openai-completions',provider:'my-ax',model:'voice-contact',stopReason:'stop'}]});
       return reply;

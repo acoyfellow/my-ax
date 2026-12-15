@@ -13,7 +13,7 @@ export function exchangeInput(entries: readonly Record<string, unknown>[]) {
   if (!last || last.kind !== 'pi.assistant' || typeof last.id !== 'number') return null;
   for (const entry of entries.slice(-20).reverse()) {
     if (entry.kind === 'pi.reset' || entry.kind === 'pi.compaction') break;
-    if (entry.kind !== 'pi.user') continue;
+    if (entry.kind !== 'pi.user' && entry.kind !== 'voice.user') continue;
     const input = intentInput(plainText(entry,'user'),plainText(last,'assistant'));
     return input && { input, id: last.id };
   }

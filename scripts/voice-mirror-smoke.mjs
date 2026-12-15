@@ -16,7 +16,7 @@ mock.module('../src/voice-check-prompt',()=>({checkVoicePrompt:async()=>({safe:t
 mock.module('../src/llm',()=>({gatewayConfig:()=>null}));
 mock.module('../src/voice-dual-brain',()=>({matchFastVoiceCommand:()=>null,routeVoiceUtterance:async()=>({intent:'quick_reply',opener:'Do not speak me'}),extractPendingVoiceQuestion:()=>null,extractRecentToolCalls:()=>[],describeLiveWorkStatus:()=>''}));
 const {VoiceThinkAgent}=await import('../src/voice-think-agent');
-const a=new VoiceThinkAgent(),connection={id:'c',send:frame=>assert.equal(JSON.parse(frame).revision,'single-stream-1')};
+const a=new VoiceThinkAgent(),connection={id:'c',send:frame=>assert.equal(JSON.parse(frame).revision,'timeline-s1-1')};
 await a.onCallStart(connection);
 const opener=await a.onTurn('Can you see me?',{connection,signal:new AbortController().signal});
 assert.notEqual(opener,'Do not speak me');
@@ -25,9 +25,9 @@ await drain(opener);
 for(const t of tasks) await t;
 assert.deepEqual(submitted,['Can you see me?']);
 assert.equal(spoken.at(-1),'One actual answer.');
-assert.equal(frames.at(-1).caption,spoken.at(-1));
+assert(frames.every(f=>!f.caption));
 assert.equal(frames.at(-1).sessionId,'blue');
-console.log('PASS quick reply → 1 submit → same answer and caption');
+console.log('PASS quick reply → 1 submit → same answer, no caption');
 let finish,op;
 chat.wait=id=>{op=id;return new Promise(resolve=>{finish=resolve})};
 chat.voicePartial=async id=>id===op?'First sentence. Next':'Foreign reply. Wrong';
@@ -65,3 +65,14 @@ const delayed=await a.onTurn('Long running query.',{connection,signal:abort.sign
 const pending=drain(delayed);await Bun.sleep(20);abort.abort();finish({text:'Stale response.'});await pending;
 assert.equal(spoken.at(-1),'The actual task answer.');
 console.log('PASS one task stream without steering filler; stale response muted');
+
+let layerId,admit;
+chat.submitVoice=async(text,id,layers)=>{layerId=id;assert.deepEqual(layers,['clef-flash']);await new Promise(resolve=>{admit=resolve});return {operationId:id,accepted:true}};
+chat.voiceOpeners=async id=>id===layerId?['Checking the schedule now.']:['Wrong turn.'];
+chat.voicePartial=async()=>'';
+const starting=spoken.length;
+const work=drain(await a.onTurn('Check my schedule',{connection,signal:new AbortController().signal}));
+await Bun.sleep(330);assert.deepEqual(spoken.slice(starting),['Checking the schedule now.']);
+admit();await Bun.sleep(40);finish({text:'The meeting is at noon.'});await work;
+assert.deepEqual(spoken.slice(starting),['Checking the schedule now.','The meeting is at noon.']);
+console.log('PASS S1 once before unresolved answer, same operation and speaker path');

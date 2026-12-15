@@ -17,7 +17,7 @@ export function predictionInput(entries: readonly Record<string,unknown>[], shor
   let answer = '';
   for (const entry of entries.slice(-30).reverse()) {
     if (['pi.reset','pi.summary','pi.compaction','pi.stopped'].includes(String(entry.kind))) break;
-    if (entry !== last && entry.kind !== 'pi.user') continue;
+    if (entry !== last && entry.kind !== 'pi.user' && entry.kind !== 'voice.user') continue;
     const msg = Array.isArray(entry.model) ? entry.model.at(-1) : null;
     if (entry === last && (msg?.role !== 'assistant' || msg.stopReason !== 'stop')) return null;
     if (!msg || (entry !== last && msg.role !== 'user')) return null;

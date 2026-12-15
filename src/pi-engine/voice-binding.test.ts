@@ -1,3 +1,4 @@
+import {slimEvent} from './slim-entries';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
@@ -28,7 +29,7 @@ test('live Pi submission identity binds speech to visible text across queued key
   watch.start(async call=>{
     if(call.kind!=='value')return;
     const next=call.value as unknown as WatchedView;
-    ui.applyEvents(viewEvents(state.watchedView,next,call.ops));
+    ui.applyEvents(viewEvents(state.watchedView,next,call.ops).map(slimEvent));
     state.watchedView=next;
     const rendered=ui.messages().find(msg=>msg.streaming)?.parts.flatMap(p=>p.kind==='text'?[p.text]:[]).join('')??'';
     const partial=await read(id);
@@ -42,7 +43,7 @@ test('live Pi submission identity binds speech to visible text across queued key
   });
   try {
     const prompt={type:'input' as const,content:'voice question',requestId:id,whenBusy:'followUp' as const};
-    const voice=await root.submit(prompt,ctx);
+    const voice=await root.submit({...prompt, entry:{kind:'voice.user',data:{voiceId:id}}},ctx);
     const retry=await root.submit(prompt,ctx);
     assert.equal(retry.id,voice.id);
     const typed=await root.submit({...prompt,requestId:'typed',content:'typed question'},ctx);
@@ -52,6 +53,7 @@ test('live Pi submission identity binds speech to visible text across queued key
     await new Promise(r=>setTimeout(r,50));
     const replies=ui.messages().filter(msg=>msg.role==='assistant').map(msg=>msg.parts.flatMap(p=>p.kind==='text'?[p.text]:[]).join(''));
     assert.deepEqual(replies,[answer,other]);
+    assert.deepEqual(ui.messages().filter(m=>m.role==='user').map(m=>m.voiceId),[id,undefined]);
     const tail=speech.take(replies[0]!,true); if(tail)segments.push(tail);
     assert.ok(keyboardObserved,'must observe keyboard stream');
     assert.ok(pairs.length>1,'no voice deltas');
@@ -69,7 +71,7 @@ test('contact replies commit one matching visible pair without a second model tu
  const watch=await root.watch(ctx);let current=watch.value as unknown as WatchedView;
  const ui=new PiTranscript();watch.start(async call=>{if(call.kind==='value'){const next=call.value as unknown as WatchedView;ui.applyEvents(viewEvents(current,next,call.ops));current=next;}});
  const state={rawHarness:Promise.resolve(raw),isBusy:async()=>false};
- const answer=(input:string)=>PiChatAgent.prototype.voiceContact.call(state as unknown as PiChatAgent,input);
+ const answer=(input:string)=>PiChatAgent.prototype.voiceContact.call(state as unknown as PiChatAgent,input,`voice-${crypto.randomUUID()}`);
  try{
    assert.equal(await answer('Hey. What\'s up?'),'I’m here. What’s up?');
    assert.equal(await answer('Can you hear me?'),'Yes, I can hear you.');
@@ -79,4 +81,25 @@ test('contact replies commit one matching visible pair without a second model tu
    assert.deepEqual(ui.messages().map(m=>[m.role,m.content || m.parts.flatMap(p=>p.kind==='text'?[p.text]:[]).join('')]),[['user',"Hey. What's up?"],['assistant','I’m here. What’s up?'],['user','Can you hear me?'],['assistant','Yes, I can hear you.']]);
    assert.equal((await raw.inspect(ctx)).submissions.length,0);
  }finally{await watch.stop();await raw.close(ctx)}
+});
+
+test('speech uses configured Pi front layer before receipt; retry does not start a second worker or layer',async()=>{
+ const jobs:Promise<unknown>[]=[];const early:string[]=[];let admitted=0;
+ const id='voice-'+crypto.randomUUID();let release!:()=>void;
+ const hold=new Promise<void>(resolve=>{release=resolve});
+ const agent=Object.create(PiChatAgent.prototype);
+ Object.defineProperties(agent,{
+  voiceAdmissions:{value:new Map()},voiceTurnLines:{value:new Map()},
+  env:{value:{AI:{run:async()=>({answers:{topic:{choice:'files'}}})}}},
+  ctx:{value:{waitUntil:(p:Promise<unknown>)=>jobs.push(p)}},
+  readAgentSettings:{value:()=>({model:'unit',layers:['clef-flash'],classifier:{enabled:false}})},
+  applyModelChoice:{value:async()=>{}},applyThinkingLevel:{value:async()=>{}},
+  emitLayerFrame:{value:(frame:{kind:string;text:string;turnId:string})=>{if(frame.kind==='opener' && frame.turnId===id)early.push(frame.text)}},
+  submitInput:{value:async(_:string,__:unknown,operationId:string,voice:boolean)=>{assert(voice);admitted++;await hold;return {operationId,accepted:true}}},
+ });
+ const first=agent.submitVoice('Read my files',id);const again=agent.submitVoice('Read my files',id);
+ await new Promise(r=>setTimeout(r,30));await Promise.all(jobs);
+ assert.deepEqual(early,['Checking your files now.']);assert.equal(admitted,1);release();
+ assert.equal((await first).accepted,true);assert.equal((await again).accepted,false);
+ await assert.rejects(agent.submitVoice('Different words',id),/Conflicting/);
 });

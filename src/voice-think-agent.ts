@@ -27,7 +27,7 @@ import { sanitizeVoiceTtsConfig, SwappableWorkersAITTS, type VoiceTtsConfig } fr
 import { gatewayConfig } from "./llm";
 
 const VOICE_GUARD_FAST_TIMEOUT_MS = 550;
-const VOICE_BG_POLL_MS = 250;
+const VOICE_BG_POLL_MS = 140;
 const VOICE_FLUX_EOT_THRESHOLD = 0.7;
 const VOICE_FLUX_EAGER_EOT_THRESHOLD = 0.45;
 const VOICE_FLUX_EOT_TIMEOUT_MS = 1_200;
@@ -108,11 +108,11 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
       createSession: (options) => gated.createSession({
         ...options,
         onInterim: text => {
-          if (this.activeConnection?.id === connection.id) this.mirror?.update({ draft: text });
+          if (text.trim() && this.activeConnection?.id === connection.id) this.mirror?.update({ draft: text });
           options?.onInterim?.(text);
         },
         onUtterance: text => {
-          if (this.activeConnection?.id === connection.id) this.mirror?.update({ draft: "" });
+          if (text.trim() && this.activeConnection?.id === connection.id) this.mirror?.update({ draft: text });
           options?.onUtterance?.(text);
         },
       }),
@@ -136,7 +136,7 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
 
   override afterSynthesize(audio: ArrayBuffer | null, text: string, connection: Connection): ArrayBuffer | null {
     if (this.activeConnection?.id !== connection.id) return null;
-    if (audio?.byteLength) this.mirror?.update({ caption: text });
+
     this.spokenRecord.turnEnded();
     return audio;
   }
@@ -156,7 +156,7 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
 
   async onCallStart(connection: Connection): Promise<void> {
     this.activeConnection = connection;
-    connection.send(JSON.stringify({type:'blue_voice_ready',revision:'single-stream-1'}));
+    connection.send(JSON.stringify({type:'blue_voice_ready',revision:'timeline-s1-1'}));
     const cfg = resolveVoiceThinkConfig((this.state ?? {}) as VoiceThinkConfig, this.name);
     if (cfg.identity && cfg.sessionId) {
       const owner = cfg.identity.email, sessionId = cfg.sessionId;
@@ -184,23 +184,33 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
     }
   }
 
-  private async *relayVoice(chat:Awaited<ReturnType<typeof openPiChat>>,transcript:string,reopen:()=>ReturnType<typeof openPiChat>,signal:AbortSignal) {
+  private async *relayVoice(chat:Awaited<ReturnType<typeof openPiChat>>,admission:ReturnType<typeof admitVoice<typeof chat>>,signal:AbortSignal,operationId:string) {
     const generation=++this.backgroundWorkGeneration;
     this.backgroundWorkActive=true;
     const active=()=>!signal.aborted && generation===this.backgroundWorkGeneration && !!this.activeConnection;
     let emitted=false;
       try {
-        const receipt = await admitVoice(chat, reopen, transcript);
-        chat = receipt.chat;
-        const prefix = new VoicePrefix();
-        if (!active()) return;
-
-        let settled = false;
-        const waitPromise = chat.wait(receipt.operationId).finally(() => {
-          settled = true;
-        });
+        let openerCount=0;
+        let admitted=false;
+        let settled=false;
+        const prefix=new VoicePrefix();
+        const waitPromise=admission.then(receipt=>{
+          chat=receipt.chat;
+          admitted=true;
+          return chat.wait(operationId);
+        }).finally(()=>{settled=true;});
         waitPromise.catch(() => undefined);
         while (!settled && active()) {
+          if(!emitted && chat.voiceOpeners){
+            const lines=await chat.voiceOpeners(operationId).catch(()=>[] as string[]);
+            if(!active() || settled) break;
+            for(const line of lines.slice(openerCount)){
+              if(!active() || settled)break;
+              openerCount++;
+              const clean=speakable(line);
+              if(clean) yield clean+' ';
+            }
+          }
           let pollTimer: ReturnType<typeof setTimeout> | undefined;
           try {
             await Promise.race([
@@ -213,9 +223,10 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
             if (pollTimer !== undefined) clearTimeout(pollTimer);
           }
           if (settled || !active()) break;
+          if (!admitted) continue;
           try {
             const text = await Promise.race([
-              chat.voicePartial(receipt.operationId),
+              chat.voicePartial(operationId),
               waitPromise.then(() => ""),
             ]);
             if (settled || !active()) break;
@@ -241,6 +252,7 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
         console.warn("voice_relay_error");
         yield "I couldn't retrieve that reply.";
       } finally {
+        this.mirror?.settle(operationId);
         if (generation === this.backgroundWorkGeneration) {
           this.backgroundWorkActive = false;
         }
@@ -249,6 +261,8 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
 
   async onTurn(transcript: string, context: VoiceTurnContext): Promise<string | AsyncIterable<string>> {
     if (context.connection.id !== this.activeConnection?.id) return "";
+    const operationId=this.mirror?.seal(transcript)??`voice-${crypto.randomUUID()}`;
+    let handedOff=false;
     const startedAt = Date.now();
     const cfg = resolveVoiceThinkConfig((this.state ?? {}) as VoiceThinkConfig, this.name);
     if (!(this.state as VoiceThinkConfig | undefined)?.identity || !(this.state as VoiceThinkConfig | undefined)?.sessionId) {
@@ -300,15 +314,20 @@ export class VoiceThinkAgent extends VoiceAgent<Env> {
       if (!guard.safe) return finish("I can't help with that.",{mode:'blocked'});
       if (signal.aborted || context.connection.id!==this.activeConnection?.id) return '';
       if (contactReply(transcript)) {
-        const line=await chat.voiceContact(transcript);
+        const line=await chat.voiceContact(transcript,operationId);
         if (signal.aborted || context.connection.id!==this.activeConnection?.id) return '';
         if (line) return finish(line,{mode:'contact'});
       }
-      return this.relayVoice(chat,transcript,reopen,signal);
+      const admission=admitVoice(chat,reopen,transcript,operationId,sanitizeLayerIds(cfg.layers));
+      this.ctx.waitUntil(admission.then(()=>undefined,()=>this.mirror?.settle(operationId)));
+      handedOff=true;
+      return this.relayVoice(chat,admission,signal,operationId);
     } catch (error) {
       this.spokenRecord.turnEnded();
       console.error("voice_turn_failed", { err: error instanceof Error ? error.message : String(error) });
       return "I couldn’t connect that turn to the conversation.";
+    } finally {
+      if(!handedOff)this.mirror?.settle(operationId);
     }
   }
 }

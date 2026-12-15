@@ -713,6 +713,17 @@
   let mirrorVisible = $state(false);
   let expireMirror: ReturnType<typeof setTimeout> | undefined;
   onDestroy(() => clearTimeout(expireMirror));
+  const timelineRows=$derived.by(():MessageView[]=>{
+    const sessionId=currentSessionId();
+    if(!mirrorVisible || !mirrored || mirrored.sessionId!==sessionId)return messages;
+    const committed=new Set(messages.map(m=>m.clientMsgId));
+    const rows=[...messages];
+    for(const line of mirrored.finals??[]) {
+      if(!committed.has(line.id))rows.push({id:line.id,clientMsgId:line.id,role:'user',content:line.text,parts:[],streaming:false,pending:true,sessionId});
+    }
+    if(mirrored.draft && !committed.has(mirrored.draftId??''))rows.push({id:mirrored.draftId||'voice-live',role:'user',content:mirrored.draft,parts:[],streaming:true,pending:true,sessionId});
+    return rows;
+  });
   let voiceInterim = $state<string | null>(null);
   let voiceOutputLevel = $state(0);
   let voiceError = $state<string | null>(null);
@@ -2333,6 +2344,7 @@
       }
       return {
         id: message.id,
+        clientMsgId: message.voiceId,
         role: message.role,
         content: message.content,
         parts: message.parts.map((part) => part.kind === "text"
@@ -2357,7 +2369,7 @@
     const migratedReactions: Record<string, { emoji: string; label?: string }> = { ...reactionsByMsg };
     let reactionsChanged = false;
     for (const view of rendered) {
-      if (view.role !== "user") continue;
+      if (view.role !== "user" || view.clientMsgId?.startsWith("voice-")) continue;
       const index = pendingUsers.findIndex((pending) => pending.content === view.content || (!pending.content.trim() && view.content === "Describe the attached image."));
       if (index < 0) continue;
       const [match] = pendingUsers.splice(index, 1);
@@ -2466,6 +2478,7 @@
       return true;
     }
     if (frame.type === "pi_layer") {
+      if (typeof frame.turnId==='string' && frame.turnId.startsWith('voice-') && !liveLayerBeats.length) layerTurnAnchorAssistantId=lastSettledAssistantId(messages);
       const elapsed = activeTurnMetric ? Math.max(0, Date.now() - activeTurnMetric.startedAt) : 0;
       if (frame.kind === "reaction" && typeof frame.emoji === "string") {
         setLatestUserReaction(frame.emoji, typeof frame.label === "string" ? frame.label : undefined);
@@ -3018,6 +3031,7 @@
       if (acceptVoiceSnapshot(m, currentSessionId(), mirrored)) {
         mirrored = m;
         mirrorVisible = true;
+        queueScrollToBottom();
         clearTimeout(expireMirror);
         expireMirror = setTimeout(() => { mirrorVisible = false; }, Math.min(30000, m.remainingMs ?? 30000));
       }
@@ -4595,7 +4609,7 @@
             <button type="button" class="session-missing__action" onclick={() => { missingSessionId = null; onboardingHidden = false; }}>Start a new conversation</button>
           </div>
         {/if}
-        {#if !bootstrapPending && !onboardingHidden && messages.length === 0}
+        {#if !bootstrapPending && !onboardingHidden && timelineRows.length === 0}
           <div class="w-full min-w-0 mt-6 sm:mt-12 px-1 sm:px-6 text-center">
             <div class="grid sm:grid-cols-2 gap-2 text-left">
               {#each prompts.slice(0, 5) as p (p.title)}
@@ -4615,7 +4629,7 @@
             </button>
           </div>
         {/if}
-        {#each messages as m, mIdx (m.id)}
+        {#each timelineRows as m, mIdx (m.clientMsgId?.startsWith("voice-") ? m.clientMsgId : m.id)}
           {#if m.compaction}
             {@const c = m.compaction}
             {@const cTime = m.timestamp ? formatMsgTime(new Date(m.timestamp)) : ""}
@@ -5018,14 +5032,6 @@
             </div>
 
             <div class="grok-composer__input relative min-w-0">
-              {#if mirrorVisible && mirrored && mirrored.sessionId === currentSessionId()}
-                {#if mirrored.caption && !mirrored.draft}
-                  <div class="max-h-24 overflow-y-auto break-words text-sm text-fg" data-voice-caption>Voice · {mirrored.caption}</div>
-                {/if}
-                {#if mirrored.draft && !voiceEnabled}
-                  <div class="break-words text-base text-fg" data-live-voice-draft>Speaking · {mirrored.draft}</div>
-                {/if}
-              {/if}
               {#if !voiceEnabled && !voiceStarting && !voiceReconnecting && !voiceError}
                 <SlashMenu bind:this={slashMenu} input={inputEl} text={composerText} sessionId={readTabSession() || null} onReplace={applySlashReplacement} onRun={runSlashCommand} />
               {/if}
@@ -5050,9 +5056,6 @@
                   <span class="voice-mode-active__pulse" aria-hidden="true"></span>
                   <div class="voice-mode-active__body">
                     <span class="voice-mode-active__label">{voiceActiveLabel(voiceStatus, voiceStarting)}</span>
-                    {#if voiceInterim}
-                      <span class="voice-mode-active__interim" data-voice-interim="1">{voiceInterim}</span>
-                    {/if}
                   </div>
                   <select
                     class="voice-mode-tts"

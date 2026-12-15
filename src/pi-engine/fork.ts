@@ -6,7 +6,7 @@ export type ForkEntry = {
 
 type SourceEntry = { id: number; kind: string; model?: readonly unknown[]; data?: unknown };
 
-const COPIED_KINDS = new Set(["pi.user", "pi.assistant", "pi.tool-result"]);
+const COPIED_KINDS = new Set(["voice.user", "pi.user", "pi.assistant", "pi.tool-result"]);
 
 export function parseForkPoint(messageId: string): number | null {
   const match = /^pi-(\d+)-\d+$/.exec(messageId);

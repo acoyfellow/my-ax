@@ -20,7 +20,7 @@ export function indexRowsFor(entries: readonly IndexableEntry[], afterEntryId: n
     if (entry.id <= afterEntryId) continue;
     for (const raw of entry.model ?? []) {
       const message = raw as ModelMessage;
-      if (entry.kind === "pi.user" && message.role === "user") {
+      if ((entry.kind === "pi.user" || entry.kind === "voice.user") && message.role === "user") {
         const content = textOf(message.content).trim();
         if (content) rows.push({ piEntryId: entry.id, role: "user", tool: null, isError: false, content });
       } else if (entry.kind === "pi.assistant" && message.role === "assistant") {
