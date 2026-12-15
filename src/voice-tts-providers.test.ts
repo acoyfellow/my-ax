@@ -58,3 +58,21 @@ test("SwappableWorkersAITTS synthesizes via OpenAI gpt-4o-mini-tts through AI Ga
   assert.equal(fallbackAudio?.byteLength, 3);
   assert.deepEqual(fallbackModels, [DEFAULT_VOICE_TTS_MODEL]);
 });
+
+test('interruption suppresses a late success even if provider ignores abort', async () => {
+  const controller = new AbortController();
+  const tts = new SwappableWorkersAITTS({ async run() {
+    await Promise.resolve();
+    controller.abort();
+    return new Response(new Uint8Array([1,2]));
+  }}, () => ({model: DEFAULT_VOICE_TTS_MODEL, speaker:'asteria'}), undefined, fetch, true);
+  assert.equal(await tts.synthesize('interrupted',controller.signal), null);
+});
+test('pinned speaker does not switch voices on failure', async () => {
+  const calls: string[]=[];
+  const tts = new SwappableWorkersAITTS({ async run(model) {
+    calls.push(model); throw Error('unavailable');
+  }}, () => ({model: DEFAULT_VOICE_TTS_MODEL, speaker:'asteria'}), undefined, fetch, true);
+  assert.equal(await tts.synthesize('test'),null);
+  assert.deepEqual(calls,[DEFAULT_VOICE_TTS_MODEL]);
+});

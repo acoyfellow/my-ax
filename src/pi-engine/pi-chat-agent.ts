@@ -1,3 +1,5 @@
+import { ownedPartial } from "../voice-prefix";
+import { VoiceReplay } from "../voice-mirror";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { applySessionEvent } from "../fsm/session-status";
 import { createRegistry, Harness, type EntryRecord } from "@earendil-works/pi-durable";
@@ -327,7 +329,15 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     })().catch(() => undefined));
   }
 
+  private readonly voiceReplay = new VoiceReplay();
+
+  async publishVoiceSnapshot(frame: string): Promise<void> {
+    if (this.voiceReplay.accept(JSON.parse(frame), this.chatId())) this.broadcast(frame);
+  }
+
   async onConnect(connection: Connection): Promise<void> {
+    const snapshot = this.voiceReplay.read(this.chatId());
+    if (snapshot) connection.send(JSON.stringify(snapshot));
     await this.ensureEventStream();
     this.notifyUserAgentSocket(true);
     const view = await this.slimLive();
@@ -998,6 +1008,23 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
 
   async broadcastFrame(frame: string): Promise<void> {
     this.broadcast(frame);
+  }
+
+  private voiceBinding?: {operationId: string; id: unknown};
+
+  async voicePartial(operationId: string): Promise<string> {
+    if (!operationId.startsWith("voice-")) return "";
+    const raw = await this.rawHarness;
+    if (!raw || !this.watchedView) return "";
+    if (this.voiceBinding?.operationId !== operationId) {
+      const root = await raw.root(BACKGROUND_CONTEXT);
+      const record = (await raw.inspect(BACKGROUND_CONTEXT)).submissions.find(r =>
+        r.requestId === operationId && r.conversationId === root.id);
+      if (!record) return "";
+      this.voiceBinding = {operationId, id: record.id};
+    }
+    const live = liveDoc(this.watchedView);
+    return ownedPartial(live.run, this.voiceBinding.id, live.generation?.message);
   }
 
   async voiceTurnProgress(sinceEntryId: number): Promise<{ busy: boolean; lastEntryId: number; entries: Array<{ id: number; model?: unknown[] }>; partial: unknown | null }> {

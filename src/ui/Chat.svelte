@@ -708,6 +708,11 @@
   let voiceEnabled = $state(false);
   let voiceStarting = $state(false);
   let voiceStatus = $state<VoiceStatus>("idle");
+  import { acceptVoiceSnapshot, type VoiceSnapshot } from "../voice-mirror";
+  let mirrored = $state<VoiceSnapshot | null>(null);
+  let mirrorVisible = $state(false);
+  let expireMirror: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => clearTimeout(expireMirror));
   let voiceInterim = $state<string | null>(null);
   let voiceOutputLevel = $state(0);
   let voiceError = $state<string | null>(null);
@@ -2888,6 +2893,8 @@
   }
 
   function makeReconnectingSocket(url: string) {
+    mirrorVisible = false;
+    mirrored = null;
     return createReconnectingSocket(url, {
       onOpen() {
         lastSocketActivityAt = Date.now();
@@ -3005,6 +3012,15 @@
     try {
       m = JSON.parse(raw);
     } catch {
+      return;
+    }
+    if (m?.type === "voice_snapshot") {
+      if (acceptVoiceSnapshot(m, currentSessionId(), mirrored)) {
+        mirrored = m;
+        mirrorVisible = true;
+        clearTimeout(expireMirror);
+        expireMirror = setTimeout(() => { mirrorVisible = false; }, Math.min(30000, m.remainingMs ?? 30000));
+      }
       return;
     }
     if (onPiFrame(m)) {
@@ -5002,6 +5018,14 @@
             </div>
 
             <div class="grok-composer__input relative min-w-0">
+              {#if mirrorVisible && mirrored && mirrored.sessionId === currentSessionId()}
+                {#if mirrored.caption && !mirrored.draft}
+                  <div class="max-h-24 overflow-y-auto break-words text-sm text-fg" data-voice-caption>Voice · {mirrored.caption}</div>
+                {/if}
+                {#if mirrored.draft && !voiceEnabled}
+                  <div class="break-words text-base text-fg" data-live-voice-draft>Speaking · {mirrored.draft}</div>
+                {/if}
+              {/if}
               {#if !voiceEnabled && !voiceStarting && !voiceReconnecting && !voiceError}
                 <SlashMenu bind:this={slashMenu} input={inputEl} text={composerText} sessionId={readTabSession() || null} onReplace={applySlashReplacement} onRun={runSlashCommand} />
               {/if}

@@ -266,6 +266,7 @@ export class SwappableWorkersAITTS implements TTSProvider {
     private readonly readConfig: () => VoiceTtsConfig,
     private readonly readGateway?: () => VoiceTtsGatewayConfig | null,
     private readonly fetchFn: typeof fetch = fetch,
+    private readonly pinnedSpeaker = false,
   ) {}
 
   async synthesize(text: string, signal?: AbortSignal): Promise<ArrayBuffer | null> {
@@ -291,22 +292,25 @@ export class SwappableWorkersAITTS implements TTSProvider {
       } else {
         primary = await synthesizeWithDeepgram(this.ai, option.id, config.speaker, text, signal);
       }
+      if (signal?.aborted) return null;
       if (primary && primary.byteLength > 0) return primary;
     } catch {
       if (signal?.aborted) return null;
     }
     if (signal?.aborted) return null;
+    if (this.pinnedSpeaker) return null;
     if (config.model !== DEFAULT_VOICE_TTS_MODEL) {
       try {
         const aura2 = await synthesizeWithDeepgram(this.ai, DEFAULT_VOICE_TTS_MODEL, DEFAULT_VOICE_TTS_SPEAKER, text, signal);
-        if (aura2 && aura2.byteLength > 0) return aura2;
+        if (!signal?.aborted && aura2 && aura2.byteLength > 0) return aura2;
       } catch {
         if (signal?.aborted) return null;
       }
     }
     if (config.model === FALLBACK_VOICE_TTS_MODEL || signal?.aborted) return null;
     try {
-      return await synthesizeWithDeepgram(this.ai, FALLBACK_VOICE_TTS_MODEL, DEFAULT_VOICE_TTS_SPEAKER, text, signal);
+      const fallback = await synthesizeWithDeepgram(this.ai, FALLBACK_VOICE_TTS_MODEL, DEFAULT_VOICE_TTS_SPEAKER, text, signal);
+      return signal?.aborted ? null : fallback;
     } catch {
       return null;
     }
