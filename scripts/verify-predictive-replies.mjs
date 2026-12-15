@@ -11,6 +11,12 @@ run('node_modules/.bin/tear',['test','reply.tear.ts','--runs','100'],dir);
 run('node',['mounted.mjs'],dir);
 run('node',['predict-bench.mjs'],dir);
 if (!process.argv.includes('--local')) {
+  const {readFileSync} = await import('node:fs');
+  const config = JSON.parse(readFileSync(resolve(dir,'predict-release.json'),'utf8'));
+  if (execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim() !== config.sha) throw Error('Release mismatch');
+  process.env.EXPECT_VERSION = config.version;
+  process.env.PROD_URL = config.origin;
+  process.env.PLAYWRIGHT_PACKAGE_JSON = config.playwright;
   if (!process.env.EXPECT_VERSION || !process.env.PROD_URL) throw Error('Expected production version and URL required');
   run('node',['predict-live.mjs'],dir);
   run('node',['scripts/verify-prod-voice-gp10.mjs','--url',process.env.PROD_URL]);
