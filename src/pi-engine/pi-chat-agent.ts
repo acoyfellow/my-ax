@@ -154,7 +154,17 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   harness = new PiHarness({
     harness: ({ storage, context, onWake }) => {
       const models = createModels();
-      models.setProvider(this.ai.provider);
+      const cloudflare = this.ai.provider;
+      const deepseek = this.ai("@cf/deepseek-ai/deepseek-v4.1-flash-1214", {
+        name: "DeepSeek V4.1 Flash 1214",
+        input: ["text", "image"],
+        reasoning: true,
+        contextWindow: 1_048_576,
+        maxTokens: 32_768,
+        cost: {input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0},
+      });
+      const getModels = () => [...cloudflare.getModels().filter(model => model.id !== deepseek.id), deepseek];
+      models.setProvider({...cloudflare, getModels});
       installGatewayModels(models, this.env, { persistentReasoning: this.persistentReasoning });
       this.registry.install(chatWorkspaceExtension(() => this.chatWorkspace(), PI_ENGINE_INSTRUCTIONS));
       this.registry.install(siblingWorkspaceExtension(() => createWorkspaceDirectory(this.env, this.identity().email, { openChat: openPiChat, forkChat: forkPiChat, workspace: workspaceFor, publish: (change) => publishWorkspaceChange(this.env, this.identity().email, change) }), () => this.chatId()));
