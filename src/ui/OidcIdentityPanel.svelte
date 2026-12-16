@@ -121,10 +121,10 @@
       <p class="text-xs text-amber-500">{report.verifyError}</p>
     {/if}
 
-    <div class="grid gap-2 text-xs">
+    <div class="grid grid-cols-1 gap-2 text-xs min-w-0">
       {#if report.sub}
-        <div class="flex items-center justify-between gap-2 rounded-lg border border-line/70 px-2.5 py-2">
-          <div class="min-w-0">
+        <div class="flex items-center justify-between gap-2 min-w-0 rounded-lg border border-line/70 px-2.5 py-2">
+          <div class="min-w-0 flex-1">
             <div class="text-[11px] uppercase tracking-wide text-fg-mut">Worker Subject (sub)</div>
             <div class="font-mono text-fg truncate" data-oidc-sub>{report.sub}</div>
           </div>
@@ -134,8 +134,8 @@
         </div>
       {/if}
       {#if report.federatedIssuer}
-        <div class="flex items-center justify-between gap-2 rounded-lg border border-line/70 px-2.5 py-2">
-          <div class="min-w-0">
+        <div class="flex items-center justify-between gap-2 min-w-0 rounded-lg border border-line/70 px-2.5 py-2">
+          <div class="min-w-0 flex-1">
             <div class="text-[11px] uppercase tracking-wide text-fg-mut">Federated Issuer (iss)</div>
             <div class="font-mono text-fg truncate" data-oidc-federated-issuer>{report.federatedIssuer}</div>
           </div>
