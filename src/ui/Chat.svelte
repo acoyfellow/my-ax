@@ -493,10 +493,19 @@
     try {
       const response = await fetch(`/api/pi/chats/${encodeURIComponent(sessionId)}/entries?before=${before}&limit=80`, { credentials: "include" });
       const body = await response.json().catch(() => null);
-      if (piTranscript !== transcript || !Array.isArray(body?.result?.entries) || body.result.entries.length === 0) return false;
+      if (piTranscript !== transcript || !Array.isArray(body?.result?.entries)) return false;
+      const nextOlderCount = Number(body.result.olderCount ?? 0);
+      if (body.result.entryTimes && typeof body.result.entryTimes === "object") {
+        transcript.recordEntryTimes(body.result.entryTimes as Record<string, number>);
+      }
+      if (body.result.entries.length === 0) {
+        transcript.prependEntries([], nextOlderCount);
+        renderPiTranscript();
+        return false;
+      }
       const log = logEl;
       const fromBottom = log ? log.scrollHeight - log.scrollTop : 0;
-      transcript.prependEntries(body.result.entries, Number(body.result.olderCount ?? 0));
+      transcript.prependEntries(body.result.entries, nextOlderCount);
       renderPiTranscript();
       await tick();
       if (log) log.scrollTop = Math.max(0, log.scrollHeight - fromBottom);

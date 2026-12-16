@@ -1146,7 +1146,7 @@
       {@const empty = emptyListView(showArchived)}
       <div class="flex flex-col items-center gap-3 px-3 py-8">
         <p class="text-xs text-fg-mut">{empty.text}</p>
-        <button type="button" class="session-archive-toggle session-archive-link" aria-pressed={showArchived} onclick={toggleArchivedView}>
+        <button type="button" class="session-archive-toggle session-footer-btn" aria-pressed={showArchived} onclick={toggleArchivedView}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10h14V9M10 13h4" /></svg>
           {empty.toggleLabel}
         </button>
@@ -1411,20 +1411,18 @@
       {#if visibleSessions.length === 0}
         <p class="px-3 py-4 text-center text-xs text-fg-mut">No conversation matches “{searchQuery}”.</p>
       {/if}
-      {#if cursor}
-        <div class="px-2 pt-2">
+      <div class="flex flex-col gap-2 px-2 pt-2 pb-2">
+        {#if cursor}
           <button
             type="button"
             onclick={loadMore}
             disabled={loadingMore}
-            class="w-full rounded-md bg-bg/40 border border-line/60 text-fg-mut text-xs px-3 py-2 min-h-[36px] hover:bg-surface-1 hover:text-fg hover:border-line active:bg-surface-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            class="session-footer-btn"
           >
             {loadingMore ? "Loading…" : "Load more"}
           </button>
-        </div>
-      {/if}
-      <div class="flex justify-center px-2 pt-3 pb-2">
-        <button type="button" class="session-archive-toggle session-archive-link" aria-pressed={showArchived} onclick={toggleArchivedView}>
+        {/if}
+        <button type="button" class="session-archive-toggle session-footer-btn" aria-pressed={showArchived} onclick={toggleArchivedView}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10h14V9M10 13h4" /></svg>
           {showArchived ? "Back to conversations" : "Archived"}
         </button>
@@ -1570,8 +1568,10 @@
   .session-group-count { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
   @media (prefers-reduced-motion: reduce) { .session-group-chevron { transition: none; } }
   .sessions-new { color: var(--fg); }
-  .session-archive-link { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; color: var(--fg-mut); }
-  .session-archive-link:hover { color: var(--fg); background: var(--color-surface-1); }
+  .session-footer-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 36px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--bg) 40%, transparent); font-size: 12px; color: var(--fg-mut); transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease; }
+  .session-footer-btn:hover:not(:disabled) { color: var(--fg); background: var(--color-surface-1); border-color: var(--line); }
+  .session-footer-btn:active:not(:disabled) { background: var(--color-surface-2); }
+  .session-footer-btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .sessions-icon:hover { background: var(--color-surface-1); color: var(--fg); }
   .sessions-docked-motion { transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease; }
   #sessions-panel[data-open="1"] :global(.session-row:not(.session-tile)) { animation: session-row-in 320ms cubic-bezier(0.32, 0.72, 0, 1) backwards; }

@@ -67,7 +67,8 @@ import { compactionSettingsWithOverride, buildContextSnapshot, type ContextSnaps
 import { compactionQualityExtension } from "./compaction-guard";
 import { publishWorkspaceChange } from "../workspace-hub-client";
 import { lastTurnFailed } from "./last-turn-failed";
-import { slimEntries, slimEntry, slimEvent, type SlimmableEntry } from "./slim-entries";
+import { SLIM_ENTRY_WINDOW, slimEntries, slimEvent, type SlimmableEntry } from "./slim-entries";
+import { latestTranscriptWindow, pageEntriesBefore, type EntryPageResult } from "./entries-page";
 import { chatWorkspaceExtension, type ChatWorkspace } from "./workspace-tools";
 import { siblingWorkspaceExtension } from "./sibling-tools";
 import { nextDoneDelivery, parentMessage } from "../agent-tree";
@@ -1133,25 +1134,57 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.ctx.waitUntil(this.publishCurrentRunStatus());
       return this.cachedSlimView;
     }
-    const view = await this.live();
-    const slim = slimEntries(view.entries as SlimmableEntry[]);
-    const sentIds = new Set(slim.entries.map((entry) => entry.id));
-    const entryTimes = Object.fromEntries(Object.entries(view.entryTimes).filter(([id]) => sentIds.has(Number(id))));
-    const slimView = { ...view, entries: slim.entries, entryTimes, olderCount: slim.olderCount, partial: view.partial ? slimEvent({ message: view.partial }).message ?? null : null };
+    const [view, allTimes] = await Promise.all([this.currentView(), Promise.resolve(this.entryTimes())]);
+    const windowed = await latestTranscriptWindow(
+      async (limit) => {
+        const page = await this.harness.session().entries({ order: "descending" }, limit);
+        return { items: page.items as unknown as SlimmableEntry[], next: page.next };
+      },
+      allTimes,
+      SLIM_ENTRY_WINDOW,
+    );
+    this.ctx.waitUntil(this.publishCurrentRunStatus(windowed.entries));
+    const live = liveDoc(view);
+    const settings = this.readAgentSettings();
+    const slimView: PiChatSlimView = {
+      busy: live.run !== undefined,
+      compacting: isCompacting(view),
+      model: agentModel(view),
+      entries: windowed.entries,
+      partial: live.generation?.message ? slimEvent({ message: live.generation.message }).message ?? null : null,
+      tools: [...(live.tools ?? [])],
+      queued: inboxLength(view),
+      retry: live.generation?.retry ?? null,
+      entryTimes: windowed.entryTimes,
+      olderCount: windowed.olderCount,
+      agentSettings: settings,
+      persistentReasoning: buildPublicPersistentStatus({
+        enabled: settings.persistentReasoning,
+        modelId: settings.model ?? agentModel(view),
+        meta: this.persistentReasoning.readMeta(),
+      }),
+    };
     if (this.eventStream) this.cachedSlimView = slimView;
     return slimView;
   }
 
-  async entriesPage(before: number, limit: number): Promise<{ entries: unknown[]; olderCount: number }> {
-    const entries = (await this.live()).entries as SlimmableEntry[];
-    const end = entries.findIndex((entry) => entry.id >= before);
-    const stop = end < 0 ? entries.length : end;
-    const start = Math.max(0, stop - Math.min(Math.max(limit, 1), 200));
-    return { entries: entries.slice(start, stop).map(slimEntry), olderCount: start };
+  async entriesPage(before: number, limit: number): Promise<EntryPageResult> {
+    const allTimes = this.entryTimes();
+    return pageEntriesBefore(
+      async (maxEntryId, pageLimit) => {
+        const page = await this.harness.session().entries({ maxEntryId: maxEntryId as never, order: "descending" }, pageLimit);
+        return { items: page.items as unknown as SlimmableEntry[], next: page.next };
+      },
+      before,
+      limit,
+      allTimes,
+    );
   }
 
   async fullEntry(id: number): Promise<unknown | null> {
-    return ((await this.live()).entries as SlimmableEntry[]).find((entry) => entry.id === id) ?? null;
+    if (!Number.isSafeInteger(id) || id < 1) return null;
+    const page = await this.harness.session().entries({ minEntryId: id as never, maxEntryId: id as never }, 1);
+    return page.items[0] ?? ((await this.live()).entries as SlimmableEntry[]).find((entry) => entry.id === id) ?? null;
   }
 
   async live(): Promise<PiChatLiveView> {

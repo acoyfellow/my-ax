@@ -1275,13 +1275,15 @@
             data-drag-over={dragOverId === card.id && dragId !== card.id ? "1" : "0"}
             data-bento-size={formatBentoSpec(size)}
             style={layout.style}
-            draggable={cardResize.phase !== "dragging"}
-            ondragstart={(e) => onCardDragStart(e, card)}
             ondragover={(e) => onCardDragOver(e, card)}
             ondrop={(e) => onCardDrop(e, card)}
             ondragend={onCardDragEnd}
           >
-            <header class="artifact-card__head">
+            <header
+              class="artifact-card__head"
+              draggable={cardResize.phase !== "dragging"}
+              ondragstart={(e) => onCardDragStart(e, card)}
+            >
               <span class="artifact-card__grip" title="Drag to reorder" aria-hidden="true">
                 <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="4" r="1.2"/><circle cx="11" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="11" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="11" cy="12" r="1.2"/></svg>
               </span>
@@ -1539,6 +1541,9 @@
     left: 0;
     z-index: 20;
     width: 224px;
+    max-height: calc(100dvh - 72px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 4px;
     border-radius: 10px;
     border: 1px solid var(--line);
@@ -1932,7 +1937,9 @@
     flex: 1;
     min-height: 0;
     position: relative;
-    overflow: hidden;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
     background: var(--bg);
   }
 
@@ -2091,9 +2098,9 @@
   }
   .bento-handle--right {
     top: 34px;
-    right: 0;
+    right: -2px;
     bottom: 14px;
-    width: 8px;
+    width: 6px;
     cursor: ew-resize;
   }
   .bento-handle--bottom {
@@ -2151,6 +2158,8 @@
   .artifact-fullscreen__body {
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
   }
 </style>
