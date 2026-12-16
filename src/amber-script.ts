@@ -1,4 +1,5 @@
 import { DurableScript, external, storageMethods, write, type Outcome } from '@acoyfellow/amber';
+import { applyAmberWrite } from './amber-effect';
 import { Schema, Option } from 'effect';
 import type { ToolContext } from './types';
 import { createDecision } from './routes/decisions';
@@ -41,10 +42,7 @@ export async function openScript(id:string, storage:DurableObjectStorage, alarms
         await enabled();
         const receipt=prefix+'effect:'+key;
         const target='amber-'+id+'-'+path;
-        if(!storage.kv.get(receipt)){
-          await ctx.writeFile(target,content);
-          storage.kv.put(receipt,true);
-        }
+        await applyAmberWrite(storage.kv,receipt,target,content,ctx);
         return {path:target,key};
       }),
     },
