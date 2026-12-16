@@ -77,7 +77,8 @@ import { forkPiChat, openPiChat } from "./routes";
 import { machineToolsExtension, type MachineToolRunner } from "./machine-tools";
 import { MACHINECTL_CODE_TOOL, MACHINECTL_TOOL } from "../routes/machinectl";
 import type { ToolContext } from "../types";
-import { installGatewayModels, isGatewayProvider, PI_ENGINE_GATEWAY_DEFAULT_MODEL, PI_GATEWAY_PROVIDER_ID, resolvePiModelChoice, gatewayModelWindows } from "./gateway-models";
+import { installGatewayModels, isGatewayProvider, PI_ENGINE_GATEWAY_DEFAULT_MODEL, PI_GATEWAY_PROVIDER_ID, PI_OPENAI_GATEWAY_PROVIDER_ID, resolvePiModelChoice, gatewayModelWindows } from "./gateway-models";
+import { hasFederatedAnthropic, hasFederatedOpenAI } from "../oidc-bindings";
 import {
   buildPublicPersistentStatus,
   createPersistentReasoningRuntime,
@@ -122,6 +123,14 @@ export type PiChatSlimView = PiChatLiveView & { olderCount: number };
 
 function hasGatewayModels(env: Env): boolean {
   return Boolean((env as unknown as { LLM_GATEWAY_URL?: string }).LLM_GATEWAY_URL?.trim());
+}
+
+function isPiProviderAvailable(env: Env, provider: string | undefined): boolean {
+  if (!isGatewayProvider(provider)) return true;
+  if (hasGatewayModels(env)) return true;
+  if (provider === PI_GATEWAY_PROVIDER_ID) return hasFederatedAnthropic(env);
+  if (provider === PI_OPENAI_GATEWAY_PROVIDER_ID) return hasFederatedOpenAI(env);
+  return false;
 }
 
 function logHarnessReport(report: Report): void {
@@ -209,9 +218,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.rawHarness = opened;
       return opened;
     },
-    defaults: hasGatewayModels(this.env)
+    defaults: hasGatewayModels(this.env) || hasFederatedAnthropic(this.env)
       ? { model: { provider: PI_GATEWAY_PROVIDER_ID, id: PI_ENGINE_GATEWAY_DEFAULT_MODEL }, thinkingLevel: "medium" }
-      : { model: this.ai(PI_ENGINE_DEFAULT_MODEL), thinkingLevel: "low" },
+      : hasFederatedOpenAI(this.env)
+        ? { model: { provider: PI_OPENAI_GATEWAY_PROVIDER_ID, id: "gpt-6.3-astra" }, thinkingLevel: "medium" }
+        : { model: this.ai(PI_ENGINE_DEFAULT_MODEL), thinkingLevel: "low" },
   });
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -509,7 +520,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (hasGatewayModels(this.env)) return;
     const live = await this.live();
     const currentChoice = live.model ? resolvePiModelChoice(live.model) : undefined;
-    if (currentChoice && isGatewayProvider(currentChoice.provider)) {
+    if (currentChoice && !isPiProviderAvailable(this.env, currentChoice.provider)) {
       const fallback = this.ai(PI_ENGINE_DEFAULT_MODEL);
       await this.setModel(fallback.provider, fallback.id);
     }
@@ -517,8 +528,9 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
 
   private async applyModelChoice(modelId: string): Promise<void> {
     const fallback = this.ai(PI_ENGINE_DEFAULT_MODEL);
+    const rawChoice = resolvePiModelChoice(modelId);
     const choice = resolvePiModelChoice(modelId, {
-      gatewayAvailable: hasGatewayModels(this.env),
+      gatewayAvailable: rawChoice ? isPiProviderAvailable(this.env, rawChoice.provider) : hasGatewayModels(this.env),
       fallbackProvider: fallback.provider,
       fallbackId: fallback.id,
     });

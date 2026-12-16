@@ -117,11 +117,24 @@ declare global {
       AMBER_ENABLED?: string;
       AMBER_PROBE_SESSION?: string;
 
+      OIDC_TOKEN?: OidcTokenBinding;
+      ANTHROPIC?: FederatedCredentialBinding;
+      OPENAI?: FederatedCredentialBinding;
+      GOOGLE_CLOUD?: FederatedCredentialBinding;
+      AWS?: FederatedCredentialBinding;
     }
   }
 }
 
 // Re-export the wrangler-generated Env as the canonical app-level type.
+export interface OidcTokenBinding {
+  getToken(): Promise<string>;
+}
+
+export interface FederatedCredentialBinding {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
 export type Env = Cloudflare.Env;
 
 export interface RadarPaperBrief {

@@ -8,7 +8,14 @@ import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { gatewayConfig } from "../llm";
-import type { Env } from "../types";
+import {
+  ANTHROPIC_DIRECT_BASE_URL,
+  createFederatedFetch,
+  getFederatedBinding,
+  OIDC_MANAGED_API_KEY,
+  OPENAI_DIRECT_BASE_URL,
+} from "../oidc-bindings";
+import type { Env, FederatedCredentialBinding } from "../types";
 import {
   PI_ENGINE_MODEL_CHOICES,
   PI_OPENAI_GATEWAY_PROVIDER_ID,
@@ -120,29 +127,148 @@ export type GatewayInstallOptions = {
   persistentReasoning?: PersistentReasoningRuntime;
 };
 
-export function installGatewayModels(models: MutableModels, env: Env, options?: GatewayInstallOptions): boolean {
-  let config: { baseURL: string; headers: Record<string, string> };
-  try {
-    config = gatewayConfig(env);
-  } catch {
-    return false;
-  }
-  const baseUrl = anthropicGatewayBaseUrl(config.baseURL);
-  const headers = gatewayRequestHeaders(config.headers);
+export function installFederatedAnthropicModels(models: MutableModels, binding: FederatedCredentialBinding): boolean {
   const wanted = new Set<string>(PI_GATEWAY_MODEL_IDS);
   const catalog = anthropicProvider().getModels().filter((model) => wanted.has(model.id));
   if (!catalog.length) return false;
-  models.setProvider(withRefusalFallback(createProvider({
+  const federatedFetch = createFederatedFetch(binding);
+  const baseProvider: Provider = createProvider({
     id: PI_GATEWAY_PROVIDER_ID,
-    name: "My AX gateway",
-    baseUrl,
-    auth: { apiKey: { name: "My AX gateway", resolve: async () => ({ auth: { headers }, source: "gateway" }) } },
-    models: catalog.map((model) => ({ ...model, provider: PI_GATEWAY_PROVIDER_ID, baseUrl })),
+    name: "Anthropic (OIDC federated)",
+    baseUrl: ANTHROPIC_DIRECT_BASE_URL,
+    auth: {
+      apiKey: {
+        name: "Anthropic (OIDC federated)",
+        resolve: async () => ({ auth: { apiKey: OIDC_MANAGED_API_KEY }, source: "oidc-federated" }),
+      },
+    },
+    models: catalog.map((model) => ({ ...model, provider: PI_GATEWAY_PROVIDER_ID, baseUrl: ANTHROPIC_DIRECT_BASE_URL })),
     api: anthropicMessagesApi(),
-  })));
-  installOpenAIGatewayModels(models, config, options);
-  installGoogleGatewayModels(models, config);
+  });
+  models.setProvider(withRefusalFallback({
+    ...baseProvider,
+    getModels: () => baseProvider.getModels(),
+    streamSimple: (model, context, streamOptions) =>
+      baseProvider.streamSimple(model, context, {
+        ...streamOptions,
+        fetch: streamOptions?.fetch ?? federatedFetch,
+      }),
+  }));
   return true;
+}
+
+export function installFederatedOpenAIModels(
+  models: MutableModels,
+  binding: FederatedCredentialBinding,
+  installOptions?: GatewayInstallOptions,
+): boolean {
+  const catalog = buildOpenAIGatewayCatalog(OPENAI_DIRECT_BASE_URL);
+  if (!catalog.length) return false;
+  const federatedFetch = createFederatedFetch(binding);
+  const baseProvider = createProvider({
+    id: PI_OPENAI_GATEWAY_PROVIDER_ID,
+    name: "OpenAI (OIDC federated)",
+    baseUrl: OPENAI_DIRECT_BASE_URL,
+    auth: {
+      apiKey: {
+        name: "OpenAI (OIDC federated)",
+        resolve: async () => ({ auth: { apiKey: OIDC_MANAGED_API_KEY }, source: "oidc-federated" }),
+      },
+    },
+    models: catalog,
+    api: openAIResponsesApi(),
+  });
+  models.setProvider({
+    ...baseProvider,
+    getModels: () => baseProvider.getModels(),
+    streamSimple: (model, context, options) => {
+      const baseFetch = options?.fetch ?? federatedFetch;
+      const persistent = installOptions?.persistentReasoning;
+      if (!persistent || !isPersistentReasoningActive(persistent.isEnabled(), model.id)) {
+        return baseProvider.streamSimple(model, context, {
+          ...options,
+          fetch: baseFetch,
+        });
+      }
+      const doneItems = new Map<number, PersistentOutputItem>();
+      const priorOnPayload = options?.onPayload;
+      const priorOnProviderStreamEvent = options?.onProviderStreamEvent;
+      const persistentFetch = wrapPersistentReasoningFetch(baseFetch, {
+        onExpiredRejected: () => {
+          persistent.markPendingRenewal("reasoning_deadline_exceeded");
+        },
+      });
+      return baseProvider.streamSimple(model, context, {
+        ...options,
+        reasoning: undefined,
+        fetch: persistentFetch,
+        onPayload: async (rawPayload, targetModel) => {
+          const upstreamPayload = priorOnPayload ? await priorOnPayload(rawPayload, targetModel) : undefined;
+          const current = (upstreamPayload ?? rawPayload) as Record<string, unknown>;
+          return buildPersistentReasoningPayload({
+            params: current,
+            messages: (context?.messages ?? []) as readonly PersistentTranscriptMessage[],
+            modelId: targetModel.id,
+            meta: persistent.readMeta(),
+            readRecord: persistent.readRecord,
+            now: persistent.now(),
+          }).params;
+        },
+        onProviderStreamEvent: async (rawEvent, targetModel) => {
+          await priorOnProviderStreamEvent?.(rawEvent, targetModel);
+          if (!rawEvent || typeof rawEvent !== "object") return;
+          const event = rawEvent as Record<string, unknown>;
+          if (event.type === "response.output_item.done" && typeof event.output_index === "number" && event.item && typeof event.item === "object") {
+            doneItems.set(event.output_index, structuredClone(event.item as PersistentOutputItem));
+          } else if (event.type === "response.completed" || event.type === "response.incomplete") {
+            persistent.recordResponse(event.response, doneItems);
+          }
+        },
+      });
+    },
+  });
+  return true;
+}
+
+export function installGatewayModels(models: MutableModels, env: Env, options?: GatewayInstallOptions): boolean {
+  let config: { baseURL: string; headers: Record<string, string> } | null = null;
+  try {
+    config = gatewayConfig(env);
+  } catch {
+    config = null;
+  }
+
+  let installedAny = false;
+  if (config) {
+    const baseUrl = anthropicGatewayBaseUrl(config.baseURL);
+    const headers = gatewayRequestHeaders(config.headers);
+    const wanted = new Set<string>(PI_GATEWAY_MODEL_IDS);
+    const catalog = anthropicProvider().getModels().filter((model) => wanted.has(model.id));
+    if (catalog.length) {
+      models.setProvider(withRefusalFallback(createProvider({
+        id: PI_GATEWAY_PROVIDER_ID,
+        name: "My AX gateway",
+        baseUrl,
+        auth: { apiKey: { name: "My AX gateway", resolve: async () => ({ auth: { headers }, source: "gateway" }) } },
+        models: catalog.map((model) => ({ ...model, provider: PI_GATEWAY_PROVIDER_ID, baseUrl })),
+        api: anthropicMessagesApi(),
+      })));
+      installedAny = true;
+    }
+    if (installOpenAIGatewayModels(models, config, options)) installedAny = true;
+    if (installGoogleGatewayModels(models, config)) installedAny = true;
+    return installedAny;
+  }
+
+  const federatedAnthropic = getFederatedBinding(env, "ANTHROPIC");
+  if (federatedAnthropic && installFederatedAnthropicModels(models, federatedAnthropic)) {
+    installedAny = true;
+  }
+  const federatedOpenAI = getFederatedBinding(env, "OPENAI");
+  if (federatedOpenAI && installFederatedOpenAIModels(models, federatedOpenAI, options)) {
+    installedAny = true;
+  }
+  return installedAny;
 }
 
 export function installOpenAIGatewayModels(

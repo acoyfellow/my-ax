@@ -4,6 +4,7 @@
 // call time — operators control which gateway model ids their users may access.
 
 import type { Env } from "./types";
+import { hasFederatedAnthropic, hasFederatedOpenAI } from "./oidc-bindings";
 
 export type ModelRoute = "workers-ai" | "gateway-openai" | "gateway-anthropic" | "gateway-workers-ai" | "gateway-google";
 
@@ -361,20 +362,20 @@ export function hasModelGateway(env: Env): boolean {
 // the public engine; gateway rows are visible only when the deployment supplied
 // the private gateway URL and token needed to run them.
 export function availableModels(env: Env): ModelEntry[] {
+  const gateway = hasModelGateway(env);
+  const federatedAnthropic = hasFederatedAnthropic(env);
+  const federatedOpenAI = hasFederatedOpenAI(env);
   return MODELS.filter((model) => {
     if (model.route === "workers-ai") return true;
     if (model.gateway === "special") return Boolean(env.LLM_SPECIAL_GATEWAY_URL?.trim() && env.LLM_SPECIAL_GATEWAY_TOKEN?.trim());
-    return hasModelGateway(env);
+    if (model.route === "gateway-anthropic") return gateway || federatedAnthropic;
+    if (model.route === "gateway-openai") return gateway || federatedOpenAI;
+    return gateway;
   });
 }
 
-// The effective default for THIS installation: the gateway model when the
-// gateway is configured (and the model is actually in the available catalog),
-// otherwise the Workers-AI fallback. Callers that mint the initial/healed model
-// id must use this, not the bare DEFAULT_MODEL_ID constant, so a gateway deploy
-// starts on the resilient gateway route instead of the brittle Workers-AI one.
 export function defaultModelId(env: Env): string {
-  if (hasModelGateway(env) && availableModels(env).some((model) => model.id === DEFAULT_GATEWAY_MODEL_ID)) {
+  if ((hasModelGateway(env) || hasFederatedAnthropic(env)) && availableModels(env).some((model) => model.id === DEFAULT_GATEWAY_MODEL_ID)) {
     return DEFAULT_GATEWAY_MODEL_ID;
   }
   return DEFAULT_MODEL_ID;

@@ -15,6 +15,7 @@
   import IosWidgetsPanel from "./IosWidgetsPanel.svelte";
   import SkillsPanel from "./SkillsPanel.svelte";
   import MachinesPanel from "./MachinesPanel.svelte";
+  import OidcIdentityPanel from "./OidcIdentityPanel.svelte";
   import {
     modelState,
     setModel,
@@ -1980,6 +1981,7 @@
 
       <div class="settings-pane" hidden={activeSection !== "connections"}>
         <MachinesPanel active={open && activeSection === "connections"} />
+        <OidcIdentityPanel active={open && activeSection === "connections"} />
         <div id="settings-extras-slot" class="space-y-4"></div>
       </div>
     </div>

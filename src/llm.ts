@@ -8,7 +8,8 @@ import { withZdrSafeRequests } from "./zdr-request";
 import { createWorkersAI } from "workers-ai-provider";
 import { createRetryFetch } from "./gateway-retry-fetch";
 import type { Env } from "./types";
-import { findModel, resolveAvailableModelId, type ModelEntry } from "./models";
+import { findModel, hasModelGateway, resolveAvailableModelId, type ModelEntry } from "./models";
+import { createFederatedFetch, getFederatedBinding, OIDC_MANAGED_API_KEY } from "./oidc-bindings";
 
 type GatewayEnv = {
   LLM_GATEWAY_URL?: string;
@@ -105,16 +106,21 @@ export function resolveMyAxModel(env: Env, requestedModel?: string) {
       ...(env.CLOUDFLARE_AI_GATEWAY_ID ? { gateway: { id: env.CLOUDFLARE_AI_GATEWAY_ID } } : {}),
     })(modelId as Parameters<ReturnType<typeof createWorkersAI>>[0]);
   } else if (meta.route === "gateway-anthropic") {
-    const gateway = modelGatewayConfig(env, meta);
-    model = createAnthropic({
-      baseURL: gateway.baseURL,
-      apiKey: meta.gateway === "special" ? env.LLM_SPECIAL_GATEWAY_TOKEN! : "",
-      headers: gateway.headers,
-      // Transparently retry transient gateway rate limits (3021 / 429) with
-      // bounded backoff so a per-minute cap blip self-heals instead of failing
-      // the turn. See src/gateway-retry-fetch.ts (#6).
-      fetch: createRetryFetch({ fetch: globalThis.fetch.bind(globalThis) }),
-    })(meta.upstreamId ?? modelId);
+    const federatedAnthropic = meta.gateway !== "special" && !hasModelGateway(env) ? getFederatedBinding(env, "ANTHROPIC") : undefined;
+    if (federatedAnthropic) {
+      model = createAnthropic({
+        apiKey: OIDC_MANAGED_API_KEY,
+        fetch: createRetryFetch({ fetch: createFederatedFetch(federatedAnthropic) }),
+      })(meta.upstreamId ?? modelId);
+    } else {
+      const gateway = modelGatewayConfig(env, meta);
+      model = createAnthropic({
+        baseURL: gateway.baseURL,
+        apiKey: meta.gateway === "special" ? env.LLM_SPECIAL_GATEWAY_TOKEN! : "",
+        headers: gateway.headers,
+        fetch: createRetryFetch({ fetch: globalThis.fetch.bind(globalThis) }),
+      })(meta.upstreamId ?? modelId);
+    }
   } else if (meta.route === "gateway-workers-ai" || meta.route === "gateway-google") {
     const gateway = modelGatewayConfig(env, meta);
     model = createOpenAI({
@@ -124,14 +130,21 @@ export function resolveMyAxModel(env: Env, requestedModel?: string) {
       fetch: withoutBlankAuthorization(createRetryFetch({ fetch: globalThis.fetch.bind(globalThis) })),
     }).chat(meta.upstreamId ?? modelId);
   } else {
-    const gateway = modelGatewayConfig(env, meta);
-    // The curated OpenAI/custom gateway models use the Responses protocol.
-    model = createOpenAI({
-      baseURL: gateway.baseURL,
-      apiKey: meta.gateway === "special" ? env.LLM_SPECIAL_GATEWAY_TOKEN! : "",
-      headers: gateway.headers,
-      fetch: withZdrSafeRequests(createRetryFetch({ fetch: globalThis.fetch.bind(globalThis) })),
-    }).responses(meta.upstreamId ?? modelId);
+    const federatedOpenAI = meta.gateway !== "special" && !hasModelGateway(env) ? getFederatedBinding(env, "OPENAI") : undefined;
+    if (federatedOpenAI) {
+      model = createOpenAI({
+        apiKey: OIDC_MANAGED_API_KEY,
+        fetch: withZdrSafeRequests(createRetryFetch({ fetch: createFederatedFetch(federatedOpenAI) })),
+      }).responses(meta.upstreamId ?? modelId);
+    } else {
+      const gateway = modelGatewayConfig(env, meta);
+      model = createOpenAI({
+        baseURL: gateway.baseURL,
+        apiKey: meta.gateway === "special" ? env.LLM_SPECIAL_GATEWAY_TOKEN! : "",
+        headers: gateway.headers,
+        fetch: withZdrSafeRequests(createRetryFetch({ fetch: globalThis.fetch.bind(globalThis) })),
+      }).responses(meta.upstreamId ?? modelId);
+    }
   }
 
   return { modelId, meta, model };

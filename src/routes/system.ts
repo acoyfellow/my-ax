@@ -22,8 +22,18 @@ import { dismissAttentionItem, type AttentionStoreDb } from "../domain/Attention
 import { seedUserWorkspaceFile } from "../workspace";
 import type { ApiResponse } from "../types";
 import { recordRecoveryExhaustion } from "../recovery-exhaustion";
+import { inspectWorkloadIdentity } from "../oidc-bindings";
 
 export function registerSystemRoutes(app: Hono<AppEnv>) {
+  app.get("/api/system/oidc", async (c) => {
+    const report = await inspectWorkloadIdentity(c.env, { expectedAudience: "my-ax" });
+    return c.json<ApiResponse>({
+      ok: true,
+      command: "GET /api/system/oidc",
+      result: report,
+      next_actions: [],
+    });
+  });
   app.post("/api/system/decision-probe", async (c) => {
     const command = "POST /api/system/decision-probe";
     const email = c.get("identity").email.toLowerCase();
