@@ -117,6 +117,7 @@ declare global {
       AMBER_ENABLED?: string;
       AMBER_PROBE_SESSION?: string;
 
+      PREFER_FEDERATED_LLM?: string;
       OIDC_TOKEN?: OidcTokenBinding;
       ANTHROPIC?: FederatedCredentialBinding;
       OPENAI?: FederatedCredentialBinding;

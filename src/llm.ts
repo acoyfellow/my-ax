@@ -9,7 +9,7 @@ import { createWorkersAI } from "workers-ai-provider";
 import { createRetryFetch } from "./gateway-retry-fetch";
 import type { Env } from "./types";
 import { findModel, hasModelGateway, resolveAvailableModelId, type ModelEntry } from "./models";
-import { createFederatedFetch, getFederatedBinding, OIDC_MANAGED_API_KEY } from "./oidc-bindings";
+import { createFederatedFetch, getFederatedBinding, OIDC_MANAGED_API_KEY, preferFederatedLlm } from "./oidc-bindings";
 
 type GatewayEnv = {
   LLM_GATEWAY_URL?: string;
@@ -106,7 +106,7 @@ export function resolveMyAxModel(env: Env, requestedModel?: string) {
       ...(env.CLOUDFLARE_AI_GATEWAY_ID ? { gateway: { id: env.CLOUDFLARE_AI_GATEWAY_ID } } : {}),
     })(modelId as Parameters<ReturnType<typeof createWorkersAI>>[0]);
   } else if (meta.route === "gateway-anthropic") {
-    const federatedAnthropic = meta.gateway !== "special" && !hasModelGateway(env) ? getFederatedBinding(env, "ANTHROPIC") : undefined;
+    const federatedAnthropic = meta.gateway !== "special" && (!hasModelGateway(env) || preferFederatedLlm(env)) ? getFederatedBinding(env, "ANTHROPIC") : undefined;
     if (federatedAnthropic) {
       model = createAnthropic({
         apiKey: OIDC_MANAGED_API_KEY,
@@ -130,7 +130,7 @@ export function resolveMyAxModel(env: Env, requestedModel?: string) {
       fetch: withoutBlankAuthorization(createRetryFetch({ fetch: globalThis.fetch.bind(globalThis) })),
     }).chat(meta.upstreamId ?? modelId);
   } else {
-    const federatedOpenAI = meta.gateway !== "special" && !hasModelGateway(env) ? getFederatedBinding(env, "OPENAI") : undefined;
+    const federatedOpenAI = meta.gateway !== "special" && (!hasModelGateway(env) || preferFederatedLlm(env)) ? getFederatedBinding(env, "OPENAI") : undefined;
     if (federatedOpenAI) {
       model = createOpenAI({
         apiKey: OIDC_MANAGED_API_KEY,

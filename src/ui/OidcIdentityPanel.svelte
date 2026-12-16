@@ -21,12 +21,23 @@
     };
   }
 
+  interface ProviderProbe {
+    bound: boolean;
+    ok: boolean;
+    status: number | null;
+    modelCount: number | null;
+    error: string | null;
+  }
+
   let { active = false }: { active?: boolean } = $props();
 
   let report = $state<OidcReport | null>(null);
+  let probes = $state<{ anthropic: ProviderProbe; openai: ProviderProbe } | null>(null);
   let loading = $state(false);
+  let probing = $state(false);
   let error = $state("");
   let copiedKey = $state<string | null>(null);
+  let setupTab = $state<"anthropic" | "openai" | "aws" | "gcp">("anthropic");
 
   async function loadReport() {
     if (loading) return;
@@ -43,6 +54,28 @@
       error = err instanceof Error ? err.message : String(err);
     } finally {
       loading = false;
+    }
+  }
+
+  async function runProbe() {
+    if (probing) return;
+    probing = true;
+    error = "";
+    try {
+      const response = await fetch("/api/system/oidc/probe", {
+        method: "POST",
+        credentials: "include",
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.ok) {
+        throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
+      }
+      report = body.result.identity as OidcReport;
+      probes = body.result.providers as { anthropic: ProviderProbe; openai: ProviderProbe };
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    } finally {
+      probing = false;
     }
   }
 
@@ -66,11 +99,66 @@
   const providerBadges = $derived.by(() => {
     const fb = report?.federatedBindings;
     return [
-      { id: "anthropic", label: "Anthropic", bound: Boolean(fb?.anthropic) },
-      { id: "openai", label: "OpenAI", bound: Boolean(fb?.openai) },
-      { id: "googleCloud", label: "Google Cloud", bound: Boolean(fb?.googleCloud) },
-      { id: "aws", label: "AWS", bound: Boolean(fb?.aws) },
+      { id: "anthropic", label: "Anthropic", bound: Boolean(fb?.anthropic), probe: probes?.anthropic ?? null },
+      { id: "openai", label: "OpenAI", bound: Boolean(fb?.openai), probe: probes?.openai ?? null },
+      { id: "googleCloud", label: "Google Cloud", bound: Boolean(fb?.googleCloud), probe: null },
+      { id: "aws", label: "AWS", bound: Boolean(fb?.aws), probe: null },
     ];
+  });
+
+  const setupSnippet = $derived.by(() => {
+    const iss = report?.federatedIssuer ?? "https://oidc.cloudflare.com/accounts/<ACCOUNT_ID>/federated";
+    const sub = report?.sub ?? "worker:<WORKER_ID>";
+    if (setupTab === "anthropic") {
+      return `Issuer URL: ${iss}
+Subject (sub): ${sub}
+Condition: claims.execution == "deployed"
+Scope: workspace:inference
+
+wrangler.jsonc:
+"federated_credentials": [{
+  "binding": "ANTHROPIC",
+  "provider": "anthropic",
+  "organization_id": "<ORG_UUID>",
+  "federation_rule_id": "fdrl_...",
+  "workspace_id": "wrkspc_..."
+}]`;
+    }
+    if (setupTab === "openai") {
+      return `Issuer URL: ${iss}
+Audience: https://api.openai.com/v1
+Subject (sub): ${sub}
+
+wrangler.jsonc:
+"federated_credentials": [{
+  "binding": "OPENAI",
+  "provider": "openai",
+  "identity_provider_id": "<IDP_ID>",
+  "service_account_id": "<SERVICE_ACCOUNT_ID>"
+}]`;
+    }
+    if (setupTab === "aws") {
+      return `OIDC Provider: ${iss}
+Audience: sts.amazonaws.com
+Subject (sub): ${sub}
+
+wrangler.jsonc:
+"federated_credentials": [{
+  "binding": "AWS",
+  "provider": "aws",
+  "role_arn": "arn:aws:iam::<ACCOUNT>:role/my-ax",
+  "region": "us-east-1"
+}]`;
+    }
+    return `OIDC Issuer: ${iss}
+Subject (sub): ${sub}
+
+wrangler.jsonc:
+"federated_credentials": [{
+  "binding": "GOOGLE_CLOUD",
+  "provider": "gcp",
+  "workload_identity_provider": "projects/<NUM>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>"
+}]`;
   });
 </script>
 
@@ -85,10 +173,10 @@
     <button
       type="button"
       class="job-action-button shrink-0"
-      onclick={loadReport}
-      disabled={loading}
+      onclick={runProbe}
+      disabled={loading || probing}
     >
-      {loading ? "Checking…" : "Verify"}
+      {probing ? "Testing…" : "Verify & test"}
     </button>
   </div>
 
@@ -152,16 +240,51 @@
         {#each providerBadges as provider (provider.id)}
           <span
             class="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs"
-            class:border-emerald-500={provider.bound}
-            class:text-emerald-500={provider.bound}
+            class:border-emerald-500={provider.bound && (!provider.probe || provider.probe.ok)}
+            class:text-emerald-500={provider.bound && (!provider.probe || provider.probe.ok)}
+            class:border-red-500={provider.bound && provider.probe && !provider.probe.ok}
+            class:text-red-500={provider.bound && provider.probe && !provider.probe.ok}
             class:border-line={!provider.bound}
             class:text-fg-mut={!provider.bound}
           >
-            {provider.label}: {provider.bound ? "Bound" : "Not bound"}
+            {provider.label}: {provider.bound
+              ? provider.probe
+                ? provider.probe.ok
+                  ? `OK (${provider.probe.modelCount ?? "live"})`
+                  : `Failed (${provider.probe.error ?? provider.probe.status})`
+                : "Bound"
+              : "Not bound"}
           </span>
         {/each}
       </div>
     </div>
+
+    <details class="rounded-lg border border-line/70 px-3 py-2 text-xs">
+      <summary class="cursor-pointer font-medium text-fg select-none">
+        Connect a provider with zero static keys
+      </summary>
+      <div class="mt-2.5 space-y-2">
+        <div class="flex flex-wrap gap-1.5">
+          {#each [["anthropic", "Anthropic"], ["openai", "OpenAI"], ["aws", "AWS"], ["gcp", "Google Cloud"]] as [id, label] (id)}
+            <button
+              type="button"
+              class="job-action-button"
+              class:border-brand={setupTab === id}
+              class:text-brand={setupTab === id}
+              onclick={() => { setupTab = id as typeof setupTab; }}
+            >
+              {label}
+            </button>
+          {/each}
+        </div>
+        <pre class="overflow-x-auto rounded-md border border-line/60 bg-surface-1 p-2.5 font-mono text-[11px] leading-relaxed text-fg">{setupSnippet}</pre>
+        <div class="flex justify-end">
+          <button type="button" class="job-action-button" onclick={() => copyText("snippet", setupSnippet)}>
+            {copiedKey === "snippet" ? "Copied config" : "Copy snippet"}
+          </button>
+        </div>
+      </div>
+    </details>
   {:else if loading}
     <p class="text-xs text-fg-mut">Checking Cloudflare OIDC identity…</p>
   {/if}

@@ -22,7 +22,7 @@ import { dismissAttentionItem, type AttentionStoreDb } from "../domain/Attention
 import { seedUserWorkspaceFile } from "../workspace";
 import type { ApiResponse } from "../types";
 import { recordRecoveryExhaustion } from "../recovery-exhaustion";
-import { inspectWorkloadIdentity } from "../oidc-bindings";
+import { inspectWorkloadIdentity, probeOidcBindings } from "../oidc-bindings";
 
 export function registerSystemRoutes(app: Hono<AppEnv>) {
   app.get("/api/system/oidc", async (c) => {
@@ -30,6 +30,15 @@ export function registerSystemRoutes(app: Hono<AppEnv>) {
     return c.json<ApiResponse>({
       ok: true,
       command: "GET /api/system/oidc",
+      result: report,
+      next_actions: [],
+    });
+  });
+  app.post("/api/system/oidc/probe", async (c) => {
+    const report = await probeOidcBindings(c.env, { expectedAudience: "my-ax" });
+    return c.json<ApiResponse>({
+      ok: true,
+      command: "POST /api/system/oidc/probe",
       result: report,
       next_actions: [],
     });

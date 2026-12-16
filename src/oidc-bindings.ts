@@ -80,6 +80,11 @@ export function hasFederatedOpenAI(env: Env): boolean {
   return hasFederatedBinding(env, "OPENAI");
 }
 
+export function preferFederatedLlm(env: Env): boolean {
+  const flag = env.PREFER_FEDERATED_LLM?.trim().toLowerCase();
+  return flag === "1" || flag === "true" || flag === "yes";
+}
+
 export function hasOidcTokenBinding(env: Env): boolean {
   const candidate = (env as unknown as { OIDC_TOKEN?: unknown }).OIDC_TOKEN;
   return Boolean(candidate && typeof (candidate as { getToken?: unknown }).getToken === "function");
@@ -447,4 +452,73 @@ export async function inspectWorkloadIdentity(
       federatedBindings,
     };
   }
+}
+
+export type ProviderProbeResult = {
+  bound: boolean;
+  ok: boolean;
+  status: number | null;
+  modelCount: number | null;
+  error: string | null;
+};
+
+export type OidcProbeReport = {
+  identity: WorkloadIdentityReport;
+  providers: {
+    anthropic: ProviderProbeResult;
+    openai: ProviderProbeResult;
+  };
+};
+
+async function probeModelsEndpoint(
+  binding: FederatedCredentialBinding | undefined,
+  url: string,
+  headers?: Record<string, string>,
+): Promise<ProviderProbeResult> {
+  if (!binding) {
+    return { bound: false, ok: false, status: null, modelCount: null, error: null };
+  }
+  try {
+    const res = await binding.fetch(url, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+    });
+    const body = await res.json().catch(() => null) as { data?: unknown } | null;
+    const modelCount = Array.isArray(body?.data) ? body.data.length : null;
+    return {
+      bound: true,
+      ok: res.ok,
+      status: res.status,
+      modelCount,
+      error: res.ok ? null : `HTTP ${res.status}`,
+    };
+  } catch (error) {
+    return {
+      bound: true,
+      ok: false,
+      status: null,
+      modelCount: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export async function probeOidcBindings(
+  env: Env,
+  options?: { expectedAudience?: string; allowCustomIssuer?: boolean; fetcher?: typeof fetch },
+): Promise<OidcProbeReport> {
+  const [identity, anthropic, openai] = await Promise.all([
+    inspectWorkloadIdentity(env, options),
+    probeModelsEndpoint(
+      getFederatedBinding(env, "ANTHROPIC"),
+      `${ANTHROPIC_DIRECT_BASE_URL}/v1/models`,
+      { "anthropic-version": "2023-06-01" },
+    ),
+    probeModelsEndpoint(
+      getFederatedBinding(env, "OPENAI"),
+      `${OPENAI_DIRECT_BASE_URL}/models`,
+    ),
+  ]);
+  return { identity, providers: { anthropic, openai } };
 }

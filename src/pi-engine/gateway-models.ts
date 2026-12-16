@@ -14,6 +14,7 @@ import {
   getFederatedBinding,
   OIDC_MANAGED_API_KEY,
   OPENAI_DIRECT_BASE_URL,
+  preferFederatedLlm,
 } from "../oidc-bindings";
 import type { Env, FederatedCredentialBinding } from "../types";
 import {
@@ -238,8 +239,14 @@ export function installGatewayModels(models: MutableModels, env: Env, options?: 
     config = null;
   }
 
+  const federatedAnthropic = getFederatedBinding(env, "ANTHROPIC");
+  const federatedOpenAI = getFederatedBinding(env, "OPENAI");
+  const preferFederated = preferFederatedLlm(env);
+
   let installedAny = false;
-  if (config) {
+  if (federatedAnthropic && (!config || preferFederated)) {
+    if (installFederatedAnthropicModels(models, federatedAnthropic)) installedAny = true;
+  } else if (config) {
     const baseUrl = anthropicGatewayBaseUrl(config.baseURL);
     const headers = gatewayRequestHeaders(config.headers);
     const wanted = new Set<string>(PI_GATEWAY_MODEL_IDS);
@@ -255,17 +262,15 @@ export function installGatewayModels(models: MutableModels, env: Env, options?: 
       })));
       installedAny = true;
     }
-    if (installOpenAIGatewayModels(models, config, options)) installedAny = true;
-    if (installGoogleGatewayModels(models, config)) installedAny = true;
-    return installedAny;
   }
 
-  const federatedAnthropic = getFederatedBinding(env, "ANTHROPIC");
-  if (federatedAnthropic && installFederatedAnthropicModels(models, federatedAnthropic)) {
-    installedAny = true;
+  if (federatedOpenAI && (!config || preferFederated)) {
+    if (installFederatedOpenAIModels(models, federatedOpenAI, options)) installedAny = true;
+  } else if (config) {
+    if (installOpenAIGatewayModels(models, config, options)) installedAny = true;
   }
-  const federatedOpenAI = getFederatedBinding(env, "OPENAI");
-  if (federatedOpenAI && installFederatedOpenAIModels(models, federatedOpenAI, options)) {
+
+  if (config && installGoogleGatewayModels(models, config)) {
     installedAny = true;
   }
   return installedAny;

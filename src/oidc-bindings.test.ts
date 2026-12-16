@@ -7,6 +7,7 @@ import {
   createOidcBearerFetch,
   inspectWorkloadIdentity,
   OIDC_MANAGED_API_KEY,
+  probeOidcBindings,
   verifyCloudflareOidcToken,
 } from "./oidc-bindings";
 import {
@@ -242,4 +243,31 @@ test("federated_credentials bindings enable Anthropic and OpenAI models without 
   await wrapped("https://api.anthropic.com/v1/models", { headers: { "x-api-key": OIDC_MANAGED_API_KEY } });
   assert.deepEqual(seenUrls, ["https://api.anthropic.com/v1/models"]);
   assert.deepEqual(seenRedirects, ["manual"]);
+});
+
+test("PREFER_FEDERATED_LLM=1 prioritizes federated_credentials over LLM_GATEWAY_URL and probeOidcBindings tests live models endpoints", async () => {
+  const env = {
+    LLM_GATEWAY_URL: "https://gw.example/openai",
+    LLM_GATEWAY_TOKEN: "static-token",
+    PREFER_FEDERATED_LLM: "1",
+    ANTHROPIC: {
+      fetch: async () => Response.json({ data: [{ id: "claude-opus-5-5" }, { id: "claude-sonnet-5-5" }] }),
+    },
+    OPENAI: {
+      fetch: async () => Response.json({ data: [{ id: "gpt-6.3-astra" }] }),
+    },
+  } as unknown as Env;
+
+  const models = createModels();
+  assert.equal(installGatewayModels(models, env), true);
+  assert.equal(models.getModel(PI_GATEWAY_PROVIDER_ID, "claude-opus-5-5")?.baseUrl, "https://api.anthropic.com");
+  assert.equal(models.getModel(PI_OPENAI_GATEWAY_PROVIDER_ID, "gpt-6.3-astra")?.baseUrl, "https://api.openai.com/v1");
+
+  const probe = await probeOidcBindings(env);
+  assert.equal(probe.providers.anthropic.bound, true);
+  assert.equal(probe.providers.anthropic.ok, true);
+  assert.equal(probe.providers.anthropic.modelCount, 2);
+  assert.equal(probe.providers.openai.bound, true);
+  assert.equal(probe.providers.openai.ok, true);
+  assert.equal(probe.providers.openai.modelCount, 1);
 });
