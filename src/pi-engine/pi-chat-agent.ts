@@ -1204,19 +1204,31 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   async checkTurnProgress(): Promise<void> {
     const view = await this.live();
     const now = Date.now();
-    const signature = JSON.stringify([view.entries.length, view.partial, view.tools, view.queued, view.retry]);
+    const signatureOf = (snapshot: PiChatLiveView) => JSON.stringify([snapshot.entries.length, snapshot.partial, snapshot.tools, snapshot.queued, snapshot.retry]);
+    const signature = signatureOf(view);
     this.progressSample = nextProgressSample(this.progressSample, signature, now);
     const baseLimits = turnLimitsFromEnv((this.env as { TURN_WATCHDOG_LIMIT_SECONDS?: string }).TURN_WATCHDOG_LIMIT_SECONDS);
     const settings = this.readAgentSettings();
     const effectiveLimits = isPersistentReasoningActive(settings.persistentReasoning, settings.model ?? view.model)
       ? persistentWatchdogLimits(baseLimits, this.persistentReasoning.readMeta(), now)
       : baseLimits;
-    const verdict = judgeTurn({ active: view.busy, lastProgressAt: this.progressSample.at, toolsRunning: view.tools.length }, now, effectiveLimits);
+    const sample = this.progressSample;
+    const verdict = judgeTurn({ active: view.busy, lastProgressAt: sample.at, toolsRunning: view.tools.length }, now, effectiveLimits);
     await this.indexConversation().catch((error) => console.error("pi_conversation_index_failed", { err: String(error) }));
-    if (verdict === "healthy") return;
-    await this.disarmTurnWatchdog();
-    this.progressSample = undefined;
+    if (verdict === "healthy" || this.progressSample !== sample) return;
+    const current = await this.live();
+    if (this.progressSample !== sample) return;
+    if (current.busy !== view.busy || signatureOf(current) !== signature) {
+      this.progressSample = {signature: signatureOf(current), at: Date.now()};
+      return;
+    }
     if (verdict === "idle") {
+      await this.disarmTurnWatchdog();
+      if (this.progressSample !== sample) {
+        await this.armTurnWatchdog();
+        return;
+      }
+      this.progressSample = undefined;
       this.publishedRunning = true;
       await this.publishRunStatus(false, view.entries);
       return;
