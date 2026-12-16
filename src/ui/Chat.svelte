@@ -3621,6 +3621,14 @@
       recallQueueForEditing();
       return;
     }
+    if (e.key === "Escape") {
+      if (composerOwnsEscape(e) && agentIsBusy()) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelAgent();
+      }
+      return;
+    }
     const decision = decideComposerKey({
       key: e.key,
       shiftKey: e.shiftKey,
@@ -4062,15 +4070,17 @@
     applyStatus("idle");
   }
 
-  // Global Esc → cancel agent, unless a modal or conversation sidebar is open.
-  function onGlobalKeydown(e: KeyboardEvent) {
-    if (e.key !== "Escape") return;
-    const settingsOpen = activeAppDocument().querySelector<HTMLDialogElement>("dialog#settings-drawer")?.open ?? false;
-    const sidebarOpen = document.documentElement.dataset.svelteSessionsOpen === "1";
-    if (settingsOpen || sidebarOpen) return;
-    cancelAgent();
+  function composerOwnsEscape(e: KeyboardEvent): boolean {
+    const field = inputEl;
+    if (!field || !binding.followsTab || e.target !== field || field.disabled || field.readOnly) return false;
+    if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+    const doc = field.ownerDocument;
+    if (doc.activeElement !== field || !doc.hasFocus() || field.closest("[inert], [hidden]")) return false;
+    if (doc.querySelector('dialog[open], [aria-modal="true"]:not([aria-hidden="true"]):not(dialog), :popover-open')) return false;
+    if (doc.documentElement.dataset.svelteSessionsOpen === "1") return false;
+    const rect = field.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && doc.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === field;
   }
-
   // ── Onboarding cards ──────────────────────────────────────────────
   // Owner-editable conversation starters. Seeded with sensible defaults so the
   // empty state is never blank; replaced by the owner's saved list (Settings
@@ -4314,7 +4324,6 @@
     };
     if (binding.followsTab) window.addEventListener("my-ax:deploy-update", onDeployUpdate);
     window.addEventListener("online", onVisibilityChange);
-    if (binding.followsTab) document.addEventListener("keydown", onGlobalKeydown);
     document.addEventListener("visibilitychange", onVisibilityChange);
     const onSwitch = (e: Event) => { const id = (e as CustomEvent<{ id?: string }>).detail?.id; if (id) { window.dispatchEvent(new Event("my-ax:switch-session-ack")); switchToSession(id); } };
     const followDeepLink = (target: MyAxDeepLink) => {
@@ -4479,7 +4488,6 @@
       window.removeEventListener("my-ax:deploy-update", onDeployUpdate);
       window.removeEventListener("my-ax:starters-refresh", onStartersRefresh);
       window.removeEventListener("my-ax:decision-answered", onDecisionAnswered);
-      document.removeEventListener("keydown", onGlobalKeydown);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("my-ax:switch-session", onSwitch as EventListener);
       window.removeEventListener("my-ax:navigate", onNavigate as EventListener);
