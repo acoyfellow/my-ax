@@ -2829,7 +2829,12 @@
   async function latestServerSessionId(): Promise<string | null> {
     const body = await fetchSessionsShared(50);
     if (!body) {
-      const response = await fetch("/api/sessions?limit=1", { credentials: "include" });
+      const lookup = () => fetch("/api/sessions?limit=1", { credentials: "include", cache: "no-store" });
+      let response = await lookup();
+      if ([500, 502, 503, 504].includes(response.status)) {
+        await new Promise(resolve => setTimeout(resolve, 350));
+        response = await lookup();
+      }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const fallback = await response.json();
       const first = fallback?.result?.sessions?.[0];
