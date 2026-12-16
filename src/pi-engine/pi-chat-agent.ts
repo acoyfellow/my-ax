@@ -624,7 +624,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         return runSavedRecipe({ env: this.env, identity, sessionId: chatId, context: this.sharedToolContext(signal) }, body);
       },
     });
-    if(this.env.AMBER_ENABLED==='1'){
+    if(this.env.AMBER_ENABLED==='1' && (!this.env.AMBER_PROBE_SESSION || this.env.AMBER_PROBE_SESSION===chatId)){
       context.scriptRun=async source=>{
         if(!source.trim()||source.length>16000)throw Error('Invalid script size');
         const id='as_'+crypto.randomUUID().replaceAll('-','');

@@ -570,7 +570,7 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
   app.post("/api/sessions/:id/amber", async (c) => {
     const id = c.req.param("id");
     const command = `POST /api/sessions/${id}/amber`;
-    if (!amberEnabled(c.env)) {
+    if (!amberEnabled(c.env) || (c.env.AMBER_PROBE_SESSION && c.env.AMBER_PROBE_SESSION !== id)) {
       return c.json<ApiResponse>({ ok: false, command, error: { code: "AMBER_DISABLED", message: "Amber is disabled (AMBER_ENABLED is not 1)" }, next_actions: [] }, 503);
     }
     const body = (await c.req.json<{ amber?: unknown }>().catch(() => ({}))) as { amber?: unknown };

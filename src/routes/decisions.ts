@@ -234,8 +234,10 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
       let options: string[] = [];
       let missionId: string | null = null;
       let isCrossSession = row.session_id !== sessionId;
+      let scriptQuestion: string | undefined;
       try {
         const parsed = JSON.parse(row.bounds_json) as Partial<DecisionBounds>;
+        if (parsed.script && typeof parsed.question === "string") scriptQuestion = parsed.question;
         if (Array.isArray(parsed.options)) options = parsed.options.map((item) => String(item));
         if (typeof parsed.missionId === "string" && parsed.missionId.trim()) missionId = parsed.missionId.trim();
         if (typeof parsed.sessionId === "string" && parsed.sessionId.trim()) {
@@ -246,10 +248,10 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
       }
       decision = {
         id: row.id,
-        question: row.task_summary,
+        question: scriptQuestion ?? row.task_summary,
         href: decisionThreadHref(sessionId, row.id),
         createdAt: row.created_at,
-        ...(isCrossSession || missionId ? { inline: true, options, missionId } : {}),
+        ...(isCrossSession || missionId || scriptQuestion ? { inline: true, options, missionId } : {}),
       };
     }
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { decision }, next_actions: [] });

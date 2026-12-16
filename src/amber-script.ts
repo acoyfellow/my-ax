@@ -24,7 +24,7 @@ export async function openScript(id:string, storage:DurableObjectStorage, alarms
   const owner=ctx.identity.email.toLowerCase();
   const enabled=async()=>{
     const row=await ctx.env.DB.prepare('SELECT amber FROM sessions WHERE owner_email=? AND id=?').bind(owner,ctx.sessionId).first<{amber:number}>();
-    if(ctx.env.AMBER_ENABLED!=='1'||row?.amber!==1) throw Error('Amber disabled');
+    if(ctx.env.AMBER_ENABLED!=='1'||(ctx.env.AMBER_PROBE_SESSION && ctx.env.AMBER_PROBE_SESSION!==ctx.sessionId)||row?.amber!==1) throw Error('Amber disabled');
   };
   await enabled();
   const wasm=module ?? (await import('@acoyfellow/amber/dq.wasm')).default;

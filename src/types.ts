@@ -115,6 +115,7 @@ declare global {
       RESEND_API_KEY?: string;
       EMAIL_FROM?: string;
       AMBER_ENABLED?: string;
+      AMBER_PROBE_SESSION?: string;
 
     }
   }
