@@ -26,7 +26,10 @@ export { jsonForHtml };
 
 const ID_RE = /^run-decision-[0-9a-f-]{36}$/i;
 
+type ScriptLink = { id: string; token: string };
+
 type DecisionBounds = {
+  script?: ScriptLink;
   surface: "decision";
   question: string;
   options: string[];
@@ -39,6 +42,7 @@ type DecisionBounds = {
 };
 
 export interface CreateDecisionExtra {
+  script?: ScriptLink;
   parentSessionId?: string;
   missionId?: string;
   rigInstanceId?: string;
@@ -110,9 +114,11 @@ export async function createDecision(
   const open = await env.DB.prepare("SELECT id, bounds_json FROM runs WHERE owner_email = ? AND session_id = ? AND status = 'open' AND task_summary = ? AND json_extract(bounds_json, '$.surface') = 'decision' ORDER BY created_at DESC")
     .bind(ownerEmail, sessionId, question.slice(0, 200)).all<{ id: string; bounds_json: string }>();
   const candidates = (open.results ?? []).map((row) => ({ id: row.id, bounds: parseBounds(row.bounds_json) }));
+  const sameScript = (bounds: DecisionBounds | null) => bounds?.script?.id === extra?.script?.id && bounds?.script?.token === extra?.script?.token;
   const identical = candidates.find(
     (candidate) =>
       candidate.bounds &&
+      sameScript(candidate.bounds) &&
       sameDecision(candidate.bounds, question, options) &&
       (candidate.bounds.amberProgramId ?? undefined) === (extra?.amberProgramId ?? undefined),
   );
@@ -123,12 +129,13 @@ export async function createDecision(
     question,
     options,
     sessionId,
+    ...(extra?.script ? { script: extra.script } : {}),
     ...(extra?.rigInstanceId ? { rigInstanceId: extra.rigInstanceId } : {}),
     ...(extra?.amberProgramId ? { amberProgramId: extra.amberProgramId } : {}),
     ...(extra?.amberCallName ? { amberCallName: extra.amberCallName } : {}),
   };
   await startRunRecord(env.DB as unknown as RunStoreDb, { id, ownerEmail, sessionId, status: "open", title: "Decision requested", taskSummary: question.slice(0, 200), boundsJson: JSON.stringify(bounds), createdAt: null });
-  const superseded = candidates.filter((candidate) => candidate.bounds?.question === question).map((candidate) => candidate.id);
+  const superseded = candidates.filter((candidate) => sameScript(candidate.bounds) && candidate.bounds?.question === question).map((candidate) => candidate.id);
   for (const staleId of superseded) await supersedeDecision(env, ownerEmail, staleId, id);
   return { id, href: decisionThreadHref(sessionId, id), ...(superseded.length ? { superseded } : {}) };
 }

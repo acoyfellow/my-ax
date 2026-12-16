@@ -120,7 +120,7 @@
     "test:fsm": "node --import ./scripts/cloudflare-test-loader.mjs --import tsx --test src/fsm/session-status.test.ts src/fsm/run-status.test.ts src/fsm/job-status.test.ts src/fsm/recipe-status.test.ts src/fsm/attention-item.test.ts src/fsm/desk-card.test.ts src/fsm/workspace-verification.test.ts src/fsm/machine-connection.test.ts src/fsm/socket-connection.test.ts src/fsm/chat-message.test.ts src/fsm/voice-status.test.ts scripts/fsm-audit.test.mjs",
     "test:commands": "tsx --test src/commands/commands.test.ts src/message-times.test.ts src/ui/slash-menu-layout.test.ts",
     "test:email": "tsx --test src/email-in.test.ts",
-    "test:amber": "tsx --test src/amber.test.ts",
+    "test:amber": "node --import ./scripts/cloudflare-test-loader.mjs --import tsx --test src/amber.test.ts src/amber-resume.test.ts",
     "test:verify": "tsx --test verify/replays/job-pause-exhaust.replay.test.ts verify/replays/session-scan-live-turn.replay.test.ts verify/replays/socket-exhaustive.test.ts",
     "test:miniplayer": "tsx --test src/miniplayer-pip.test.ts src/miniplayer-pill.test.ts src/miniplayer-actions.test.ts",
     "test:usage": "tsx --test src/usage-meter.test.ts",
@@ -182,6 +182,7 @@
     "test:web-platform": "tsx --test src/connector-agent.test.ts src/job-alarm-owner.test.ts src/voice-echo-gate.test.ts src/session-pin-size.test.ts src/ui/appbar-contents.test.ts src/pi-engine/think-convert.test.ts src/ui/web/voice-grammar.test.ts src/ui/web/voice-gate.test.ts src/ui/web/small-apis.test.ts src/ui/wake-lock.test.ts src/ui/web-features.test.ts src/voice-command.test.ts src/routes/voice.test.ts src/ui/web/voice-dispatch.test.ts src/ui/tab-leader-wire.test.ts src/ui/keyboard-scroll-wire.test.ts src/ui/location-wire.test.ts src/session-alias.test.ts src/ui/paint-ring.test.ts src/computer-control.test.ts src/computer-coordinator.test.ts"
   },
   "dependencies": {
+    "@acoyfellow/amber": "https://codeload.github.com/acoyfellow/amber/tar.gz/9d24f181f698683aeb22bc3734b11b7727114911",
     "@ai-sdk/anthropic": "4.0.94",
     "@ai-sdk/openai": "4.0.106",
     "@ai-sdk/react": "4.0.163",
