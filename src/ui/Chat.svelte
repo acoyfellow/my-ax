@@ -744,9 +744,9 @@
     const committed=new Set(messages.map(m=>m.clientMsgId));
     const rows=[...messages];
     for(const line of mirrored.finals??[]) {
-      if(!committed.has(line.id))rows.push({id:line.id,clientMsgId:line.id,role:'user',content:line.text,parts:[],streaming:false,pending:true,sessionId});
+      if(!committed.has(line.id))rows.push({id:line.id,clientMsgId:line.id,role:'user',content:line.text,parts:[],...messagePhase("optimistic"),sessionId});
     }
-    if(mirrored.draft && !committed.has(mirrored.draftId??''))rows.push({id:mirrored.draftId||'voice-live',role:'user',content:mirrored.draft,parts:[],streaming:true,pending:true,sessionId});
+    if(mirrored.draft && !committed.has(mirrored.draftId??''))rows.push({id:mirrored.draftId||'voice-live',role:'user',content:mirrored.draft,parts:[],...messagePhase("streaming"),sessionId});
     return rows;
   });
   let voiceInterim = $state<string | null>(null);
@@ -1639,7 +1639,8 @@
       btn.textContent = "copy";
       btn.addEventListener("click", () => {
         copyText(codeEl.textContent || "").then(
-          () => {
+          (copied) => {
+            if (!copied) return;
             btn.textContent = "copied";
             setTimeout(() => (btn.textContent = "copy"), 1200);
           },
@@ -1652,20 +1653,19 @@
     });
   }
 
+  let manualCopyDialog: HTMLDialogElement;
+  let manualCopyField: HTMLTextAreaElement;
   async function copyText(text: string) {
-    if (navigator.clipboard?.writeText) {
+    try {
       await navigator.clipboard.writeText(text);
-      return;
+      return true;
+    } catch {
+      manualCopyField.value = text;
+      manualCopyDialog.showModal();
+      manualCopyField.focus();
+      manualCopyField.select();
+      return false;
     }
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.left = "-9999px";
-    document.body.appendChild(ta);
-    ta.focus();
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
   }
 
   function messageMarkdown(message: MessageView): string {
@@ -1687,7 +1687,7 @@
   let forkingMessageId = $state<string | null>(null);
   async function copyMessage(message: MessageView) {
     try {
-      await copyText(messageMarkdown(message));
+      if (!await copyText(messageMarkdown(message))) return;
       copiedMessageId = message.id;
       setTimeout(() => { if (copiedMessageId === message.id) copiedMessageId = null; }, 1400);
     } catch (err) {
@@ -3799,7 +3799,12 @@
       await tick();
       if (cameraEl) { cameraEl.srcObject = cameraStream; await cameraEl.play().catch(() => {}); }
     } catch (error) {
-      cameraOn = false;
+      stopCamera();
+      if (error instanceof DOMException && error.name === "NotAllowedError") {
+        const attach = await confirmDialog({title:"Camera access was denied",body:"Allow camera access in site and device settings, then try again. You can also attach an existing photo.",confirmLabel:"Choose file"});
+        if (attach) imageFileEl?.click();
+        return;
+      }
       pushError(`Camera access is required to share your webcam: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
@@ -5120,6 +5125,9 @@
                   <span class="voice-mode-active__pulse" aria-hidden="true"></span>
                   <div class="voice-mode-active__body">
                     <span class="voice-mode-active__label">{voiceActiveLabel(voiceStatus, voiceStarting)}</span>
+                    {#if voiceInterim && !(mirrorVisible && mirrored?.draft && mirrored.sessionId === currentSessionId())}
+                      <span class="voice-mode-active__interim">{voiceInterim}</span>
+                    {/if}
                   </div>
                   <select
                     class="voice-mode-tts"
@@ -5252,6 +5260,11 @@
 </div>
 
 <ImageLightbox />
+<dialog bind:this={manualCopyDialog} aria-label="Clipboard unavailable" class="m-auto rounded-xl bg-bg text-fg p-4" onclose={() => manualCopyField.value = ""}>
+  <p>Clipboard unavailable. Copy the selected text manually.</p>
+  <textarea bind:this={manualCopyField} aria-label="Copy manually" readonly rows="6" class="w-full"></textarea>
+  <button type="button" onclick={() => manualCopyDialog.close()}>Close</button>
+</dialog>
 
 {#snippet reactionIconSvg(icon: ReactionIconName)}
   {#if icon === "wrench" || icon === "hammer"}
