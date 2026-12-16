@@ -53,3 +53,34 @@ test('Amber resumes a fresh host at the paused call without repeating a write',a
   assert.deepEqual([...effects.values()],['saved:blue']);
   assert.match([...effects.keys()][0],/^resume-proof:/);
 });
+
+import {openScript} from './amber-script';
+import type {ToolContext} from './types';
+
+test('production host survives replacement before both user choice and write approval',async()=>{
+  const {env,db}=sqliteEnv();
+  db.exec("CREATE TABLE sessions(id TEXT,owner_email TEXT,amber INTEGER); INSERT INTO sessions VALUES ('chat','owner@example.com',1)");
+  const kv=new Map<string,unknown>();
+  const storage={transactionSync:(f:()=>void)=>f(),kv:{get:(k:string)=>structuredClone(kv.get(k)),put:(k:string,v:unknown)=>kv.set(k,structuredClone(v)),delete:(k:string)=>kv.delete(k),list:({prefix}:{prefix:string})=>[...kv].filter(([k])=>k.startsWith(prefix))}} as unknown as DurableObjectStorage;
+  const writes:string[]=[];
+  const ctx={env:Object.assign(env,{AMBER_ENABLED:'1'}),identity:{email:'owner@example.com'},sessionId:'chat',writeFile:async(path:string,value:string)=>writes.push(path+'='+value)} as unknown as ToolContext;
+  const id='as_'+crypto.randomUUID().replaceAll('-','');
+  const wasm=new WebAssembly.Module(readFileSync(new URL(import.meta.resolve('@acoyfellow/amber/dq.wasm'))));
+  const open=()=>openScript(id,storage,{setAlarm:async()=>{},clearAlarm:async()=>{}},ctx,wasm);
+  const link=()=>JSON.parse(String(db.prepare('SELECT bounds_json FROM runs ORDER BY rowid DESC LIMIT 1').get()?.bounds_json)).script;
+  await (await open()).run('const a=tool("ask_user",{question:"Color?",options:["red","blue"]}); tool("write",{path:"color.txt",content:a})');
+  const first=link();
+  assert.equal(first.id,id);
+  await (await open()).answer(first.token,'blue');
+  const held=link();
+  assert.notEqual(held.token,first.token);
+  assert.deepEqual(writes,[]);
+  const contenders=await Promise.all([open(),open()]);
+  const results=await Promise.allSettled(contenders.map(host=>host.answer(held.token,'Approve write')));
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  await assert.rejects(async()=> (await open()).answer(held.token,'Approve write'));
+  assert.deepEqual(writes,['amber-'+id+'-color.txt=blue']);
+  db.exec('UPDATE sessions SET amber=0');
+  await assert.rejects(open(),/disabled/);
+  db.close();
+});

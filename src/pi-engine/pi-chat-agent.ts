@@ -580,10 +580,37 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     });
   }
 
+  private async scriptHost(id:string) {
+    const {openScript}=await import('../amber-script');
+    const key='script-alarm:'+id;
+    const clearAlarm=async()=>{
+      const prior=this.ctx.storage.kv.get<string>(key);
+      if(prior) await this.cancelSchedule(prior);
+      this.ctx.storage.kv.delete(key);
+    };
+    return openScript(id,this.ctx.storage,{
+      clearAlarm,
+      setAlarm:async(at:number)=>{
+        const prior=this.ctx.storage.kv.get<string>(key);
+        const next=await this.schedule(new Date(at),'resumeScriptAlarm',{id});
+        this.ctx.storage.kv.put(key,next.id);
+        if(prior) await this.cancelSchedule(prior);
+      },
+    },this.sharedToolContext());
+  }
+
+  async resumeScriptAlarm({id}:{id:string}) {
+    await (await this.scriptHost(id)).recover();
+  }
+
+  async answerScript(id:string,token:string,choice:string) {
+    await (await this.scriptHost(id)).answer(token,choice);
+  }
+
   private sharedToolContext(signal?: AbortSignal): ToolContext {
     const identity = this.identity();
     const chatId = this.chatId();
-    return createToolContext({
+    const context = createToolContext({
       env: this.env,
       identity,
       sessionId: chatId,
@@ -597,6 +624,15 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         return runSavedRecipe({ env: this.env, identity, sessionId: chatId, context: this.sharedToolContext(signal) }, body);
       },
     });
+    if(this.env.AMBER_ENABLED==='1'){
+      context.scriptRun=async source=>{
+        if(!source.trim()||source.length>16000)throw Error('Invalid script size');
+        const id='as_'+crypto.randomUUID().replaceAll('-','');
+        return (await this.scriptHost(id)).run(source);
+      };
+      context.scriptInspect=async id=>(await this.scriptHost(id)).inspect();
+    }
+    return context;
   }
 
   private async connectorAgent() {

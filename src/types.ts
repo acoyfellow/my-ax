@@ -166,6 +166,8 @@ export interface ToolDef {
 }
 
 export interface ToolContext {
+  scriptRun?: (source:string)=>Promise<unknown>;
+  scriptInspect?: (id:string)=>Promise<unknown>;
   workingDirectory: string;
   signal?: AbortSignal;
   /** Deliver a same-owner attention notification to subscribed installed apps. */

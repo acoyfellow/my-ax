@@ -438,6 +438,13 @@ function formatDecisionInjectSuffix(note: string, attachments: readonly Decision
     };
     try {
       const resume = async () => {
+        if (bounds.script) {
+          const {openPiChat}=await import('../pi-engine/routes');
+          const {command}=await import('../rpc/contract');
+          const link=bounds.script;
+          await command('PiChat.answerScript',async()=> (await openPiChat(c.env,email,bounds.sessionId)).answerScript(link.id,link.token,choice));
+          return;
+        }
         if (bounds.rigInstanceId) {
           await resumeRigWorkflow(c.env, bounds.rigInstanceId, choice);
           return;
