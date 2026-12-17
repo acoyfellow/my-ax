@@ -85,6 +85,7 @@
     composerPlaceholder,
     deriveComposerVisualState,
     derivePrimaryAction,
+    effectiveComposerSizingText,
     shouldStayMultiline,
   } from "./composer-layout";
   import { applyComposerHeight, createBrowserComposerSizer } from "./chat-autogrow";
@@ -3577,13 +3578,14 @@
   // live textarea to height:auto (that collapse bounced the chat log on iOS).
   function autoGrow() {
     if (!inputEl) return;
-    if (!composerWrapped && !composerText.includes("\n")) {
+    const sizingText = effectiveComposerSizingText(composerText, composerPromptPlaceholder);
+    if (!composerWrapped && !sizingText.includes("\n")) {
       const w = inputEl.clientWidth;
       if (w > 40) composerSingleLineWidthPx = w;
     }
-    const m = composerSizer.measure(inputEl, composerText, composerSingleLineWidthPx);
+    const m = composerSizer.measure(inputEl, sizingText, composerSingleLineWidthPx);
     const nextWrapped = shouldStayMultiline({
-      text: composerText,
+      text: sizingText,
       currentlyMultiline: composerWrapped,
       scrollHeight: m.contentHeight,
       singleLineHeight: m.metrics.singleLineHeight,
@@ -3594,12 +3596,36 @@
       composerWrapped = nextWrapped;
       void tick().then(() => {
         if (!inputEl) return;
-        applyComposerHeight(inputEl, composerSizer.measure(inputEl, composerText, composerSingleLineWidthPx).height);
+        const latestSizing = effectiveComposerSizingText(composerText, composerPromptPlaceholder);
+        applyComposerHeight(inputEl, composerSizer.measure(inputEl, latestSizing, composerSingleLineWidthPx).height);
       });
       return;
     }
     applyComposerHeight(inputEl, m.height);
   }
+  $effect(() => {
+    void composerPromptPlaceholder;
+    if (inputEl) autoGrow();
+  });
+  $effect(() => {
+    const el = inputEl;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const form = el.closest(".grok-composer");
+    if (!form) return;
+    let lastFormWidth = form.clientWidth;
+    const ro = new ResizeObserver(() => {
+      const nextWidth = form.clientWidth;
+      if (Math.abs(nextWidth - lastFormWidth) < 4) return;
+      lastFormWidth = nextWidth;
+      if (composerWrapped) {
+        const estimatedSlot = nextWidth - 112;
+        if (estimatedSlot > 40) composerSingleLineWidthPx = estimatedSlot;
+      }
+      autoGrow();
+    });
+    ro.observe(form);
+    return () => ro.disconnect();
+  });
   function acceptMobileReply() {
     if (!replyGuess || composerText) return;
     composerText = replyGuess;

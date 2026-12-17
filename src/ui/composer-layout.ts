@@ -81,3 +81,8 @@ export function composerPlaceholder(agentName?: string | null): string {
   const clean = typeof agentName === "string" ? agentName.trim() : "";
   return `Message ${clean || "My AX"}`;
 }
+
+export function effectiveComposerSizingText(text: string, placeholder?: string | null): string {
+  if (text.length > 0) return text;
+  return typeof placeholder === "string" ? placeholder : "";
+}
