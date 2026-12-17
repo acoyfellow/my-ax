@@ -47,7 +47,7 @@ export const CLOUDFLARE_ALERTS_TOOL: ToolDef = {
   execute: async (args, ctx) => {
     const action = typeof args.action === "string" ? args.action : "";
     const email = ctx.identity.email.toLowerCase();
-    const origin = ctx.workerOrigin || "https://my.ax.cloudflare.dev";
+    const origin = ctx.workerOrigin || "https://my.ax.local";
 
     if (action === "pin") {
       await pinAlertsBoardToCanvas(ctx);
