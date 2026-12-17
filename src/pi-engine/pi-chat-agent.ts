@@ -298,6 +298,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     const text = cleanPrediction(result?.response);
     if (!text || Date.now() - started > 8000 || this.readAgentSettings().replyStyle !== style) return;
     if (this.watchedView?.entries.at(-1)?.id !== input.id || liveDoc(this.watchedView).run) return;
+    this.ctx.storage.kv.put("last-reply-draft", { entry: input.id, text });
     this.broadcast(JSON.stringify({type:"pi_reply_draft",session,entry:input.id,text}));
   }
 
@@ -369,6 +370,16 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     this.notifyUserAgentSocket(true);
     const view = await this.slimLive();
     connection.send(JSON.stringify({ type: "pi_snapshot", view }));
+    if (!view.busy) {
+      const session = this.state?.chatId;
+      const latestId = view.entries.reduce((max, entry) => Math.max(max, entry.id), -1);
+      const cached = this.ctx.storage.kv.get<{ entry: number; text: string }>("last-reply-draft");
+      if (session && cached && cached.entry === latestId && cached.text) {
+        connection.send(JSON.stringify({ type: "pi_reply_draft", session, entry: cached.entry, text: cached.text }));
+      } else if (this.watchedView) {
+        this.ctx.waitUntil(this.offerReply(this.watchedView).catch(() => undefined));
+      }
+    }
   }
 
   async onClose(): Promise<void> {

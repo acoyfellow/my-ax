@@ -15,3 +15,14 @@ test('never include tools or hidden reasoning and stop at reset',()=>{
   assert.equal(predictionInput([user,{kind:'pi.reset'},answer],false),null);
   assert.equal(predictionInput([user,{kind:'pi.stopped'},answer],false),null);
 });
+test('dev chats with URLs, package names, and hashes sanitize instead of dropping predictions',()=>{
+  const user={kind:'pi.user',model:[{role:'user',content:'check https://example.com and @cf/zai-org/glm-5.3'}]};
+  const answer={kind:'pi.assistant',id:9,model:[{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Deployed commit b9542967fa61d925e9a9e2fd21907b3bba4dd893 to https://example.com with 0 errors.'}]}]};
+  const input=predictionInput([user,answer],false);
+  assert.equal(input?.id,9);
+  const serialized=JSON.stringify(input);
+  assert.ok(!serialized.includes('https://example.com'));
+  assert.ok(!serialized.includes('b9542967fa61d925e9a9e2fd21907b3bba4dd893'));
+  assert.equal(cleanPrediction('How does chat_policies run checks?'),'How does chat_policies run checks?');
+  assert.equal(cleanPrediction('What does /api/sessions return?'),'What does /api/sessions return?');
+});
