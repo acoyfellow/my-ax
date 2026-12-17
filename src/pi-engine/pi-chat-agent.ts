@@ -372,7 +372,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     connection.send(JSON.stringify({ type: "pi_snapshot", view }));
     if (!view.busy) {
       const session = this.state?.chatId;
-      const latestId = view.entries.reduce((max, entry) => {
+      const latestId = view.entries.reduce<number>((max, entry) => {
         const id = (entry as { id?: unknown })?.id;
         return typeof id === "number" ? Math.max(max, id) : max;
       }, -1);
