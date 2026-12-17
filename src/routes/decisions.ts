@@ -137,6 +137,9 @@ export async function createDecision(
   await startRunRecord(env.DB as unknown as RunStoreDb, { id, ownerEmail, sessionId, status: "open", title: "Decision requested", taskSummary: question.slice(0, 200), boundsJson: JSON.stringify(bounds), createdAt: null });
   const superseded = candidates.filter((candidate) => sameScript(candidate.bounds) && candidate.bounds?.question === question).map((candidate) => candidate.id);
   for (const staleId of superseded) await supersedeDecision(env, ownerEmail, staleId, id);
+  await import("../chat-policy")
+    .then((mod) => mod.relayDecisionOpenedToParent(env.DB, ownerEmail, sessionId, id, question))
+    .catch(() => undefined);
   return { id, href: decisionThreadHref(sessionId, id), ...(superseded.length ? { superseded } : {}) };
 }
 
@@ -206,6 +209,36 @@ export async function settleDecisionNotifications(env: AppEnv["Bindings"], email
 export function registerDecisionRoutes(app: Hono<AppEnv>) {
   // Conversation UI uses this to offer a durable way back to an unanswered
   // widget after the user follows "View conversation" or dismisses the push.
+  app.post("/api/decisions", async (c) => {
+    const email = c.get("identity").email.toLowerCase();
+    const body = await c.req
+      .json<{ sessionId?: unknown; question?: unknown; options?: unknown }>()
+      .catch(() => ({} as Record<string, unknown>));
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+    const question = typeof body.question === "string" ? body.question.trim() : "";
+    const options = Array.isArray(body.options)
+      ? body.options.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean).slice(0, 8)
+      : [];
+    if (!sessionId || !question || options.length < 2) {
+      return c.json<ApiResponse>(
+        { ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "sessionId, question, and at least 2 options are required" }, next_actions: [] },
+        400,
+      );
+    }
+    const owned = await c.env.DB
+      .prepare("SELECT id FROM sessions WHERE id = ? AND owner_email = ?")
+      .bind(sessionId, email)
+      .first<{ id: string }>();
+    if (!owned) {
+      return c.json<ApiResponse>(
+        { ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found" }, next_actions: [] },
+        404,
+      );
+    }
+    const created = await createDecision(c.env, email, sessionId, question.slice(0, 400), options);
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: created, next_actions: [] }, 201);
+  });
+
   app.get("/api/decisions/pending", async (c) => {
     const sessionId = c.req.query("sessionId")?.trim() ?? "";
     if (!sessionId) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_SESSION", message: "sessionId is required" }, next_actions: [] }, 400);
@@ -312,6 +345,25 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
     await import("../missions")
       .then((mod) => mod.unlinkDecisionFromMissions(c.env, email, id, { resumeIfWaiting: false }))
       .catch(() => undefined);
+    const dismissedRow = await c.env.DB
+      .prepare("SELECT session_id, task_summary FROM runs WHERE id = ? AND owner_email = ?")
+      .bind(id, email)
+      .first<{ session_id: string | null; task_summary: string | null }>()
+      .catch(() => null);
+    if (dismissedRow?.session_id) {
+      await import("../chat-policy")
+        .then((mod) =>
+          mod.relayDecisionResolvedToParent(
+            c.env.DB,
+            email,
+            dismissedRow.session_id as string,
+            id,
+            dismissedRow.task_summary ?? "Decision",
+            "dismissed",
+          ),
+        )
+        .catch(() => undefined);
+    }
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { id, outcome }, next_actions: [] });
   });
 
@@ -477,6 +529,21 @@ function formatDecisionInjectSuffix(note: string, attachments: readonly Decision
         await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S09_TOUCH, [bounds.sessionId, email]);
         await import("../missions")
           .then((mod) => mod.unlinkDecisionFromMissions(c.env, email, id, { resumeIfWaiting: true }))
+          .catch(() => undefined);
+        await import("../chat-policy")
+          .then((mod) =>
+            mod.relayDecisionResolvedToParent(
+              c.env.DB,
+              email,
+              bounds.sessionId,
+              id,
+              bounds.question,
+              choice,
+              async (parentId, message, key) => {
+                await (await sessionControl(c.env, c.get("identity"), parentId)).inject(message, key);
+              },
+            ),
+          )
           .catch(() => undefined);
       };
       const recorded = await Effect.runPromise(

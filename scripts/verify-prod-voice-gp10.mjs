@@ -66,6 +66,10 @@ async function main() {
       "claude-sonnet-5-5",
       "claude-haiku-5-5",
       "claude-fable-5-2",
+      "gemini-4-argon",
+      "gemini-4-carbon",
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
     ]) {
       assert.ok(piIds.includes(expected), `${expected} missing from /api/pi/models`);
     }
@@ -73,11 +77,13 @@ async function main() {
     const ttsCatalog = await api("/api/voice/tts");
     assert.equal(ttsCatalog.status, 200, `GET /api/voice/tts failed: ${ttsCatalog.status}`);
     const ttsIds = (ttsCatalog.json?.result?.models ?? []).map((m) => m.id);
-    assert.equal(ttsIds.length, 6, `Expected 6 TTS models, got ${ttsIds.length}`);
+    assert.equal(ttsIds.length, 8, `Expected 8 TTS models, got ${ttsIds.length}`);
     for (const id of [
       "@cf/deepgram/aura-2-en",
       "openai/gpt-4o-mini-tts",
       "openai/tts-1",
+      "gemini-4-live",
+      "gemini-4-live-translate",
       "@cf/myshell-ai/melotts",
       "@cf/deepgram/aura-2-es",
       "@cf/deepgram/aura-1",

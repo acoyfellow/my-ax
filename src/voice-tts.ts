@@ -1,15 +1,29 @@
 import type { TTSProvider } from "@cloudflare/voice";
 
-export type VoiceTtsProvider = "deepgram" | "melotts" | "openai-gateway";
+export type VoiceTtsProvider = "deepgram" | "melotts" | "openai-gateway" | "google-live";
 
 export type VoiceTtsModelOption = {
   readonly id: string;
   readonly label: string;
   readonly provider: VoiceTtsProvider;
   readonly upstreamModel?: string;
+  readonly contextWindow?: number;
+  readonly maxOutputTokens?: number;
+  readonly method?: string;
   readonly defaultSpeaker: string;
   readonly speakers: readonly string[];
 };
+
+const GEMINI_LIVE_SPEAKERS = [
+  "puck",
+  "charon",
+  "kore",
+  "fenrir",
+  "aoede",
+  "leda",
+  "orus",
+  "zephyr",
+] as const;
 
 export const VOICE_TTS_MODELS: readonly VoiceTtsModelOption[] = [
   {
@@ -70,6 +84,28 @@ export const VOICE_TTS_MODELS: readonly VoiceTtsModelOption[] = [
       "onyx",
       "shimmer",
     ],
+  },
+  {
+    id: "gemini-4-live",
+    label: "Gemini 4 Live (AI Gateway, audio/live)",
+    provider: "google-live",
+    upstreamModel: "gemini-4-live",
+    contextWindow: 131_072,
+    maxOutputTokens: 65_536,
+    method: "bidiGenerateContent",
+    defaultSpeaker: "puck",
+    speakers: GEMINI_LIVE_SPEAKERS,
+  },
+  {
+    id: "gemini-4-live-translate",
+    label: "Gemini 4 Live Translate (AI Gateway, audio/live)",
+    provider: "google-live",
+    upstreamModel: "gemini-4-live-translate",
+    contextWindow: 16_384,
+    maxOutputTokens: 32_768,
+    method: "bidiGenerateContent",
+    defaultSpeaker: "puck",
+    speakers: GEMINI_LIVE_SPEAKERS,
   },
   {
     id: "@cf/myshell-ai/melotts",
@@ -260,6 +296,192 @@ async function synthesizeWithOpenAiGateway(
   return await response.arrayBuffer();
 }
 
+export function googleLiveGatewayUrl(baseURL: string): string {
+  const clean = baseURL.replace(/\/+$/, "");
+  const root = /\/openai$/.test(clean) ? clean.replace(/\/openai$/, "") : clean;
+  return `${root}/google-ai-studio/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`;
+}
+
+export function pcm16ToWav(pcmBytes: Uint8Array, sampleRate = 24000): ArrayBuffer {
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+  const buffer = new ArrayBuffer(44 + pcmBytes.byteLength);
+  const view = new DataView(buffer);
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i += 1) view.setUint8(offset + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + pcmBytes.byteLength, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  writeStr(36, "data");
+  view.setUint32(40, pcmBytes.byteLength, true);
+  new Uint8Array(buffer, 44).set(pcmBytes);
+  return buffer;
+}
+
+function capitalizeVoiceName(speaker: string): string {
+  return speaker ? speaker[0].toUpperCase() + speaker.slice(1).toLowerCase() : "Puck";
+}
+
+function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+function googleLiveHeaders(headers: Record<string, string>): Record<string, string> {
+  const accessToken = Object.entries(headers).find(([name]) => name.toLowerCase() === "cf-access-token")?.[1];
+  const bearer = Object.entries(headers).find(([name]) => name.toLowerCase() === "authorization")?.[1]?.replace(/^Bearer\s+/i, "");
+  const token = accessToken ?? bearer;
+  const rest = Object.fromEntries(Object.entries(headers).filter(([name]) => !["authorization", "cf-access-token"].includes(name.toLowerCase())));
+  return token ? { ...rest, "cf-access-token": token } : rest;
+}
+
+async function synthesizeWithGoogleLive(
+  gateway: VoiceTtsGatewayConfig,
+  upstreamModel: string,
+  speaker: string,
+  text: string,
+  signal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<ArrayBuffer | null> {
+  if (signal?.aborted) return null;
+  const wsUrl = googleLiveGatewayUrl(gateway.baseURL);
+  const headers = { ...googleLiveHeaders(gateway.headers), Upgrade: "websocket" };
+  const response = await fetchFn(wsUrl, { headers, ...(signal ? { signal } : {}) });
+  const ws = (response as Response & { webSocket?: WebSocket & { accept?: () => void } }).webSocket;
+  if (!ws) return null;
+  ws.accept?.();
+
+  return await new Promise<ArrayBuffer | null>((resolve) => {
+    const chunks: Uint8Array[] = [];
+    let settled = false;
+    let promptSent = false;
+    let sampleRate = 24000;
+
+    const finish = (audio: ArrayBuffer | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      try {
+        ws.close(1000, "done");
+      } catch {
+      }
+      resolve(audio);
+    };
+
+    const onAbort = () => finish(null);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => {
+      finish(chunks.length > 0 ? pcm16ToWav(concatBytes(chunks), sampleRate) : null);
+    }, 15_000);
+
+    const sendTurn = () => {
+      if (promptSent || settled) return;
+      promptSent = true;
+      const instruction =
+        upstreamModel === "gemini-4-live-translate"
+          ? text
+          : `Speak the following text aloud naturally and verbatim, without adding commentary:\n\n${text}`;
+      ws.send(
+        JSON.stringify({
+          clientContent: {
+            turns: [{ role: "user", parts: [{ text: instruction }] }],
+            turnComplete: true,
+          },
+        }),
+      );
+    };
+
+    ws.addEventListener("message", (event: MessageEvent) => {
+      if (settled) return;
+      try {
+        const raw = typeof event.data === "string"
+          ? event.data
+          : event.data instanceof ArrayBuffer
+            ? new TextDecoder().decode(event.data)
+            : "";
+        if (!raw) return;
+        const msg = JSON.parse(raw) as {
+          setupComplete?: unknown;
+          serverContent?: {
+            turnComplete?: boolean;
+            modelTurn?: {
+              parts?: Array<{
+                inlineData?: { mimeType?: string; data?: string };
+              }>;
+            };
+          };
+        };
+        if (msg.setupComplete !== undefined) {
+          sendTurn();
+        }
+        const parts = msg.serverContent?.modelTurn?.parts ?? [];
+        for (const part of parts) {
+          const inline = part.inlineData;
+          if (!inline?.data) continue;
+          const rateMatch = inline.mimeType?.match(/rate=(\d+)/i);
+          if (rateMatch) {
+            const parsedRate = Number(rateMatch[1]);
+            if (Number.isFinite(parsedRate) && parsedRate >= 8000 && parsedRate <= 96000) {
+              sampleRate = parsedRate;
+            }
+          }
+          const decoded = decodeBase64ToArrayBuffer(inline.data);
+          if (decoded && decoded.byteLength > 0) chunks.push(new Uint8Array(decoded));
+        }
+        if (msg.serverContent?.turnComplete) {
+          finish(chunks.length > 0 ? pcm16ToWav(concatBytes(chunks), sampleRate) : null);
+        }
+      } catch {
+      }
+    });
+
+    ws.addEventListener("error", () => finish(null));
+    ws.addEventListener("close", () => {
+      finish(chunks.length > 0 ? pcm16ToWav(concatBytes(chunks), sampleRate) : null);
+    });
+
+    try {
+      ws.send(
+        JSON.stringify({
+          setup: {
+            model: `models/${upstreamModel}`,
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: capitalizeVoiceName(speaker),
+                  },
+                },
+              },
+            },
+          },
+        }),
+      );
+    } catch {
+      finish(null);
+    }
+  });
+}
+
 export class SwappableWorkersAITTS implements TTSProvider {
   constructor(
     private readonly ai: VoiceTtsAiBinding,
@@ -305,6 +527,18 @@ export class SwappableWorkersAITTS implements TTSProvider {
         const gateway = this.readGateway?.() ?? null;
         if (gateway && option.upstreamModel) {
           primary = await synthesizeWithOpenAiGateway(
+            gateway,
+            option.upstreamModel,
+            config.speaker,
+            text,
+            signal,
+            this.fetchFn,
+          );
+        }
+      } else if (option.provider === "google-live") {
+        const gateway = this.readGateway?.() ?? null;
+        if (gateway && option.upstreamModel) {
+          primary = await synthesizeWithGoogleLive(
             gateway,
             option.upstreamModel,
             config.speaker,

@@ -1,0 +1,321 @@
+const MAX_REQUESTS: Int;
+const MAX_CHILDREN: Int;
+const MAX_DECISIONS: Int;
+const ENFORCE_COORDINATE_GUARD: Bool;
+const ENFORCE_WORK_GIT_GUARD: Bool;
+const ENFORCE_CHILD_MODEL: Bool;
+const ENFORCE_ONCE_PER_REQUEST_WAKE: Bool;
+const ENFORCE_DECISION_RELAY: Bool;
+const ENFORCE_TITLE_LOCK: Bool;
+
+type ToolMode =
+    | Full
+    | Coordinate
+    | Work
+
+type ModelTier =
+    | Unset
+    | Leader
+    | Worker
+
+struct State {
+    mode: ToolMode,
+    child_model_configured: Bool,
+    spawned_child_model: ModelTier,
+    title_locked: Bool,
+    title_version: Int,
+    coordinate_edited: Bool,
+    work_merged_default: Bool,
+    open_request: Int,
+    noticed_request: Int,
+    wake_count_for_request: Int,
+    active_children: Int,
+    open_decisions: Int,
+    parent_needs: Int,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            mode: Coordinate,
+            child_model_configured: true,
+            spawned_child_model: Unset,
+            title_locked: true,
+            title_version: 0,
+            coordinate_edited: false,
+            work_merged_default: false,
+            open_request: 0,
+            noticed_request: 0,
+            wake_count_for_request: 0,
+            active_children: 0,
+            open_decisions: 0,
+            parent_needs: 0,
+        }
+    }
+
+    action set_mode_work(self) -> State {
+        require self.mode != Work;
+        Self {
+            ..self,
+            mode: Work,
+        }
+    }
+
+    action set_mode_coordinate(self) -> State {
+        require self.mode != Coordinate;
+        Self {
+            ..self,
+            mode: Coordinate,
+        }
+    }
+
+    action set_mode_full(self) -> State {
+        require self.mode != Full;
+        Self {
+            ..self,
+            mode: Full,
+        }
+    }
+
+    action unlock_title(self) -> State {
+        require self.title_locked;
+        Self {
+            ..self,
+            title_locked: false,
+        }
+    }
+
+    action lock_title(self) -> State {
+        require !self.title_locked;
+        Self {
+            ..self,
+            title_locked: true,
+        }
+    }
+
+    action attempt_rename(self) -> State {
+        require self.title_version < 2;
+        let allowed = !ENFORCE_TITLE_LOCK || !self.title_locked;
+        Self {
+            ..self,
+            title_version: if allowed { self.title_version + 1 } else { self.title_version },
+        }
+    }
+
+    action attempt_edit_or_shell(self) -> State {
+        let blocked = ENFORCE_COORDINATE_GUARD && self.mode == Coordinate;
+        Self {
+            ..self,
+            coordinate_edited: self.coordinate_edited || (self.mode == Coordinate && !blocked),
+        }
+    }
+
+    action attempt_default_branch_merge(self) -> State {
+        let blocked = ENFORCE_WORK_GIT_GUARD && self.mode == Work;
+        Self {
+            ..self,
+            work_merged_default: self.work_merged_default || (self.mode == Work && !blocked),
+        }
+    }
+
+    action receive_parent_request(self) -> State {
+        require self.open_request < MAX_REQUESTS;
+        Self {
+            ..self,
+            open_request: self.open_request + 1,
+            wake_count_for_request: 0,
+        }
+    }
+
+    action spawn_child(self) -> State {
+        require self.active_children < MAX_CHILDREN;
+        let picked = if self.child_model_configured && ENFORCE_CHILD_MODEL { Worker } else { Leader };
+        Self {
+            ..self,
+            active_children: self.active_children + 1,
+            spawned_child_model: picked,
+        }
+    }
+
+    action child_turn_finish(self) -> State {
+        require self.active_children > 0;
+        Self {
+            ..self,
+            active_children: self.active_children - 1,
+        }
+    }
+
+    action open_decision(self) -> State {
+        require self.open_decisions < MAX_DECISIONS;
+        Self {
+            ..self,
+            open_decisions: self.open_decisions + 1,
+            parent_needs: if ENFORCE_DECISION_RELAY { self.parent_needs + 1 } else { self.parent_needs },
+        }
+    }
+
+    action resolve_decision(self) -> State {
+        require self.open_decisions > 0;
+        Self {
+            ..self,
+            open_decisions: self.open_decisions - 1,
+            parent_needs: if ENFORCE_DECISION_RELAY && self.parent_needs > 0 { self.parent_needs - 1 } else { self.parent_needs },
+        }
+    }
+
+    action idle_wake_parent(self) -> State {
+        require self.open_request > 0;
+        require self.active_children == 0;
+        require self.open_decisions == 0;
+        require !ENFORCE_ONCE_PER_REQUEST_WAKE || self.noticed_request < self.open_request;
+        require self.wake_count_for_request < 2;
+        Self {
+            ..self,
+            noticed_request: self.open_request,
+            wake_count_for_request: self.wake_count_for_request + 1,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.set_mode_work(),
+            self.set_mode_coordinate(),
+            self.set_mode_full(),
+            self.unlock_title(),
+            self.lock_title(),
+            self.attempt_rename(),
+            self.attempt_edit_or_shell(),
+            self.attempt_default_branch_merge(),
+            self.receive_parent_request(),
+            self.spawn_child(),
+            self.child_turn_finish(),
+            self.open_decision(),
+            self.resolve_decision(),
+            self.idle_wake_parent(),
+        }
+    }
+
+    fn coordinate_never_edits(self) -> Bool {
+        !self.coordinate_edited
+    }
+
+    fn work_never_merges_default(self) -> Bool {
+        !self.work_merged_default
+    }
+
+    fn child_uses_configured_model(self) -> Bool {
+        (self.child_model_configured && self.spawned_child_model != Unset) ==> self.spawned_child_model == Worker
+    }
+
+    fn parent_wake_at_most_once_per_request(self) -> Bool {
+        self.wake_count_for_request >= 0 && self.wake_count_for_request <= 1
+    }
+
+    fn wake_count_matches_noticed(self) -> Bool {
+        self.wake_count_for_request > 0 ==> self.noticed_request == self.open_request
+    }
+
+    fn needs_match_open_decisions(self) -> Bool {
+        self.parent_needs == self.open_decisions
+    }
+
+    fn locked_title_immutable(self, next: State) -> Bool {
+        (self.title_locked && next.title_locked) ==> self.title_version == next.title_version
+    }
+
+    fn noticed_never_exceeds_open_request(self) -> Bool {
+        self.noticed_request <= self.open_request
+    }
+
+    fn positive_bounds() -> Bool {
+        MAX_REQUESTS >= 1 && MAX_CHILDREN >= 1 && MAX_DECISIONS >= 1
+    }
+}
+
+model bounded {
+    const MAX_REQUESTS = 2;
+    const MAX_CHILDREN = 2;
+    const MAX_DECISIONS = 2;
+    const ENFORCE_COORDINATE_GUARD = true;
+    const ENFORCE_WORK_GIT_GUARD = true;
+    const ENFORCE_CHILD_MODEL = true;
+    const ENFORCE_ONCE_PER_REQUEST_WAKE = true;
+    const ENFORCE_DECISION_RELAY = true;
+    const ENFORCE_TITLE_LOCK = true;
+    assumptions = [State::positive_bounds];
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::coordinate_never_edits,
+        State::work_never_merges_default,
+        State::child_uses_configured_model,
+        State::parent_wake_at_most_once_per_request,
+        State::wake_count_matches_noticed,
+        State::needs_match_open_decisions,
+        State::noticed_never_exceeds_open_request,
+    ];
+    step_properties = [
+        State::locked_title_immutable,
+    ];
+}
+
+model unbounded_proof {
+    const ENFORCE_COORDINATE_GUARD = true;
+    const ENFORCE_WORK_GIT_GUARD = true;
+    const ENFORCE_CHILD_MODEL = true;
+    const ENFORCE_ONCE_PER_REQUEST_WAKE = true;
+    const ENFORCE_DECISION_RELAY = true;
+    const ENFORCE_TITLE_LOCK = true;
+    assumptions = [State::positive_bounds];
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::coordinate_never_edits,
+        State::work_never_merges_default,
+        State::child_uses_configured_model,
+        State::parent_wake_at_most_once_per_request,
+        State::wake_count_matches_noticed,
+        State::needs_match_open_decisions,
+        State::noticed_never_exceeds_open_request,
+    ];
+    step_properties = [
+        State::locked_title_immutable,
+    ];
+    deadlock = false;
+}
+
+model mutant_coordinate_can_edit {
+    ..bounded;
+    const ENFORCE_COORDINATE_GUARD = false;
+    expect = invariant(State::coordinate_never_edits);
+}
+
+model mutant_work_can_merge_default {
+    ..bounded;
+    const ENFORCE_WORK_GIT_GUARD = false;
+    expect = invariant(State::work_never_merges_default);
+}
+
+model mutant_child_inherits_leader_model {
+    ..bounded;
+    const ENFORCE_CHILD_MODEL = false;
+    expect = invariant(State::child_uses_configured_model);
+}
+
+model mutant_duplicate_parent_wake {
+    ..bounded;
+    const ENFORCE_ONCE_PER_REQUEST_WAKE = false;
+    expect = invariant(State::parent_wake_at_most_once_per_request);
+}
+
+model mutant_dropped_decision_relay {
+    ..bounded;
+    const ENFORCE_DECISION_RELAY = false;
+    expect = invariant(State::needs_match_open_decisions);
+}
+
+model mutant_rename_locked_title {
+    ..bounded;
+    const ENFORCE_TITLE_LOCK = false;
+    expect = step_property(State::locked_title_immutable);
+}

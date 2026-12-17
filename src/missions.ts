@@ -1233,6 +1233,24 @@ export async function startMission(
 
   const updated = await getMissionRow(env, email, id);
   if (!updated) throw new Error(`Mission ${id} vanished after start`);
+  if (updated.session_id) {
+    let scopeList: string[] = [];
+    try {
+      const parsed = JSON.parse(updated.scope_json);
+      if (Array.isArray(parsed)) scopeList = parsed.map((item) => String(item).trim()).filter(Boolean);
+    } catch {
+      scopeList = [];
+    }
+    await import("./chat-policy")
+      .then((mod) =>
+        mod.writeChatPolicy(env.DB, email, updated.session_id as string, {
+          titleLocked: true,
+          missionId: updated.id,
+          scope: scopeList,
+        }),
+      )
+      .catch(() => undefined);
+  }
   return missionRowToView(updated);
 }
 
@@ -1256,6 +1274,11 @@ export async function haltMission(
            last_error = ?, updated_at = ?
      WHERE id = ? AND owner_email = ?`,
   ).bind(reason.slice(0, 600), now, id, email).run();
+  if (row.session_id) {
+    await import("./chat-policy")
+      .then((mod) => mod.writeChatPolicy(env.DB, email, row.session_id as string, { titleLocked: false }))
+      .catch(() => undefined);
+  }
 
   if (options.notify) {
     const targetSessionId = row.parent_session_id || row.session_id;
@@ -1763,6 +1786,11 @@ export async function verifyAndCompleteMission(
 
   const updated = await getMissionRow(env, email, id);
   if (!updated) throw new Error(`Mission ${id} vanished after verify`);
+  if (updated.status === "done" && updated.session_id) {
+    await import("./chat-policy")
+      .then((mod) => mod.writeChatPolicy(env.DB, email, updated.session_id as string, { titleLocked: false }))
+      .catch(() => undefined);
+  }
   return missionRowToView(updated);
 }
 

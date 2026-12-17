@@ -1,6 +1,7 @@
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import type { ToolContext, ToolDef } from "./types";
 import { childTaskMessage, parseSpawnArgs, waitOutcome, waitSeconds } from "./agent-tree";
+import { inheritChildPolicyOnSpawn, parseChatToolMode, resolveInheritedChildModel } from "./chat-policy";
 import { formatKilledByOwner } from "./killable-shell";
 
 const POLL_MS = 2000;
@@ -43,33 +44,28 @@ export const SPAWN_CHILD_TOOL: ToolDef = {
       name: { type: "string", description: "Optional short title for the child conversation" },
       model: { type: "string", description: "Optional model id to pin on the child conversation (e.g. claude-haiku-5-5, gpt-6-luna, @cf/zai-org/glm-5.3-flash)" },
       reasoning: { type: "string", description: "Optional reasoning effort for the child conversation (low, medium, or high)" },
+      mode: { type: "string", enum: ["full", "coordinate", "work"], description: "Optional tool policy mode for the child conversation" },
     },
     required: ["task"],
   },
   execute: async (args, ctx) => {
     const request = parseSpawnArgs(args);
+    const explicitMode = typeof args.mode === "string" ? parseChatToolMode(args.mode) ?? undefined : undefined;
+    if (args.mode !== undefined && !explicitMode) {
+      return JSON.stringify({ ok: false, error: "mode must be full, coordinate, or work" });
+    }
     const email = ctx.identity.email.toLowerCase();
     const parent = await ctx.env.DB.prepare("SELECT id FROM sessions WHERE id = ? AND owner_email = ?").bind(ctx.sessionId, email).first<{ id: string }>();
     if (!parent) return JSON.stringify({ ok: false, error: "this conversation is not owned by the caller" });
-    let choice: { provider: string; id: string } | null = null;
-    if (request.model) {
-      const { resolvePiModelChoice } = await import("./pi-engine/gateway-models");
-      const resolved = resolvePiModelChoice(request.model);
-      if (!resolved) {
-        return JSON.stringify({ ok: false, error: `unknown model: ${request.model}` });
-      }
-      choice = { provider: resolved.provider, id: resolved.id };
+    const inherited = await resolveInheritedChildModel(ctx.env.DB, email, ctx.sessionId, request.model, request.reasoning);
+    if (inherited.error) {
+      return JSON.stringify({ ok: false, error: inherited.error });
     }
-    let reasoning: "low" | "medium" | "high" | undefined;
-    if (request.reasoning) {
-      const { sanitizeThinkingLevel } = await import("./pi-engine/thinking-level");
-      reasoning = sanitizeThinkingLevel(request.reasoning);
-      if (!reasoning) {
-        return JSON.stringify({ ok: false, error: `invalid reasoning effort: ${request.reasoning}` });
-      }
-    }
+    const choice = inherited.choice;
+    const reasoning = inherited.reasoning;
     const childId = crypto.randomUUID();
     await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S05_OPEN, [childId, request.name, email, ctx.sessionId]);
+    const policy = await inheritChildPolicyOnSpawn(ctx.env.DB, email, ctx.sessionId, childId, explicitMode).catch(() => null);
     if (choice || reasoning) {
       const { openPiChat } = await import("./pi-engine/routes");
       const chat = await openPiChat(ctx.env, ctx.identity.email, childId);
@@ -84,6 +80,7 @@ export const SPAWN_CHILD_TOOL: ToolDef = {
       name: request.name,
       ...(choice ? { model: choice.id } : {}),
       ...(reasoning ? { reasoning } : {}),
+      ...(policy ? { mode: policy.mode } : {}),
     });
   },
 };

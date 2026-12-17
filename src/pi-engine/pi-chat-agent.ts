@@ -15,6 +15,7 @@ import { FAST_ROUTED_MODEL_ID, sanitizeLayerIds } from "../model-layers";
 import { combineInstructions, defaultAgentSettings, resolveEffectiveSettings, sanitizeAgentSettings, type AgentSettings } from "../agent-settings";
 import { MAX_CLASSIFIER_LOG, MAX_CLASSIFIER_WEIGHT_BYTES, sanitizeCustomClassifierConfig, type ClassifierStatus, type ClassifierVerdict } from "../custom-classifier";
 import { createDecision } from "../routes/decisions";
+import { buildPolicyContextSection, chatPolicyExtension, readChatPolicy, relayChildTurnToParent } from "../chat-policy";
 import { classifierGateExtension, runCustomClassifier, type PersistedWardenState } from "./custom-classifier-runner";
 import { decodeBase64Bytes, defaultWardenPackBytes, parseWardenPack } from "./warden-engine";
 import { sanitizeThinkingLevel, type ThinkingLevel } from "./thinking-level";
@@ -187,6 +188,12 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.registry.install(imageExtension(this.env,()=>this.identity(),bytesToBase64));
       this.registry.install(sharedToolsExtension({ context: (signal) => this.sharedToolContext(signal), instructions: widgetWording(PUBLIC_SYSTEM) }));
       this.registry.install(ownerInstructionsExtension(() => this.ownerInstructions()));
+      this.registry.install(
+        chatPolicyExtension({
+          readPolicy: () => readChatPolicy(this.env.DB, this.identity().email, this.chatId()),
+          readBriefing: () => buildPolicyContextSection(this.env.DB, this.identity().email, this.chatId()),
+        }),
+      );
       this.registry.install(mcpToolsExtension([], () => this.connectorRunner()));
       this.registry.install(brainToolsExtension(() => this.env.DB, () => this.identity().email));
       this.registry.install(createToolSearchExtension());
@@ -1348,21 +1355,22 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (rows.length && !(await this.isBusy())) await this.deliverDoneToParent(rows).catch((error) => console.error("pi_done_delivery_failed", { chatId, err: String(error) }));
   }
 
-  private async deliverDoneToParent(rows: ReadonlyArray<{ piEntryId: number; role: string; content: string | null }>): Promise<void> {
+  private async deliverDoneToParent(rows: ReadonlyArray<{ piEntryId: number; role: string; content: string | null; isError?: boolean }>): Promise<void> {
     const ownerEmail = this.state.ownerEmail;
     const chatId = this.state.chatId;
     if (!ownerEmail || !chatId) return;
-    const replies = rows.filter((row) => row.role === "assistant" && row.content).map((row) => ({ entryId: row.piEntryId, text: row.content ?? "" }));
     const delivered = this.ctx.storage.kv.get<number>("done-delivered-through") ?? 0;
-    const next = nextDoneDelivery(replies, delivered);
-    if (!next) return;
-    const child = await this.env.DB.prepare("SELECT parent_id, name FROM sessions WHERE id = ? AND owner_email = ?").bind(chatId, ownerEmail).first<{ parent_id: string | null; name: string }>();
-    if (!child?.parent_id) return;
-    const parent = await this.env.DB.prepare("SELECT id FROM sessions WHERE id = ? AND owner_email = ?").bind(child.parent_id, ownerEmail).first<{ id: string }>();
-    if (!parent) return;
-    this.ctx.storage.kv.put("done-delivered-through", next.entryId);
-    const { sessionControl } = await import("../session-control");
-    await (await sessionControl(this.env, { email: ownerEmail, sub: `child:${chatId}` } as Parameters<typeof sessionControl>[1], parent.id)).inject(parentMessage(chatId, child.name, next.line), `child-done:${chatId}:${next.entryId}`);
+    const replies = rows
+      .filter((row) => row.role === "assistant" && row.content && row.piEntryId > delivered)
+      .map((row) => ({ entryId: row.piEntryId, text: row.content ?? "", isError: Boolean(row.isError) }));
+    const nextDone = nextDoneDelivery(replies, delivered);
+    const latestReply = replies.length > 0 ? replies[replies.length - 1] : null;
+    const target = nextDone
+      ? { entryId: nextDone.entryId, text: nextDone.line, isError: false }
+      : latestReply;
+    if (!target) return;
+    this.ctx.storage.kv.put("done-delivered-through", target.entryId);
+    await relayChildTurnToParent(this.env, ownerEmail, chatId, target.entryId, target.text, { isError: target.isError });
   }
 
   private conversationMemory(): ConversationMemory {
