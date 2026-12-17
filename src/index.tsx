@@ -253,6 +253,7 @@ app.use("/runs", accessMiddleware());
 app.use("/apps/*", accessMiddleware());
 app.use("/p/*", accessMiddleware());
 app.use("/missions/*", accessMiddleware());
+app.use("/alerts/*", accessMiddleware());
 app.use("/jobs", accessMiddleware());
 app.use("/capabilities", accessMiddleware());
 
