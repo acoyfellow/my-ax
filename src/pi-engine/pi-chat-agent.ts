@@ -372,7 +372,10 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     connection.send(JSON.stringify({ type: "pi_snapshot", view }));
     if (!view.busy) {
       const session = this.state?.chatId;
-      const latestId = view.entries.reduce((max, entry) => Math.max(max, entry.id), -1);
+      const latestId = view.entries.reduce((max, entry) => {
+        const id = (entry as { id?: unknown })?.id;
+        return typeof id === "number" ? Math.max(max, id) : max;
+      }, -1);
       const cached = this.ctx.storage.kv.get<{ entry: number; text: string }>("last-reply-draft");
       if (session && cached && cached.entry === latestId && cached.text) {
         connection.send(JSON.stringify({ type: "pi_reply_draft", session, entry: cached.entry, text: cached.text }));
