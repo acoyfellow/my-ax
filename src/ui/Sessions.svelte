@@ -26,9 +26,9 @@
   import { onMount } from "svelte";
   import { captureTitleEpoch, pushError, readTabSession, writeTabSession, FIRST_SEND_SESSION_ONCE_KEY, isTitleEpochCurrent, RESUME_SESSION_ONCE_KEY, SESSION_KEY, sessionState, setActiveSession, setActiveSessionParent, wsState, rememberSessionEngine } from "@my-ax/store";
   import { planKeyboardStep, planReorder, reorderAnnouncement, splitPinned } from "./pinned-reorder";
-  import { groupByTime, matchesTitle, runStateOf } from "./session-groups";
+  import { matchesTitle, runStateOf } from "./session-groups";
   import { nextSessionSortMode, readSessionSortMode, sortSessionsByLatest, writeSessionSortMode, type SessionSortMode } from "./session-sort";
-  import { ancestorIdsOf, buildSessionTree, countDescendants } from "./session-tree";
+  import { ancestorIdsOf, buildSessionTree, countDescendants, effectiveUpdatedDateOf, groupTreeLevel, treeGroupKey } from "./session-tree";
   import { pinSizeOf } from "../session-pin-size";
   import {
     BENTO_GAP_PX,
@@ -396,9 +396,15 @@
       ? sortSessionsByLatest(visibleSessions, (iso) => parseServerTime(iso).getTime())
       : splitPinned(visibleSessions).unpinned,
   );
-  let fullSessionTree = $derived(buildSessionTree(visibleSessions));
-  let unpinnedTree = $derived(buildSessionTree(unpinnedRows));
-  let unpinnedGroups = $derived(groupByTime(unpinnedTree.roots, (row) => parseServerTime(row.updated_at), new Date()));
+  function serverTimeMs(iso: string | null | undefined): number {
+    return parseServerTime(iso)?.getTime() ?? 0;
+  }
+  let fullSessionTree = $derived(buildSessionTree(visibleSessions, (row) => serverTimeMs(row.updated_at)));
+  let unpinnedTree = $derived(buildSessionTree(unpinnedRows, (row) => serverTimeMs(row.updated_at)));
+  let groupClockNow = $derived.by(() => {
+    void unpinnedTree;
+    return new Date();
+  });
   let expandedParents = $state<Record<string, boolean>>({});
   let activeAncestors = $derived(new Set(ancestorIdsOf(currentId, fullSessionTree.parentById)));
   let pinAnnounce = $state("");
@@ -1213,7 +1219,9 @@
         {@const title = row.name || "Untitled"}
         {@const active = row.id === currentId}
         {@const signal = sessionSignal(row, active)}
-        {@const fullTime = parseServerTime(row.updated_at)?.toLocaleString() || ""}
+        {@const effectiveTime = pinnedGroup ? parseServerTime(row.updated_at) : effectiveUpdatedDateOf(row.id, unpinnedTree.effectiveUpdatedMs, parseServerTime(row.updated_at))}
+        {@const displayUpdatedAt = effectiveTime ? effectiveTime.toISOString() : row.updated_at}
+        {@const fullTime = effectiveTime?.toLocaleString() || ""}
         {@const bento = pinnedGroup ? effectiveBentoSize(row) : null}
         {@const legacyTileSize = bento ? legacyPinSizeForBento(bento) : undefined}
         {@const clampedCols = bento ? resolvedBentoCols(bento, bentoCols) : 1}
@@ -1293,7 +1301,7 @@
                 {/if}
               </span>
             {/if}
-            <span class="session-row__meta">{shortSessionTime(row.updated_at)}</span>
+            <span class="session-row__meta">{shortSessionTime(displayUpdatedAt)}</span>
           </div>
           {#if childRows.length > 0}
             <button
@@ -1375,39 +1383,36 @@
         </ul>
         <div class="session-sep" aria-hidden="true"></div>
       {/if}
-      {#each unpinnedGroups as bucket (bucket.group)}
-        {@const collapsed = !searchQuery && collapsedGroups.includes(bucket.group)}
-        <h3 class="session-group-header">
-          <button type="button" class="session-group-toggle" aria-expanded={!collapsed} aria-controls={`session-group-${bucket.group}`} onclick={() => toggleGroup(bucket.group)}>
-            <svg class="session-group-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-            <span>{bucket.group}</span>
-            {#if collapsed}<span class="session-group-count">{bucket.rows.length}</span>{/if}
-          </button>
-        </h3>
-        {#if !collapsed}
-          <ul id={`session-group-${bucket.group}`} class="flex flex-col" aria-label={`${bucket.group} conversations`}>
-            {#each bucket.rows as row (row.id)}
-              {@render sessionRowItem(row, false, 0, 0, 0)}
-              {@const kids = unpinnedTree.childrenByParent.get(row.id) ?? []}
-              {#if kids.length > 0 && isParentExpanded(row.id)}
-                <ul class="session-tree-children" data-tree-children-of={row.id} aria-label={`Subagent threads of ${row.name || "Untitled"}`}>
-                  {#each kids as kid (kid.id)}
-                    {@render sessionRowItem(kid, false, 0, 0, 1)}
-                    {@const grandKids = unpinnedTree.childrenByParent.get(kid.id) ?? []}
-                    {#if grandKids.length > 0 && isParentExpanded(kid.id)}
-                      <ul class="session-tree-children" data-tree-children-of={kid.id}>
-                        {#each grandKids as gk (gk.id)}
-                          {@render sessionRowItem(gk, false, 0, 0, 2)}
-                        {/each}
-                      </ul>
-                    {/if}
-                  {/each}
-                </ul>
-              {/if}
-            {/each}
-          </ul>
-        {/if}
-      {/each}
+      {#snippet renderTreeBranch(branchRows: SessionRow[], parentId: string | null, depth: number)}
+        {@const buckets = groupTreeLevel(branchRows, unpinnedTree.effectiveUpdatedMs, (row) => parseServerTime(row.updated_at), groupClockNow)}
+        {#each buckets as bucket (bucket.group)}
+          {@const groupKey = treeGroupKey(parentId, bucket.group)}
+          {@const containsActive = bucket.rows.some((r) => r.id === currentId || activeAncestors.has(r.id))}
+          {@const collapsed = !searchQuery && !(depth > 0 && containsActive) && collapsedGroups.includes(groupKey)}
+          {@const listId = parentId ? `session-group-${parentId}-${bucket.group}` : `session-group-${bucket.group}`}
+          <h3 class={depth > 0 ? "session-group-header session-group-header--nested" : "session-group-header"} data-tree-group-depth={depth} data-tree-group={bucket.group}>
+            <button type="button" class="session-group-toggle" aria-expanded={!collapsed} aria-controls={listId} onclick={() => toggleGroup(groupKey)}>
+              <svg class="session-group-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              <span>{bucket.group}</span>
+              {#if collapsed}<span class="session-group-count">{bucket.rows.length}</span>{/if}
+            </button>
+          </h3>
+          {#if !collapsed}
+            <ul id={listId} class="flex flex-col" aria-label={`${bucket.group} conversations`}>
+              {#each bucket.rows as row (row.id)}
+                {@render sessionRowItem(row, false, 0, 0, depth)}
+                {@const kids = unpinnedTree.childrenByParent.get(row.id) ?? []}
+                {#if kids.length > 0 && isParentExpanded(row.id)}
+                  <ul class="session-tree-children" data-tree-children-of={row.id} data-tree-depth={depth + 1} aria-label={`Subagent threads of ${row.name || "Untitled"}`}>
+                    {@render renderTreeBranch(kids, row.id, depth + 1)}
+                  </ul>
+                {/if}
+              {/each}
+            </ul>
+          {/if}
+        {/each}
+      {/snippet}
+      {@render renderTreeBranch(unpinnedTree.roots, null, 0)}
       {#if visibleSessions.length === 0}
         <p class="px-3 py-4 text-center text-xs text-fg-mut">No conversation matches “{searchQuery}”.</p>
       {/if}
@@ -1682,11 +1687,13 @@
   :global(.session-row[data-dragging="1"]) { opacity: 0.45; }
   :global(.session-row[data-drag-over="1"]) { box-shadow: inset 0 2px 0 0 var(--brand); }
   .session-group-header { padding: 12px 10px 4px; font-size: 11px; font-weight: 600; color: var(--fg-mut); }
+  .session-group-header--nested { padding: 5px 6px 2px; font-size: 10.5px; }
   :global(.session-row[data-has-children="1"]:not(.session-tile)) { padding-right: 32px; }
   .session-tree-toggle { position: relative; z-index: 2; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 24px; min-height: 24px; height: 24px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--fg-mut); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
   .session-tree-toggle:hover { color: var(--fg); border-color: var(--fg-mut); }
   .session-tree-toggle__caret { font-size: 10px; line-height: 1; }
-  .session-tree-children { list-style: none; margin: 1px 0 3px 16px; padding: 0 0 0 8px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+  .session-tree-children { list-style: none; margin: 1px 0 3px 12px; padding: 0 0 0 8px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+  .session-tree-children .session-tree-children { margin-left: 8px; padding-left: 6px; }
   :global(.session-row--child) { font-size: 12.5px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   @media (max-width: 767px) {

@@ -80,3 +80,24 @@ test("pinning a missing session through Effect writes nothing", async () => {
   assert.equal(wrote, false);
   assert.deepEqual(ran, []);
 });
+
+test("touching a 5-deep nested child session bubbles updated_at up every ancestor to the root", async () => {
+  const db = testDb();
+  await sessionWrite(db, SESSION_SQL.S01_OPEN, ["r0", "Root", OWNER]);
+  await sessionWrite(db, SESSION_SQL.S01_OPEN, ["other", "Unrelated", OWNER]);
+  await sessionWrite(db, SESSION_SQL.S05_OPEN, ["c1", "Child 1", OWNER, "r0"]);
+  await sessionWrite(db, SESSION_SQL.S05_OPEN, ["c2", "Child 2", OWNER, "c1"]);
+  await sessionWrite(db, SESSION_SQL.S05_OPEN, ["c3", "Child 3", OWNER, "c2"]);
+  await sessionWrite(db, SESSION_SQL.S05_OPEN, ["c4", "Child 4", OWNER, "c3"]);
+  await sessionWrite(db, SESSION_SQL.S05_OPEN, ["c5", "Child 5", OWNER, "c4"]);
+
+  db.exec("UPDATE sessions SET updated_at = '2026-01-01 00:00:00'");
+  await sessionWrite(db, SESSION_SQL.S09_TOUCH, ["c5", OWNER]);
+
+  const rows = db.rows<{ id: string; updated_at: string }>("SELECT id, updated_at FROM sessions");
+  const byId = new Map(rows.map((r) => [r.id, r.updated_at]));
+  for (const id of ["r0", "c1", "c2", "c3", "c4", "c5"]) {
+    assert.notEqual(byId.get(id), "2026-01-01 00:00:00", `expected ancestor ${id} updated_at to bubble`);
+  }
+  assert.equal(byId.get("other"), "2026-01-01 00:00:00");
+});
