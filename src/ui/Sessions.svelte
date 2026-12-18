@@ -316,7 +316,10 @@
   let resizing = false;
 
   function saveLayout() {
-    try { localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ open: dockOpen, width: panelWidth })); } catch {}
+    try {
+      const next = JSON.stringify({ open: dockOpen, width: panelWidth });
+      if (localStorage.getItem(LAYOUT_STORAGE_KEY) !== next) localStorage.setItem(LAYOUT_STORAGE_KEY, next);
+    } catch {}
   }
 
   function publishDock() {
@@ -371,7 +374,10 @@
     }
   }
   function saveSessions(rows: SessionRow[]) {
-    try { localStorage.setItem(SAVED_SESSIONS_KEY, JSON.stringify(rows.slice(0, PAGE_SIZE))); } catch {}
+    try {
+      const next = JSON.stringify(rows.slice(0, PAGE_SIZE));
+      if (localStorage.getItem(SAVED_SESSIONS_KEY) !== next) localStorage.setItem(SAVED_SESSIONS_KEY, next);
+    } catch {}
   }
   let sessions = $state<SessionRow[]>(typeof localStorage === "undefined" ? [] : savedSessions());
   let cursor = $state<string | null>(null);
@@ -483,7 +489,10 @@
   }
   function toggleGroup(group: string) {
     collapsedGroups = collapsedGroups.includes(group) ? collapsedGroups.filter((item) => item !== group) : [...collapsedGroups, group];
-    try { localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify(collapsedGroups)); } catch {}
+    try {
+      const next = JSON.stringify(collapsedGroups);
+      if (localStorage.getItem(COLLAPSED_GROUPS_KEY) !== next) localStorage.setItem(COLLAPSED_GROUPS_KEY, next);
+    } catch {}
   }
   function toggleMenu(event: Event, id: string) {
     event.stopPropagation();

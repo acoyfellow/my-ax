@@ -527,7 +527,7 @@ test('Astra standard → persistent → standard → persistent in one session, 
   const provider = models.getProvider(PI_OPENAI_GATEWAY_PROVIDER_ID)!;
   const astra = models.getModel(PI_OPENAI_GATEWAY_PROVIDER_ID, ASTRA_PERSISTENT_MODEL_ID)!;
   const messages: Record<string, unknown>[] = [];
-  const update = {type:'configuration_update', reasoning:{experimental:{persistent:{deadline:'24h'}}}, tools:[{type:'clock'}]};
+  const update = {type:'configuration_update', reasoning:{experimental:{persistent:{deadline:'24h'}}}, tools:{add:[{type:'clock'}]}};
   async function turn(on:boolean, id:string, tool = false) {
     enabled = on;
     if (id !== 'continued') messages.push({role:'user',content:id,timestamp:Date.now()});

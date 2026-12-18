@@ -169,7 +169,7 @@ export function stripClockTool(tools: unknown): Record<string, unknown>[] {
   return list.filter((entry) => entry.type !== "clock");
 }
 
-export function persistentRenewalItem(tools?: Record<string, unknown>[]): PersistentOutputItem {
+export function persistentRenewalItem(tools?: Record<string, unknown>): PersistentOutputItem {
   return {
     type: "configuration_update",
     reasoning: {
@@ -471,7 +471,7 @@ export function buildPersistentReasoningPayload(input: {
   let mode: "standard" | "persistent" | undefined = nextParams.previous_response_id ? "standard" : undefined;
   function activate() {
     if (!mode) nextParams.reasoning = persistentRenewalItem().reasoning;
-    else if (mode === "standard") rebuiltInput.push(persistentRenewalItem(persistentTools));
+    else if (mode === "standard") rebuiltInput.push(persistentRenewalItem({ add: [{ type: "clock" }] }));
     mode = "persistent";
   }
   let assistantRunIndex = 0;
@@ -511,7 +511,7 @@ export function buildPersistentReasoningPayload(input: {
           rebuiltInput.push({
             type: "configuration_update",
             reasoning: { effort: ordinalMsg?.providerThinkingLevel ?? "medium" },
-            tools: standardTools,
+            tools: { remove: [{ type: "clock" }] },
           });
         }
         mode = "standard";
