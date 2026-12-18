@@ -3,7 +3,11 @@
 import { spawn } from "node:child_process";
 import { clearStoredOAuth, getAuthHeader, getAuthStatus, runDeviceLogin } from "./my-ax-oauth.mjs";
 
-const APP = process.env.MY_AX_ORIGIN || "https://my.ax.cloudflare.dev";
+const APP = process.env.MY_AX_ORIGIN;
+if (!APP) {
+  console.error("MY_AX_ORIGIN env var required (e.g. https://ax.example.com)");
+  process.exit(2);
+}
 const MCP = `${APP.replace(/\/$/, "")}/api/mcp`;
 
 const command = process.argv[2];
