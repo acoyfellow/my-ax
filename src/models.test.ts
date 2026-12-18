@@ -36,7 +36,15 @@ describe("model catalog", () => {
   });
 
   it("shows gateway rows only when the installation has gateway config", () => {
-    assert.deepEqual(availableModels(minimalEnv).map((m) => m.id), ["@cf/moonshotai/kimi-k2.7-code", "@cf/deepseek-ai/deepseek-v4.1-flash-1214", "@cf/zai-org/glm-5.3"]);
+    assert.deepEqual(availableModels(minimalEnv).map((m) => m.id), [
+      "@cf/moonshotai/kimi-k3.1-pro",
+      "@cf/qwen/qwen3.8-27b",
+      "@cf/thinkingmachines/inkling-2-small",
+      "@cf/google/gemma-4-26b-a4b-it",
+      "@cf/moonshotai/kimi-k2.7-code",
+      "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+      "@cf/zai-org/glm-5.3",
+    ]);
     assert.deepEqual(availableModels(gatewayEnv).map((m) => m.id), [
       "gpt-6.3-astra",
       "gpt-6.2-astra",
@@ -53,12 +61,18 @@ describe("model catalog", () => {
       "claude-fable-5-1",
       "claude-fable-5",
       "@cf/zai-org/glm-5.3-flash",
+      "@cf/moonshotai/kimi-k3.1-pro",
       "@cf/moonshotai/kimi-k3",
+      "@cf/qwen/qwen3.8-27b",
+      "@cf/thinkingmachines/inkling-2-small",
+      "@cf/google/gemma-4-26b-a4b-it",
       "@cf/moonshotai/kimi-k2.7-code",
       "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
       "@cf/zai-org/glm-5.3",
       "claude-opus-5-5",
       "claude-opus-5",
+      "gemini-4-helium",
+      "gemini-4-cobalt-m-eap",
       "gemini-4-neon",
       "gemini-4-hydrogen",
       "gemini-4-argon",

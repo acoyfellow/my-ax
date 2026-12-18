@@ -7,6 +7,7 @@ import {
   SwappableWorkersAITTS,
   VOICE_TTS_MODELS,
   defaultVoiceTtsConfig,
+  isRealtimeVoiceModel,
   sanitizeVoiceTtsConfig,
 } from "./voice-tts";
 
@@ -26,6 +27,14 @@ test("voice TTS defaults to Aura-2 English and sanitizes model/speaker pairs", (
   assert.deepEqual(sanitizeVoiceTtsConfig({ model: "unknown-model", speaker: "luna" }), {
     model: "@cf/deepgram/aura-2-en",
     speaker: "luna",
+  });
+  assert.equal(isRealtimeVoiceModel("openai/gpt-live-1.2"), true);
+  assert.equal(isRealtimeVoiceModel("openai/gpt-realtime-2.1"), true);
+  assert.equal(isRealtimeVoiceModel("openai/gpt-realtime-2.1-mini"), true);
+  assert.equal(isRealtimeVoiceModel("@cf/deepgram/aura-2-en"), false);
+  assert.deepEqual(sanitizeVoiceTtsConfig({ model: "openai/gpt-live-1.2", speaker: "sage" }), {
+    model: "openai/gpt-live-1.2",
+    speaker: "sage",
   });
 });
 

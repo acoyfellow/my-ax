@@ -245,7 +245,7 @@ test("GP-10 Dual-brain + 6-model TTS: fast voice commands, Clef-2 routing, outco
   assert.equal(matchFastVoiceCommand("how's it going", true), "status");
   assert.equal(matchFastVoiceCommand("deploy my-ax to prod", false), null);
 
-  assert.equal(VOICE_TTS_MODELS.length, 6);
+  assert.ok(VOICE_TTS_MODELS.length >= 11);
   const mp3Header = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xaa, 0xbb]);
   const calls: string[] = [];
   const fakeAi = {

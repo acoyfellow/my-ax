@@ -50,7 +50,8 @@
   import { VoiceActivationLifecycle, createAndPrepareVoiceSession, startCallWhenConnected } from "./voice-activation";
   import { shouldResumeVoiceCall } from "./voice-continue";
   import { isRetryableVoiceError, MAX_VOICE_RECONNECT_ATTEMPTS, nextVoiceReconnectPlan } from "./voice-reconnect";
-  import { defaultVoiceTtsConfig, findVoiceTtsModel, sanitizeVoiceTtsConfig, VOICE_TTS_MODELS, VOICE_TTS_STORAGE_KEY, type VoiceTtsConfig } from "../voice-tts";
+  import { defaultVoiceTtsConfig, findVoiceTtsModel, isRealtimeVoiceModel, sanitizeVoiceTtsConfig, VOICE_TTS_MODELS, VOICE_TTS_STORAGE_KEY, type VoiceTtsConfig } from "../voice-tts";
+  import type { RealtimeVoiceClient } from "./voice-realtime";
   import { initialTranscriptGuard, onSuppress as guardSuppress, onReArm as guardReArm, acceptTranscript, type TranscriptGuardState } from "./voice-transcript-guard";
   import ToolResultWidget from "./ToolResultWidget.svelte";
   import { browserDecisionFocusEnv, focusDecision } from "./decision-focus";
@@ -769,6 +770,7 @@
   let voiceReady = $state(false);
   let voiceTts = $state<VoiceTtsConfig>(readStoredVoiceTts());
   let voiceClient: VoiceClient | null = null;
+  let realtimeVoiceClient: RealtimeVoiceClient | null = null;
   let voiceTransport: TappedVoiceTransport | null = null;
   let voiceOutputAnimationFrame: number | null = null;
   const voiceActivation = new VoiceActivationLifecycle<VoiceClient>();
@@ -786,11 +788,17 @@
   }
 
   function persistVoiceTts(next: VoiceTtsConfig) {
+    const prevWasRealtime = isRealtimeVoiceModel(voiceTts.model);
+    const prevModel = voiceTts.model;
     const clean = sanitizeVoiceTtsConfig(next);
+    const nextIsRealtime = isRealtimeVoiceModel(clean.model);
     voiceTts = clean;
     try { localStorage.setItem(VOICE_TTS_STORAGE_KEY, JSON.stringify(clean)); } catch {}
     const sessionId = readTabSession();
-    if (sessionId) syncVoiceTts(sessionId, clean);
+    if (sessionId && !nextIsRealtime) syncVoiceTts(sessionId, clean);
+    if ((voiceEnabled || voiceStarting) && (prevWasRealtime !== nextIsRealtime || (nextIsRealtime && prevModel !== clean.model))) {
+      void stopVoiceMode().then(() => toggleVoiceMode());
+    }
   }
 
   function clearVoiceReconnectTimer() {
@@ -978,6 +986,86 @@
     }, plan.delayMs);
   }
 
+  function stopRealtimeVoice() {
+    if (!realtimeVoiceClient) return;
+    const current = realtimeVoiceClient;
+    realtimeVoiceClient = null;
+    current.stop();
+  }
+
+  function startRealtimeOutputMeter(client: RealtimeVoiceClient) {
+    stopVoiceOutputMeter();
+    const update = () => {
+      if (realtimeVoiceClient !== client) {
+        voiceOutputAnimationFrame = null;
+        return;
+      }
+      voiceOutputLevel = client.getOutputLevel();
+      voiceOutputAnimationFrame = requestAnimationFrame(update);
+    };
+    update();
+  }
+
+  async function startRealtimeVoice(sessionId: string) {
+    stopRealtimeVoice();
+    voiceActivation.clear();
+    voiceClient = null;
+    voiceStarting = true;
+    voiceReady = false;
+    voiceStatus = "idle";
+    voiceError = null;
+    const generation = voiceLifecycleGeneration;
+    try {
+      const { RealtimeVoiceClient: RealtimeCtor } = await import("./voice-realtime");
+      if (generation !== voiceLifecycleGeneration || readTabSession() !== sessionId) return;
+      const client = new RealtimeCtor(sessionId, voiceTts.model, voiceTts.speaker, {
+        onStatus: (nextStatus) => {
+          if (realtimeVoiceClient !== client) return;
+          voiceStatus = nextStatus;
+        },
+        onInterim: (text) => {
+          if (realtimeVoiceClient !== client) return;
+          voiceInterim = text;
+        },
+        onError: (message) => {
+          if (realtimeVoiceClient !== client) return;
+          stopRealtimeVoice();
+          voiceEnabled = false;
+          voiceStarting = false;
+          voiceError = message;
+          voiceErrorRetryable = true;
+        },
+        onClose: () => {
+          if (realtimeVoiceClient !== client) return;
+          realtimeVoiceClient = null;
+          voiceEnabled = false;
+          voiceStarting = false;
+          resetVoiceState();
+        },
+      });
+      realtimeVoiceClient = client;
+      localStorage.setItem("my-ax-voice-mode", "1");
+      await client.connect();
+      if (realtimeVoiceClient !== client || generation !== voiceLifecycleGeneration) {
+        client.stop();
+        return;
+      }
+      voiceReady = true;
+      voiceEnabled = true;
+      voiceStarting = false;
+      voiceError = null;
+      startRealtimeOutputMeter(client);
+    } catch (error) {
+      if (generation !== voiceLifecycleGeneration) return;
+      stopRealtimeVoice();
+      voiceEnabled = false;
+      voiceStarting = false;
+      const msg = error instanceof Error ? error.message : String(error);
+      voiceError = msg;
+      voiceErrorRetryable = !/permission|denied|microphone|notallowed|unsupported/i.test(msg);
+    }
+  }
+
   function retryVoiceNow() {
     const sessionId = readTabSession();
     clearVoiceReconnectTimer();
@@ -987,6 +1075,10 @@
     voiceReconnecting = false;
     if (!sessionId) {
       void toggleVoiceMode();
+      return;
+    }
+    if (isRealtimeVoiceModel(voiceTts.model)) {
+      void startRealtimeVoice(sessionId);
       return;
     }
     voiceEnabled = true;
@@ -1024,6 +1116,7 @@
     clearVoiceReconnectTimer();
     voiceLifecycleGeneration += 1;
     voiceSessionPreparation = null;
+    stopRealtimeVoice();
     voiceActivation.clear();
     voiceClient = null;
     voiceEnabled = false;
@@ -1165,6 +1258,31 @@
   async function toggleVoiceMode() {
     if (voiceEnabled || voiceStarting || voiceReconnecting) {
       void stopVoiceMode();
+      return;
+    }
+    if (isRealtimeVoiceModel(voiceTts.model)) {
+      let sessionId = readTabSession();
+      if (!sessionId) {
+        voiceStarting = true;
+        voiceStatus = "idle";
+        voiceError = null;
+        try {
+          const created = await createSession();
+          if (created?.id) {
+            attachFreshVoiceChatSession(created.id);
+            sessionId = created.id;
+          }
+        } catch (error) {
+          voiceStarting = false;
+          pushError(`Could not start voice conversation: ${error instanceof Error ? error.message : String(error)}`);
+          return;
+        }
+      }
+      if (!sessionId) {
+        voiceStarting = false;
+        return;
+      }
+      void startRealtimeVoice(sessionId);
       return;
     }
     voiceStarting = true;

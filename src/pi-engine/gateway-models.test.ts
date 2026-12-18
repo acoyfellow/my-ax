@@ -97,18 +97,27 @@ test("Google requests authenticate with cf-access-token only; a Bearer or api ke
   assert.deepEqual(googleGatewayHeaders({ "CF-Access-Client-Id": "id", "CF-Access-Client-Secret": "s" }), { "CF-Access-Client-Id": "id", "CF-Access-Client-Secret": "s" });
 });
 
-test("all four Gemini 4 models are Pi engine choices on their own Google gateway provider, and Settings maps to them", async () => {
+test("all Gemini 4 models including Helium and Cobalt M EAP are Pi engine choices on their Google gateway provider", async () => {
   const { PI_GOOGLE_GATEWAY_PROVIDER_ID, resolvePiModelChoice, gatewayModelWindows } = await import("./gateway-models");
+  assert.deepEqual(resolvePiModelChoice("gemini-4-helium"), { provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, id: "gemini-4-helium", label: "Gemini 4 Helium" });
+  assert.deepEqual(resolvePiModelChoice("gemini-4-cobalt-m-eap"), { provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, id: "gemini-4-cobalt-m-eap", label: "Gemini 4 Cobalt M EAP" });
   assert.deepEqual(resolvePiModelChoice("gemini-4-neon"), { provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, id: "gemini-4-neon", label: "Gemini 4 Neon" });
   assert.equal(resolvePiModelChoice("gemini-4-hydrogen")?.provider, PI_GOOGLE_GATEWAY_PROVIDER_ID);
   assert.equal(resolvePiModelChoice("gemini-4-argon")?.label, "Gemini 4 Argon");
   assert.equal(resolvePiModelChoice("gemini-4-carbon")?.label, "Gemini 4 Carbon");
   assert.equal(resolvePiModelChoice("gemini-4-krypton"), undefined);
+  assert.equal(resolvePiModelChoice("@cf/moonshotai/kimi-k3.1-pro")?.label, "Kimi K3.1 Pro");
+  assert.equal(resolvePiModelChoice("@cf/qwen/qwen3.8-27b")?.label, "Qwen 3.8 27B");
+  assert.equal(resolvePiModelChoice("@cf/thinkingmachines/inkling-2-small")?.label, "Inkling 2 Small");
   const windows = gatewayModelWindows().filter((model) => model.provider === PI_GOOGLE_GATEWAY_PROVIDER_ID);
-  assert.deepEqual(windows.map((model) => model.id).sort(), ["gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"]);
+  assert.deepEqual(
+    windows.map((model) => model.id).sort(),
+    ["gemini-4-argon", "gemini-4-carbon", "gemini-4-cobalt-m-eap", "gemini-4-helium", "gemini-4-hydrogen", "gemini-4-neon"],
+  );
   assert.ok(windows.every((model) => model.contextWindow >= 1_000_000));
   const { MODELS } = await import("../models");
-  for (const name of ["Neon", "Hydrogen", "Argon", "Carbon"]) assert.equal(MODELS.find((model) => model.id === `gemini-4-${name.toLowerCase()}`)?.label, `Gemini 4 ${name}`);
+  for (const name of ["Helium", "Neon", "Hydrogen", "Argon", "Carbon"]) assert.equal(MODELS.find((model) => model.id === `gemini-4-${name.toLowerCase()}`)?.label, `Gemini 4 ${name}`);
+  assert.equal(MODELS.find((model) => model.id === "gemini-4-cobalt-m-eap")?.label, "Gemini 4 Cobalt M EAP");
 });
 
 test("installing gateway models registers a Google provider whose requests go to the gateway with cf-access-token and a placeholder key", async () => {
@@ -116,6 +125,9 @@ test("installing gateway models registers a Google provider whose requests go to
   const { installGoogleGatewayModels, PI_GOOGLE_GATEWAY_PROVIDER_ID } = await import("./gateway-models");
   const models = createModels();
   assert.equal(installGoogleGatewayModels(models as never, { baseURL: "https://gw.example/openai", headers: { "cf-access-token": "t" } }), true);
+  const helium = models.getModel(PI_GOOGLE_GATEWAY_PROVIDER_ID, "gemini-4-helium");
+  assert.ok(helium);
+  assert.equal(helium.baseUrl, "https://gw.example/google-ai-studio/v1beta");
   const neon = models.getModel(PI_GOOGLE_GATEWAY_PROVIDER_ID, "gemini-4-neon");
   assert.ok(neon);
   assert.equal(neon.baseUrl, "https://gw.example/google-ai-studio/v1beta");

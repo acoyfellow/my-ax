@@ -1,6 +1,6 @@
 import type { TTSProvider } from "@cloudflare/voice";
 
-export type VoiceTtsProvider = "deepgram" | "melotts" | "openai-gateway" | "google-live";
+export type VoiceTtsProvider = "deepgram" | "melotts" | "openai-gateway" | "openai-realtime" | "google-live";
 
 export type VoiceTtsModelOption = {
   readonly id: string;
@@ -46,6 +46,63 @@ export const VOICE_TTS_MODELS: readonly VoiceTtsModelOption[] = [
       "ophelia",
       "orpheus",
       "pandora",
+    ],
+  },
+  {
+    id: "openai/gpt-live-1.2",
+    label: "GPT Live 1.2 (Realtime WebRTC)",
+    provider: "openai-realtime",
+    upstreamModel: "gpt-live-1.2",
+    defaultSpeaker: "coral",
+    speakers: [
+      "coral",
+      "sage",
+      "ash",
+      "ballad",
+      "verse",
+      "marin",
+      "cedar",
+      "alloy",
+      "echo",
+      "shimmer",
+    ],
+  },
+  {
+    id: "openai/gpt-realtime-2.1",
+    label: "GPT Realtime 2.1 (Realtime WebRTC)",
+    provider: "openai-realtime",
+    upstreamModel: "gpt-realtime-2.1",
+    defaultSpeaker: "coral",
+    speakers: [
+      "coral",
+      "sage",
+      "ash",
+      "ballad",
+      "verse",
+      "marin",
+      "cedar",
+      "alloy",
+      "echo",
+      "shimmer",
+    ],
+  },
+  {
+    id: "openai/gpt-realtime-2.1-mini",
+    label: "GPT Realtime 2.1 Mini (Realtime WebRTC, fast)",
+    provider: "openai-realtime",
+    upstreamModel: "gpt-realtime-2.1-mini",
+    defaultSpeaker: "coral",
+    speakers: [
+      "coral",
+      "sage",
+      "ash",
+      "ballad",
+      "verse",
+      "marin",
+      "cedar",
+      "alloy",
+      "echo",
+      "shimmer",
     ],
   },
   {
@@ -180,6 +237,10 @@ const TTS_BY_ID = new Map(VOICE_TTS_MODELS.map((option) => [option.id, option]))
 
 export function findVoiceTtsModel(id: string | undefined): VoiceTtsModelOption | undefined {
   return id ? TTS_BY_ID.get(id) : undefined;
+}
+
+export function isRealtimeVoiceModel(id: string | undefined): boolean {
+  return findVoiceTtsModel(id)?.provider === "openai-realtime";
 }
 
 export function defaultVoiceTtsConfig(): VoiceTtsConfig {
@@ -521,7 +582,9 @@ export class SwappableWorkersAITTS implements TTSProvider {
     const option = findVoiceTtsModel(config.model) ?? VOICE_TTS_MODELS[0];
     try {
       let primary: ArrayBuffer | null = null;
-      if (option.provider === "melotts") {
+      if (option.provider === "openai-realtime") {
+        primary = null;
+      } else if (option.provider === "melotts") {
         primary = await synthesizeWithMeloTts(this.ai, option.id, config.speaker, text, signal);
       } else if (option.provider === "openai-gateway") {
         const gateway = this.readGateway?.() ?? null;

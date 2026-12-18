@@ -180,15 +180,58 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     harness: ({ storage, context, onWake }) => {
       const models = createModels();
       const cloudflare = this.ai.provider;
-      const deepseek = this.ai("@cf/deepseek-ai/deepseek-v4.1-flash-1214", {
-        name: "DeepSeek V4.1 Flash 1214",
-        input: ["text", "image"],
-        reasoning: true,
-        contextWindow: 1_048_576,
-        maxTokens: 32_768,
-        cost: {input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0},
-      });
-      const getModels = () => [...cloudflare.getModels().filter(model => model.id !== deepseek.id), deepseek];
+      const extraCloudflareModels = [
+        this.ai("@cf/moonshotai/kimi-k3.1-pro", {
+          name: "Kimi K3.1 Pro",
+          input: ["text", "image"],
+          reasoning: true,
+          contextWindow: 1_048_576,
+          maxTokens: 32_768,
+          cost: {input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0},
+        }),
+        this.ai("@cf/deepseek-ai/deepseek-v4.1-flash-1214", {
+          name: "DeepSeek V4.1 Flash 1214",
+          input: ["text", "image"],
+          reasoning: true,
+          contextWindow: 1_048_576,
+          maxTokens: 32_768,
+          cost: {input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0},
+        }),
+        this.ai("@cf/zai-org/glm-5.3-flash", {
+          name: "GLM 5.3 Flash",
+          input: ["text", "image"],
+          reasoning: true,
+          contextWindow: 1_310_720,
+          maxTokens: 32_768,
+          cost: {input: 0.15, output: 0.6, cacheRead: 0.004, cacheWrite: 0},
+        }),
+        this.ai("@cf/qwen/qwen3.8-27b", {
+          name: "Qwen 3.8 27B",
+          input: ["text"],
+          reasoning: true,
+          contextWindow: 262_144,
+          maxTokens: 32_768,
+          cost: {input: 0.15, output: 0.6, cacheRead: 0.004, cacheWrite: 0},
+        }),
+        this.ai("@cf/thinkingmachines/inkling-2-small", {
+          name: "Inkling 2 Small",
+          input: ["text", "image"],
+          reasoning: true,
+          contextWindow: 1_048_576,
+          maxTokens: 32_768,
+          cost: {input: 0.15, output: 0.6, cacheRead: 0.004, cacheWrite: 0},
+        }),
+        this.ai("@cf/google/gemma-4-26b-a4b-it", {
+          name: "Gemma 4 26B",
+          input: ["text"],
+          reasoning: true,
+          contextWindow: 131_072,
+          maxTokens: 16_384,
+          cost: {input: 0.1, output: 0.4, cacheRead: 0.002, cacheWrite: 0},
+        }),
+      ];
+      const extraIds = new Set(extraCloudflareModels.map((model) => model.id));
+      const getModels = () => [...cloudflare.getModels().filter((model) => !extraIds.has(model.id)), ...extraCloudflareModels];
       models.setProvider({...cloudflare, getModels});
       installGatewayModels(models, this.env, { persistentReasoning: this.persistentReasoning });
       this.registry.install(chatWorkspaceExtension(() => this.chatWorkspace(), PI_ENGINE_INSTRUCTIONS));

@@ -55,7 +55,14 @@ export const PI_OPENAI_GATEWAY_MODEL_IDS = [
 ] as const;
 export const OPENAI_GATEWAY_API_KEY_PLACEHOLDER = "gateway";
 export const PI_GOOGLE_GATEWAY_PROVIDER_ID = "myax-gateway-google";
-export const PI_GOOGLE_GATEWAY_MODEL_IDS = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon"] as const;
+export const PI_GOOGLE_GATEWAY_MODEL_IDS = [
+  "gemini-4-helium",
+  "gemini-4-cobalt-m-eap",
+  "gemini-4-neon",
+  "gemini-4-hydrogen",
+  "gemini-4-argon",
+  "gemini-4-carbon",
+] as const;
 export const GOOGLE_GATEWAY_API_KEY_PLACEHOLDER = "gateway";
 
 export function openaiGatewayBaseUrl(baseURL: string): string {
@@ -374,18 +381,41 @@ export function installOpenAIGatewayModels(
   return true;
 }
 
+function buildGoogleGatewayCatalog(baseUrl: string): Model<Api>[] {
+  const upstream = googleProvider().getModels();
+  const byId = new Map(upstream.map((model) => [model.id, model]));
+  const template = byId.get("gemini-4-neon") ?? byId.get("gemini-4-hydrogen") ?? upstream[0];
+  const out: Model<Api>[] = [];
+  for (const id of PI_GOOGLE_GATEWAY_MODEL_IDS) {
+    const found = byId.get(id);
+    if (found) {
+      out.push({ ...found, provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, baseUrl });
+    } else if (template) {
+      const label = PI_ENGINE_MODEL_CHOICES.find((choice) => choice.id === id)?.label ?? id;
+      out.push({
+        ...template,
+        id,
+        name: label,
+        contextWindow: Math.max(template.contextWindow ?? 0, 1_048_576),
+        provider: PI_GOOGLE_GATEWAY_PROVIDER_ID,
+        baseUrl,
+      });
+    }
+  }
+  return out;
+}
+
 export function installGoogleGatewayModels(models: MutableModels, config: { baseURL: string; headers: Record<string, string> }): boolean {
   const baseUrl = googleGatewayBaseUrl(config.baseURL);
   const headers = googleGatewayHeaders(config.headers);
-  const wanted = new Set<string>(PI_GOOGLE_GATEWAY_MODEL_IDS);
-  const catalog = googleProvider().getModels().filter((model) => wanted.has(model.id));
+  const catalog = buildGoogleGatewayCatalog(baseUrl);
   if (!catalog.length) return false;
   models.setProvider(createProvider({
     id: PI_GOOGLE_GATEWAY_PROVIDER_ID,
     name: "My AX gateway (Google)",
     baseUrl,
     auth: { apiKey: { name: "My AX gateway (Google)", resolve: async () => ({ auth: { apiKey: GOOGLE_GATEWAY_API_KEY_PLACEHOLDER, headers }, source: "gateway" }) } },
-    models: catalog.map((model) => ({ ...model, provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, baseUrl })),
+    models: catalog,
     api: googleGenerativeAIApi(),
   }));
   return true;
@@ -393,12 +423,16 @@ export function installGoogleGatewayModels(models: MutableModels, config: { base
 
 export function gatewayModelWindows(): Array<{ provider: string; id: string; contextWindow: number }> {
   const wanted = new Set<string>(PI_GATEWAY_MODEL_IDS);
-  const google = new Set<string>(PI_GOOGLE_GATEWAY_MODEL_IDS);
   return [
+    { provider: "cloudflare", id: "@cf/moonshotai/kimi-k3.1-pro", contextWindow: 1_048_576 },
     { provider: "cloudflare", id: "@cf/deepseek-ai/deepseek-v4.1-flash-1214", contextWindow: 1_048_576 },
+    { provider: "cloudflare", id: "@cf/zai-org/glm-5.3-flash", contextWindow: 1_310_720 },
+    { provider: "cloudflare", id: "@cf/qwen/qwen3.8-27b", contextWindow: 262_144 },
+    { provider: "cloudflare", id: "@cf/thinkingmachines/inkling-2-small", contextWindow: 1_048_576 },
+    { provider: "cloudflare", id: "@cf/google/gemma-4-26b-a4b-it", contextWindow: 131_072 },
     ...anthropicProvider().getModels().filter((model) => wanted.has(model.id)).map((model) => ({ provider: PI_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
     ...buildOpenAIGatewayCatalog("https://gateway.invalid/openai").map((model) => ({ provider: PI_OPENAI_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
-    ...googleProvider().getModels().filter((model) => google.has(model.id)).map((model) => ({ provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
+    ...buildGoogleGatewayCatalog("https://gateway.invalid/google-ai-studio/v1beta").map((model) => ({ provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
   ];
 }
 

@@ -7,10 +7,10 @@ const settings = readFileSync(new URL("./Settings.svelte", import.meta.url), "ut
 const panel = readFileSync(new URL("./MachinesPanel.svelte", import.meta.url), "utf8");
 const origin = "https://my.ax.example";
 
-test("adding a machine signs in with the normal login, with no code and no bypass", () => {
+test("adding a machine uses Managed OAuth install-agent without requiring cloudflared", () => {
   const command = addMachineCommand(origin, "", false);
   assert.match(command, /git clone https:\/\/github\.com\/acoyfellow\/machinectl\.git ~\/machinectl/);
-  assert.match(command, /cloudflared access login 'https:\/\/my\.ax\.example'/);
+  assert.doesNotMatch(command, /cloudflared access login/);
   assert.match(command, /node dist\/index\.js install-agent --url 'https:\/\/my\.ax\.example'$/);
   assert.doesNotMatch(command, /pair|--shell/);
 });

@@ -132,7 +132,7 @@
 
   {#if adding}
     <div class="rounded-lg border border-brand/40 bg-bg p-3 space-y-2" data-add-steps>
-      <p class="text-xs text-fg">On the machine you want to add, open Terminal and run this. It asks you to sign in, then the machine shows up below for you to approve.</p>
+      <p class="text-xs text-fg">On the machine you want to add, open Terminal (or SSH) and run this. Approve the sign-in code in your browser, then approve the machine below.</p>
       <label class="block text-[11px] text-fg-mut">Name
         <input bind:value={newName} placeholder="work-laptop" class="mt-1 w-full rounded-md border border-line bg-bg-alt px-2 py-1 text-xs text-fg" />
       </label>
