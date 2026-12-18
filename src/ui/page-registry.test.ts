@@ -352,3 +352,20 @@ test("listNotifications fails instead of returning data when the attention read 
   const { frame } = await handlePageCall({ type: "page_call", requestId: "denied", verb: "listNotifications" });
   assert.equal(frame.ok, false);
 });
+
+test("Astra persistent mode can be toggled without changing the chat's saved effort", async () => {
+  installGlobals({});
+  const sessionId = "00000000-0000-4000-8000-000000000001";
+  const base = { model: "gpt-6.3-astra", reasoning: "high" };
+  let settings = { ...base, persistentReasoning: false };
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, `/api/sessions/${sessionId}/agent-settings`);
+    if (init?.method === "PUT") settings = JSON.parse(String(init.body));
+    return Response.json({ ok: true, result: { settings } });
+  };
+  for (const persistentReasoning of [true, false]) {
+    const { frame } = await handlePageCall({ type: "page_call", requestId: "toggle", verb: "updateAgentSettings", args: { sessionId, persistentReasoning } });
+    assert.equal(frame.ok, true);
+    assert.deepEqual(settings, { ...base, persistentReasoning });
+  }
+});

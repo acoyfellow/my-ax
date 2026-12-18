@@ -70,6 +70,7 @@ export type PersistentTranscriptMessage = {
   model?: string;
   responseId?: string;
   stopReason?: string;
+  providerThinkingLevel?: string;
   toolCallId?: string;
   content?: unknown;
 };
@@ -208,7 +209,7 @@ function isAssistantOutputItem(item: unknown): boolean {
   ) {
     return true;
   }
-  return type === "message" && record.role === "assistant";
+  return (type === "message" || type === undefined) && record.role === "assistant";
 }
 
 function isToolResultItem(item: unknown): boolean {
@@ -423,13 +424,7 @@ export function buildPersistentReasoningPayload(input: {
     ? existingInclude
     : [...existingInclude, "reasoning.encrypted_content"];
 
-  nextParams.reasoning = {
-    experimental: {
-      persistent: {
-        deadline: PERSISTENT_REASONING_DEADLINE,
-      },
-    },
-  };
+  delete nextParams.reasoning;
   nextParams.tools = ensureClockTool(nextParams.tools);
 
   const rawInput = Array.isArray(nextParams.input) ? nextParams.input : [];
@@ -464,6 +459,12 @@ export function buildPersistentReasoningPayload(input: {
   }
 
   const rebuiltInput: unknown[] = [];
+  let mode: "standard" | "persistent" | undefined = nextParams.previous_response_id ? "standard" : undefined;
+  function activate() {
+    if (!mode) nextParams.reasoning = persistentRenewalItem().reasoning;
+    else if (mode === "standard") rebuiltInput.push(persistentRenewalItem());
+    mode = "persistent";
+  }
   let assistantRunIndex = 0;
   let replayedResponses = 0;
   let i = 0;
@@ -493,15 +494,22 @@ export function buildPersistentReasoningPayload(input: {
       }
 
       if (matched) {
+        activate();
         rebuiltInput.push(...cloneOutputItems(matched.output));
         replayedResponses += 1;
       } else {
+        if (mode === "persistent") {
+          rebuiltInput.push({type: "configuration_update", reasoning: {effort: ordinalMsg?.providerThinkingLevel ?? "medium"}});
+        }
+        mode = "standard";
         rebuiltInput.push(...run);
       }
       continue;
     }
 
+    if (isPersistentRenewalItem(item)) mode = "persistent";
     if (isToolResultItem(item)) {
+      mode ??= "standard";
       const toolItem = { ...(item as Record<string, unknown>) };
       if (typeof toolItem.call_id === "string") {
         const [splitCallId] = toolItem.call_id.split("|");
@@ -519,6 +527,7 @@ export function buildPersistentReasoningPayload(input: {
     i += 1;
   }
 
+  activate();
   let lastNonSystem: unknown = undefined;
   for (let idx = rebuiltInput.length - 1; idx >= 0; idx -= 1) {
     if (!isSystemOrToolDeclarationItem(rebuiltInput[idx]) && !isPersistentRenewalItem(rebuiltInput[idx])) {

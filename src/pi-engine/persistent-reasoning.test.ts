@@ -518,3 +518,53 @@ test("KV pruning, clearHistory, and persistent watchdog limits stay bounded and 
   runtime.clearHistory();
   assert.equal(kv.dump.size, 0);
 });
+
+test('Astra standard → persistent → standard → persistent in one session, including tool continuation', async () => {
+  let enabled = false;
+  const runtime = createPersistentReasoningRuntime(createMemoryKv(), () => enabled);
+  const models = createModels();
+  installOpenAIGatewayModels(models as never, {baseURL:'https://gw.example/openai', headers:{}}, {persistentReasoning:runtime});
+  const provider = models.getProvider(PI_OPENAI_GATEWAY_PROVIDER_ID)!;
+  const astra = models.getModel(PI_OPENAI_GATEWAY_PROVIDER_ID, ASTRA_PERSISTENT_MODEL_ID)!;
+  const messages: Record<string, unknown>[] = [];
+  const update = {type:'configuration_update', reasoning:{experimental:{persistent:{deadline:'24h'}}}};
+  async function turn(on:boolean, id:string, tool = false) {
+    enabled = on;
+    if (id !== 'continued') messages.push({role:'user',content:id,timestamp:Date.now()});
+    const output = [
+      ...(on && id !== 'continued' ? [{type:'reasoning_deadline',deadline:'2099-01-01T00:00:00Z',reason:'updated'}] : []),
+      tool ? {type:'function_call',id:'fc_a',call_id:'call_a',name:'ping',arguments:'{}'} :
+        {type:'message',id:'msg_'+id,role:'assistant',status:'completed',phase:'final_answer',content:[{type:'output_text',text:id}]},
+    ];
+    const requests: Record<string,any>[] = [];
+    const fakeFetch: typeof fetch = async (_,init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return sseResponse([{type:'response.completed',response:{id,model:astra.id,status:'completed',output,usage:{input_tokens:10,output_tokens:2,total_tokens:12}}}]);
+    };
+    const stream = provider.streamSimple(astra,{messages} as never,{apiKey:OPENAI_GATEWAY_API_KEY_PLACEHOLDER,reasoning:'high',fetch:fakeFetch} as never);
+    for await (const ev of stream) if (ev.type === 'error') assert.fail(ev.error.errorMessage);
+    assert.equal(requests.length,1);
+    messages.push({role:'assistant',usage:{totalTokens:12,input:10,output:2,cacheRead:0,cacheWrite:0},api:astra.api,provider:astra.provider,model:astra.id,responseId:id,stopReason:tool?'toolUse':'stop',timestamp:Date.now(),
+      content:tool?[{type:'toolCall',id:'call_a|fc_a',name:'ping',arguments:{}}]:[{type:'text',text:id}]});
+    return requests[0];
+  }
+  const first = await turn(false,'first');
+  const activated = await turn(true,'activated',true);
+  assert.equal(activated.reasoning,undefined);
+  assert.deepEqual(activated.input.at(-1),update);
+  assert.equal(activated.input.filter((i:any)=>i.type==='configuration_update').length,1);
+  messages.push({role:'toolResult',toolName:'ping',toolCallId:'call_a|fc_a',content:[{type:'text',text:'ok'}],isError:false,timestamp:Date.now()});
+  const continued = await turn(true,'continued');
+  assert.equal(continued.reasoning,undefined);
+  assert.equal(continued.input.at(-1).type,'function_call_output');
+  assert.equal(continued.input.filter((i:any)=>i.reasoning?.experimental).length,1);
+  assert.deepEqual(continued.input[continued.input.findIndex((i:any)=>i.type==='reasoning_deadline')-1],update);
+  const off = await turn(false,'off');
+  assert.deepEqual(off.reasoning,first.reasoning);
+  assert.ok(!off.tools?.some((t:any)=>t.type==='clock'));
+  assert.ok(!off.input.some((i:any)=>i.reasoning?.experimental));
+  const again = await turn(true,'again');
+  assert.equal(again.reasoning,undefined);
+  assert.deepEqual(again.input.at(-1),update);
+  assert.equal(again.input.filter((i:any)=>i.reasoning?.experimental).length,2);
+});

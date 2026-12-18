@@ -743,17 +743,17 @@
         <small>Opt-in per chat. Select GPT-6.3 Astra to activate 24h persistent reasoning with the hosted clock tool.</small>
       {:else if persistentReasoning}
         <small>
-          Active for GPT-6.3 Astra (reasoning effort stays unset; hosted clock enabled).
+          Applies on the next request. Switch off to return to your saved reasoning effort.
           {#if persistentStatus?.deadline}
             {#if persistentStatus.expired}
               Deadline expired ({persistentStatus.deadline}); renews automatically on the next turn.
             {:else}
-              Active deadline: {persistentStatus.deadline}{#if persistentStatus.reason} ({persistentStatus.reason}){/if}.
+              Last reported deadline: {persistentStatus.deadline}{#if persistentStatus.reason} ({persistentStatus.reason}){/if}.
             {/if}
           {/if}
         </small>
       {:else}
-        <small>Off by default. Enables 24h persistent reasoning with lossless replay and the hosted clock tool for this chat.</small>
+        <small>Switch on for up to 24 hours of persistent reasoning per turn in this chat. Your usual effort setting is preserved.</small>
       {/if}
     </div>
 

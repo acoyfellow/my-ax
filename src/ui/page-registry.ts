@@ -377,7 +377,7 @@ export const PAGE_VERBS: PageVerb[] = [
   },
   {
     name: "getAgentSettings",
-    description: "Read the active conversation's Agent Settings (model, reasoning, layers, showMetrics, classifier, context, instructions) plus valid options.",
+    description: "Read the active conversation's Agent Settings (model, reasoning, persistentReasoning (Astra boolean), layers, showMetrics, classifier, context, instructions) plus valid options.",
     resolution: "receipt",
     run: async (args) => {
       const sessionId = activeSessionId(args);
@@ -395,7 +395,7 @@ export const PAGE_VERBS: PageVerb[] = [
   },
   {
     name: "updateAgentSettings",
-    description: "Update the active conversation's Agent Settings (model, reasoning, layers or layerCount 0..3, showMetrics, classifier, context, instructions) and sync live UI + voice layers.",
+    description: "Update the active conversation's Agent Settings (model, reasoning, persistentReasoning (Astra boolean), layers or layerCount 0..3, showMetrics, classifier, context, instructions) and sync live UI + voice layers.",
     resolution: "receipt",
     run: async (args) => {
       const sessionId = activeSessionId(args);
@@ -405,6 +405,10 @@ export const PAGE_VERBS: PageVerb[] = [
       const next: Record<string, unknown> = { ...current };
       if ("model" in args) next.model = args.model === "" || args.model === null ? null : String(args.model);
       if ("reasoning" in args) next.reasoning = args.reasoning === "" || args.reasoning === null ? null : String(args.reasoning);
+      if ("persistentReasoning" in args) {
+        if (typeof args.persistentReasoning !== "boolean") throw new Error("persistentReasoning must be a boolean");
+        next.persistentReasoning = args.persistentReasoning;
+      }
       if ("instructions" in args) next.instructions = args.instructions === "" || args.instructions === null ? null : String(args.instructions);
       if ("showMetrics" in args) next.showMetrics = Boolean(args.showMetrics);
       if (args.context && typeof args.context === "object") {
