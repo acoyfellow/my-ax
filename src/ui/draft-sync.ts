@@ -40,3 +40,26 @@ export function draftSync() {
   }
   return {open,update,flush};
 }
+
+export function localDraftWriter() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending: { key: string; value: string | null } | undefined;
+  function flush() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!pending) return;
+    const { key, value } = pending;
+    pending = undefined;
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else if (localStorage.getItem(key) !== value) localStorage.setItem(key, value);
+    } catch {}
+  }
+  function queue(key: string, value: string | null, immediate: boolean) {
+    if (pending && pending.key !== key) flush();
+    pending = { key, value };
+    if (immediate) flush();
+    else timer ??= setTimeout(flush, 350);
+  }
+  return { queue, flush };
+}

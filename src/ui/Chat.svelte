@@ -22,7 +22,7 @@
   const readLastUsedSession = () => binding.lastUsed();
   const writeTabSession = (id: string | null) => {
     const changed = draftRestored && id !== draftSession;
-    if (changed) drafts.flush();
+    if (changed) flushDrafts();
     binding.write(id);
     if (changed) {
       composerText = "";
@@ -661,8 +661,10 @@
   const DRAFT_KEY_PREFIX = "my-ax-draft:";
   const DRAFT_MAX_AGE_MS = 60 * 60 * 1000;
 
-  import { draftSync } from "./draft-sync";
+  import { draftSync, localDraftWriter } from "./draft-sync";
   const drafts = draftSync();
+  const localDraft = localDraftWriter();
+  function flushDrafts() { localDraft.flush(); drafts.flush(); }
   let draftSession: string | null = null;
   let draftRestored = false;
 
@@ -674,10 +676,9 @@
   function saveDraft() {
     if (!draftRestored || readTabSession() !== draftSession) return;
     const at = drafts.update(draftSession,composerText);
-    try {
-      if (!composerText && pendingAttachments.length === 0 && !draftSession) localStorage.removeItem(draftKey());
-      else localStorage.setItem(draftKey(), JSON.stringify({ at, text: composerText, attachments: pendingAttachments }));
-    } catch {}
+    const empty = !composerText && pendingAttachments.length === 0;
+    const value = empty && !draftSession ? null : JSON.stringify({ at, text: composerText, attachments: pendingAttachments });
+    localDraft.queue(draftKey(), value, empty);
   }
 
   function restoreDraft() {
@@ -4396,8 +4397,14 @@
     untrack(saveDraft);
   });
   onMount(() => {
-    window.addEventListener("pagehide", drafts.flush);
-    return () => {window.removeEventListener("pagehide", drafts.flush); drafts.flush();};
+    const onVisibility = () => { if (document.hidden) flushDrafts(); };
+    window.addEventListener("pagehide", flushDrafts);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flushDrafts);
+      document.removeEventListener("visibilitychange", onVisibility);
+      flushDrafts();
+    };
   });
 
   const taskRunning = $derived(sendStatus === "thinking" || sendStatus === "running");

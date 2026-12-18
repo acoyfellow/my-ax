@@ -49,3 +49,16 @@ describe("scout-report", () => {
     assert.equal(payloads[0].href, "/");
   });
 });
+
+it('deduplicates storage peaks across draft IDs and counts without hiding other key families', () => {
+  function fingerprint(count:number,key:string) {
+    const report = parseScoutReport({gitSha:'abc12345',pathname:'/',findings:[{
+      id:'no_storage_write_storm',title:'Storage',severity:'high',
+      detail:'Storage write burst of '+count+' writes in 2s (last key: '+key+').',
+    }]});
+    assert.ok(report);
+    return buildScoutAttentionPayloads(report)[0].dedupeKey;
+  }
+  assert.equal(fingerprint(22,'my-ax-draft:a'),fingerprint(23,'my-ax-draft:b'));
+  assert.notEqual(fingerprint(22,'my-ax-draft:a'),fingerprint(22,'sidebar:a'));
+});

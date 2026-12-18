@@ -3,6 +3,7 @@ export function renderScoutExtraObserversSnippet(): string {
   if (typeof Storage !== "undefined" && Storage.prototype && typeof Storage.prototype.setItem === "function") {
     const origSetItem = Storage.prototype.setItem;
     Storage.prototype.setItem = function (k, v) {
+      if (typeof k === "string" && k.startsWith("myax:scout-sent:")) return origSetItem.call(this, k, v);
       const now = performance.now();
       storageWriteTimes.push(now);
       while (storageWriteTimes.length && now - storageWriteTimes[0] > 2000) storageWriteTimes.shift();
