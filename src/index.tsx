@@ -256,6 +256,7 @@ app.use("/p/*", accessMiddleware());
 app.use("/missions/*", accessMiddleware());
 app.use("/alerts/*", accessMiddleware());
 app.use("/brand", accessMiddleware());
+app.use("/brand/*", accessMiddleware());
 app.use("/jobs", accessMiddleware());
 app.use("/capabilities", accessMiddleware());
 
@@ -580,7 +581,7 @@ const renderApp = (c: Context<AppEnv>) => {
   const identity = c.get("identity");
   const buildId = c.env.CF_VERSION_METADATA?.id ?? undefined;
   const theme = readThemeCookie(c);
-  c.header("Cache-Control", "no-cache, no-store, must-revalidate");
+  c.header("Cache-Control", "private, no-cache, must-revalidate");
   return c.html(
     <BetaPage
       identityEmail={identity?.email ?? null}
@@ -660,15 +661,15 @@ app.get("/pwa-reset", (c) => {
       <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-        <meta name="theme-color" content="#0a0a0a" />
+        <meta name="theme-color" content="#151514" />
         <title>Resetting · My Agent Experience</title>
         <style dangerouslySetInnerHTML={{ __html: `
           :root { color-scheme: dark; }
           * { box-sizing: border-box; }
-          body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #0a0a0a; color: #e9e9ec; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
-          main { width: min(32rem, 100%); padding: 28px; border: 1px solid #27272a; border-radius: 20px; background: #111113; }
-          p { color: #b4b4ba; line-height: 1.55; }
-          button { border: 0; padding: 10px 14px; border-radius: 999px; background: #f6821f; color: #0a0a0a; font: inherit; font-weight: 700; }
+          body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #151514; color: #f7f9fb; font-family: "Inter", ui-sans-serif, system-ui, sans-serif; font-size: 14px; }
+          main { width: min(32rem, 100%); padding: 28px; border: 1px solid rgb(255 255 255 / 0.11); border-radius: 12px; background: #1e1e1c; }
+          p { color: #b5b2ab; line-height: 1.55; }
+          button { border: 0; padding: 10px 14px; border-radius: 8px; background: #f7f9fb; color: #151514; font: inherit; font-weight: 500; cursor: pointer; }
         ` }} />
       </head>
       <body>
@@ -712,15 +713,15 @@ app.get("/offline", (c) => c.html(
     <head>
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-      <meta name="theme-color" content="#0a0a0a" />
+      <meta name="theme-color" content="#151514" />
       <title>Offline · My Agent Experience</title>
       <style dangerouslySetInnerHTML={{ __html: `
         :root { color-scheme: dark; }
         * { box-sizing: border-box; }
-        body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #0a0a0a; color: #e9e9ec; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
-        main { width: min(32rem, 100%); padding: 28px; border: 1px solid #27272a; border-radius: 20px; background: #111113; }
-        p { color: #b4b4ba; line-height: 1.55; }
-        a { display: inline-block; margin-top: 8px; padding: 10px 14px; border-radius: 999px; background: #f6821f; color: #0a0a0a; font-weight: 700; text-decoration: none; }
+        body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #151514; color: #f7f9fb; font-family: "Inter", ui-sans-serif, system-ui, sans-serif; font-size: 14px; }
+        main { width: min(32rem, 100%); padding: 28px; border: 1px solid rgb(255 255 255 / 0.11); border-radius: 12px; background: #1e1e1c; }
+        p { color: #b5b2ab; line-height: 1.55; }
+        a { display: inline-block; margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: #f7f9fb; color: #151514; font-weight: 500; text-decoration: none; }
       ` }} />
     </head>
     <body>

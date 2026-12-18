@@ -142,11 +142,11 @@
   .mcp-explorer__field input, .mcp-explorer__field select, .mcp-explorer__field textarea { min-width: 0; width: 100%; box-sizing: border-box; }
   .mcp-explorer { min-width: 0; max-width: 100%; overflow-x: hidden; margin: 4px 0 10px; padding: 8px; border: 1px solid var(--color-line, rgba(127,127,127,.25)); border-radius: 8px; font-size: 12px; }
   .mcp-explorer__bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .mcp-explorer__state { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; padding: 1px 6px; border-radius: 999px; background: rgba(127,127,127,.15); }
+  .mcp-explorer__state { font-size: 11px; font-weight: 500; padding: 2px 7px; border-radius: 999px; background: var(--color-surface-2); }
   .mcp-explorer__state[data-state="ready"] { background: rgba(34,197,94,.18); }
   .mcp-explorer__state[data-state="failed"] { background: rgba(239,68,68,.18); }
   .mcp-explorer__btn { margin-left: auto; border: 1px solid var(--color-line, rgba(127,127,127,.3)); border-radius: 6px; padding: 2px 8px; }
-  .mcp-explorer__error { color: var(--color-bad, #dc2626); font-family: ui-monospace, monospace; margin-top: 4px; }
+  .mcp-explorer__error { color: var(--color-bad, #dc2626); font-family: var(--font-mono); margin-top: 4px; }
   .mcp-explorer__tabs { display: flex; gap: 6px; margin: 8px 0 4px; align-items: center; }
   .mcp-explorer__tabs button { text-transform: capitalize; padding: 2px 8px; border-radius: 6px; opacity: .7; }
   .mcp-explorer__tabs button[aria-selected="true"] { background: rgba(127,127,127,.15); opacity: 1; }

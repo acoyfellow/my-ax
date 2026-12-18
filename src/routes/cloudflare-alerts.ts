@@ -104,7 +104,7 @@ export function registerCloudflareAlertsRoutes(app: Hono<AppEnv>) {
       "Content-Security-Policy": boardCsp(nonce),
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, no-store",
+      "Cache-Control": "private, no-cache, must-revalidate",
     });
   });
 }

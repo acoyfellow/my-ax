@@ -8,6 +8,7 @@
   // Served at /beta (additive, behind the same Access). Prod / is untouched.
   //
   import { onMount, tick, type Component } from "svelte";
+  import { fetchJsonShared } from "./session-list-cache";
   import AppShell from "./AppShell.svelte";
   import Chat from "./Chat.svelte";
   import Sessions from "./Sessions.svelte";
@@ -162,6 +163,12 @@
     };
     window.addEventListener("my-ax:settings-open", onSettingsTrigger);
     window.addEventListener("my-ax:settings-toggle", onSettingsTrigger);
+    if (new URLSearchParams(window.location.search).get("action") === "settings") {
+      void fetchJsonShared("/api", { ttlMs: 3000 });
+      void fetchJsonShared("/api/mcps", { ttlMs: 3000 });
+      void fetchJsonShared("/api/cost-summary", { ttlMs: 3000 });
+      void ensureSettingsLoaded(new Event("my-ax:settings-open"));
+    }
     window.addEventListener("my-ax:skills-open", onSettingsTrigger);
     window.addEventListener("keydown", onSettingsShortcut);
     window.addEventListener("my-ax:artifacts-toggle", onArtifactTrigger);

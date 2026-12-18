@@ -242,7 +242,7 @@
       <div class="mt-2 flex items-center gap-2 rounded-md border border-line bg-bg px-3 py-2 text-xs text-fg-mut" data-tool-widget="browser-run-replay-gate">
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded border border-line bg-surface-2 px-2.5 py-1 text-xs font-medium text-fg hover:border-brand/60 transition-colors"
+          class="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-2 px-2.5 py-1 text-xs font-medium text-fg hover:border-brand/60"
           data-load-browser-replay
           onclick={() => (replayLoaded = true)}
         >
@@ -384,7 +384,7 @@
       {#if widget.approvalMode === "review"}
         <button
           type="button"
-          class="reusable-tool-candidate__action inline-flex items-center justify-center rounded-md bg-brand text-bg text-sm font-semibold px-4 py-2.5 min-h-[44px] w-full sm:w-auto hover:bg-brand/90 active:bg-brand/80 focus:outline-none focus:ring-2 focus:ring-brand/60 transition-colors disabled:opacity-50"
+          class="reusable-tool-candidate__action inline-flex items-center justify-center rounded-lg bg-fg text-bg text-sm font-medium px-4 py-2.5 min-h-[44px] w-full sm:w-auto hover:opacity-88 focus:outline-none focus:ring-2 focus:ring-brand/60 disabled:opacity-50"
           aria-label={`Approve and enable reusable tool ${widget.proposedName}`}
           data-tool-widget-action="approve-reusable-tool"
           disabled={reusableToolAction === "approving" || reusableToolAction === "enabled"}
@@ -395,7 +395,7 @@
       {/if}
       <button
         type="button"
-        class="reusable-tool-candidate__secondary inline-flex items-center justify-center rounded-md border border-line bg-bg text-fg text-sm font-semibold px-4 py-2.5 min-h-[44px] w-full sm:w-auto hover:border-brand/60 focus:outline-none focus:ring-2 focus:ring-brand/60 transition-colors"
+        class="reusable-tool-candidate__secondary inline-flex items-center justify-center rounded-lg border border-line bg-bg-alt text-fg text-sm font-medium px-4 py-2.5 min-h-[44px] w-full sm:w-auto hover:border-brand/60 focus:outline-none focus:ring-2 focus:ring-brand/60"
         aria-label={`Open reusable tool settings for ${widget.proposedName}`}
         data-tool-widget-action="review-reusable-tool"
         onclick={() => openReusableTools(widget.proposedName)}

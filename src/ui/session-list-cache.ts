@@ -22,10 +22,22 @@ type CacheEntry = {
 const TTL_MS = 2500
 let inFlight: { limit: number; promise: Promise<SessionListPayload | null> } | null = null
 let cached: CacheEntry | null = null
-const contextInFlight = new Map<string, Promise<unknown>>()
-const contextCache = new Map<string, { fetchedAt: number; data: unknown }>()
-const sharedGetInFlight = new Map<string, Promise<any>>()
-const sharedGetCache = new Map<string, { fetchedAt: number; data: any }>()
+type SharedCacheBucket = {
+  contextInFlight: Map<string, Promise<unknown>>
+  contextCache: Map<string, { fetchedAt: number; data: unknown }>
+  sharedGetInFlight: Map<string, Promise<any>>
+  sharedGetCache: Map<string, { fetchedAt: number; data: any }>
+}
+const sharedBucket: SharedCacheBucket = ((globalThis as { __MY_AX_SHARED_CACHE__?: SharedCacheBucket }).__MY_AX_SHARED_CACHE__ ??= {
+  contextInFlight: new Map<string, Promise<unknown>>(),
+  contextCache: new Map<string, { fetchedAt: number; data: unknown }>(),
+  sharedGetInFlight: new Map<string, Promise<any>>(),
+  sharedGetCache: new Map<string, { fetchedAt: number; data: any }>(),
+})
+const contextInFlight = sharedBucket.contextInFlight
+const contextCache = sharedBucket.contextCache
+const sharedGetInFlight = sharedBucket.sharedGetInFlight
+const sharedGetCache = sharedBucket.sharedGetCache
 
 export function getSharedGetFresh(url: string, ttlMs = TTL_MS): any | null {
   const hit = sharedGetCache.get(url)

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { countLabel, formatTokens, loadTokenUsage, type TokenUsageState } from "./token-usage";
+  import { fetchJsonShared } from "./session-list-cache";
+  import { countLabel, formatTokens, loadTokenUsage, type TokenUsageState, type TokenUsageSummary } from "./token-usage";
 
   let { open = false }: { open?: boolean } = $props();
   let usage = $state<TokenUsageState>({ kind: "loading" });
@@ -9,6 +10,13 @@
   async function refresh(force = false) {
     if (!force && lastFetchedAt > 0 && Date.now() - lastFetchedAt < 3000) return;
     lastFetchedAt = Date.now();
+    if (!force) {
+      const body = await fetchJsonShared("/api/cost-summary", { ttlMs: 3000 }) as { ok?: boolean; result?: TokenUsageSummary } | null;
+      if (body?.ok && body.result) {
+        usage = { kind: "ready", summary: body.result };
+        return;
+      }
+    }
     usage = await loadTokenUsage(fetch);
   }
 

@@ -93,7 +93,7 @@
     hasAgentOverrides = Boolean(settings && Object.entries(settings).some(([key, value]) => (key === "context" ? Object.values((value as Record<string, unknown>) ?? {}).some((inner) => inner !== null) : value !== null && value !== false)));
   }
 
-  let appBarHeight = $state(52);
+  let appBarHeight = $state(57);
   $effect(() => {
     document.documentElement.style.setProperty("--appbar-height", `${appBarHeight}px`);
   });
@@ -114,7 +114,7 @@
 
 <header
   bind:offsetHeight={appBarHeight}
-  class="safe-area-appbar relative z-30 flex-none flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2 border-b border-line bg-bg-alt text-fg min-h-[52px]"
+  class="safe-area-appbar relative z-30 flex-none flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2 border-b border-line bg-bg text-fg min-h-[52px]"
   role="banner"
 >
     <NavIconButton label="Toggle conversations sidebar" title="Conversations (⌘B)" onclick={openSessions} aria-controls="sessions-panel">

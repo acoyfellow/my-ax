@@ -78,7 +78,7 @@
   import { captureConfig, frameDimensions, frameFilename } from "./webcam-frame";
   import { sessionTurnLocksComposer, type SessionTurnState } from "../session-turn";
   import { shouldApplyRemoteTurnResponse } from "./remote-turn-guard";
-  import { createSessionAsyncGuard, fetchSessionsShared, primeSharedGet } from "./session-list-cache";
+  import { createSessionAsyncGuard, fetchJsonShared, fetchSessionsShared } from "./session-list-cache";
   import { isScheduledJobRunMessage } from "../jobs-prompt";
   import { decideComposerKey, isMobileComposer } from "./composer-keys";
   import {
@@ -1650,8 +1650,8 @@
         wrapper.querySelectorAll("pre > code").forEach((codeEl) => {
           const pre = codeEl.parentElement as HTMLPreElement;
           pre.classList.add("relative", "rounded-lg", "border", "border-line", "overflow-x-auto", "text-xs", "leading-relaxed");
-          pre.style.background = "#0a0a0a";
-          pre.style.color = "#e9e9ec";
+          pre.style.background = "var(--s-sidebar, #0e0e0d)";
+          pre.style.color = "var(--color-fg, #f7f9fb)";
           pre.style.padding = "12px 14px 12px 14px";
           const langMatch = (codeEl.className || "").match(/language-([\w-]+)/);
           if (langMatch && hljs.getLanguage(langMatch[1])) {
@@ -4191,10 +4191,11 @@
   ]);
   async function loadStarters() {
     try {
-      const r = await fetch("/api/starters", { credentials: "include" });
-      if (!r.ok) return;
-      const body = await r.json();
-      primeSharedGet("/api/starters", body);
+      const body = await fetchJsonShared("/api/starters", {
+        ttlMs: 3000,
+        fetcher: () => fetch("/api/starters", { credentials: "include" }),
+      });
+      if (!body) return;
       const list = body?.result?.starters;
       if (Array.isArray(list) && list.length) prompts = list;
     } catch {}
@@ -5117,7 +5118,7 @@
           <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
             {#each queuedMessages as queued (queued.id)}
               <div class="flex items-start gap-2 rounded-xl ring ring-line bg-bg-alt px-3 py-1.5 text-sm">
-                <span class="flex-none text-[11px] uppercase tracking-wide text-fg-mut pt-0.5">Queued</span>
+                <span class="flex-none text-xs font-medium text-fg-mut pt-0.5">Queued</span>
                 <span class="flex-1 min-w-0 whitespace-pre-wrap break-words text-fg">{queued.text}</span>
                 <button type="button" class="flex-none text-fg-mut hover:text-fg" aria-label="Remove queued message" onclick={() => removeQueued(queued.id)}>×</button>
               </div>
@@ -5473,9 +5474,9 @@
   :global(.msg:not([data-streaming]):not(.msg-duration--running)) { content-visibility: auto; contain-intrinsic-size: auto 96px; }
   .layer-trace__list { margin: 0; display: flex; flex-direction: column; gap: 4px; }
   .layer-beat { display: grid; grid-template-columns: minmax(4.5rem, auto) 1fr; gap: 10px; align-items: baseline; }
-  .layer-beat__key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--fg-mut); text-transform: uppercase; letter-spacing: 0.02em; margin: 0; }
+  .layer-beat__key { font-family: var(--font-mono); font-size: 11px; color: var(--fg-mut); margin: 0; }
   .layer-beat__val { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fg); margin: 0; }
-  .layer-beat__ms { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; }
+  .layer-beat__ms { flex: none; font-family: var(--font-mono); font-size: 11px; color: var(--fg-mut); font-variant-numeric: tabular-nums; }
   .sublayer-drawer__body { display: flex; flex-direction: column; gap: 8px; }
   .sublayer-drawer__group, .sublayer-drawer__item { margin: 0; }
   .layer-front-voice { color: var(--fg); }
@@ -5509,17 +5510,14 @@
     padding: 7px 8px;
     border-radius: 28px;
     border: 1px solid var(--line);
-    background: color-mix(in srgb, var(--fg) 4.5%, var(--bg));
+    background: var(--s-card);
     transition:
       border-radius 180ms cubic-bezier(0.22, 1, 0.36, 1),
-      padding 180ms cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 150ms ease,
-      background-color 150ms ease,
-      box-shadow 150ms ease;
+      padding 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .grok-composer:focus-within {
-    border-color: color-mix(in srgb, var(--fg) 22%, var(--line));
-    box-shadow: 0 2px 14px color-mix(in srgb, #000 12%, transparent);
+    border-color: color-mix(in srgb, var(--brand) 65%, var(--line));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent);
   }
   .grok-composer[data-composer-state="multiline"] {
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -5618,7 +5616,7 @@
     background: color-mix(in srgb, var(--fg) 7.5%, transparent);
     color: var(--fg-mut);
     cursor: pointer;
-    transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+    transition: transform 120ms ease;
   }
   .grok-composer__circle:hover {
     background: color-mix(in srgb, var(--fg) 13%, transparent);

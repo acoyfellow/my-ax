@@ -1762,11 +1762,9 @@
     color: var(--fg);
     text-align: left;
     cursor: pointer;
-    transition: border-color 140ms ease, transform 140ms ease;
   }
   .canvas-starter:hover:not(:disabled) {
     border-color: var(--fg-mut);
-    transform: translateY(-1px);
   }
   .canvas-starter:disabled {
     opacity: 0.45;
@@ -1877,12 +1875,11 @@
     flex: 1;
   }
   .artifact-card__kind {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: 11px;
+    font-weight: 500;
     color: var(--fg-mut);
-    padding: 1px 5px;
-    border-radius: 4px;
+    padding: 1px 6px;
+    border-radius: 6px;
     border: 1px solid var(--line);
     flex: none;
   }

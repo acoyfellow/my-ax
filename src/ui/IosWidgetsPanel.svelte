@@ -47,6 +47,7 @@
   let statusText = $state("");
   let rotating = $state(false);
   let expandedShortcuts = $state(false);
+  let disclosed = $state(false);
 
   function fmtTokens(n: number): string {
     if (!n) return "0";
@@ -79,7 +80,7 @@
   }
 
   $effect(() => {
-    if (open && !loaded && !loading) void loadPack();
+    if (open && (expanded || disclosed) && !loaded && !loading) void loadPack();
   });
 
   async function copyText(text: string, label: string) {
@@ -140,7 +141,7 @@
 </script>
 
 <section class="ios-widgets" data-ios-widgets>
-  <details class="ios-disclosure" open={expanded}>
+  <details class="ios-disclosure" open={expanded} ontoggle={(e) => { disclosed = (e.currentTarget as HTMLDetailsElement).open; }}>
     <summary class="ios-summary">
       <div class="min-w-0 flex-1">
         <span class="block text-[13.5px] font-medium text-fg">iPhone Widgets &amp; Shortcuts</span>
@@ -265,7 +266,6 @@
     cursor: pointer;
     list-style: none;
     user-select: none;
-    transition: background 120ms;
   }
 
   .ios-summary::-webkit-details-marker { display: none; }
@@ -278,7 +278,7 @@
     border-radius: 999px;
     background: var(--surface-2);
     color: var(--fg-mut);
-    font-family: 'JetBrains Mono Variable', 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 10.5px;
   }
 

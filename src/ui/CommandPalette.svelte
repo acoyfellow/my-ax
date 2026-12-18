@@ -129,7 +129,7 @@
 
 <style>
   .palette-backdrop { position: fixed; inset: 0; z-index: 80; background: rgb(0 0 0 / 0.38); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; animation: palette-fade-in 160ms ease; }
-  .palette { width: min(640px, 92vw); border-radius: 12px; background: var(--color-bg, #fff); color: var(--color-fg, inherit); box-shadow: 0 20px 60px rgb(0 0 0 / 0.35); overflow: hidden; animation: palette-pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .palette { width: min(640px, 92vw); border: 0; border-radius: 14px; background: var(--color-bg-alt, var(--color-bg)); color: var(--color-fg, inherit); box-shadow: 0 0 0 1px var(--color-line), 0 24px 68px rgb(0 0 0 / 0.35); overflow: hidden; animation: palette-pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1); }
   @keyframes palette-fade-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes palette-pop-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
   @media (prefers-reduced-motion: reduce) { .palette-backdrop, .palette { animation: none; } }
@@ -140,7 +140,7 @@
   .palette li[data-unavailable] { opacity: .5; }
   .palette code { font-weight: 600; max-width: min(16rem, 40vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .palette span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .7; }
-  .palette em { font-style: normal; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; opacity: .55; }
+  .palette em { font-style: normal; font-size: 11px; font-weight: 500; color: var(--color-fg-mut); }
   .palette__empty, .palette__hint { padding: 8px 12px; font-size: 11px; opacity: .6; }
   .palette__hint { border-top: 1px solid var(--color-line, rgba(127,127,127,.2)); }
 </style>

@@ -212,7 +212,7 @@ export const DocsPage: FC<Props> = (props) => {
 
         <nav class="mt-12 grid grid-cols-1 gap-3 sm:grid-cols-2">
           {PATHS.map((p) => (
-            <a href={`#${p.anchor}`} class="rounded-lg border border-line bg-bg-alt px-4 py-3 transition-colors hover:border-brand/60">
+            <a href={`#${p.anchor}`} class="rounded-xl border border-line bg-bg-alt px-4 py-3 hover:border-brand/60">
               <span class="block text-sm font-semibold text-fg">{p.label}</span>
               <span class="mt-0.5 block text-sm text-fg-mut">{p.question}</span>
             </a>
@@ -288,15 +288,16 @@ export const DocsPage: FC<Props> = (props) => {
 
         <Section id="deeper" title="Go deeper" lede="Longer references, the source, and the live proof.">
           <div class="flex flex-wrap gap-2">
-            <a class="rounded-lg border border-line px-4 py-2 text-sm text-fg transition-colors hover:border-brand/60" href="/docs/principles">Principles</a>
-            <a class="rounded-lg border border-line px-4 py-2 text-sm text-fg transition-colors hover:border-brand/60" href="/docs/security">Security posture</a>
-            <a class="rounded-lg border border-line px-4 py-2 text-sm text-fg transition-colors hover:border-brand/60" href="/docs/feature-tour">Feature tour, with receipts</a>
-            <a class="rounded-lg border border-line px-4 py-2 text-sm text-fg transition-colors hover:border-brand/60" href="/docs/architecture">Architecture</a>
-            <a class="rounded-lg border border-line px-4 py-2 text-sm text-fg transition-colors hover:border-brand/60" href="/docs/feature-matrix">Feature status and limits</a>
-            <a class="rounded-lg border border-line px-4 py-2 text-sm text-fg transition-colors hover:border-brand/60" href="/docs/deploy">Deploy</a>
-            <a class="rounded-lg border border-line px-4 py-2 text-sm text-fg transition-colors hover:border-brand/60" href="/capabilities">Scoped capabilities lab</a>
-            <a class="rounded-lg border border-line px-4 py-2 text-sm text-fg transition-colors hover:border-brand/60" href="https://github.com/acoyfellow/my-ax">Source</a>
-            <a class="rounded-lg border border-line px-4 py-2 text-sm text-fg transition-colors hover:border-brand/60" href="/">Back to chat</a>
+            <a class="rounded-lg border border-line bg-bg-alt px-4 py-2 text-sm font-medium text-fg hover:border-brand/60" href="/brand">Brand and UI system</a>
+            <a class="rounded-lg border border-line bg-bg-alt px-4 py-2 text-sm font-medium text-fg hover:border-brand/60" href="/docs/principles">Principles</a>
+            <a class="rounded-lg border border-line bg-bg-alt px-4 py-2 text-sm font-medium text-fg hover:border-brand/60" href="/docs/security">Security posture</a>
+            <a class="rounded-lg border border-line bg-bg-alt px-4 py-2 text-sm font-medium text-fg hover:border-brand/60" href="/docs/feature-tour">Feature tour, with receipts</a>
+            <a class="rounded-lg border border-line bg-bg-alt px-4 py-2 text-sm font-medium text-fg hover:border-brand/60" href="/docs/architecture">Architecture</a>
+            <a class="rounded-lg border border-line bg-bg-alt px-4 py-2 text-sm font-medium text-fg hover:border-brand/60" href="/docs/feature-matrix">Feature status and limits</a>
+            <a class="rounded-lg border border-line bg-bg-alt px-4 py-2 text-sm font-medium text-fg hover:border-brand/60" href="/docs/deploy">Deploy</a>
+            <a class="rounded-lg border border-line bg-bg-alt px-4 py-2 text-sm font-medium text-fg hover:border-brand/60" href="/capabilities">Scoped capabilities lab</a>
+            <a class="rounded-lg border border-line bg-bg-alt px-4 py-2 text-sm font-medium text-fg hover:border-brand/60" href="https://github.com/acoyfellow/my-ax">Source</a>
+            <a class="rounded-lg border border-line bg-bg-alt px-4 py-2 text-sm font-medium text-fg hover:border-brand/60" href="/">Back to chat</a>
           </div>
         </Section>
       </main>

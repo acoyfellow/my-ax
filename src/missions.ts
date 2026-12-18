@@ -1920,48 +1920,50 @@ export function renderMissionBoardHtml(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(mission.title)} · Mission Control</title>
 <style>
-  :root { color-scheme: light dark; --bg:#ffffff; --bg2:#f6f6f7; --fg:#111114; --mut:#666672; --line:#e4e4e7; --accent:#111114; --warn:#d97706; --warn-bg:rgba(245,158,11,0.1); }
+  @font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/inter-latin-wght.woff2") format("woff2"); }
+  @font-face { font-family: "Obel Mono"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/obel-mono-vf.woff2") format("woff2"); }
+  :root { color-scheme: light dark; --bg:#f3f1ec; --bg2:#ffffff; --fg:#1c1917; --mut:#4a4640; --line:rgb(28 25 23 / 0.14); --accent:#f6821f; --warn:#92400e; --warn-bg:rgb(245 158 11 / 0.12); }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#0d0d10; --bg2:#15151a; --fg:#f4f4f5; --mut:#9494a1; --line:#27272e; --accent:#f4f4f5; --warn:#f59e0b; --warn-bg:rgba(245,158,11,0.14); }
+    :root { --bg:#151514; --bg2:#1e1e1c; --fg:#f7f9fb; --mut:#b5b2ab; --line:rgb(255 255 255 / 0.11); --accent:#f6821f; --warn:#fbbf24; --warn-bg:rgb(251 191 36 / 0.12); }
   }
   * { box-sizing: border-box; }
   html { height: 100%; }
-  body { margin: 0; height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Inter", sans-serif; background: var(--bg); color: var(--fg); padding: 16px; }
+  body { margin: 0; height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; font: 14px/1.5 "Inter", system-ui, -apple-system, sans-serif; font-optical-sizing: auto; background: var(--bg); color: var(--fg); padding: 16px; }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 14px; }
-  h1 { margin: 0; font-size: 16px; font-weight: 600; }
-  .mut { color: var(--mut); font-size: 12px; }
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--line); background: var(--bg2); text-transform: uppercase; letter-spacing: 0.04em; }
-  .pill[data-status="running"] { border-color: #22c55e; color: #16a34a; }
+  h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .mut { color: var(--mut); font-size: 13px; }
+  .mono { font-family: "Obel Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  .pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 500; border: 1px solid var(--line); background: var(--bg2); }
+  .pill[data-status="running"] { border-color: #22c55e; color: #15803d; }
   .pill[data-status="running"]::before { content: ""; width: 10px; height: 10px; box-sizing: border-box; margin-right: 6px; border-radius: 50%; border: 2px solid #16a34a40; border-top-color: currentColor; }
   @media (prefers-reduced-motion: no-preference) { .pill[data-status="running"]::before { animation: mission-spin 700ms linear infinite; } }
   @keyframes mission-spin { to { transform: rotate(360deg); } }
-  .pill[data-status="done"], .pill[data-status="verified"] { border-color: #16a34a; }
-  .pill[data-status="waiting_decision"] { border-color: #f59e0b; color: #d97706; }
+  .pill[data-status="done"], .pill[data-status="verified"] { border-color: #16a34a; color: #15803d; }
+  .pill[data-status="waiting_decision"] { border-color: var(--warn); color: var(--warn); }
   .pill[data-status="halted"], .pill[data-status="failed"] { border-color: #ef4444; color: #dc2626; }
-  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
-  button, a.btn { appearance: none; border: 1px solid var(--line); background: var(--bg2); color: var(--fg); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 6px; cursor: pointer; text-decoration: none; }
-  button:hover, a.btn:hover { border-color: var(--accent); }
-  a.btn-decision, button.btn-decision { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); font-weight: 600; }
-  .decision-card { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  button, a.btn { appearance: none; border: 1px solid var(--line); background: var(--bg2); color: var(--fg); font: 500 13px/1 inherit; padding: 7px 12px; border-radius: 8px; cursor: pointer; text-decoration: none; }
+  button:hover, a.btn:hover { border-color: var(--fg); }
+  a.btn-decision, button.btn-decision { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); font-weight: 500; }
+  .decision-card { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 8px; }
   .decision-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .decision-q { white-space: pre-wrap; word-break: break-word; }
   .decision-opts { display: flex; flex-wrap: wrap; gap: 6px; }
   button.btn-opt { background: var(--bg); border-color: var(--warn); font-weight: 500; }
   button.btn-opt:disabled { opacity: 0.5; cursor: default; }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
-  .card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg2); }
+  .card { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--bg2); }
   .bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; margin-top: 6px; }
   .bar > span { display: block; height: 100%; background: var(--accent); }
   dl { margin: 0; display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px 10px; }
-  dt { color: var(--mut); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; padding-top: 2px; }
+  dt { color: var(--mut); font-size: 12px; font-weight: 500; padding-top: 1px; }
   dd { margin: 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
   ul { margin: 0; padding-left: 16px; }
   .ticks { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-  .tick { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .tick { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); padding: 10px 12px; }
   .tick-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
   .tick-body { white-space: pre-wrap; overflow-wrap: anywhere; }
-  pre.proof { margin: 6px 0 0; padding: 8px; max-width: 100%; background: var(--bg2); border-radius: 6px; overflow-x: auto; font-size: 11px; }
+  pre.proof { margin: 6px 0 0; padding: 8px 10px; max-width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -2006,7 +2008,7 @@ export function renderMissionBoardHtml(
       ${mission.lastError ? `<dt>Error</dt><dd>${escapeHtml(mission.lastError)}</dd>` : ""}
     </dl>
   </div>
-  <div class="mut" style="text-transform:uppercase;letter-spacing:0.05em">Tick History (${ticks.length})</div>
+  <div class="mut" style="font-weight:500;">Tick history (${ticks.length})</div>
   <div class="ticks">${ticksHtml}</div>
 <script>
 const MISSION_ID = ${JSON.stringify(mission.id)};

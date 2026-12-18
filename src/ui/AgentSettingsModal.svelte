@@ -1134,7 +1134,7 @@
             <button type="button" onclick={() => copy(createdHook!.baseUrl)}>Copy URL</button>
             <button type="button" onclick={() => copy(createdHook!.token)}>Copy token</button>
           </div>
-          <small>Token is shown once. Send as Authorization: Bearer &lt;token&gt;.</small>
+          <small>Token is shown once. Send it in the <code>Authorization</code> Bearer header.</small>
         </div>
       {/if}
     </div>
@@ -1164,19 +1164,19 @@
   .agent-settings__id { min-width: 0; }
   .agent-settings__head h2 { font-size: 14px; font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .agent-settings__sub { display: flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.2; color: var(--fg-mut); }
-  .agent-settings__sub code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; }
+  .agent-settings__sub code { font-family: var(--font-mono); font-size: 11px; }
   .agent-settings__field { display: flex; flex-direction: column; gap: 6px; }
   .agent-settings__field > span { font-size: 12px; font-weight: 600; color: var(--fg-mut); }
   .agent-settings__field small { align-self: flex-end; font-size: 11px; color: var(--fg-mut); }
-  .agent-inspector select, .agent-inspector textarea, .agent-inspector input[type="text"] { width: 100%; padding: 6px 8px; font-size: 13px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 7px; transition: border-color 120ms, box-shadow 120ms; }
+  .agent-inspector select, .agent-inspector textarea, .agent-inspector input[type="text"] { width: 100%; padding: 6px 8px; font-size: 14px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 9px; }
   .agent-inspector select:focus-visible, .agent-inspector textarea:focus-visible, .agent-inspector input[type="text"]:focus-visible { outline: none; border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 22%, transparent); }
   .agent-inspector input[type="text"] { flex: 1; min-width: 0; }
-  .agent-settings__seg { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--color-surface-1); }
-  .agent-settings__seg > button { flex: 1; height: 28px; font-size: 12px; font-weight: 500; border: 1px solid transparent; border-radius: 6px; color: var(--fg-mut); text-transform: capitalize; transition: color 120ms, background 120ms, border-color 120ms; }
+  .agent-settings__seg { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--s-track); }
+  .agent-settings__seg > button { flex: 1; height: 28px; font-size: 12px; font-weight: 500; border: 1px solid transparent; border-radius: 6px; color: var(--fg-mut); text-transform: capitalize; }
   .agent-settings__seg > button:hover { color: var(--fg); }
   .agent-settings__seg > button[aria-checked="true"] { background: var(--bg); color: var(--fg); border-color: var(--line); box-shadow: none; }
   .agent-settings__row { display: flex; gap: 8px; }
-  .agent-settings__row > button, .agent-settings__foot > button { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; font-size: 12.5px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); transition: color 120ms, border-color 120ms, background 120ms; }
+  .agent-settings__row > button, .agent-settings__foot > button { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 12px; font-size: 13px; font-weight: 500; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-alt); color: var(--fg); }
   .agent-settings__row > button:hover:not(:disabled), .agent-settings__foot > button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--surface-2); }
   .agent-settings__foot { flex: none; display: flex; justify-content: space-between; gap: 8px; padding: 10px 14px 14px; border-top: 1px solid var(--line); }
   .agent-settings__save { background: var(--fg) !important; color: var(--bg) !important; border-color: var(--fg) !important; }
@@ -1189,8 +1189,8 @@
   .agent-settings__hook code { font-size: 11px; word-break: break-all; color: var(--fg-mut); }
   .agent-settings__hook > button { align-self: flex-start; height: 28px; padding: 0 10px; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); }
   .agent-settings__hook > button:hover:not(:disabled) { background: var(--surface-2); }
-  .agent-settings__tabs { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--color-surface-1); }
-  .agent-settings__tabs > button { flex: 1; height: 28px; font-size: 12px; font-weight: 500; border: 1px solid transparent; border-radius: 6px; color: var(--fg-mut); transition: color 120ms, background 120ms, border-color 120ms; }
+  .agent-settings__tabs { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--s-track); }
+  .agent-settings__tabs > button { flex: 1; height: 28px; font-size: 12px; font-weight: 500; border: 1px solid transparent; border-radius: 6px; color: var(--fg-mut); }
   .agent-settings__tabs > button:hover { color: var(--fg); }
   .agent-settings__tabs > button[aria-selected="true"] { background: var(--bg); color: var(--fg); border-color: var(--line); box-shadow: none; }
   .agent-settings__panel { display: flex; flex-direction: column; gap: 14px; }
@@ -1224,7 +1224,7 @@
   .ctx-legend i { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
   .ctx-legend b { color: var(--fg); font-weight: 500; }
   .ctx-actions { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
-  .ctx-btn { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; font-size: 12.5px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); transition: background 120ms, border-color 120ms; }
+  .ctx-btn { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 12px; font-size: 13px; font-weight: 500; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-alt); color: var(--fg); }
   .ctx-btn:hover:not(:disabled) { background: var(--surface-2); border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); }
   .ctx-btn--primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
   .ctx-btn--primary:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 88%, var(--bg)); }
@@ -1259,7 +1259,7 @@
   .clf-chip:hover { color: var(--fg); border-color: var(--fg-mut); }
   .clf-warden-meta { display: flex; flex-direction: column; gap: 8px; }
   .clf-warden-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .clf-warden-actions > button, .clf-upload-btn { height: 28px; padding: 0 10px; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: var(--bg); color: var(--fg); transition: background 120ms, border-color 120ms; }
+  .clf-warden-actions > button, .clf-upload-btn { height: 30px; padding: 0 10px; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: var(--bg-alt); color: var(--fg); }
   .clf-warden-actions > button:hover, .clf-upload-btn:hover { background: var(--surface-2); }
   .clf-test { display: flex; flex-direction: column; gap: 6px; }
   .clf-verdict { display: flex; align-items: center; gap: 8px; font-size: 11.5px; padding: 5px 8px; border-radius: 7px; background: var(--color-surface-1); color: var(--fg-mut); font-variant-numeric: tabular-nums; }

@@ -213,7 +213,7 @@ wrangler.jsonc:
       {#if report.sub}
         <div class="flex items-center justify-between gap-2 min-w-0 rounded-lg border border-line/70 px-2.5 py-2">
           <div class="min-w-0 flex-1">
-            <div class="text-[11px] uppercase tracking-wide text-fg-mut">Worker Subject (sub)</div>
+            <div class="text-xs font-medium text-fg-mut">Worker subject (sub)</div>
             <div class="font-mono text-fg truncate" data-oidc-sub>{report.sub}</div>
           </div>
           <button type="button" class="job-action-button shrink-0" onclick={() => copyText("sub", report?.sub ?? null)}>
@@ -224,7 +224,7 @@ wrangler.jsonc:
       {#if report.federatedIssuer}
         <div class="flex items-center justify-between gap-2 min-w-0 rounded-lg border border-line/70 px-2.5 py-2">
           <div class="min-w-0 flex-1">
-            <div class="text-[11px] uppercase tracking-wide text-fg-mut">Federated Issuer (iss)</div>
+            <div class="text-xs font-medium text-fg-mut">Federated issuer (iss)</div>
             <div class="font-mono text-fg truncate" data-oidc-federated-issuer>{report.federatedIssuer}</div>
           </div>
           <button type="button" class="job-action-button shrink-0" onclick={() => copyText("iss", report?.federatedIssuer ?? null)}>
@@ -235,7 +235,7 @@ wrangler.jsonc:
     </div>
 
     <div class="space-y-1.5">
-      <div class="text-[11px] uppercase tracking-wide text-fg-mut">Federated Credential Bindings</div>
+      <div class="text-xs font-medium text-fg-mut">Federated credential bindings</div>
       <div class="flex flex-wrap gap-1.5">
         {#each providerBadges as provider (provider.id)}
           <span

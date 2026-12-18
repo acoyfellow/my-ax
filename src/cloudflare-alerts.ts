@@ -592,36 +592,40 @@ export function renderCloudflareAlertsBoardHtml(snapshot: CloudflareAlertsSnapsh
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Cloudflare Alerts</title>
   <style>
+    @font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/inter-latin-wght.woff2") format("woff2"); }
+    @font-face { font-family: "Obel Mono"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/obel-mono-vf.woff2") format("woff2"); }
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
-    html, body { height: 100%; margin: 0; background: #0c1117; color: #eef3f8; font-family: Inter, system-ui, -apple-system, sans-serif; }
-    body { overflow-y: auto; overscroll-behavior: contain; padding: 14px; }
-    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
-    h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-    .toolbar { display: flex; gap: 6px; }
+    html, body { height: 100%; margin: 0; background: #151514; color: #f7f9fb; font-family: "Inter", system-ui, -apple-system, sans-serif; font-size: 14px; line-height: 1.5; font-optical-sizing: auto; }
+    body { overflow-y: auto; overscroll-behavior: contain; padding: 16px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+    h1 { margin: 0; font-size: 16px; font-weight: 600; }
+    .toolbar { display: flex; gap: 8px; }
     .feeds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-    .pill { font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); }
-    .pill--ok { border-color: rgba(45,212,191,.35); color: #99f6e4; }
-    .pill--err { border-color: rgba(248,113,113,.45); color: #fecaca; background: rgba(248,113,113,.08); }
+    .pill { font-size: 12px; font-weight: 500; padding: 3px 9px; border-radius: 999px; border: 1px solid rgb(255 255 255 / 0.11); background: #1e1e1c; color: #b5b2ab; }
+    .pill--ok { border-color: rgb(74 222 128 / 0.35); color: #4ade80; }
+    .pill--err { border-color: rgb(248 113 113 / 0.45); color: #fca5a5; background: rgb(248 113 113 / 0.08); }
     .list { display: grid; gap: 10px; }
-    .card { border: 1px solid rgba(255,255,255,.11); border-radius: 10px; padding: 12px; background: #131a23; }
+    .card { border: 1px solid rgb(255 255 255 / 0.11); border-radius: 12px; padding: 14px; background: #1e1e1c; }
     .card__top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
-    .meta { font-size: 11px; color: #93a4b7; }
-    .sev { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; }
-    .sev--critical { background: rgba(239,68,68,.2); color: #fca5a5; }
-    .sev--high { background: rgba(246,130,31,.22); color: #fdba74; }
-    .sev--medium { background: rgba(234,179,8,.2); color: #fde047; }
-    .sev--low, .sev--info { background: rgba(148,163,184,.2); color: #cbd5e1; }
-    h2 { margin: 0 0 6px; font-size: 13px; line-height: 1.35; }
-    p { margin: 0 0 10px; font-size: 12px; color: #b7c5d3; line-height: 1.45; }
+    .meta { font-size: 12px; color: #b5b2ab; }
+    .sev { font-size: 12px; font-weight: 500; padding: 2px 7px; border-radius: 6px; text-transform: capitalize; }
+    .sev--critical { background: rgb(239 68 68 / 0.18); color: #fca5a5; }
+    .sev--high { background: rgb(246 130 31 / 0.2); color: #fdba74; }
+    .sev--medium { background: rgb(251 191 36 / 0.18); color: #fde047; }
+    .sev--low, .sev--info { background: rgb(255 255 255 / 0.07); color: #b5b2ab; }
+    h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 1.35; }
+    p { margin: 0 0 10px; font-size: 13px; color: #b5b2ab; line-height: 1.45; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-    .btn { font: 600 12px/1.2 inherit; padding: 6px 10px; border-radius: 7px; border: 1px solid rgba(255,255,255,.14); background: #1b2430; color: #eef3f8; cursor: pointer; text-decoration: none; }
-    .btn--primary { background: #f6821f; color: #1a0b00; border-color: #f6821f; }
-    .btn--ghost { background: transparent; color: #cbd5e1; }
+    .btn { font: 500 13px/1 inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid rgb(255 255 255 / 0.14); background: #111110; color: #f7f9fb; cursor: pointer; text-decoration: none; }
+    .btn:hover { background: rgb(255 255 255 / 0.08); }
+    .btn--primary { background: #f7f9fb; color: #151514; border-color: transparent; }
+    .btn--primary:hover { opacity: 0.88; background: #f7f9fb; }
+    .btn--ghost { background: transparent; color: #b5b2ab; }
     .btn:disabled { opacity: .5; cursor: default; }
-    .empty { border: 1px dashed rgba(255,255,255,.16); border-radius: 10px; padding: 16px; font-size: 12px; color: #b7c5d3; }
-    .empty--warn { border-color: rgba(248,113,113,.45); color: #fecaca; }
-    #status { margin: 0 0 8px; font-size: 11px; color: #93a4b7; min-height: 14px; }
+    .empty { border: 1px dashed rgb(255 255 255 / 0.16); border-radius: 12px; padding: 16px; font-size: 13px; color: #b5b2ab; }
+    .empty--warn { border-color: rgb(248 113 113 / 0.45); color: #fca5a5; }
+    #status { margin: 0 0 8px; font-size: 12px; color: #b5b2ab; min-height: 16px; }
   </style>
 </head>
 <body>
@@ -632,9 +636,11 @@ export function renderCloudflareAlertsBoardHtml(snapshot: CloudflareAlertsSnapsh
       <button type="button" id="refresh-btn" class="btn">Refresh</button>
     </div>
   </header>
-  <div class="feeds">${feedPills}</div>
-  <div id="status" role="status"></div>
-  <section class="list">${listBody}</section>
+  <main>
+    <div class="feeds">${feedPills}</div>
+    <div id="status" role="status"></div>
+    <section class="list">${listBody}</section>
+  </main>
   <script type="application/json" id="alerts-data">${jsonForScript(snapshot.items)}</script>
   <script nonce="${escapeHtml(nonce)}">${script}</script>
 </body>

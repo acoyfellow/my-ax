@@ -2,7 +2,6 @@
 // scripts/build-brand.mjs — generate brand assets from one source of truth.
 //
 // Inputs:
-//   public/static/fonts/mozilla-headline.woff2   (display face)
 //
 // Outputs (all under public/static/brand/, plus public/favicon.ico):
 //   wordmark.svg            — Master "my · ax" wordmark (used in <head> OG
@@ -51,21 +50,19 @@ fs.mkdirSync(BRAND, { recursive: true });
 // ─── Tokens ─────────────────────────────────────────────────────────────
 // Keep these in sync with src/styles/app.css @theme. If we ever bump the
 // brand orange or the bg color, edit it in both places.
-const BG = "#0a0a0a";
-const FG = "#e9e9ec";
-const FG_MUT = "#8b8b91";
+const BG = "#151514";
+const FG = "#f7f9fb";
+const FG_MUT = "#b5b2ab";
 const BRAND_ORANGE = "#f6821f";
 
-// Mozilla Headline as a data: URI so librsvg (which sharp uses) can rasterize
-// SVGs containing text without needing the font installed on the system.
 const fontData = fs.readFileSync(
-  path.join(FONTS, "mozilla-headline.woff2"),
+  path.join(FONTS, "inter-latin-wght.woff2"),
 ).toString("base64");
 const fontFace = `
 @font-face {
-  font-family: "Mozilla Headline";
+  font-family: "Inter";
   font-style: normal;
-  font-weight: 400;
+  font-weight: 100 900;
   src: url("data:font/woff2;base64,${fontData}") format("woff2");
 }
 `;
@@ -314,8 +311,8 @@ const ogSvg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
   <style>${fontFace}
     .og-word {
-      font-family: "Mozilla Headline", "Inter", system-ui, sans-serif;
-      font-weight: 400;
+      font-family: "Inter", system-ui, sans-serif;
+      font-weight: 500;
       font-size: 160px;
     }
     .og-sub {
@@ -333,7 +330,7 @@ const ogSvg = `<?xml version="1.0" encoding="UTF-8"?>
        Gaps tuned by eye to mirror the live UI rhythm where the dot reads
        as a punctuation-mark separator, not a divider. -->
   <text x="572" y="320" text-anchor="end" class="og-word" fill="${FG}">my</text>
-  <text x="600" y="300" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-weight="700" font-size="120" fill="${BRAND_ORANGE}">·</text>
+  <text x="600" y="300" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-weight="600" font-size="120" fill="${BRAND_ORANGE}">·</text>
   <text x="628" y="320" text-anchor="start" class="og-word" fill="${FG_MUT}">ax</text>
 
   <!-- Tagline, two lines, centered below the wordmark. -->

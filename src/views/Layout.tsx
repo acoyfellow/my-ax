@@ -80,8 +80,8 @@ function pwaManifest(origin: string) { return {
   display: "standalone",
   display_override: ["window-controls-overlay", "standalone", "minimal-ui"],
   orientation: "any",
-  background_color: "#0b1118",
-  theme_color: "#0b1118",
+  background_color: "#151514",
+  theme_color: "#151514",
   categories: ["productivity", "utilities"],
   launch_handler: { client_mode: "focus-existing" },
   protocol_handlers: [
@@ -116,7 +116,7 @@ function inlineManifest(origin: string) {
  *  This is the ONE place we accept synchronous JS in <head>: ~280 bytes
  *  minified, blocks paint for ~0.5ms, eliminates theme flicker on system
  *  mode reloads. Worth the trade. */
-const ANTI_FLASH_SCRIPT = `(function(){try{var h=document.documentElement;if(!h.classList.contains('dark')&&!h.classList.contains('light')){var d=window.matchMedia('(prefers-color-scheme: dark)').matches;h.classList.add(d?'dark':'light');}var m=document.querySelector('meta[name=theme-color]');if(m){m.content=h.classList.contains('light')?'#ffffff':'#0b1118';}}catch(e){}})();`;
+const ANTI_FLASH_SCRIPT = `(function(){try{var h=document.documentElement;if(!h.classList.contains('dark')&&!h.classList.contains('light')){var d=window.matchMedia('(prefers-color-scheme: dark)').matches;h.classList.add(d?'dark':'light');}var m=document.querySelector('meta[name=theme-color]');if(m){m.content=h.classList.contains('light')?'#f3f1ec':'#151514';}}catch(e){}})();`;
 
 /** Register the root-scope service worker and wire installed-app launch
  *  affordances. All of this is progressive enhancement: unsupported browsers
@@ -145,11 +145,8 @@ function htmlClassFor(theme: ThemePref): string {
  *  will rewrite it after class resolution, but we ship a sensible initial
  *  value so the OS status-bar tint is right on first paint. */
 function initialThemeColor(theme: ThemePref): string {
-  if (theme === "light") return "#ffffff";
-  // For dark + system we default to dark; the anti-flash JS will flip the
-  // meta when system resolves to light. The status-bar tint flicker (if
-  // any) is invisible compared to the page itself.
-  return "#0b1118";
+  if (theme === "light") return "#f3f1ec";
+  return "#151514";
 }
 
 export const Layout: FC<PropsWithChildren<LayoutProps>> = (props) => {
@@ -205,6 +202,7 @@ export const Layout: FC<PropsWithChildren<LayoutProps>> = (props) => {
             an unauthenticated browser will get the Access challenge before
             it can fetch any of these. That's fine; they only render once
             the user is in. */}
+        <link rel="preload" as="font" type="font/woff2" href="/static/fonts/inter-latin-wght.woff2" crossorigin="anonymous" />
         <link rel="icon" href={`/favicon.ico?v=${v}`} sizes="any" />
         <link
           rel="icon"

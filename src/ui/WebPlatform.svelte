@@ -133,7 +133,6 @@
     cursor: pointer;
     list-style: none;
     user-select: none;
-    transition: background 120ms;
   }
 
   .wp-summary::-webkit-details-marker { display: none; }
@@ -249,7 +248,6 @@
     font-size: 11.5px;
     font-weight: 500;
     cursor: pointer;
-    transition: border-color 120ms, background 120ms;
   }
 
   .wp-mini-btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--brand) 60%, var(--line)); background: var(--surface-2); }

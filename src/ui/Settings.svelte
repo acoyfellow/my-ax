@@ -173,7 +173,46 @@
     openDrawer(new CustomEvent("my-ax:settings-open", { detail: { section: "skills" } }));
   }
 
-  let lastSettingsSyncAt = 0;
+  const sectionSyncedAt: Record<string, number> = {};
+
+  function syncSectionData(section: SettingsSection, requestedRecipeName?: string | null) {
+    const now = Date.now();
+    const fresh = (key: string) => !requestedRecipeName && sectionSyncedAt[key] && now - sectionSyncedAt[key] < 3000;
+    if (section === "jobs" && !fresh("jobs")) {
+      sectionSyncedAt.jobs = now;
+      refreshJobs();
+    } else if (section === "artifacts" && !fresh("artifacts")) {
+      sectionSyncedAt.artifacts = now;
+      void refreshArtifacts();
+      void refreshDeskApp();
+    } else if (section === "computers" && !fresh("computers")) {
+      sectionSyncedAt.computers = now;
+      void refreshComputers();
+    } else if (section === "starters" && !fresh("starters")) {
+      sectionSyncedAt.starters = now;
+      void refreshStarters();
+    } else if (section === "recipes" && !fresh("recipes")) {
+      sectionSyncedAt.recipes = now;
+      void refreshRecipePreferences();
+      void refreshOwnerInstructions();
+      void refreshRecipes().then(async () => {
+        if (!requestedRecipeName) return;
+        const match = recipes.find((recipe) => recipe.name === requestedRecipeName);
+        if (!match) {
+          recipeStatusText = `Pending reusable tool ${requestedRecipeName} is not available yet. Try reopening review.`;
+          return;
+        }
+        await editRecipe(match);
+        await tick();
+        document.getElementById(`reusable-tool-${match.id}`)?.scrollIntoView({ block: "nearest" });
+      });
+    }
+  }
+
+  $effect(() => {
+    if (!open) return;
+    syncSectionData(activeSection);
+  });
 
   function openDrawer(event?: Event) {
     lastActiveElement = document.activeElement as HTMLElement | null;
@@ -193,28 +232,7 @@
     if (requestedSection === "skills") activeSection = "skills";
     mobileIndexOpen = false;
     open = true;
-    const now = Date.now();
-    if (requestedRecipeName || now - lastSettingsSyncAt >= 3000) {
-      lastSettingsSyncAt = now;
-      refreshJobs();
-      void refreshArtifacts();
-      void refreshComputers();
-      void refreshDeskApp();
-      void refreshStarters();
-      void refreshRecipePreferences();
-      void refreshOwnerInstructions();
-      void refreshRecipes().then(async () => {
-        if (!requestedRecipeName) return;
-        const match = recipes.find((recipe) => recipe.name === requestedRecipeName);
-        if (!match) {
-          recipeStatusText = `Pending reusable tool ${requestedRecipeName} is not available yet. Try reopening review.`;
-          return;
-        }
-        await editRecipe(match);
-        await tick();
-        document.getElementById(`reusable-tool-${match.id}`)?.scrollIntoView({ block: "nearest" });
-      });
-    }
+    syncSectionData(activeSection, requestedRecipeName);
     tick().then(() => {
       if (dialogEl && !dialogEl.open) dialogEl.showModal();
       dialogEl?.focus({ preventScroll: true });
@@ -1331,7 +1349,7 @@
             href="https://github.com/acoyfellow/my-ax"
             target="_blank"
             rel="noopener"
-            class="inline-flex min-h-6 items-center gap-1.5 text-[11.5px] text-fg-mut hover:text-fg transition-colors"
+            class="inline-flex min-h-6 items-center gap-1.5 text-xs text-fg-mut hover:text-fg"
           >
             <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.9 1.3 1.9 1.3 1.1 1.9 2.9 1.3 3.6 1 .1-.8.4-1.4.8-1.7-2.7-.3-5.5-1.3-5.5-6 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.7 1.7.2 2.9.1 3.2.8.9 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/>
@@ -1423,7 +1441,7 @@
                     <button
                       type="button"
                       onclick={() => chooseFromCatalog(m)}
-                      class="w-full text-left rounded-lg border border-line bg-bg-alt px-3 py-2 text-xs text-fg hover:border-brand/60 transition-colors"
+                      class="w-full text-left rounded-lg border border-line bg-bg-alt px-3 py-2 text-xs text-fg hover:border-brand/60"
                     >
                       {m.label && m.label !== m.id ? `${m.label} · ${m.id}` : m.id}
                     </button>
@@ -1695,7 +1713,7 @@
           <h3 class="settings-pane-title">Skills &amp; commands</h3>
           <p class="settings-pane-subtitle">Configure your <code>/</code> menu and reusable prompt skills.</p>
         </header>
-        <SkillsPanel request={skillsMode} />
+        <SkillsPanel request={skillsMode} active={open && activeSection === "skills"} />
       </div>
 
       <div class="settings-pane" hidden={activeSection !== "recipes"}>
@@ -1769,7 +1787,7 @@
           </summary>
           <div class="border-t border-line p-3.5 grid gap-2 sm:grid-cols-2">
             {#each recipeTemplates as template}
-              <button type="button" onclick={() => useRecipeTemplate(template)} class="rounded-lg border border-line bg-bg-alt/40 p-3 text-left hover:border-brand/60 transition-colors">
+              <button type="button" onclick={() => useRecipeTemplate(template)} class="rounded-lg border border-line bg-bg-alt/40 p-3 text-left hover:border-brand/60">
                 <strong class="text-sm text-fg">{template.title}</strong>
                 <p class="mt-1 text-xs leading-relaxed text-fg-mut">{template.description}</p>
                 <div class="mt-2 flex flex-wrap gap-1">
@@ -2021,10 +2039,10 @@
     height: min(760px, calc(100dvh - 48px));
     max-width: none;
     max-height: none;
-    border: 1px solid var(--s-border);
+    border: 0;
     border-radius: 20px;
     background: var(--s-canvas);
-    box-shadow: var(--s-shadow);
+    box-shadow: 0 0 0 1px var(--s-border), var(--s-shadow);
   }
 
   .settings-command:focus { outline: none; }
@@ -2127,9 +2145,8 @@
     padding: 0 8px 0 11px;
     color: var(--fg-mut);
     border: 1px solid var(--s-border);
-    border-radius: 10px;
+    border-radius: 9px;
     background: var(--s-card);
-    transition: border-color 120ms, box-shadow 120ms;
   }
 
   .settings-search:focus-within {
@@ -2164,7 +2181,7 @@
     border: 1px solid var(--s-border);
     border-radius: 6px;
     background: var(--s-canvas);
-    font-family: 'JetBrains Mono Variable', 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 10px;
     line-height: 1;
   }
@@ -2196,7 +2213,6 @@
     background: transparent;
     color: var(--fg-mut);
     cursor: pointer;
-    transition: color 120ms, background 120ms, border-color 120ms;
   }
 
   .settings-close:hover {
@@ -2240,10 +2256,8 @@
 
   .settings-nav-group__label {
     padding: 0 10px 6px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 500;
     color: var(--s-muted);
   }
 
@@ -2268,7 +2282,6 @@
     font-weight: 500;
     text-align: left;
     cursor: pointer;
-    transition: color 120ms, background 120ms;
   }
 
   .settings-nav-item:hover {
@@ -2286,7 +2299,6 @@
     display: inline-flex;
     flex: none;
     color: color-mix(in srgb, var(--fg-mut) 85%, transparent);
-    transition: color 120ms;
   }
 
   .settings-nav-item.is-active .settings-nav-icon { color: var(--brand); }
@@ -2432,10 +2444,8 @@
   .settings-group-label {
     margin: 0;
     padding-left: 2px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.055em;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 500;
     color: var(--s-muted);
   }
 
@@ -2480,7 +2490,6 @@
     font-size: 12.5px;
     font-weight: 500;
     cursor: pointer;
-    transition: color 120ms, background 120ms, box-shadow 120ms, border-color 120ms;
   }
 
   .settings-segmented__btn:hover { color: var(--fg); }
@@ -2501,8 +2510,7 @@
     border-radius: 9px;
     background: var(--s-track);
     color: var(--fg);
-    font-size: 13.5px;
-    transition: border-color 120ms, box-shadow 120ms;
+    font-size: 14px;
   }
 
   select.settings-field {
@@ -2530,7 +2538,6 @@
     color: var(--fg);
     font-size: 13.5px;
     resize: vertical;
-    transition: border-color 120ms, box-shadow 120ms;
   }
 
   .settings-textarea:focus {
@@ -2586,7 +2593,6 @@
     cursor: pointer;
     list-style: none;
     user-select: none;
-    transition: background 120ms;
   }
 
   .settings-inner-summary::-webkit-details-marker,
@@ -2637,7 +2643,6 @@
     border: 1px solid var(--s-border);
     border-radius: 10px;
     background: var(--s-canvas);
-    transition: border-color 120ms, background 120ms;
   }
 
   .settings-radio-card.is-selected {
@@ -2694,7 +2699,6 @@
     font-weight: 500;
     line-height: 1;
     cursor: pointer;
-    transition: border-color 120ms, color 120ms, background 120ms;
   }
 
   :global(.settings-command .job-action-button:hover) { background: var(--surface-2); }

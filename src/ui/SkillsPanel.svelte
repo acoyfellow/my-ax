@@ -1,13 +1,14 @@
 <script lang="ts">
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
-  import { onMount, untrack } from "svelte";
+  import { untrack } from "svelte";
   type Skill = { id: string; name: string; description: string; instructions: string; allowedTools: string[]; updatedAt: string };
 
   type Draft = { id: string | null; name: string; description: string; instructions: string; allowedTools: string };
 
-  type Props = { request: { mode: "new" | "save" | "list"; sessionId: string | null; nonce: number } };
+  type Props = { request: { mode: "new" | "save" | "list"; sessionId: string | null; nonce: number }; active?: boolean };
 
-  let { request }: Props = $props();
+  let { request, active = true }: Props = $props();
+  let loadedOnce = false;
 
   let skills = $state<Skill[]>([]);
   let enabled = $state(true);
@@ -61,7 +62,11 @@
     });
   });
 
-  onMount(() => { void load(); });
+  $effect(() => {
+    if (!active || loadedOnce) return;
+    loadedOnce = true;
+    untrack(() => { void load(); });
+  });
 
   async function save() {
     if (!draft) return;
@@ -112,8 +117,8 @@
   <div class="flex items-center justify-between gap-2 mb-2">
     <span class="block text-[13.5px] font-medium text-fg">Skills</span>
     <div class="flex items-center gap-2">
-      <label class="inline-flex min-h-[32px] items-center rounded-lg border border-line bg-bg-alt px-2.5 text-xs font-medium text-fg-mut hover:text-fg hover:bg-surface-2 cursor-pointer transition-colors">Import .md<input type="file" accept=".md,text/markdown" class="hidden" onchange={importMarkdown} /></label>
-      <button type="button" class="inline-flex min-h-[32px] items-center rounded-lg border border-line bg-bg-alt px-3 text-xs font-medium text-fg hover:border-brand/60 hover:bg-surface-2 transition-colors" onclick={() => (draft = emptyDraft())} data-testid="skill-new">New skill</button>
+      <label class="inline-flex min-h-[32px] items-center rounded-lg border border-line bg-bg-alt px-2.5 text-xs font-medium text-fg-mut hover:text-fg hover:bg-surface-2 cursor-pointer">Import .md<input type="file" accept=".md,text/markdown" class="hidden" onchange={importMarkdown} /></label>
+      <button type="button" class="inline-flex min-h-[32px] items-center rounded-lg border border-line bg-bg-alt px-3 text-xs font-medium text-fg hover:border-brand/60 hover:bg-surface-2" onclick={() => (draft = emptyDraft())} data-testid="skill-new">New skill</button>
     </div>
   </div>
   <p class="mb-3 text-xs text-fg-mut">Saved instructions. Call with <code>/name</code>.</p>
