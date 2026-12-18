@@ -58,9 +58,25 @@ function extractEntryText(entry: Record<string, unknown>, role: "user" | "assist
   return sanitizePredictionContext(raw);
 }
 
+export function extractPredictionText(raw: unknown): string {
+  if (typeof raw === "string") return raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  if (!raw || typeof raw !== "object") return "";
+  const rec = raw as {
+    response?: unknown;
+    text?: unknown;
+    choices?: ReadonlyArray<{ message?: { content?: unknown }; text?: unknown }>;
+  };
+  if (typeof rec.response === "string") return rec.response.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const choiceContent = rec.choices?.[0]?.message?.content ?? rec.choices?.[0]?.text;
+  if (typeof choiceContent === "string") return choiceContent.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  if (typeof rec.text === "string") return rec.text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  return "";
+}
+
 export function cleanPrediction(raw: unknown, style?: ReplyStyle | "default"): string {
-  if (typeof raw !== "string") return "";
-  const text = raw.trim().replace(/^["`]+|["`]+$/g, "").replace(/`/g, "").replace(/\s+/g, " ");
+  const extracted = extractPredictionText(raw);
+  if (!extracted) return "";
+  const text = extracted.replace(/^["`]+|["`]+$/g, "").replace(/`/g, "").replace(/\s+/g, " ").trim();
   if (text.length > 90 || text.length < 9 || sensitiveOutput.test(text) || consequential.test(text)) return "";
   if (/\b(authorized|proceed|agreed|buy|release it|start it|accepted)\b/i.test(text)) return "";
   if (style === "next-step") {

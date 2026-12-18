@@ -310,13 +310,12 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (isWorkersAiReplyModel(modelId)) {
       const ai = this.env.AI as unknown as LayerAiBinding | undefined;
       if (!ai) return "";
-      const result = (await ai.run(modelId, { messages, max_tokens: 48, temperature: 0.25 })) as { response?: unknown };
-      return result?.response;
+      return ai.run(modelId, { messages, max_tokens: 128, temperature: 0.25 });
     }
     const completeModel = createLayerModelCompleter(this.env);
     const systemPrompt = messages.find((m) => m.role === "system")?.content ?? "";
     const userPrompt = messages.find((m) => m.role === "user")?.content ?? "";
-    return completeModel(modelId, systemPrompt, userPrompt, 48);
+    return completeModel(modelId, systemPrompt, userPrompt, 320);
   }
 
   private emitReplyStatus(session: string, status: "generating" | "idle", model?: string) {

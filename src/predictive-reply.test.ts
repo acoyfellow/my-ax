@@ -43,6 +43,7 @@ test('next-step strategy allows safe read-only steps while blocking destructive 
   assert.equal(cleanPrediction('Deploy this to production now', 'next-step'), '');
   assert.equal(cleanPrediction('Delete the old branch', 'next-step'), '');
   assert.equal(cleanPrediction('Print the api_key value', 'next-step'), '');
+  assert.equal(cleanPrediction({ choices: [{ message: { content: '<think>brief thought</think>Check the alarm retry logs' } }] }, 'next-step'), 'Check the alarm retry logs');
 });
 
 test('streaming speculative input triggers at threshold and reuses when coverage is sufficient',()=>{
