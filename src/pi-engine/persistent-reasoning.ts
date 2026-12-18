@@ -162,6 +162,13 @@ export function ensureClockTool(tools: unknown): Record<string, unknown>[] {
   return hasClock ? [...list] : [...list, { type: "clock" }];
 }
 
+export function stripClockTool(tools: unknown): Record<string, unknown>[] {
+  const list = Array.isArray(tools)
+    ? tools.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
+    : [];
+  return list.filter((entry) => entry.type !== "clock");
+}
+
 export function persistentRenewalItem(): PersistentOutputItem {
   return {
     type: "configuration_update",
@@ -425,7 +432,6 @@ export function buildPersistentReasoningPayload(input: {
     : [...existingInclude, "reasoning.encrypted_content"];
 
   delete nextParams.reasoning;
-  nextParams.tools = ensureClockTool(nextParams.tools);
 
   const rawInput = Array.isArray(nextParams.input) ? nextParams.input : [];
   const filteredInput = rawInput.filter((item) => !isEffortConfigurationUpdate(item));
@@ -460,6 +466,7 @@ export function buildPersistentReasoningPayload(input: {
 
   const rebuiltInput: unknown[] = [];
   let mode: "standard" | "persistent" | undefined = nextParams.previous_response_id ? "standard" : undefined;
+  let hasStandardSegment = mode === "standard";
   function activate() {
     if (!mode) nextParams.reasoning = persistentRenewalItem().reasoning;
     else if (mode === "standard") rebuiltInput.push(persistentRenewalItem());
@@ -502,6 +509,7 @@ export function buildPersistentReasoningPayload(input: {
           rebuiltInput.push({type: "configuration_update", reasoning: {effort: ordinalMsg?.providerThinkingLevel ?? "medium"}});
         }
         mode = "standard";
+        hasStandardSegment = true;
         rebuiltInput.push(...run);
       }
       continue;
@@ -509,7 +517,10 @@ export function buildPersistentReasoningPayload(input: {
 
     if (isPersistentRenewalItem(item)) mode = "persistent";
     if (isToolResultItem(item)) {
-      mode ??= "standard";
+      if (!mode) {
+        mode = "standard";
+        hasStandardSegment = true;
+      }
       const toolItem = { ...(item as Record<string, unknown>) };
       if (typeof toolItem.call_id === "string") {
         const [splitCallId] = toolItem.call_id.split("|");
@@ -528,6 +539,14 @@ export function buildPersistentReasoningPayload(input: {
   }
 
   activate();
+  const topLevelPersistent = Boolean(
+    nextParams.reasoning &&
+    typeof nextParams.reasoning === "object" &&
+    (nextParams.reasoning as { experimental?: { persistent?: unknown } }).experimental?.persistent,
+  );
+  nextParams.tools = topLevelPersistent && !hasStandardSegment
+    ? ensureClockTool(nextParams.tools)
+    : stripClockTool(nextParams.tools);
   let lastNonSystem: unknown = undefined;
   for (let idx = rebuiltInput.length - 1; idx >= 0; idx -= 1) {
     if (!isSystemOrToolDeclarationItem(rebuiltInput[idx]) && !isPersistentRenewalItem(rebuiltInput[idx])) {

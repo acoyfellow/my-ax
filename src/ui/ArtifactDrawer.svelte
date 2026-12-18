@@ -193,7 +193,9 @@
 
   function persistPanelLayout() {
     try {
-      localStorage.setItem(ARTIFACT_PANEL_LAYOUT_KEY, JSON.stringify({ open, width, maximized }));
+      const serialized = JSON.stringify({ open, width, maximized });
+      if (localStorage.getItem(ARTIFACT_PANEL_LAYOUT_KEY) === serialized) return;
+      localStorage.setItem(ARTIFACT_PANEL_LAYOUT_KEY, serialized);
     } catch {}
   }
 
