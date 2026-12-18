@@ -18,14 +18,47 @@ import {
 } from "../model-layers";
 import { generateText } from "ai";
 import { CLEF_2_MODEL, CLEF_FLASH_MODEL, runClefModel } from "../clef-model";
-import { resolveMyAxModel } from "../llm";
+import { gatewayConfig, resolveMyAxModel } from "../llm";
+import { googleGatewayBaseUrl, googleGatewayHeaders } from "./gateway-models";
 import type { Env } from "../types";
 import { NarrationThrottle } from "../voice-narration";
 import type { ViewEvent } from "./view-events";
 
 export function createLayerModelCompleter(env: Env): LayerModelCompleter {
   return async (modelId, systemPrompt, userPrompt, maxTokens) => {
-    const { model } = resolveMyAxModel(env, modelId);
+    const { model, meta } = resolveMyAxModel(env, modelId);
+    if (meta.route === "gateway-google") {
+      const gw = gatewayConfig(env);
+      const upstream = meta.upstreamId ?? modelId;
+      const url = `${googleGatewayBaseUrl(gw.baseURL)}/models/${encodeURIComponent(upstream)}:generateContent`;
+      const headers = {
+        ...googleGatewayHeaders(gw.headers),
+        "content-type": "application/json",
+      };
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            maxOutputTokens: Math.max(64, maxTokens),
+            temperature: 0.25,
+            thinkingConfig: { thinkingBudget: 0 },
+          },
+        }),
+      });
+      if (!res.ok) return "";
+      const json = (await res.json().catch(() => null)) as {
+        candidates?: ReadonlyArray<{ content?: { parts?: ReadonlyArray<{ text?: unknown; thought?: unknown }> } }>;
+      } | null;
+      const parts = json?.candidates?.[0]?.content?.parts ?? [];
+      return parts
+        .filter((p) => p && p.thought !== true && typeof p.text === "string")
+        .map((p) => p.text as string)
+        .join(" ")
+        .trim();
+    }
     const result = await generateText({
       model,
       system: systemPrompt,

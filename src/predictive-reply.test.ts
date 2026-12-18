@@ -1,9 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  cachedReplyMatches,
   cleanPrediction,
   DEFAULT_PREDICTIVE_REPLY_MODEL,
   isWorkersAiReplyModel,
+  latestEntryAnchor,
   PREDICTIVE_REPLY_MODELS,
   predictionInput,
   resolveReplyModel,
@@ -77,4 +79,25 @@ test('replyModel, replyStyle, and replyTiming settings sanitize cleanly',()=>{
   assert.equal(bad.replyStyle, undefined);
   assert.equal(bad.replyModel, undefined);
   assert.equal(bad.replyTiming, undefined);
+});
+
+test('supports arrival generation for empty default chats, old compacted chats, trailing system entries, and backwards-compatible KV cache',()=>{
+  const empty = predictionInput([], { allowEmpty: true, chatTitle: 'Workers Alerts' });
+  assert.ok(empty);
+  assert.equal(empty.id, -1);
+  assert.ok(JSON.stringify(empty).includes('Workers Alerts'));
+
+  const compactedOld = [
+    { kind: 'pi.compaction', id: 10, summary: 'Discussed D1 migrations and worker deploys.' },
+    { kind: 'pi.assistant', id: 11, model: [{ role: 'assistant', content: 'Migration 0059 applied cleanly.' }] },
+    { kind: 'pi.system', id: 12, text: 'Child chat finished.' },
+  ];
+  const oldInput = predictionInput(compactedOld, { allowEmpty: true });
+  assert.ok(oldInput);
+  assert.equal(oldInput.id, 12);
+  assert.equal(latestEntryAnchor(compactedOld), 12);
+
+  assert.equal(cachedReplyMatches({ entry: 12, text: 'Which table changed?' }, 12, DEFAULT_PREDICTIVE_REPLY_MODEL, 'default'), true);
+  assert.equal(cachedReplyMatches({ entry: 12, text: 'Which table changed?' }, 12, 'gemini-4-hydrogen', 'default'), false);
+  assert.equal(cachedReplyMatches({ entry: 12, text: 'Check logs', model: 'gemini-4-hydrogen', style: 'next-step' }, 12, 'gemini-4-hydrogen', 'next-step'), true);
 });

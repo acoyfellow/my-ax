@@ -8,12 +8,15 @@ import { createRegistry, Harness, type EntryRecord } from "@earendil-works/pi-du
 import { Agent, type Connection, type WSMessage } from "agents-pi";
 import type { ConversationWatch, Report } from "@earendil-works/pi-durable";
 import {
+  cachedReplyMatches,
   cleanPrediction,
   isWorkersAiReplyModel,
+  latestEntryAnchor,
   predictionInput,
   resolveReplyModel,
   shouldReuseSpeculativeReply,
   streamingPredictionInput,
+  type CachedReplyDraft,
 } from "../predictive-reply";
 import { exchangeInput, intentDraft } from "../reply-intent";
 import { CLEF_MODEL, runClefModel } from "../clef-model";
@@ -289,7 +292,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return this.publishing;
   }
 
-  private lastPredictionId = -1;
+  private inFlightPredictionKey = "";
   private speculativeRunKey = "";
   private speculativeReply: { runKey: string; text: string; sourceChars: number; model: string; style: string } | null = null;
 
@@ -349,16 +352,30 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
   }
 
-  private async generateReplyDraft(view: WatchedView) {
+  private async generateReplyDraft(view: WatchedView, options: { allowEmpty?: boolean } = {}) {
     const session = this.state?.chatId;
     const settings = this.readAgentSettings();
     const style = settings.replyStyle ?? "default";
     if (!session || style === "off" || style === "semantic" || ![...this.getConnections()].length) return;
     if (liveDoc(view).runFailure || inboxLength(view)) return;
-    const input = predictionInput(view.entries, { style });
-    if (!input || input.id === this.lastPredictionId) return;
-    this.lastPredictionId = input.id;
     const modelId = resolveReplyModel(settings.replyModel);
+    const anchorId = latestEntryAnchor(view.entries);
+    const cached = this.ctx.storage.kv.get<CachedReplyDraft>("last-reply-draft");
+    if (cachedReplyMatches(cached, anchorId, modelId, style)) {
+      this.broadcast(JSON.stringify({ type: "pi_reply_draft", session, entry: cached!.entry, text: cached!.text, model: modelId, style }));
+      return;
+    }
+
+    const input = predictionInput(view.entries, {
+      style,
+      allowEmpty: options.allowEmpty === true,
+      chatTitle: this.state?.chatId ? undefined : null,
+    });
+    if (!input) return;
+
+    const flightKey = `${input.id}:${modelId}:${style}`;
+    if (this.inFlightPredictionKey === flightKey) return;
+    this.inFlightPredictionKey = flightKey;
 
     const spec = this.speculativeReply;
     this.speculativeReply = null;
@@ -369,6 +386,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       spec.model === modelId &&
       shouldReuseSpeculativeReply(spec.sourceChars, input.answerChars)
     ) {
+      this.inFlightPredictionKey = "";
       this.ctx.storage.kv.put("last-reply-draft", { entry: input.id, text: spec.text, model: modelId, style });
       this.broadcast(JSON.stringify({ type: "pi_reply_draft", session, entry: input.id, text: spec.text, model: modelId, style, speculative: true }));
       return;
@@ -381,18 +399,19 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       const text = cleanPrediction(raw, style);
       if (!text || Date.now() - started > 8000 || (this.readAgentSettings().replyStyle ?? "default") !== style) return;
       if (resolveReplyModel(this.readAgentSettings().replyModel) !== modelId) return;
-      if (this.watchedView?.entries.at(-1)?.id !== input.id || liveDoc(this.watchedView).run) return;
+      if (!this.watchedView || latestEntryAnchor(this.watchedView.entries) !== input.id || liveDoc(this.watchedView).run) return;
       this.ctx.storage.kv.put("last-reply-draft", { entry: input.id, text, model: modelId, style });
       this.broadcast(JSON.stringify({ type: "pi_reply_draft", session, entry: input.id, text, model: modelId, style }));
     } finally {
+      if (this.inFlightPredictionKey === flightKey) this.inFlightPredictionKey = "";
       this.emitReplyStatus(session, "idle", modelId);
     }
   }
 
   private lastIntentAt = 0;
 
-  private async offerReply(view: WatchedView) {
-    if (this.readAgentSettings().replyStyle !== "semantic") return this.generateReplyDraft(view);
+  private async offerReply(view: WatchedView, options: { allowEmpty?: boolean } = {}) {
+    if (this.readAgentSettings().replyStyle !== "semantic") return this.generateReplyDraft(view, options);
     const session = this.state?.chatId;
     const ai = this.env.AI as unknown as LayerAiBinding | undefined;
     if (!session || !ai || this.readAgentSettings().replyStyle !== "semantic" || ![...this.getConnections()].length) return;
@@ -467,15 +486,15 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     connection.send(JSON.stringify({ type: "pi_snapshot", view }));
     if (!view.busy) {
       const session = this.state?.chatId;
-      const latestId = view.entries.reduce<number>((max, entry) => {
-        const id = (entry as { id?: unknown })?.id;
-        return typeof id === "number" ? Math.max(max, id) : max;
-      }, -1);
-      const cached = this.ctx.storage.kv.get<{ entry: number; text: string }>("last-reply-draft");
-      if (session && cached && cached.entry === latestId && cached.text) {
-        connection.send(JSON.stringify({ type: "pi_reply_draft", session, entry: cached.entry, text: cached.text }));
-      } else if (this.watchedView) {
-        this.ctx.waitUntil(this.offerReply(this.watchedView).catch(() => undefined));
+      const settings = this.readAgentSettings();
+      const style = settings.replyStyle ?? "default";
+      const modelId = resolveReplyModel(settings.replyModel);
+      const anchorId = this.watchedView ? latestEntryAnchor(this.watchedView.entries) : latestEntryAnchor(view.entries as unknown as Record<string, unknown>[]);
+      const cached = this.ctx.storage.kv.get<CachedReplyDraft>("last-reply-draft");
+      if (session && style !== "off" && cachedReplyMatches(cached, anchorId, modelId, style)) {
+        connection.send(JSON.stringify({ type: "pi_reply_draft", session, entry: cached!.entry, text: cached!.text, model: modelId, style }));
+      } else if (this.watchedView && style !== "off") {
+        this.ctx.waitUntil(this.offerReply(this.watchedView, { allowEmpty: true }).catch(() => undefined));
       }
     }
   }
@@ -928,14 +947,14 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       prev.replyModel !== merged.replyModel ||
       prev.replyTiming !== merged.replyTiming;
     if (replyChanged) {
-      this.lastPredictionId = -1;
+      this.inFlightPredictionKey = "";
       this.speculativeReply = null;
       this.speculativeRunKey = "";
       this.ctx.storage.kv.delete("last-reply-draft");
       const session = this.state?.chatId;
       if (session) this.broadcast(JSON.stringify({ type: "pi_reply_clear", session }));
       if (this.watchedView && !liveDoc(this.watchedView).run && merged.replyStyle !== "off") {
-        this.ctx.waitUntil(this.offerReply(this.watchedView).catch(() => undefined));
+        this.ctx.waitUntil(this.offerReply(this.watchedView, { allowEmpty: true }).catch(() => undefined));
       }
     }
     return merged;

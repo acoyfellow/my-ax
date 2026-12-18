@@ -1387,16 +1387,17 @@
   let dismissedReply = $state("");
   function rememberSuggestion(session: string, entry: number, text: string) {
     if (!text || !Number.isSafeInteger(entry) || session === "unknown" || dismissedReply === replyKey) return;
+    if (semanticReply?.session === session && semanticReply.entry === entry && semanticReply.text === text) return;
     semanticReply = {session,entry,text};
     try { sessionStorage.setItem("ax-reply:" + session, JSON.stringify({entry,text,expires:Date.now()+3600000})); } catch {}
   }
   function restoreSuggestion(session: string, entry: number) {
-    if (session === "unknown" || entry < 0 || composerText) return;
+    if (session === "unknown" || composerText) return;
     if (semanticReply?.session === session && semanticReply.entry === entry) return;
     try {
       const item = JSON.parse(sessionStorage.getItem("ax-reply:" + session) || "null");
       if (item?.entry !== entry || item.expires <= Date.now()) return;
-      const text = cleanPrediction(item.text);
+      const text = cleanPrediction(item.text, agentSettings?.replyStyle);
       if (text) semanticReply = {session,entry,text};
     } catch {}
   }
