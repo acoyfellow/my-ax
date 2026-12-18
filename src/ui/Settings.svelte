@@ -63,6 +63,7 @@
   let computers = $state<ComputerSummary[]>([]);
   let computersLoading = $state(false);
   let computerStatus = $state("");
+  let expandedComputerId = $state<string | null>(null);
   let lastActiveElement: HTMLElement | null = null;
   let mobileIndexOpen = $state(false);
   let modelSearchExpanded = $state(false);
@@ -1609,23 +1610,32 @@
         {:else}
           <div class="computer-list grid gap-3">
             {#each computers as computer (computer.computer_id)}
-              <section class="overflow-hidden rounded-xl border border-line bg-bg">
-                <div class="flex flex-wrap items-center gap-2 p-3.5">
+              {@const menuOpen = expandedComputerId === computer.computer_id}
+              <section class="overflow-hidden rounded-xl border border-line bg-bg" data-computer-card={computer.computer_id}>
+                <div class="flex items-center justify-between gap-3 p-3.5">
                   <div class="min-w-0 flex-1">
                     <strong class="block truncate text-sm text-fg" title={computer.title || computer.computer_id}>{computer.title || computer.computer_id}</strong>
-                    <span class="block text-xs text-fg-mut">{computer.backup_id ? "Saved snapshot" : "No snapshot"} · Status unknown</span>
-                    <span class="block text-xs text-fg-mut">Updated {computer.updated_at}</span>
+                    <span class="block truncate text-xs text-fg-mut">{computer.backup_id ? "Saved snapshot" : "No snapshot"} · Status unknown</span>
+                    <span class="block truncate text-xs text-fg-mut">Updated {computer.updated_at}</span>
                   </div>
-                  <button type="button" aria-label={"Open " + (computer.title || computer.computer_id)} class="job-action-button" onclick={() => window.open("/api/computers/" + encodeURIComponent(computer.computer_id) + "/screen/", "_blank", "noopener,noreferrer")}>Open</button>
-                  <details>
-                    <summary class="job-action-button cursor-pointer" aria-label={"More actions for " + (computer.title || computer.computer_id)}>•••</summary>
-                    <div class="flex flex-wrap gap-2 py-2">
-                      <button type="button" class="job-action-button" onclick={() => snapshotComputer(computer)}>Save files</button>
-                      <button type="button" class="job-action-button" onclick={() => renameComputer(computer)}>Rename</button>
-                      <button type="button" class="job-action-button text-red-500" onclick={() => deleteComputer(computer)}>Delete</button>
-                    </div>
-                  </details>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <button type="button" aria-label={"Open " + (computer.title || computer.computer_id)} class="job-action-button" onclick={() => window.open("/api/computers/" + encodeURIComponent(computer.computer_id) + "/screen/", "_blank", "noopener,noreferrer")}>Open</button>
+                    <button
+                      type="button"
+                      class="job-action-button"
+                      aria-label={"More actions for " + (computer.title || computer.computer_id)}
+                      aria-expanded={menuOpen}
+                      onclick={() => (expandedComputerId = menuOpen ? null : computer.computer_id)}
+                    >•••</button>
+                  </div>
                 </div>
+                {#if menuOpen}
+                  <div class="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-bg-sub/40 px-3.5 py-2.5" data-computer-actions={computer.computer_id}>
+                    <button type="button" class="job-action-button" onclick={() => snapshotComputer(computer)}>Save files</button>
+                    <button type="button" class="job-action-button" onclick={() => renameComputer(computer)}>Rename</button>
+                    <button type="button" class="job-action-button text-red-500" onclick={() => deleteComputer(computer)}>Delete</button>
+                  </div>
+                {/if}
               </section>
             {/each}
           </div>
