@@ -1,3 +1,4 @@
+import { isKnownReplyModel, type ReplyStyle, type ReplyTiming } from "./predictive-reply";
 import { sanitizeLayerIds } from "./model-layers";
 import { resolvePiModelChoice } from "./pi-engine/gateway-models";
 import { isPersistentReasoningActive } from "./pi-engine/persistent-reasoning";
@@ -16,7 +17,9 @@ export type AgentSettings = {
   layers: string[] | null;
   instructions: string | null;
   showMetrics: boolean;
-  replyStyle?: "short" | "off" | "semantic";
+  replyStyle?: ReplyStyle;
+  replyModel?: string | null;
+  replyTiming?: ReplyTiming;
   context: ContextPolicySettings;
   classifier: CustomClassifierConfig;
 };
@@ -53,6 +56,13 @@ function sanitizeModel(raw: unknown): string | null {
   return resolvePiModelChoice(raw) ? raw : null;
 }
 
+function sanitizeReplyModel(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  if (isKnownReplyModel(trimmed) || resolvePiModelChoice(trimmed)) return trimmed;
+  return null;
+}
+
 function sanitizeInstructions(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -69,7 +79,11 @@ export function sanitizeAgentSettings(raw: unknown): AgentSettings {
     layers: Array.isArray(source.layers) ? sanitizeLayerIds(source.layers) : null,
     instructions: sanitizeInstructions(source.instructions),
     showMetrics: source.showMetrics === true,
-    ...(source.replyStyle === "semantic" || source.replyStyle === "short" || source.replyStyle === "off" ? { replyStyle: source.replyStyle } : {}),
+    ...(source.replyStyle === "semantic" || source.replyStyle === "short" || source.replyStyle === "next-step" || source.replyStyle === "off"
+      ? { replyStyle: source.replyStyle }
+      : {}),
+    ...(sanitizeReplyModel(source.replyModel) ? { replyModel: sanitizeReplyModel(source.replyModel) } : {}),
+    ...(source.replyTiming === "streaming" || source.replyTiming === "after-turn" ? { replyTiming: source.replyTiming } : {}),
     context: sanitizeContextPolicy(source.context),
     classifier: sanitizeCustomClassifierConfig(source.classifier),
   };
@@ -84,6 +98,8 @@ export function hasAgentOverrides(settings: AgentSettings): boolean {
     settings.instructions !== null ||
     settings.showMetrics ||
     settings.replyStyle !== undefined ||
+    Boolean(settings.replyModel) ||
+    settings.replyTiming !== undefined ||
     hasContextOverrides(settings.context) ||
     hasClassifierOverrides(settings.classifier)
   );

@@ -7,7 +7,14 @@ import { applySessionEvent } from "../fsm/session-status";
 import { createRegistry, Harness, type EntryRecord } from "@earendil-works/pi-durable";
 import { Agent, type Connection, type WSMessage } from "agents-pi";
 import type { ConversationWatch, Report } from "@earendil-works/pi-durable";
-import { cleanPrediction, predictionInput } from "../predictive-reply";
+import {
+  cleanPrediction,
+  isWorkersAiReplyModel,
+  predictionInput,
+  resolveReplyModel,
+  shouldReuseSpeculativeReply,
+  streamingPredictionInput,
+} from "../predictive-reply";
 import { exchangeInput, intentDraft } from "../reply-intent";
 import { CLEF_MODEL, runClefModel } from "../clef-model";
 import { agentModel, inboxLength, isCompacting, liveDoc, viewEvents, type ViewEvent, type WatchedView } from "./view-events";
@@ -283,23 +290,104 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   private lastPredictionId = -1;
+  private speculativeRunKey = "";
+  private speculativeReply: { runKey: string; text: string; sourceChars: number; model: string; style: string } | null = null;
+
+  private streamingAssistantText(view: WatchedView): string {
+    const content = liveDoc(view).generation?.message?.content;
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    return content
+      .filter((part: { type?: unknown; text?: unknown }) => part?.type === "text" && typeof part.text === "string")
+      .map((part: { text: string }) => part.text)
+      .join(" ");
+  }
+
+  private async runReplyPredictionModel(
+    modelId: string,
+    messages: ReadonlyArray<{ role: string; content: string }>,
+  ): Promise<unknown> {
+    if (isWorkersAiReplyModel(modelId)) {
+      const ai = this.env.AI as unknown as LayerAiBinding | undefined;
+      if (!ai) return "";
+      const result = (await ai.run(modelId, { messages, max_tokens: 48, temperature: 0.25 })) as { response?: unknown };
+      return result?.response;
+    }
+    const completeModel = createLayerModelCompleter(this.env);
+    const systemPrompt = messages.find((m) => m.role === "system")?.content ?? "";
+    const userPrompt = messages.find((m) => m.role === "user")?.content ?? "";
+    return completeModel(modelId, systemPrompt, userPrompt, 48);
+  }
+
+  private emitReplyStatus(session: string, status: "generating" | "idle", model?: string) {
+    this.broadcast(JSON.stringify({ type: "pi_reply_status", session, status, ...(model ? { model } : {}) }));
+  }
+
+  private async maybeSpeculateReply(view: WatchedView) {
+    const session = this.state?.chatId;
+    const settings = this.readAgentSettings();
+    const style = settings.replyStyle ?? "default";
+    if (!session || style === "off" || style === "semantic" || settings.replyTiming === "after-turn") return;
+    if (![...this.getConnections()].length || inboxLength(view)) return;
+    const run = liveDoc(view).run;
+    if (!run) return;
+    const runKey = typeof run === "object" && run && "id" in run ? String((run as { id?: unknown }).id ?? "live") : String(run);
+    if (this.speculativeRunKey === runKey) return;
+    const liveText = this.streamingAssistantText(view);
+    const input = streamingPredictionInput(view.entries, liveText, { style });
+    if (!input) return;
+    this.speculativeRunKey = runKey;
+    const modelId = resolveReplyModel(settings.replyModel);
+    const started = Date.now();
+    try {
+      const raw = await this.runReplyPredictionModel(modelId, input.messages);
+      const text = cleanPrediction(raw, style);
+      if (!text || Date.now() - started > 8000) return;
+      if ((this.readAgentSettings().replyStyle ?? "default") !== style) return;
+      if (resolveReplyModel(this.readAgentSettings().replyModel) !== modelId) return;
+      this.speculativeReply = { runKey, text, sourceChars: input.sourceChars, model: modelId, style };
+    } catch {
+    }
+  }
 
   private async generateReplyDraft(view: WatchedView) {
     const session = this.state?.chatId;
-    const ai = this.env.AI as unknown as LayerAiBinding | undefined;
-    const style = this.readAgentSettings().replyStyle;
-    if (!session || !ai || style === "off" || style === "semantic" || ![...this.getConnections()].length) return;
+    const settings = this.readAgentSettings();
+    const style = settings.replyStyle ?? "default";
+    if (!session || style === "off" || style === "semantic" || ![...this.getConnections()].length) return;
     if (liveDoc(view).runFailure || inboxLength(view)) return;
-    const input = predictionInput(view.entries, style === "short");
+    const input = predictionInput(view.entries, { style });
     if (!input || input.id === this.lastPredictionId) return;
     this.lastPredictionId = input.id;
+    const modelId = resolveReplyModel(settings.replyModel);
+
+    const spec = this.speculativeReply;
+    this.speculativeReply = null;
+    this.speculativeRunKey = "";
+    if (
+      spec &&
+      spec.style === style &&
+      spec.model === modelId &&
+      shouldReuseSpeculativeReply(spec.sourceChars, input.answerChars)
+    ) {
+      this.ctx.storage.kv.put("last-reply-draft", { entry: input.id, text: spec.text, model: modelId, style });
+      this.broadcast(JSON.stringify({ type: "pi_reply_draft", session, entry: input.id, text: spec.text, model: modelId, style, speculative: true }));
+      return;
+    }
+
     const started = Date.now();
-    const result = await ai.run("@cf/meta/llama-3.1-8b-instruct-fast", { messages: input.messages, max_tokens: 48, temperature: 0.25 }) as {response?:unknown};
-    const text = cleanPrediction(result?.response);
-    if (!text || Date.now() - started > 8000 || this.readAgentSettings().replyStyle !== style) return;
-    if (this.watchedView?.entries.at(-1)?.id !== input.id || liveDoc(this.watchedView).run) return;
-    this.ctx.storage.kv.put("last-reply-draft", { entry: input.id, text });
-    this.broadcast(JSON.stringify({type:"pi_reply_draft",session,entry:input.id,text}));
+    this.emitReplyStatus(session, "generating", modelId);
+    try {
+      const raw = await this.runReplyPredictionModel(modelId, input.messages);
+      const text = cleanPrediction(raw, style);
+      if (!text || Date.now() - started > 8000 || (this.readAgentSettings().replyStyle ?? "default") !== style) return;
+      if (resolveReplyModel(this.readAgentSettings().replyModel) !== modelId) return;
+      if (this.watchedView?.entries.at(-1)?.id !== input.id || liveDoc(this.watchedView).run) return;
+      this.ctx.storage.kv.put("last-reply-draft", { entry: input.id, text, model: modelId, style });
+      this.broadcast(JSON.stringify({ type: "pi_reply_draft", session, entry: input.id, text, model: modelId, style }));
+    } finally {
+      this.emitReplyStatus(session, "idle", modelId);
+    }
   }
 
   private lastIntentAt = 0;
@@ -314,11 +402,16 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (!exchange) return;
     const started = Date.now();
     this.lastIntentAt = started;
-    const { reply } = await runClefModel(ai, CLEF_MODEL, exchange.input);
-    const result = reply?.answers?.reply;
-    if (!result || !intentDraft(result.choice, result.confidence) || Date.now() - started > 2500) return;
-    if (this.watchedView?.entries.at(-1)?.id !== exchange.id || liveDoc(this.watchedView).run || this.readAgentSettings().replyStyle !== "semantic") return;
-    this.broadcast(JSON.stringify({ type: "pi_reply_intent", session, entry: exchange.id, choice: result.choice, confidence: result.confidence }));
+    this.emitReplyStatus(session, "generating", CLEF_MODEL);
+    try {
+      const { reply } = await runClefModel(ai, CLEF_MODEL, exchange.input);
+      const result = reply?.answers?.reply;
+      if (!result || !intentDraft(result.choice, result.confidence) || Date.now() - started > 2500) return;
+      if (this.watchedView?.entries.at(-1)?.id !== exchange.id || liveDoc(this.watchedView).run || this.readAgentSettings().replyStyle !== "semantic") return;
+      this.broadcast(JSON.stringify({ type: "pi_reply_intent", session, entry: exchange.id, choice: result.choice, confidence: result.confidence }));
+    } finally {
+      this.emitReplyStatus(session, "idle", CLEF_MODEL);
+    }
   }
 
   private async ensureEventStream(): Promise<void> {
@@ -338,6 +431,9 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.broadcast(JSON.stringify({ type: "pi_events", events: events.map(slimEvent), entryTimes }));
       if (this.activeLayerTurn?.onViewEvents(events, this.emitLayerFrame)) this.activeLayerTurn = null;
       if (events.some((event) => (event as { entry?: unknown }).entry)) this.ctx.waitUntil(this.indexConversation().catch((error) => console.error("pi_conversation_index_failed", { err: String(error) })));
+      if (events.some((event) => event.type === "text_delta" || event.type === "message_update")) {
+        this.ctx.waitUntil(this.maybeSpeculateReply(next).catch(() => undefined));
+      }
       if (events.some(event => event.type === "run_end")) this.ctx.waitUntil(this.offerReply(next).catch(() => undefined));
       if (compactionFinished(events)) this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("compaction")));
     });
@@ -823,10 +919,26 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   async setAgentSettings(patch: unknown): Promise<AgentSettings> {
-    const merged = sanitizeAgentSettings({ ...this.readAgentSettings(), ...(patch && typeof patch === "object" ? patch : {}) });
+    const prev = this.readAgentSettings();
+    const merged = sanitizeAgentSettings({ ...prev, ...(patch && typeof patch === "object" ? patch : {}) });
     this.ctx.storage.kv.put("agent-settings", merged);
     this.cachedAgentSettings = merged;
     this.cachedSlimView = null;
+    const replyChanged =
+      prev.replyStyle !== merged.replyStyle ||
+      prev.replyModel !== merged.replyModel ||
+      prev.replyTiming !== merged.replyTiming;
+    if (replyChanged) {
+      this.lastPredictionId = -1;
+      this.speculativeReply = null;
+      this.speculativeRunKey = "";
+      this.ctx.storage.kv.delete("last-reply-draft");
+      const session = this.state?.chatId;
+      if (session) this.broadcast(JSON.stringify({ type: "pi_reply_clear", session }));
+      if (this.watchedView && !liveDoc(this.watchedView).run && merged.replyStyle !== "off") {
+        this.ctx.waitUntil(this.offerReply(this.watchedView).catch(() => undefined));
+      }
+    }
     return merged;
   }
 

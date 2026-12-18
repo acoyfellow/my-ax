@@ -6,6 +6,7 @@
   import { VERIFIED_LAYER_OPTIONS, MODEL_LAYER_GATEWAY_OPTIONS, MAX_MODEL_LAYERS, DEFAULT_LAYER_IDS } from "../model-layers";
   import { defaultVoiceTtsConfig, findVoiceTtsModel, sanitizeVoiceTtsConfig, VOICE_TTS_MODELS, VOICE_TTS_STORAGE_KEY, type VoiceTtsConfig } from "../voice-tts";
   import { MAX_AGENT_INSTRUCTIONS_LENGTH } from "../agent-settings-limits";
+  import { DEFAULT_PREDICTIVE_REPLY_MODEL, PREDICTIVE_REPLY_MODELS, type ReplyStyle, type ReplyTiming } from "../predictive-reply";
   import {
     CLASSIFIER_PRESETS,
     MAX_CLASSIFIER_TEXT_LENGTH,
@@ -104,7 +105,9 @@
   let layerIds = $state<string[]>([...DEFAULT_LAYER_IDS]);
   let instructions = $state("");
   let showMetrics = $state(false);
-  let replyStyle = $state<"default" | "short" | "off" | "semantic">("default");
+  let replyStyle = $state<"default" | ReplyStyle>("default");
+  let replyModel = $state(DEFAULT_PREDICTIVE_REPLY_MODEL);
+  let replyTiming = $state<ReplyTiming>("streaming");
   type Hook = { id: string; label: string; baseUrl: string };
   let hooks = $state<Hook[]>([]);
   let hookLabel = $state("");
@@ -203,7 +206,7 @@
   });
   const barScale = $derived(snapshot ? Math.max(snapshot.compactAtTokens, snapshot.activeTokens, 1) : 1);
 
-  function applySettings(settings: { model: string | null; reasoning: string | null; persistentReasoning?: boolean; layers: string[] | null; instructions: string | null; showMetrics: boolean; replyStyle?: "short" | "off" | "semantic"; context?: ContextPolicy; classifier?: CustomClassifierConfig }) {
+  function applySettings(settings: { model: string | null; reasoning: string | null; persistentReasoning?: boolean; layers: string[] | null; instructions: string | null; showMetrics: boolean; replyStyle?: ReplyStyle; replyModel?: string | null; replyTiming?: ReplyTiming; context?: ContextPolicy; classifier?: CustomClassifierConfig }) {
     const context = settings.context;
     autoCompact = boolToTri(context?.autoCompact ?? null);
     compactAt = context?.compactAtTokens ?? null;
@@ -213,6 +216,8 @@
     classifier = settings.classifier ? { ...defaultCustomClassifierConfig(), ...settings.classifier } : defaultCustomClassifierConfig();
     showMetrics = settings.showMetrics;
     replyStyle = settings.replyStyle ?? "default";
+    replyModel = settings.replyModel || DEFAULT_PREDICTIVE_REPLY_MODEL;
+    replyTiming = settings.replyTiming ?? "streaming";
     model = settings.model ?? "";
     reasoning = settings.reasoning ?? "";
     persistentReasoning = settings.persistentReasoning === true;
@@ -235,6 +240,8 @@
       instructions: instructions.trim() || null,
       showMetrics,
       replyStyle: replyStyle === "default" ? null : replyStyle,
+      replyModel: replyModel === DEFAULT_PREDICTIVE_REPLY_MODEL ? null : replyModel,
+      replyTiming: replyTiming === "streaming" ? null : replyTiming,
       context: contextPayload(),
       classifier: { ...classifier },
     };
@@ -510,6 +517,8 @@
         instructions: null,
         showMetrics: false,
         replyStyle: null,
+        replyModel: null,
+        replyTiming: null,
         context: { autoCompact: null, compactAtTokens: null, keepRecentTokens: null, preserveFirstMessage: null, compactionNotes: null },
         classifier: defaultCustomClassifierConfig(),
       })
@@ -679,14 +688,36 @@
 
     <label class="agent-settings__field">
       <span>Tab replies in this chat</span>
-      <small>Standard and Short use Workers AI with the latest answer and up to three recent messages from you. Accept to edit, then send.</small>
-      <select bind:value={replyStyle}>
-        <option value="default">Standard · Workers AI</option>
-        <option value="short">Short</option>
+      <small>Choose how suggested follow-ups are generated. Accept with Tab to edit before sending.</small>
+      <select bind:value={replyStyle} data-reply-style-select>
+        <option value="default">Follow-up question · Standard</option>
+        <option value="short">Follow-up question · Short</option>
+        <option value="next-step">Next practical step</option>
         <option value="semantic">Limited suggestions · Clef</option>
         <option value="off">Off</option>
       </select>
     </label>
+
+    {#if replyStyle !== "off" && replyStyle !== "semantic"}
+      <label class="agent-settings__field">
+        <span>Tab reply model</span>
+        <small>Workers AI models run at the edge for lowest latency. AI Gateway models can give richer suggestions.</small>
+        <select bind:value={replyModel} data-reply-model-select>
+          {#each PREDICTIVE_REPLY_MODELS as option (option.id)}
+            <option value={option.id}>{option.label}</option>
+          {/each}
+        </select>
+      </label>
+
+      <label class="agent-settings__field">
+        <span>When to generate Tab replies</span>
+        <small>While streaming pre-generates a draft before the reply finishes so it appears with minimal lag.</small>
+        <select bind:value={replyTiming} data-reply-timing-select>
+          <option value="streaming">While streaming (fastest)</option>
+          <option value="after-turn">After reply finishes</option>
+        </select>
+      </label>
+    {/if}
 
     {#if compareReplies}
       <div class="agent-settings__field">

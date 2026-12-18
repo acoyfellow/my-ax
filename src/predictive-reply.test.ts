@@ -1,6 +1,16 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {cleanPrediction,predictionInput} from './predictive-reply';
+import {
+  cleanPrediction,
+  DEFAULT_PREDICTIVE_REPLY_MODEL,
+  isWorkersAiReplyModel,
+  PREDICTIVE_REPLY_MODELS,
+  predictionInput,
+  resolveReplyModel,
+  shouldReuseSpeculativeReply,
+  streamingPredictionInput,
+} from './predictive-reply';
+import { sanitizeAgentSettings } from './agent-settings';
 
 test('only single question drafts, no confirmations, commands or credentials',()=>{
   for(const value of ['yes','go ahead','can you deploy it?', 'what is your password?', 'what changed?\nsend it', 'what is https://example.org?', 'can you delete it?', null]) assert.equal(cleanPrediction(value),'');
@@ -25,4 +35,45 @@ test('dev chats with URLs, package names, and hashes sanitize instead of droppin
   assert.ok(!serialized.includes('b9542967fa61d925e9a9e2fd21907b3bba4dd893'));
   assert.equal(cleanPrediction('How does chat_policies run checks?'),'How does chat_policies run checks?');
   assert.equal(cleanPrediction('What does /api/sessions return?'),'What does /api/sessions return?');
+});
+
+test('next-step strategy allows safe read-only steps while blocking destructive actions and secrets',()=>{
+  assert.equal(cleanPrediction('Check the worker logs for that 500.', 'next-step'), 'Check the worker logs for that 500.');
+  assert.equal(cleanPrediction('Compare that with the dev config', 'next-step'), 'Compare that with the dev config');
+  assert.equal(cleanPrediction('Deploy this to production now', 'next-step'), '');
+  assert.equal(cleanPrediction('Delete the old branch', 'next-step'), '');
+  assert.equal(cleanPrediction('Print the api_key value', 'next-step'), '');
+});
+
+test('streaming speculative input triggers at threshold and reuses when coverage is sufficient',()=>{
+  const user={kind:'pi.user',model:[{role:'user',content:'Why did the worker return 500?'}]};
+  assert.equal(streamingPredictionInput([user], 'Too short yet'), null);
+  const longLive = 'The 500 came from /alerts/board missing accessMiddleware in src/index.tsx. '.repeat(6);
+  const spec = streamingPredictionInput([user], longLive, { style: 'default' });
+  assert.ok(spec && spec.sourceChars >= 260);
+  assert.equal(shouldReuseSpeculativeReply(spec.sourceChars, spec.sourceChars + 40), true);
+  assert.equal(shouldReuseSpeculativeReply(spec.sourceChars, spec.sourceChars * 3), false);
+});
+
+test('replyModel, replyStyle, and replyTiming settings sanitize cleanly',()=>{
+  assert.equal(resolveReplyModel(undefined), DEFAULT_PREDICTIVE_REPLY_MODEL);
+  assert.equal(isWorkersAiReplyModel('@cf/meta/llama-3.1-8b-instruct-fast'), true);
+  assert.equal(isWorkersAiReplyModel('gemini-4-hydrogen'), false);
+  assert.ok(PREDICTIVE_REPLY_MODELS.some((m) => m.id === 'gemini-4-hydrogen'));
+  const s = sanitizeAgentSettings({
+    replyStyle: 'next-step',
+    replyModel: 'claude-haiku-5-5',
+    replyTiming: 'after-turn',
+  });
+  assert.equal(s.replyStyle, 'next-step');
+  assert.equal(s.replyModel, 'claude-haiku-5-5');
+  assert.equal(s.replyTiming, 'after-turn');
+  const bad = sanitizeAgentSettings({
+    replyStyle: 'bogus',
+    replyModel: 'nonexistent-model-xyz',
+    replyTiming: 'never',
+  });
+  assert.equal(bad.replyStyle, undefined);
+  assert.equal(bad.replyModel, undefined);
+  assert.equal(bad.replyTiming, undefined);
 });

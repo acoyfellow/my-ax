@@ -9,7 +9,7 @@ interface Turn {
   text: string;
 }
 
-export function suggestReply(turns: readonly Turn[], style?: "short" | "off" | "semantic"): string {
+export function suggestReply(turns: readonly Turn[], style?: "short" | "next-step" | "off" | "semantic"): string {
   if (style === "off") return "";
   const draft = predictReply(turns);
   if (style !== "short") return draft;

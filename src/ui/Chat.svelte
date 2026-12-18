@@ -1428,6 +1428,41 @@
     const valid = hint && hint.session === currentSessionId() && hint.entry === piTranscript?.latestEntryId();
     return valid ? hint.text : suggestReply(replyTurns(6), style);
   });
+  let replyGenerating = $state(false);
+  let replySpinnerVisible = $state(false);
+  let replySpinnerTimer: ReturnType<typeof setTimeout> | null = null;
+  function setReplyGenerating(active: boolean) {
+    replyGenerating = active;
+    if (replySpinnerTimer) {
+      clearTimeout(replySpinnerTimer);
+      replySpinnerTimer = null;
+    }
+    if (!active) {
+      replySpinnerVisible = false;
+      return;
+    }
+    replySpinnerTimer = setTimeout(() => {
+      replySpinnerTimer = null;
+      if (replyGenerating) replySpinnerVisible = true;
+    }, 140);
+  }
+  const showReplySpinner = $derived(
+    replySpinnerVisible &&
+      composerEmptyIdle &&
+      !composerText &&
+      !replyGuess &&
+      !pendingDecision &&
+      !voiceEnabled &&
+      !voiceStarting &&
+      !agentIsBusy() &&
+      !queuedMessages.length &&
+      agentSettings?.replyStyle !== "off",
+  );
+  onDestroy(() => setReplyGenerating(false));
+  $effect(() => {
+    void currentSessionId();
+    setReplyGenerating(false);
+  });
   const composerPromptPlaceholder = $derived(replyGuess ? replyGuess + (isMobileComposer() ? "" : "   ⇥ Tab") : composerPlaceholder("My AX"));
 
   // Keep the phone display awake only while the user is actively watching a
@@ -2484,13 +2519,28 @@
   function onPiFrame(frame: any): boolean {
     if (!piTranscript) return false;
     lastTurnFrameAt = Date.now();
+    if (frame.type === "pi_reply_status") {
+      if (frame.session === currentSessionId()) {
+        setReplyGenerating(frame.status === "generating");
+      }
+      return true;
+    }
+    if (frame.type === "pi_reply_clear") {
+      if (frame.session === currentSessionId()) {
+        semanticReply = null;
+        try { sessionStorage.removeItem("ax-reply:" + frame.session); } catch {}
+      }
+      return true;
+    }
     if (frame.type === "pi_reply_draft") {
+      if (frame.session === currentSessionId()) setReplyGenerating(false);
       if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId()) {
-        rememberSuggestion(frame.session, frame.entry, cleanPrediction(frame.text));
+        rememberSuggestion(frame.session, frame.entry, cleanPrediction(frame.text, frame.style ?? agentSettings?.replyStyle));
       }
       return true;
     }
     if (frame.type === "pi_reply_intent") {
+      if (frame.session === currentSessionId()) setReplyGenerating(false);
       if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId()) {
         rememberSuggestion(frame.session, frame.entry, intentDraft(frame.choice, frame.confidence));
       }
@@ -5226,18 +5276,25 @@
                     {/each}
                   </div>
                 {/if}
-                <textarea
-                  bind:this={inputEl}
-                  bind:value={composerText}
-                  oninput={onInputInput}
-                  onkeydown={onInputKeydown}
-                  onpaste={onInputPaste}
-                  rows={1}
-                  placeholder={composerPromptPlaceholder}
-                  aria-describedby={composerShortcutId}
-                  class="grok-composer__textarea text-base sm:text-[15px]"
-                  aria-label="Message"
-                ></textarea>
+                <div class="grok-composer__textarea-wrap">
+                  <textarea
+                    bind:this={inputEl}
+                    bind:value={composerText}
+                    oninput={onInputInput}
+                    onkeydown={onInputKeydown}
+                    onpaste={onInputPaste}
+                    rows={1}
+                    placeholder={composerPromptPlaceholder}
+                    aria-describedby={composerShortcutId}
+                    class="grok-composer__textarea text-base sm:text-[15px]"
+                    aria-label="Message"
+                  ></textarea>
+                  {#if showReplySpinner}
+                    <span class="grok-composer__reply-spinner" data-reply-spinner="1" role="status" aria-label="Generating reply suggestion">
+                      <span class="grok-composer__reply-spinner-ring" aria-hidden="true"></span>
+                    </span>
+                  {/if}
+                </div>
                 {#if replyGuess && isMobileComposer()}
                   <button type="button" class="shrink-0 text-xs text-brand" style="min-height:44px;min-width:44px" aria-label="Use suggested reply" onclick={acceptMobileReply}>Use</button>
                 {/if}
@@ -5484,6 +5541,34 @@
     flex-direction: column;
     justify-content: center;
     min-width: 0;
+  }
+  .grok-composer__textarea-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    width: 100%;
+  }
+  .grok-composer__reply-spinner {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .grok-composer__reply-spinner-ring {
+    width: 13px;
+    height: 13px;
+    border-radius: 999px;
+    border: 1.75px solid color-mix(in srgb, var(--fg-mut) 28%, transparent);
+    border-top-color: color-mix(in srgb, var(--fg-mut) 85%, transparent);
+    animation: reply-spin 0.7s linear infinite;
+  }
+  @keyframes reply-spin {
+    to { transform: rotate(360deg); }
   }
   .grok-composer__right {
     grid-area: right;
