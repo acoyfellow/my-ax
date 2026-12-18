@@ -551,11 +551,13 @@ test('Astra standard → persistent → standard → persistent in one session, 
   const first = await turn(false,'first');
   const activated = await turn(true,'activated',true);
   assert.equal(activated.reasoning,undefined);
+  assert.ok(!activated.tools?.some((t:any)=>t.type==='clock'));
   assert.deepEqual(activated.input.at(-1),update);
   assert.equal(activated.input.filter((i:any)=>i.type==='configuration_update').length,1);
   messages.push({role:'toolResult',toolName:'ping',toolCallId:'call_a|fc_a',content:[{type:'text',text:'ok'}],isError:false,timestamp:Date.now()});
   const continued = await turn(true,'continued');
   assert.equal(continued.reasoning,undefined);
+  assert.ok(!continued.tools?.some((t:any)=>t.type==='clock'));
   assert.equal(continued.input.at(-1).type,'function_call_output');
   assert.equal(continued.input.filter((i:any)=>i.reasoning?.experimental).length,1);
   assert.deepEqual(continued.input[continued.input.findIndex((i:any)=>i.type==='reasoning_deadline')-1],update);
@@ -565,6 +567,7 @@ test('Astra standard → persistent → standard → persistent in one session, 
   assert.ok(!off.input.some((i:any)=>i.reasoning?.experimental));
   const again = await turn(true,'again');
   assert.equal(again.reasoning,undefined);
+  assert.ok(!again.tools?.some((t:any)=>t.type==='clock'));
   assert.deepEqual(again.input.at(-1),update);
   assert.equal(again.input.filter((i:any)=>i.reasoning?.experimental).length,2);
 });
