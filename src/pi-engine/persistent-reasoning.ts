@@ -471,7 +471,7 @@ export function buildPersistentReasoningPayload(input: {
   let mode: "standard" | "persistent" | undefined = nextParams.previous_response_id ? "standard" : undefined;
   function activate() {
     if (!mode) nextParams.reasoning = persistentRenewalItem().reasoning;
-    else if (mode === "standard") rebuiltInput.push(persistentRenewalItem({ add: [{ type: "clock" }] }));
+    else if (mode === "standard") rebuiltInput.push(persistentRenewalItem({ add: [{ definition: { type: "clock" } }] }));
     mode = "persistent";
   }
   let assistantRunIndex = 0;

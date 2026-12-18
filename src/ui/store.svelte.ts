@@ -200,13 +200,13 @@ export function setModel(id: string, label?: string, supportsReasoning?: boolean
     modelState.catalog.set(id, entry);
   }
   try {
-    localStorage.setItem("model", id);
+    if (localStorage.getItem("model") !== id) localStorage.setItem("model", id);
   } catch {}
 }
 export function setReasoning(v: Reasoning) {
   modelState.reasoning = v;
   try {
-    localStorage.setItem("reasoning", v);
+    if (localStorage.getItem("reasoning") !== v) localStorage.setItem("reasoning", v);
   } catch {}
 }
 
@@ -224,14 +224,14 @@ export const modelLayersState = $state<ModelLayersConfig>(initialModelLayers());
 
 function persistModelLayers() {
   try {
-    localStorage.setItem(
-      MODEL_LAYERS_STORAGE_KEY,
-      JSON.stringify({
-        count: modelLayersState.count,
-        layers: [...modelLayersState.layers],
-        showMetrics: modelLayersState.showMetrics,
-      }),
-    );
+    const serialized = JSON.stringify({
+      count: modelLayersState.count,
+      layers: [...modelLayersState.layers],
+      showMetrics: modelLayersState.showMetrics,
+    });
+    if (localStorage.getItem(MODEL_LAYERS_STORAGE_KEY) !== serialized) {
+      localStorage.setItem(MODEL_LAYERS_STORAGE_KEY, serialized);
+    }
   } catch {}
 }
 
