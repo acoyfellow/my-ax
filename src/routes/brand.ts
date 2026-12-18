@@ -740,7 +740,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
               <div class="settings-card">
                 <div class="settings-row">
                   <div>
-                    <span class="row-title">jcoeyman-macbook</span>
+                    <span class="row-title">macbook-pro</span>
                     <span class="row-desc">default · 32 tools connected over Access</span>
                   </div>
                   <span class="status-pill is-good"><span class="status-dot"></span>Online</span>
