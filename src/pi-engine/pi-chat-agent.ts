@@ -595,6 +595,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     const effective = resolveEffectiveSettings(this.readAgentSettings(), { model: frame.model as string | undefined, reasoning: frame.reasoning as string | undefined, layers: frame.layers });
     const layers = effective.layers;
     const turnId = typeof frame.operationId === "string" && frame.operationId ? frame.operationId : crypto.randomUUID();
+    const activeChatId = this.state?.chatId ?? "unbound";
     const aiBinding = this.env.AI as unknown as LayerAiBinding | undefined;
     const routerIdx = layers.findIndex((id) => id === "clef-2-router" || id === "clef-router");
     const routerLayerId = routerIdx >= 0 ? layers[routerIdx] : null;
@@ -648,6 +649,10 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (routerIdx >= 0 && routerLayerId && !routedModel) {
       routerDecision = await runClefJointRouter(aiBinding, frame.text ?? "", requestedModel, (frame.attachments ?? []).length > 0, {
         model: routerLayerId === "clef-2-router" ? "@cf/cloudflare/clef-2" : "@cf/cloudflare/clef-flash",
+        layerId: routerLayerId,
+        chatId: activeChatId,
+        traceId: turnId,
+        onSpan: this.recordSpan,
       });
       if (routerDecision.route === "fast") {
         targetModel = routerDecision.targetModel;
@@ -656,7 +661,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
     if (targetModel) await this.applyModelChoice(targetModel);
     if (layers.length > 0) {
-      const controller = new LayerTurnController(turnId, layers, { routedModel });
+      const controller = new LayerTurnController(turnId, layers, {
+        routedModel,
+        chatId: activeChatId,
+        onSpan: this.recordSpan,
+      });
       this.activeLayerTurn = controller;
       if (routerDecision && routerLayerId) {
         this.emitLayerFrame({ type: "pi_layer", kind: "route", turnId, route: routerDecision.route, targetModel: routerDecision.targetModel, topic: routerDecision.topic, ms: routerDecision.ms });

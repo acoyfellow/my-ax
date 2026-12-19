@@ -97,6 +97,7 @@
     historicalToolName,
     thinkingSummary,
   } from "./chat-format";
+  import { summarizeStepRun, type StepGroupBlock } from "./step-group-summary";
   import { createChimeController, voicePreparationLabel } from "./chat-voice-status";
   import {
     agentStatusFor,
@@ -284,6 +285,19 @@
   const sublayerOpen = $state<Record<string, boolean>>({});
   let liveSublayerOpen = $state(false);
   const thinkingOpen = $state<Record<string, boolean>>({});
+  const stepGroupOpen = $state<Record<string, boolean>>({});
+  function stepGroupKey(msgId: string, runKey: string): string {
+    return `${msgId}:${runKey}`;
+  }
+  function stepGroupIsOpen(msgId: string, runKey: string, autoOpen: boolean): boolean {
+    const key = stepGroupKey(msgId, runKey);
+    if (key in stepGroupOpen) return stepGroupOpen[key];
+    return autoOpen;
+  }
+  function setStepGroupOpen(msgId: string, runKey: string, open: boolean) {
+    const key = stepGroupKey(msgId, runKey);
+    if (stepGroupOpen[key] !== open) stepGroupOpen[key] = open;
+  }
   function toolIsOpen(tool: ToolCallView, widgetKind: string): boolean {
     if (tool.id in toolOpen) return toolOpen[tool.id];
     if (tool.name === "ask_user" || widgetKind === "decision") return true;
@@ -363,12 +377,22 @@
       if (!(targetKey in thinkingOpen)) thinkingOpen[targetKey] = thinkingOpen[key];
       delete thinkingOpen[key];
     }
+    for (const key of Object.keys(stepGroupOpen)) {
+      if (!key.startsWith("pi-partial:")) continue;
+      const suffix = key.slice("pi-partial:".length);
+      const targetKey = `${settledId}:${suffix}`;
+      if (!(targetKey in stepGroupOpen)) stepGroupOpen[targetKey] = stepGroupOpen[key];
+      delete stepGroupOpen[key];
+    }
   }
   function resetLiveOpenState() {
     liveSublayerOpen = false;
     delete sublayerOpen["pi-partial"];
     for (const key of Object.keys(thinkingOpen)) {
       if (key.startsWith("pi-partial:")) delete thinkingOpen[key];
+    }
+    for (const key of Object.keys(stepGroupOpen)) {
+      if (key.startsWith("pi-partial:")) delete stepGroupOpen[key];
     }
   }
   function stepRunKey(run: { kind: "text"; block: { text: string; rendered?: string } } | { kind: "steps"; start: number; blocks: RenderBlock[] }, runIdx: number): string {
@@ -5083,45 +5107,71 @@
                     {#if run.kind === "text"}
                       <div class="msg-body">{@render textBlock(run.block)}</div>
                     {:else}
+                    {@const runKey = stepRunKey(run, runIdx)}
+                    {@const groupSummary = summarizeStepRun(
+                      run.blocks as StepGroupBlock[],
+                      (tool) => tool.name === "ask_user" || resolveToolResultWidget(tool.result, tool.name).kind === "decision",
+                    )}
                     <div class="step-group" data-steps={run.blocks.length}>
-                    {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
-                    {@const blockIdx = run.start + offset}
-                    {#if block.kind === "thinking"}
-                      <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
-                        {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
-                        <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
-                      </details>
-                    {:else if block.kind === "tools"}
-                      <div class="msg-tools" data-count={block.tools.length}>
-                        {#each block.tools as tool, toolIdx (tool.id || `${m.id}-tool-${blockIdx}-${toolIdx}`)}
-                          {@const resolved = resolveToolResultWidget(tool.result, tool.name)}
-                          <!--
-                            Duplicate collapse: preserve every underlying receipt
-                            container, but if this receipt resolves to a reusable-tool
-                            candidate and a newer receipt for the same fingerprint
-                            exists in this conversation, render it as an inert raw
-                            receipt instead of emitting another candidate card.
-                          -->
-                          {@const isSuppressedCandidate = resolved.kind === "reusable-tool-candidate" && !visibleReusableCandidateIds.has(tool.id)}
-                          {@const effectiveKind = isSuppressedCandidate ? "raw-text" : resolved.kind}
-                          <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} use:stickyDetails={{ key: `tool:${tool.id}`, open: !isSuppressedCandidate && toolIsOpen(tool, effectiveKind), hasManualState: tool.id in toolOpen, onToggle: (next) => setToolOpen(tool.id, next) }}>
-                            {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
-                            <div class="step-row__body">
-                              {#if effectiveKind !== "decision"}{@render toolArgs(tool.arguments)}{/if}
-                              <div class="step-row__section-label">Result</div>
-                              {#if tool.state === "pending"}
-                                <pre class="tool-call__result step-row__waiting">Waiting for the result…</pre>
-                              {:else if isSuppressedCandidate}
-                                <pre class="tool-call__result" data-tool-widget="raw-text">{formatToolResult(tool.result)}</pre>
-                              {:else}
-                                <ToolResultWidget result={tool.result} toolName={tool.name} />
-                              {/if}
+                    {#if groupSummary.shouldCollapse}
+                      <details
+                        class="step-row step-group__fold"
+                        data-step="group"
+                        data-state={groupSummary.state}
+                        data-tool-count={groupSummary.toolCount}
+                        use:stickyDetails={{
+                          key: stepGroupKey(m.id, runKey),
+                          open: stepGroupIsOpen(m.id, runKey, groupSummary.autoOpen),
+                          hasManualState: stepGroupKey(m.id, runKey) in stepGroupOpen,
+                          onToggle: (next) => setStepGroupOpen(m.id, runKey, next),
+                        }}
+                      >
+                        {@render stepRow("tool", groupSummary.state, groupSummary.label, groupSummary.summary, groupSummary.elapsed)}
+                        <div class="step-group__items">
+                          {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
+                          {@const blockIdx = run.start + offset}
+                          {#if block.kind === "thinking"}
+                            <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
+                              {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
+                              <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
+                            </details>
+                          {:else if block.kind === "tools"}
+                            <div class="msg-tools" data-count={block.tools.length}>
+                              {#each block.tools as tool, toolIdx (tool.id || `${m.id}-tool-${blockIdx}-${toolIdx}`)}
+                                {@const resolved = resolveToolResultWidget(tool.result, tool.name)}
+                                {@const isSuppressedCandidate = resolved.kind === "reusable-tool-candidate" && !visibleReusableCandidateIds.has(tool.id)}
+                                {@const effectiveKind = isSuppressedCandidate ? "raw-text" : resolved.kind}
+                                <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} use:stickyDetails={{ key: `tool:${tool.id}`, open: !isSuppressedCandidate && toolIsOpen(tool, effectiveKind), hasManualState: tool.id in toolOpen, onToggle: (next) => setToolOpen(tool.id, next) }}>
+                                  {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
+                                  <div class="step-row__body">
+                                    {#if effectiveKind !== "decision"}{@render toolArgs(tool.arguments)}{/if}
+                                    <div class="step-row__section-label">Result</div>
+                                    {#if tool.state === "pending"}
+                                      <pre class="tool-call__result step-row__waiting">Waiting for the result…</pre>
+                                    {:else if isSuppressedCandidate}
+                                      <pre class="tool-call__result" data-tool-widget="raw-text">{formatToolResult(tool.result)}</pre>
+                                    {:else}
+                                      <ToolResultWidget result={tool.result} toolName={tool.name} />
+                                    {/if}
+                                  </div>
+                                </details>
+                              {/each}
                             </div>
-                          </details>
-                        {/each}
-                      </div>
+                          {/if}
+                          {/each}
+                        </div>
+                      </details>
+                    {:else}
+                      {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
+                      {@const blockIdx = run.start + offset}
+                      {#if block.kind === "thinking"}
+                        <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
+                          {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
+                          <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
+                        </details>
+                      {/if}
+                      {/each}
                     {/if}
-                    {/each}
                     </div>
                     {/if}
                   {/each}
@@ -5416,15 +5466,21 @@
                     class="grok-composer__textarea text-base sm:text-[15px]"
                     aria-label="Message"
                   ></textarea>
+                  {#if replyGuess && isMobileComposer()}
+                    <button
+                      type="button"
+                      class="grok-composer__reply-use"
+                      data-reply-use="1"
+                      aria-label="Use suggested reply"
+                      onclick={acceptMobileReply}
+                    >Use</button>
+                  {/if}
                   {#if showReplySpinner}
                     <span class="grok-composer__reply-spinner" data-reply-spinner="1" role="status" aria-label="Generating reply suggestion">
                       <span class="grok-composer__reply-spinner-ring" aria-hidden="true"></span>
                     </span>
                   {/if}
                 </div>
-                {#if replyGuess && isMobileComposer()}
-                  <button type="button" class="shrink-0 text-xs text-brand" style="min-height:44px;min-width:44px" aria-label="Use suggested reply" onclick={acceptMobileReply}>Use</button>
-                {/if}
               {/if}
             </div>
 
@@ -5670,8 +5726,29 @@
     position: relative;
     display: flex;
     align-items: center;
+    gap: 6px;
     min-width: 0;
     width: 100%;
+  }
+  .grok-composer__reply-use {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--brand) 28%, transparent);
+    background: color-mix(in srgb, var(--brand) 12%, transparent);
+    color: var(--brand);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .grok-composer__reply-use:hover {
+    background: color-mix(in srgb, var(--brand) 18%, transparent);
   }
   .grok-composer__reply-spinner {
     position: absolute;

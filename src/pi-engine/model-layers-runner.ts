@@ -1,5 +1,6 @@
 import {
   CLAIRIC_OPENER_ACTIONS,
+  dedupeLayerIds,
   FALLBACK_LAYER_OPENER,
   FAST_ROUTED_MODEL_ID,
   findModelLayerOption,
@@ -22,6 +23,8 @@ import { gatewayConfig, resolveMyAxModel } from "../llm";
 import { googleGatewayBaseUrl, googleGatewayHeaders } from "./gateway-models";
 import type { Env } from "../types";
 import { NarrationThrottle } from "../voice-narration";
+import type { SpanSink } from "./span-log";
+import { createLayerSpanRecord, LAYER_OPENER_SPAN_NAME, LAYER_ROUTE_SPAN_NAME } from "./span-store";
 import type { ViewEvent } from "./view-events";
 
 export function createLayerModelCompleter(env: Env): LayerModelCompleter {
@@ -122,16 +125,51 @@ export type ClefRouteDecision = {
   readonly fellBack: boolean;
 };
 
+const FAST_ROUTE_MAX_CHARS = 180;
+const FAST_ROUTE_MAX_WORDS = 28;
+const FAST_ROUTE_NOUL_THRESHOLD = 0.25;
+const ANALYTICAL_PROMPT_PATTERN =
+  /\b(analy[sz]e|analysis|architect(?:ure)?|compare|comparison|contrast|critique|debug|design|diagnose|draft|essay|evaluate|explain\s+(?:in\s+detail|why|how)|implement|optimize|plan(?:ning)?|pros\s+and\s+cons|refactor|review|strategy|summarize|synthesis|synthesize|trade-?offs?|walk\s+through|why\s+does|why\s+is|write\s+(?:a|an|the|me))\b/i;
+
+export function isFastRouteEligiblePrompt(userText: string): boolean {
+  const trimmed = userText.trim();
+  if (!trimmed || trimmed.length > FAST_ROUTE_MAX_CHARS) return false;
+  if (trimmed.includes("\n") || trimmed.includes("`")) return false;
+  if (trimmed.split(/\s+/).length > FAST_ROUTE_MAX_WORDS) return false;
+  if ((trimmed.match(/\?/g) ?? []).length > 1) return false;
+  if (ANALYTICAL_PROMPT_PATTERN.test(trimmed)) return false;
+  return true;
+}
+
 export async function runClefJointRouter(
   ai: LayerAiBinding | undefined,
   userText: string,
   requestedModel: string,
   hasAttachments: boolean,
-  options?: { deadlineMs?: number; now?: () => number; model?: string },
+  options?: { deadlineMs?: number; now?: () => number; model?: string; onSpan?: SpanSink; chatId?: string; traceId?: string; layerId?: string },
 ): Promise<ClefRouteDecision> {
   const now = options?.now ?? Date.now;
   const started = now();
-  const canFastRoute = !hasAttachments && isSlowFlagshipModel(requestedModel);
+  const canFastRoute = !hasAttachments && isSlowFlagshipModel(requestedModel) && isFastRouteEligiblePrompt(userText);
+  const routerModel = options?.model ?? CLEF_FLASH_MODEL;
+  const layerId = options?.layerId ?? (routerModel === CLEF_2_MODEL ? "clef-2-router" : "clef-router");
+  const emitRouteSpan = (decision: ClefRouteDecision) => {
+    if (!options?.onSpan || !options.chatId) return;
+    options.onSpan(
+      createLayerSpanRecord({
+        name: LAYER_ROUTE_SPAN_NAME,
+        chat: options.chatId,
+        traceId: options.traceId,
+        phase: decision.fellBack ? "fallback" : decision.route,
+        layerId,
+        model: decision.targetModel,
+        startedMs: started,
+        durMs: decision.ms,
+        status: decision.fellBack ? "error" : "ok",
+        ...(decision.fellBack ? { error: "router_fallback" } : {}),
+      }),
+    );
+  };
   const fallback: ClefRouteDecision = {
     topic: "other",
     opener: MYAX_OPENER_TOPICS.other,
@@ -141,9 +179,12 @@ export async function runClefJointRouter(
     ms: 0,
     fellBack: true,
   };
-  if (!ai) return { ...fallback, ms: Math.max(0, now() - started) };
+  if (!ai) {
+    const out = { ...fallback, ms: Math.max(0, now() - started) };
+    emitRouteSpan(out);
+    return out;
+  }
   const deadlineMs = options?.deadlineMs ?? LAYER_ROUTER_DEADLINE_MS;
-  const routerModel = options?.model ?? CLEF_FLASH_MODEL;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const runResult = await Promise.race([
@@ -157,10 +198,10 @@ export async function runClefJointRouter(
           },
           needs_worker: {
             type: "noul",
-            instructions: "Does this request need tools, shell commands, reading files, web browsing, memory lookup, building code/widgets, or deep reasoning?",
+            instructions: "Does this request need tools, shell commands, reading files, web browsing, memory lookup, building code/widgets, writing, analysis, comparison, or deep reasoning?",
             criteria: {
-              true: "Needs tools, files, shell, computer, web, past chat context, code generation, or deep multi-step thinking.",
-              false: "A trivial self-contained question (simple definition, quick math, rephrasing, greeting) answerable in one shot with zero tools or context.",
+              true: "Needs tools, files, shell, computer, web, past chat context, code generation, analysis, comparison, explanations, planning, writing, trade-offs, multi-sentence prompts, or deep multi-step thinking.",
+              false: "A very short trivial self-contained question (simple definition, quick arithmetic, greeting) answerable in one brief sentence with zero tools, context, or deep reasoning.",
             },
           },
         },
@@ -171,15 +212,19 @@ export async function runClefJointRouter(
     ]);
     const reply = runResult?.reply as ClefReply | null;
     const ms = Math.max(0, now() - started);
-    if (!reply?.answers) return { ...fallback, ms };
+    if (!reply?.answers) {
+      const out = { ...fallback, ms };
+      emitRouteSpan(out);
+      return out;
+    }
     const rawTopic = reply.answers.topic?.choice ?? "other";
     const topic = rawTopic in MYAX_OPENER_TOPICS ? rawTopic : "other";
     const needsAnswer = reply.answers.needs_worker;
     const needsWorker = typeof needsAnswer?.noul === "number"
-      ? needsAnswer.noul >= 0.35
+      ? needsAnswer.noul >= FAST_ROUTE_NOUL_THRESHOLD
       : needsAnswer?.value !== false;
     const useFast = canFastRoute && !needsWorker && topic === "other";
-    return {
+    const out: ClefRouteDecision = {
       topic,
       opener: useFast ? "Answering now." : MYAX_OPENER_TOPICS[topic],
       reaction: useFast ? "⚡" : MYAX_TOPIC_REACTIONS[topic],
@@ -188,6 +233,8 @@ export async function runClefJointRouter(
       ms,
       fellBack: false,
     };
+    emitRouteSpan(out);
+    return out;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -308,6 +355,8 @@ export class LayerTurnController {
   readonly startedAt: number;
   private readonly clock: () => number;
   private readonly throttle: NarrationThrottle;
+  private readonly onSpan?: SpanSink;
+  private readonly chatId?: string;
   private workerResponded = false;
   private stopped = false;
   private highestEmittedLayer = 0;
@@ -315,20 +364,56 @@ export class LayerTurnController {
   private turnErrored = false;
   readonly metrics: TurnLayerMetrics;
 
-  constructor(turnId: string, layers: readonly string[], options?: { now?: () => number; statusGapMs?: number; routedModel?: string | null }) {
+  constructor(
+    turnId: string,
+    layers: readonly string[],
+    options?: { now?: () => number; statusGapMs?: number; routedModel?: string | null; onSpan?: SpanSink; chatId?: string },
+  ) {
     this.turnId = turnId;
-    this.layers = [...layers];
+    this.layers = dedupeLayerIds(layers);
     this.clock = options?.now ?? Date.now;
     this.startedAt = this.clock();
     this.throttle = new NarrationThrottle(options?.statusGapMs ?? 2_500);
+    this.onSpan = options?.onSpan;
+    this.chatId = options?.chatId;
     this.metrics = {
-      layers: [...layers],
+      layers: [...this.layers],
       firstResponseMs: null,
       firstReasoningMs: null,
       approvalMs: null,
       finishMs: null,
       ...(options?.routedModel ? { routedModel: options.routedModel } : {}),
     };
+  }
+
+  private recordOpenerSpan(
+    layerId: string,
+    phase: "emitted" | "fallback" | "suppressed_worker" | "suppressed_fallback",
+    startedMs: number,
+    durMs: number,
+    fellBack: boolean,
+  ): void {
+    if (!this.onSpan || !this.chatId) return;
+    const opt = findModelLayerOption(layerId);
+    const error = fellBack
+      ? phase === "suppressed_fallback" || phase === "suppressed_worker"
+        ? "opener_fallback_suppressed"
+        : "opener_fallback"
+      : undefined;
+    this.onSpan(
+      createLayerSpanRecord({
+        name: LAYER_OPENER_SPAN_NAME,
+        chat: this.chatId,
+        traceId: this.turnId,
+        phase,
+        layerId,
+        model: opt?.providerModel ?? layerId,
+        startedMs,
+        durMs,
+        status: fellBack ? "error" : "ok",
+        ...(error ? { error } : {}),
+      }),
+    );
   }
 
   private elapsed(): number {
@@ -349,9 +434,14 @@ export class LayerTurnController {
     emit: (frame: LayerFrame) => void,
     topic?: string,
   ): void {
-    if (this.stopped || this.workerResponded) return;
+    const startedMs = Math.max(0, this.clock() - ms);
+    if (this.stopped || this.workerResponded) {
+      this.recordOpenerSpan(layerId, "suppressed_worker", startedMs, ms, fellBack);
+      return;
+    }
     this.highestEmittedLayer = Math.max(this.highestEmittedLayer, layerIndex);
     if (this.metrics.firstResponseMs === null) this.metrics.firstResponseMs = this.elapsed();
+    this.recordOpenerSpan(layerId, fellBack ? "fallback" : "emitted", startedMs, ms, fellBack);
     const opt = findModelLayerOption(layerId);
     emit({
       type: "pi_layer",
@@ -381,11 +471,19 @@ export class LayerTurnController {
       this.layers.map(async (layerId, index) => {
         const layerIndex = index + 1;
         if (skipIndexes?.has(layerIndex)) return;
+        const openerStarted = this.clock();
         const result = await runFrontLayerOpener(ai, layerId, userText, { deadlineMs, now: this.clock, completeModel });
-        if (this.stopped || this.workerResponded) return;
-        if (result.fellBack && this.highestEmittedLayer > 0) return;
+        if (this.stopped || this.workerResponded) {
+          this.recordOpenerSpan(layerId, "suppressed_worker", openerStarted, result.ms, result.fellBack);
+          return;
+        }
+        if (result.fellBack && this.highestEmittedLayer > 0) {
+          this.recordOpenerSpan(layerId, "suppressed_fallback", openerStarted, result.ms, true);
+          return;
+        }
         this.highestEmittedLayer = Math.max(this.highestEmittedLayer, layerIndex);
         if (this.metrics.firstResponseMs === null) this.metrics.firstResponseMs = this.elapsed();
+        this.recordOpenerSpan(layerId, result.fellBack ? "fallback" : "emitted", openerStarted, result.ms, result.fellBack);
         emit({
           type: "pi_layer",
           kind: "opener",

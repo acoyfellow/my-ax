@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
+import { ALL_MODEL_LAYER_OPTIONS } from "../model-layers";
 import { handlePageCall, PAGE_VERBS, pageVerbCatalog } from "./page-registry";
 
 // Minimal DOM/window/fetch shims so the pure verb logic is unit-testable in
@@ -368,4 +369,16 @@ test("Astra persistent mode can be toggled without changing the chat's saved eff
     assert.equal(frame.ok, true);
     assert.deepEqual(settings, { ...base, persistentReasoning });
   }
+});
+
+test("getAgentSettings populates availableLayers from ALL_MODEL_LAYER_OPTIONS", async () => {
+  installGlobals({});
+  const sessionId = "00000000-0000-4000-8000-000000000002";
+  globalThis.fetch = async () => Response.json({ ok: true, result: { settings: { model: "claude-opus-5-5", layers: ["clef-2-router"] } } });
+  const { frame } = await handlePageCall({ type: "page_call", requestId: "layers", verb: "getAgentSettings", args: { sessionId } });
+  assert.equal(frame.ok, true);
+  const result = frame.result as { availableLayers: string[] };
+  assert.deepEqual(result.availableLayers, ALL_MODEL_LAYER_OPTIONS.map((option) => option.id));
+  assert.ok(result.availableLayers.includes("llama-3.1-8b"));
+  assert.ok(!result.availableLayers.includes("llama-3.1-8b-fast"));
 });

@@ -273,6 +273,9 @@
 .step-group .msg-tools + .step-row,
 .step-group .msg-tools + .msg-tools > .step-row:first-child { border-top: 1px solid var(--line); }
 .step-group .step-row[open] { background: var(--bg); }
+.step-group__items { background: var(--bg-alt); }
+.step-group__items .step-row__summary { padding-left: 18px; }
+.step-group__fold[open] > .step-row__summary { background: var(--bg-alt); }
 .step-row__summary {
   display: flex;
   align-items: center;

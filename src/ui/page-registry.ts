@@ -16,6 +16,8 @@
 // Unlike echo we do NOT need a Worker Loader sandbox on the client for these
 // curated verbs — they are a fixed allowlist, not agent-authored code.
 
+import { ALL_MODEL_LAYER_OPTIONS } from "../model-layers";
+
 export type PageVerbResult = { ok: true; result: unknown } | { ok: false; error: string };
 
 export interface PageCallFrame {
@@ -72,20 +74,11 @@ export function sessionArgument(args: Record<string, unknown>): string {
 const LAYER_COUNT_DEFAULTS: Record<number, readonly string[]> = {
   0: [],
   1: ["clef-2-router"],
-  2: ["clef-2-router", "llama-3.1-8b-fast"],
-  3: ["clef-2-router", "llama-3.1-8b-fast", "llama-3.3-70b"],
+  2: ["clef-2-router", "llama-3.1-8b"],
+  3: ["clef-2-router", "llama-3.1-8b", "llama-3.3-70b"],
 };
 
-const AVAILABLE_LAYER_IDS = [
-  "clef-2-router",
-  "clef-router",
-  "clef-flash",
-  "clairic",
-  "llama-3.1-8b-fast",
-  "llama-3.3-70b",
-  "kimi-k2.5",
-  "glm-5.3",
-] as const;
+const AVAILABLE_LAYER_IDS: readonly string[] = ALL_MODEL_LAYER_OPTIONS.map((option) => option.id);
 
 const VOICE_TTS_STORAGE = "my-ax-voice-tts";
 

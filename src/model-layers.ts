@@ -113,18 +113,41 @@ export function sanitizeModelLayersConfig(raw: unknown): ModelLayersConfig {
   return { count, layers, showMetrics: record.showMetrics === true };
 }
 
-export function sanitizeLayerIds(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
+const CLEF_ROUTER_IDS = new Set(["clef-router", "clef-2-router"]);
+const CLEF_REDUNDANT_WITH_ROUTER_IDS = new Set(["clef", "clef-2"]);
+
+export function dedupeLayerIds(layerIds: readonly string[]): string[] {
+  const hasRouter = layerIds.some((id) => CLEF_ROUTER_IDS.has(id));
+  const hasFlashRouter = layerIds.includes("clef-router");
+  const seen = new Set<string>();
+  let keptRouter = false;
   const out: string[] = [];
-  for (const item of raw) {
+  for (const id of layerIds) {
     if (out.length >= MAX_MODEL_LAYERS) break;
-    if (typeof item === "string" && OPTIONS_BY_ID.has(item)) out.push(item);
+    if (!OPTIONS_BY_ID.has(id) || seen.has(id)) continue;
+    if (CLEF_ROUTER_IDS.has(id)) {
+      if (keptRouter) continue;
+      keptRouter = true;
+    } else if (hasRouter && (CLEF_REDUNDANT_WITH_ROUTER_IDS.has(id) || (hasFlashRouter && id === "clef-flash"))) {
+      continue;
+    }
+    seen.add(id);
+    out.push(id);
   }
   return out;
 }
 
+export function sanitizeLayerIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: string[] = [];
+  for (const item of raw) {
+    if (typeof item === "string" && OPTIONS_BY_ID.has(item)) valid.push(item);
+  }
+  return dedupeLayerIds(valid);
+}
+
 export function activeLayerIds(config: ModelLayersConfig): string[] {
-  return config.layers.slice(0, Math.max(0, Math.min(MAX_MODEL_LAYERS, config.count)));
+  return dedupeLayerIds(config.layers.slice(0, Math.max(0, Math.min(MAX_MODEL_LAYERS, config.count))));
 }
 
 export const MYAX_OPENER_TOPICS: Readonly<Record<string, string>> = {
