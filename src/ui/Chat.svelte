@@ -5359,30 +5359,35 @@
         {/if}
       </main>
 
-      {#if scrollToBottomVisible}
-        <button
-          type="button"
-          onclick={pinToLatest}
-          class="{binding.followsTab ? 'fixed' : 'absolute'} z-20 right-5 bottom-28 sm:bottom-24 rounded-full ring ring-line bg-bg/95 shadow-raise min-w-11 h-11 px-3 text-fg text-sm hover:ring-brand/60 flex items-center gap-1"
-          aria-label={unreadWhileAway > 0 ? `Scroll to latest message, ${unreadWhileAway} unread` : "Scroll to latest message"}
-          title="Scroll to latest"
-        >
-          <span aria-hidden="true" class="text-xl leading-none">↓</span>
-          {#if unreadWhileAway > 0}<span data-unread-count>{unreadWhileAway}</span>{/if}
-        </button>
-      {/if}
+      <div class="scroll-fab-anchor" aria-hidden={!scrollToBottomVisible}>
+        {#if scrollToBottomVisible}
+          <button
+            type="button"
+            onclick={pinToLatest}
+            data-scroll-latest="1"
+            class="scroll-fab rounded-full ring ring-line bg-bg/95 shadow-raise min-w-11 h-11 px-3 text-fg text-sm hover:ring-brand/60 flex items-center gap-1"
+            aria-label={unreadWhileAway > 0 ? `Scroll to latest message, ${unreadWhileAway} unread` : "Scroll to latest message"}
+            title="Scroll to latest"
+          >
+            <span aria-hidden="true" class="text-xl leading-none">↓</span>
+            {#if unreadWhileAway > 0}<span data-unread-count>{unreadWhileAway}</span>{/if}
+          </button>
+        {/if}
+      </div>
 
       <!-- Composer -->
       <div bind:this={composerEl} class="flex-none bg-bg" class:hidden={composerHidden} inert={bootstrapPending || sessionResumeVisible} data-composer-target={binding.followsTab ? composerRoute.target : "embedded"}>
         {#if queuedMessages.length > 0}
           <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
-            {#each queuedMessages as queued (queued.id)}
-              <div class="flex items-start gap-2 rounded-xl ring ring-line bg-bg-alt px-3 py-1.5 text-sm">
-                <span class="flex-none text-xs font-medium text-fg-mut pt-0.5">Queued</span>
-                <span class="flex-1 min-w-0 whitespace-pre-wrap break-words text-fg">{queued.text}</span>
-                <button type="button" class="flex-none text-fg-mut hover:text-fg" aria-label="Remove queued message" onclick={() => removeQueued(queued.id)}>×</button>
-              </div>
-            {/each}
+            <div class="queued-messages-list" data-queued-list="1">
+              {#each queuedMessages as queued (queued.id)}
+                <div class="queued-message-row flex items-start gap-2 rounded-xl ring ring-line bg-bg-alt px-3 py-1.5 text-sm">
+                  <span class="flex-none text-xs font-medium text-fg-mut pt-0.5">Queued</span>
+                  <span class="queued-message-row__text flex-1 min-w-0 whitespace-pre-wrap break-words text-fg">{queued.text}</span>
+                  <button type="button" class="flex-none text-fg-mut hover:text-fg min-w-6 min-h-6 inline-flex items-center justify-center" aria-label="Remove queued message" onclick={() => removeQueued(queued.id)}>×</button>
+                </div>
+              {/each}
+            </div>
             <div class="text-[11px] text-fg-mut">Sends as one message when the agent finishes. ↑ to edit.</div>
           </div>
         {/if}
@@ -5856,11 +5861,42 @@
   @keyframes reply-spin {
     to { transform: rotate(360deg); }
   }
+  .scroll-fab-anchor {
+    position: relative;
+    height: 0;
+    flex: none;
+    z-index: 20;
+    pointer-events: none;
+  }
+  .scroll-fab {
+    position: absolute;
+    right: 1rem;
+    bottom: 14px;
+    pointer-events: auto;
+    touch-action: manipulation;
+  }
+  .queued-messages-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 5.5rem;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding: 1px;
+  }
+  .queued-message-row__text {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
   .grok-composer__right {
     grid-area: right;
     display: flex;
     align-items: center;
     gap: 6px;
+    padding-left: 4px;
   }
   .grok-composer__textarea {
     width: 100%;
@@ -5919,14 +5955,16 @@
     color: var(--brand);
   }
   .grok-composer__primary {
+    position: relative;
     flex: none;
-    width: 40px;
-    height: 40px;
+    width: 42px;
+    height: 42px;
     border-radius: 9999px;
     border: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    touch-action: manipulation;
     background: var(--brand);
     color: #ffffff;
     cursor: pointer;
@@ -5935,6 +5973,22 @@
       color 150ms ease,
       opacity 150ms ease,
       transform 120ms ease;
+  }
+  .grok-composer__primary::before {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    border-radius: 9999px;
+  }
+  @media (pointer: coarse), (max-width: 639px) {
+    .grok-composer__primary {
+      width: 48px;
+      height: 48px;
+      margin-left: 2px;
+    }
+    .grok-composer__primary::before {
+      inset: -6px;
+    }
   }
   .grok-composer__primary:hover:not(:disabled) {
     background: color-mix(in srgb, var(--brand) 88%, #000);
