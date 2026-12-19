@@ -1,8 +1,12 @@
 export const FOLLOW_THRESHOLD_PX = 80;
+export const REPIN_THRESHOLD_PX = 24;
+export const TOUCH_UPWARD_DRAG_PX = 6;
+export const MOMENTUM_COOLDOWN_MS = 450;
+export const PROGRAMMATIC_SETTLE_MS = 48;
 export const POINTER_HOLD_RESUME_MS = 380;
-export const SMOOTH_SCROLL_INSTANT_GAP_PX = 640;
+export const SMOOTH_SCROLL_INSTANT_GAP_PX = 240;
 export const SMOOTH_SCROLL_SNAP_EPSILON_PX = 0.75;
-export const SMOOTH_SCROLL_DECAY_PER_MS = 0.018;
+export const SMOOTH_SCROLL_DECAY_PER_MS = 0.06;
 
 export type ScrollGeometry = { scrollHeight: number; clientHeight: number; scrollTop: number };
 
@@ -12,6 +16,15 @@ export function distanceFromBottom(geometry: ScrollGeometry): number {
 
 export function isNearBottom(geometry: ScrollGeometry): boolean {
   return distanceFromBottom(geometry) < FOLLOW_THRESHOLD_PX;
+}
+
+export function isAtRepinBottom(geometry: ScrollGeometry): boolean {
+  return distanceFromBottom(geometry) <= REPIN_THRESHOLD_PX;
+}
+
+export function isTouchDraggingUp(startY: number, lastY: number, currentY: number): boolean {
+  if (!Number.isFinite(startY) || !Number.isFinite(lastY) || !Number.isFinite(currentY)) return false;
+  return currentY - startY >= TOUCH_UPWARD_DRAG_PX || currentY - lastY >= 4;
 }
 
 export function computePointerAnchorDelta(anchorTop: number | null, currentTop: number | null): number {
@@ -54,24 +67,44 @@ function prefersReducedMotion(): boolean {
 export type ScrollFollower = {
   following(): boolean;
   holdingPointer(): boolean;
+  touching(): boolean;
   unread(): number;
   pin(): void;
+  followIfPinned(instant?: boolean): void;
+  snapToBottom(): void;
+  preserveFromBottom(fromBottom: number): void;
+  adjustScrollTop(nextTop: number, options?: { onlyWhenFollowing?: boolean }): void;
   noteArrival(): void;
   dispose(): void;
 };
 
-export function createScrollFollower(element: HTMLElement, onChange: (state: { following: boolean; unread: number }) => void): ScrollFollower {
+export function createScrollFollower(
+  element: HTMLElement,
+  onChange: (state: { following: boolean; unread: number }) => void,
+  options?: { now?: () => number },
+): ScrollFollower {
+  const clock = options?.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
   let following = true;
   let unread = 0;
-  let programmatic = false;
   let jumpRaf: number | null = null;
-  let settleRaf: number | null = null;
   let lastChaseAt = 0;
   let pointerHoldTarget: HTMLElement | null = null;
   let pointerAnchorTop: number | null = null;
   let pointerResumeTimer: ReturnType<typeof setTimeout> | null = null;
 
+  let touchActive = false;
+  let touchStartY: number | null = null;
+  let lastTouchY: number | null = null;
+  let touchDraggedUp = false;
+  let touchEndCooldownUntil = 0;
+
+  let lastScrollTop = element.scrollTop;
+  let lastProgrammaticTarget: number | null = null;
+  let programmaticUntil = 0;
+
   const publish = () => onChange({ following, unread });
+
+  const maxScrollTop = () => Math.max(0, element.scrollHeight - element.clientHeight);
 
   const clearPointerResume = () => {
     if (pointerResumeTimer !== null) {
@@ -91,29 +124,38 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
       cancelAnimationFrame(jumpRaf);
       jumpRaf = null;
     }
-    if (settleRaf !== null) {
-      cancelAnimationFrame(settleRaf);
-      settleRaf = null;
-    }
     lastChaseAt = 0;
   };
 
-  const finishProgrammatic = () => {
-    if (settleRaf !== null) cancelAnimationFrame(settleRaf);
-    settleRaf = requestAnimationFrame(() => {
-      settleRaf = null;
-      programmatic = false;
-    });
+  const writeScrollTop = (nextTop: number, forceAuto = false): boolean => {
+    const clamped = Math.max(0, Math.min(nextTop, maxScrollTop()));
+    if (Math.abs(element.scrollTop - clamped) <= 0.5) return false;
+    lastProgrammaticTarget = clamped;
+    programmaticUntil = clock() + PROGRAMMATIC_SETTLE_MS;
+    lastScrollTop = clamped;
+    if (forceAuto && element.style) {
+      const previousBehavior = element.style.scrollBehavior;
+      element.style.scrollBehavior = "auto";
+      element.scrollTop = clamped;
+      element.style.scrollBehavior = previousBehavior;
+    } else {
+      element.scrollTop = clamped;
+    }
+    return true;
   };
 
   const stepChase = (now: number) => {
     jumpRaf = null;
-    if (!following || pointerHoldTarget) {
+    if (!following || pointerHoldTarget || touchActive) {
       lastChaseAt = 0;
-      finishProgrammatic();
       return;
     }
-    const targetTop = Math.max(0, element.scrollHeight - element.clientHeight);
+    const targetTop = maxScrollTop();
+    if (targetTop - element.scrollTop <= SMOOTH_SCROLL_SNAP_EPSILON_PX) {
+      writeScrollTop(targetTop);
+      lastChaseAt = 0;
+      return;
+    }
     const dtMs = lastChaseAt > 0 ? now - lastChaseAt : 16;
     lastChaseAt = now;
     const { nextTop, done } = computeSmoothScrollStep(
@@ -122,52 +164,49 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
       dtMs,
       prefersReducedMotion(),
     );
-    programmatic = true;
-    element.scrollTop = nextTop;
-    if (!done) {
+    writeScrollTop(nextTop);
+    if (!done && following && !touchActive && !pointerHoldTarget) {
       jumpRaf = requestAnimationFrame(stepChase);
       return;
     }
     lastChaseAt = 0;
-    finishProgrammatic();
   };
 
   const jump = (instant = false) => {
-    if (pointerHoldTarget) return;
+    if (!following || pointerHoldTarget || touchActive) return;
     if (instant) {
       cancelPendingJump();
-      programmatic = true;
       jumpRaf = requestAnimationFrame(() => {
         jumpRaf = null;
-        if (following && !pointerHoldTarget) element.scrollTop = element.scrollHeight;
-        finishProgrammatic();
+        if (following && !pointerHoldTarget && !touchActive) {
+          writeScrollTop(maxScrollTop(), true);
+        }
       });
       return;
     }
+    if (maxScrollTop() - element.scrollTop <= 0.5) return;
     if (jumpRaf !== null) return;
-    programmatic = true;
     jumpRaf = requestAnimationFrame(stepChase);
   };
 
   const anchorHoveredStep = () => {
-    if (!pointerHoldTarget) return false;
+    if (!pointerHoldTarget || touchActive) return false;
     if (!pointerHoldTarget.isConnected) {
       clearPointerHold();
       return false;
     }
     const delta = computePointerAnchorDelta(pointerAnchorTop, pointerHoldTarget.getBoundingClientRect().top);
     if (delta !== 0) {
-      programmatic = true;
-      element.scrollTop += delta;
+      writeScrollTop(element.scrollTop + delta, true);
       pointerAnchorTop = pointerHoldTarget.getBoundingClientRect().top;
-      finishProgrammatic();
     }
     return true;
   };
 
   const release = () => {
     cancelPendingJump();
-    programmatic = false;
+    lastProgrammaticTarget = null;
+    programmaticUntil = 0;
     if (!following) return;
     following = false;
     publish();
@@ -177,8 +216,47 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
     if (event.deltaY < 0) release();
   };
 
-  const onTouchMove = () => {
+  const onTouchStart = (event: TouchEvent) => {
+    touchActive = true;
+    touchDraggedUp = false;
+    cancelPendingJump();
+    const touch = event.touches?.[0];
+    touchStartY = touch ? touch.clientY : null;
+    lastTouchY = touchStartY;
+    lastScrollTop = element.scrollTop;
+  };
+
+  const onTouchMove = (event: TouchEvent) => {
+    touchActive = true;
+    cancelPendingJump();
+    const touch = event.touches?.[0];
+    if (touch) {
+      const y = touch.clientY;
+      if (touchStartY === null) {
+        touchStartY = y;
+        lastTouchY = y;
+      }
+      if (isTouchDraggingUp(touchStartY, lastTouchY ?? y, y)) {
+        touchDraggedUp = true;
+        release();
+      } else if (lastTouchY !== null && y < lastTouchY - 4) {
+        touchDraggedUp = false;
+      }
+      lastTouchY = y;
+    }
     if (!isNearBottom(element)) release();
+  };
+
+  const onTouchEnd = () => {
+    touchActive = false;
+    touchStartY = null;
+    lastTouchY = null;
+    if (touchDraggedUp || !isNearBottom(element)) {
+      touchEndCooldownUntil = clock() + MOMENTUM_COOLDOWN_MS;
+      release();
+      return;
+    }
+    if (following) jump();
   };
 
   const onKey = (event: KeyboardEvent) => {
@@ -191,7 +269,7 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
       pointerResumeTimer = null;
       pointerHoldTarget = null;
       pointerAnchorTop = null;
-      if (following) jump();
+      if (following && !touchActive) jump();
     }, POINTER_HOLD_RESUME_MS);
   };
 
@@ -214,58 +292,140 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
   };
 
   const onScroll = () => {
-    if (programmatic) return;
+    const now = clock();
+    const currentTop = element.scrollTop;
+    const prevTop = lastScrollTop;
+    lastScrollTop = currentTop;
+
+    const inProgrammatic = now <= programmaticUntil && lastProgrammaticTarget !== null;
+    if (inProgrammatic) {
+      if (currentTop < lastProgrammaticTarget! - 2) {
+        touchDraggedUp = touchActive || touchDraggedUp;
+        release();
+        return;
+      }
+      if (Math.abs(currentTop - lastProgrammaticTarget!) <= 2) {
+        return;
+      }
+      lastProgrammaticTarget = null;
+      programmaticUntil = 0;
+    }
+
     if (pointerHoldTarget && pointerHoldTarget.isConnected) {
       pointerAnchorTop = pointerHoldTarget.getBoundingClientRect().top;
     }
-    const near = isNearBottom(element);
-    if (near && !following) {
+
+    if (touchActive) {
+      if (currentTop < prevTop - 1 || !isNearBottom(element)) {
+        touchDraggedUp = true;
+        release();
+      }
+      return;
+    }
+
+    if (following) {
+      if (currentTop < prevTop - 2) {
+        release();
+      } else if (jumpRaf === null && !isNearBottom(element) && !pointerHoldTarget) {
+        release();
+      }
+      return;
+    }
+
+    const movingDown = currentTop >= prevTop;
+    const pastCooldown = now >= touchEndCooldownUntil;
+    const dist = distanceFromBottom(element);
+    if (
+      movingDown &&
+      isAtRepinBottom(element) &&
+      (!touchDraggedUp || (pastCooldown && dist <= 4))
+    ) {
+      touchDraggedUp = false;
       following = true;
       unread = 0;
       publish();
-    } else if (!near && following && !pointerHoldTarget) {
-      release();
     }
   };
 
   const follow = () => {
+    if (touchActive) return;
     if (anchorHoveredStep()) return;
     if (following) jump();
   };
 
   const countArrivals = (records: MutationRecord[]) => {
     if (following) return;
-    const arrived = records.reduce((total, record) => total + [...record.addedNodes].filter((node) => node.parentNode === element && node.nodeType === Node.ELEMENT_NODE).length, 0);
+    const arrived = records.reduce(
+      (total, record) =>
+        total +
+        [...record.addedNodes].filter((node) => node.parentNode === element && node.nodeType === Node.ELEMENT_NODE).length,
+      0,
+    );
     if (arrived === 0) return;
     unread += arrived;
     publish();
   };
 
-  const mutations = new MutationObserver((records) => {
-    countArrivals(records);
-    follow();
-  });
-  const resizes = new ResizeObserver(follow);
+  const mutations =
+    typeof MutationObserver !== "undefined"
+      ? new MutationObserver((records) => {
+          countArrivals(records);
+          if (following && !touchActive) follow();
+        })
+      : null;
+  const resizes = typeof ResizeObserver !== "undefined" ? new ResizeObserver(follow) : null;
 
   element.addEventListener("wheel", onWheel, { passive: true });
+  element.addEventListener("touchstart", onTouchStart, { passive: true });
   element.addEventListener("touchmove", onTouchMove, { passive: true });
+  element.addEventListener("touchend", onTouchEnd, { passive: true });
+  element.addEventListener("touchcancel", onTouchEnd, { passive: true });
   element.addEventListener("keydown", onKey);
   element.addEventListener("scroll", onScroll, { passive: true });
   element.addEventListener("pointerover", onPointerOver, { passive: true });
   element.addEventListener("pointerleave", onPointerLeave, { passive: true });
-  mutations.observe(element, { childList: true, subtree: true, characterData: true });
-  resizes.observe(element);
+  mutations?.observe(element, { childList: true, subtree: true, characterData: true });
+  resizes?.observe(element);
 
   return {
     following: () => following,
     holdingPointer: () => Boolean(pointerHoldTarget),
+    touching: () => touchActive,
     unread: () => unread,
     pin() {
       clearPointerHold();
+      touchActive = false;
+      touchDraggedUp = false;
+      touchEndCooldownUntil = 0;
       following = true;
       unread = 0;
       jump(true);
       publish();
+    },
+    followIfPinned(instant = false) {
+      if (!following || touchActive || pointerHoldTarget) return;
+      jump(instant);
+    },
+    snapToBottom() {
+      clearPointerHold();
+      cancelPendingJump();
+      touchDraggedUp = false;
+      touchEndCooldownUntil = 0;
+      following = true;
+      unread = 0;
+      writeScrollTop(maxScrollTop(), true);
+      publish();
+    },
+    preserveFromBottom(fromBottom: number) {
+      if (touchActive) return;
+      cancelPendingJump();
+      writeScrollTop(Math.max(0, element.scrollHeight - fromBottom), true);
+    },
+    adjustScrollTop(nextTop: number, opts?: { onlyWhenFollowing?: boolean }) {
+      if (touchActive) return;
+      if (opts?.onlyWhenFollowing && (!following || pointerHoldTarget)) return;
+      cancelPendingJump();
+      writeScrollTop(nextTop, true);
     },
     noteArrival() {
       if (following) return;
@@ -274,10 +434,13 @@ export function createScrollFollower(element: HTMLElement, onChange: (state: { f
     dispose() {
       clearPointerHold();
       cancelPendingJump();
-      mutations.disconnect();
-      resizes.disconnect();
+      mutations?.disconnect();
+      resizes?.disconnect();
       element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("touchstart", onTouchStart);
       element.removeEventListener("touchmove", onTouchMove);
+      element.removeEventListener("touchend", onTouchEnd);
+      element.removeEventListener("touchcancel", onTouchEnd);
       element.removeEventListener("keydown", onKey);
       element.removeEventListener("scroll", onScroll);
       element.removeEventListener("pointerover", onPointerOver);

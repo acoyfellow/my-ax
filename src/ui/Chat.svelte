@@ -534,7 +534,8 @@
       transcript.prependEntries(body.result.entries, nextOlderCount);
       renderPiTranscript();
       await tick();
-      if (log) log.scrollTop = Math.max(0, log.scrollHeight - fromBottom);
+      if (scrollFollower) scrollFollower.preserveFromBottom(fromBottom);
+      else if (log) log.scrollTop = Math.max(0, log.scrollHeight - fromBottom);
       return true;
     } finally {
       loadingOlderEntries = false;
@@ -1695,10 +1696,7 @@
     scrollToBottomVisible = !isLogPinned();
   }
   function queueScrollToBottom() {
-    if (!logEl || !isLogPinned() || scrollFollower?.holdingPointer()) return;
-    requestAnimationFrame(() => {
-      if (logEl && isLogPinned() && !scrollFollower?.holdingPointer()) logEl.scrollTop = logEl.scrollHeight;
-    });
+    scrollFollower?.followIfPinned();
   }
   function pinToLatest() {
     scrollFollower?.pin();
@@ -1716,18 +1714,12 @@
     };
   });
   async function revealResumedHistoryAtBottom() {
-    // Render history behind the loading veil, jump to the latest message with
-    // smooth scrolling explicitly disabled, then reveal the conversation.
-    // Fresh loads should already be at the bottom when the spinner disappears.
     await tick();
-    if (logEl) {
-      const previousBehavior = logEl.style.scrollBehavior;
-      logEl.style.scrollBehavior = "auto";
+    if (scrollFollower) {
+      scrollFollower.snapToBottom();
+    } else if (logEl) {
       logEl.scrollTop = logEl.scrollHeight;
       syncScrollToBottom();
-      requestAnimationFrame(() => {
-        if (logEl) logEl.style.scrollBehavior = previousBehavior;
-      });
     }
     sessionResumeVisible = false;
   }
@@ -2496,10 +2488,12 @@
     return piTranscript ? piBusy : wsState.status !== "idle" && wsState.status !== "done";
   }
   function queueComposerText() {
-    localQueue.add(composerText);
+    const text = withAttachedFilesNote(composerText, pendingFiles.map((file) => file.path));
+    localQueue.add(text);
+    pendingFiles = [];
     syncQueuedMessages();
     composerText = "";
-    void tick().then(autoGrow);
+    void tick().then(() => requestAnimationFrame(() => autoGrow()));
   }
   function recallQueueForEditing() {
     composerText = localQueue.takeForEditing();
@@ -3635,14 +3629,14 @@
     if (wasPinned) {
       void revealResumedHistoryAtBottom();
     } else {
-      // #5 hold position without a smooth animation: restore scrollTop adjusted for
-      // the height delta the merge introduced, so nothing visibly jumps.
       void tick().then(() => {
         if (!logEl) return;
-        const prevBehavior = logEl.style.scrollBehavior;
-        logEl.style.scrollBehavior = "auto";
-        logEl.scrollTop = prevTop + (logEl.scrollHeight - prevHeight);
-        requestAnimationFrame(() => { if (logEl) logEl.style.scrollBehavior = prevBehavior; });
+        const nextTop = prevTop + (logEl.scrollHeight - prevHeight);
+        if (scrollFollower) {
+          scrollFollower.adjustScrollTop(nextTop);
+        } else {
+          logEl.scrollTop = nextTop;
+        }
       });
     }
   }
@@ -3718,22 +3712,27 @@
     if (!composerEl || typeof ResizeObserver === "undefined") return;
     const root = document.documentElement;
     let prevHeight = composerEl.getBoundingClientRect().height;
+    let rafId: number | null = null;
     const observer = new ResizeObserver(() => {
-      const nextHeight = composerEl?.getBoundingClientRect().height ?? 0;
-      if (binding.followsTab) {
-        root.style.setProperty("--page-composer-height", `${nextHeight}px`);
-      }
-      const delta = nextHeight - prevHeight;
-      prevHeight = nextHeight;
-      if (delta !== 0 && logEl) {
-        const distFromBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight;
-        if (distFromBottom <= Math.max(80, Math.abs(delta) + 24)) {
-          logEl.scrollTop += delta;
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        const nextHeight = composerEl?.getBoundingClientRect().height ?? 0;
+        if (binding.followsTab) {
+          root.style.setProperty("--page-composer-height", `${nextHeight}px`);
         }
-      }
+        const delta = nextHeight - prevHeight;
+        prevHeight = nextHeight;
+        if (delta !== 0 && logEl && scrollFollower) {
+          scrollFollower.adjustScrollTop(logEl.scrollTop + delta, { onlyWhenFollowing: true });
+        }
+      });
     });
     observer.observe(composerEl);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   });
   let slashMenu = $state<{ handleKey: (event: KeyboardEvent) => boolean; invalidate: () => void } | undefined>(undefined);
 
@@ -3975,21 +3974,38 @@
       pendingAttachments=[...pendingAttachments,{...original,visionKey:vision.key,visionBytes:vision.bytes}];
     } catch {pushError('Image upload failed. Please reattach the image.');}
   }
+  const WORKSPACE_UPLOAD_TIMEOUT_MS = 90_000;
   async function addWorkspaceFile(file: File) {
     const sessionId = readTabSession();
     if (!sessionId || !ws) {
       pushError(`Send a first message, then drop ${file.name || "the file"} again`);
       return;
     }
-    const formData = new FormData();
-    formData.set("file", file);
-    const response = await fetch(`/api/workspaces/${encodeURIComponent(sessionId)}/attachments`, { method: "POST", credentials: "include", body: formData });
-    const body = await response.json().catch(() => null);
-    if (!response.ok || !body?.ok) {
-      pushError(body?.error?.message || `Could not attach ${file.name || "file"}`);
-      return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), WORKSPACE_UPLOAD_TIMEOUT_MS);
+    try {
+      const formData = new FormData();
+      formData.set("file", file);
+      const response = await fetch(`/api/workspaces/${encodeURIComponent(sessionId)}/attachments`, {
+        method: "POST",
+        credentials: "include",
+        body: formData,
+        signal: controller.signal,
+      });
+      const body = await response.json().catch(() => null);
+      if (sessionId !== readTabSession()) return;
+      if (!response.ok || !body?.ok) {
+        pushError(body?.error?.message || `Could not attach ${file.name || "file"}`);
+        return;
+      }
+      pendingFiles = [...pendingFiles, { path: body.result.path, name: file.name || body.result.path }];
+    } catch (error) {
+      if (sessionId !== readTabSession()) return;
+      const timedOut = error instanceof DOMException && error.name === "AbortError";
+      pushError(timedOut ? `Timed out uploading ${file.name || "file"}. Try again.` : `Could not upload ${file.name || "file"}. Please try again.`);
+    } finally {
+      window.clearTimeout(timer);
     }
-    pendingFiles = [...pendingFiles, { path: body.result.path, name: file.name || body.result.path }];
   }
   async function attachDroppedFiles(dropped: File[]) {
     const plan = planDroppedFiles(dropped);
@@ -4008,14 +4024,17 @@
         (async () => {
           const session=readTabSession();
           for (const file of plan.images) {
-            if (session===readTabSession()) await addImageFile(file);
-            uploadingCount -= 1;
+            try {
+              if (session===readTabSession()) await addImageFile(file);
+            } finally {
+              uploadingCount = Math.max(0, uploadingCount - 1);
+            }
           }
         })(),
-        ...plan.files.map((file) => addWorkspaceFile(file).finally(() => { uploadingCount -= 1; })),
+        ...plan.files.map((file) => addWorkspaceFile(file).finally(() => { uploadingCount = Math.max(0, uploadingCount - 1); })),
       ]);
     } finally {
-      inputEl?.focus();
+      if (!isMobileComposer()) inputEl?.focus();
     }
   }
   function onFileDragEnter(e: DragEvent) {
@@ -4102,10 +4121,12 @@
     await addImageFile(new File([blob], frameFilename(), { type: cfg.mimeType }));
   }
   async function onImageInputChange(e: Event) {
-    const files = (e.target as HTMLInputElement).files;
-    if (!files) return;
-    await attachDroppedFiles(Array.from(files));
-    (e.target as HTMLInputElement).value = "";
+    const input = e.target as HTMLInputElement;
+    const files = input.files;
+    if (!files || files.length === 0) return;
+    const selected = Array.from(files);
+    input.value = "";
+    await attachDroppedFiles(selected);
   }
 
   function makeClientMsgId() {
@@ -4131,8 +4152,10 @@
     });
   }
 
+  let submitting = false;
   async function onSubmit(e: SubmitEvent) {
     e.preventDefault();
+    if (submitting) return;
     if (shouldSendToRoot(binding.followsTab, composerRoute)) {
       const text = composerText;
       if (!text.trim()) return;
@@ -4144,6 +4167,12 @@
     }
     if (agentIsBusy() && ws) {
       if (composerText.trim()) queueComposerText();
+      else if (pendingFiles.length > 0) {
+        localQueue.add(withAttachedFilesNote("", pendingFiles.map((file) => file.path)));
+        pendingFiles = [];
+        syncQueuedMessages();
+        requestAnimationFrame(() => autoGrow());
+      }
       return;
     }
     if (pendingAttachments.length>32 || pendingAttachments.reduce((sum,a)=>sum+(a.visionBytes??0),0)>12*1024*1024) {
@@ -4154,72 +4183,71 @@
       pushError("Wait for the attachments to finish uploading");
       return;
     }
-    const expanded = await expandComposerText(composerText);
-    if (expanded === null) return;
-    const pasteBlocks = pendingLargePastes.map((p) => `--- ${p.name} (${formatByteSize(p.bytes)}) ---\n${p.text}`);
-    const combinedText = pasteBlocks.length > 0
-      ? [expanded.text.trim(), ...pasteBlocks].filter(Boolean).join("\n\n")
-      : expanded.text;
-    const text = withAttachedFilesNote(combinedText, [...pendingFiles.map((file) => file.path), ...expanded.files]);
-    if (!text.trim() && pendingAttachments.length === 0) return;
-    if (ws && wsState.conn !== "live") {
-      queueSendUntilOpen(text);
-      return;
-    }
-
-    if (!ws) {
-      // First message: spin a session, stash payload, reload.
-      try {
-        await createSession();
-      } catch (err: any) {
-        pushError(sessionCreateErrorMessage(err));
+    submitting = true;
+    try {
+      const expanded = await expandComposerText(composerText);
+      if (expanded === null) return;
+      const pasteBlocks = pendingLargePastes.map((p) => `--- ${p.name} (${formatByteSize(p.bytes)}) ---\n${p.text}`);
+      const combinedText = pasteBlocks.length > 0
+        ? [expanded.text.trim(), ...pasteBlocks].filter(Boolean).join("\n\n")
+        : expanded.text;
+      const text = withAttachedFilesNote(combinedText, [...pendingFiles.map((file) => file.path), ...expanded.files]);
+      if (!text.trim() && pendingAttachments.length === 0) return;
+      if (ws && wsState.conn !== "live") {
+        queueSendUntilOpen(text);
         return;
       }
-      sessionStorage.setItem(RESUME_SESSION_ONCE_KEY, "1");
-      sessionStorage.setItem(FIRST_SEND_SESSION_ONCE_KEY, "1");
-      // Bind the pending payload to the session it was typed for so a later
-      // session's onOpen cannot adopt a message meant for a different one.
-      sessionStorage.setItem("my-ax-pending-first-session", currentSessionId());
-      sessionStorage.setItem("my-ax-pending-first-message", text || "Describe the attached image.");
-      sessionStorage.setItem("my-ax-pending-first-attachments", JSON.stringify(pendingAttachments));
+
+      if (!ws) {
+        try {
+          await createSession();
+        } catch (err: any) {
+          pushError(sessionCreateErrorMessage(err));
+          return;
+        }
+        sessionStorage.setItem(RESUME_SESSION_ONCE_KEY, "1");
+        sessionStorage.setItem(FIRST_SEND_SESSION_ONCE_KEY, "1");
+        sessionStorage.setItem("my-ax-pending-first-session", currentSessionId());
+        sessionStorage.setItem("my-ax-pending-first-message", text || "Describe the attached image.");
+        sessionStorage.setItem("my-ax-pending-first-attachments", JSON.stringify(pendingAttachments));
+        pendingLargePastes = [];
+        location.reload();
+        return;
+      }
+
+      if (binding.followsTab) toastBus.pending = [];
+      const clientMsgId = makeClientMsgId();
+      const outgoingAttachments = pendingAttachments;
+      pendingAttachments = [];
+      pendingFiles = [];
       pendingLargePastes = [];
-      location.reload();
-      return;
+      onboardingHidden = true;
+      messages = [
+        ...messages,
+        {
+          id: clientMsgId,
+          clientMsgId,
+          role: "user",
+          content: text,
+          attachments: outgoingAttachments,
+          timestamp: Date.now(),
+          ...messagePhase("optimistic"),
+          parts: [],
+          sessionId: currentSessionId(),
+        },
+      ];
+      pinToLatest();
+
+      if (piTranscript) sendPiMessage(text, outgoingAttachments, clientMsgId);
+      else sendThinkMessage(text, outgoingAttachments, clientMsgId);
+
+      composerText = "";
+      applyStatus("thinking");
+      await tick();
+      requestAnimationFrame(() => autoGrow());
+    } finally {
+      submitting = false;
     }
-
-    if (binding.followsTab) toastBus.pending = [];
-    const clientMsgId = makeClientMsgId();
-    const outgoingAttachments = pendingAttachments;
-    pendingAttachments = [];
-    pendingFiles = [];
-    pendingLargePastes = [];
-    onboardingHidden = true;
-    messages = [
-      ...messages,
-      {
-        id: clientMsgId,
-        clientMsgId,
-        role: "user",
-        content: text,
-        attachments: outgoingAttachments,
-        timestamp: Date.now(),
-        ...messagePhase("optimistic"),
-        parts: [],
-        sessionId: currentSessionId(),
-      },
-    ];
-    pinToLatest();
-
-    if (piTranscript) sendPiMessage(text, outgoingAttachments, clientMsgId);
-    else sendThinkMessage(text, outgoingAttachments, clientMsgId);
-
-    composerText = "";
-    applyStatus("thinking");
-    // bind:value updates the DOM after state is flushed. Measure only then;
-    // measuring immediately sees the sent multi-line value and leaves a tall
-    // empty composer occupying the phone viewport.
-    await tick();
-    autoGrow();
   }
 
   $effect(() => {
