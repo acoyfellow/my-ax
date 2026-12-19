@@ -168,3 +168,22 @@ test("Gemini 4 Live & Live Translate are registered in voice chooser and synthes
   assert.equal(sent.length, 2);
   assert.equal((sent[0].setup as { model: string }).model, "models/gemini-4-live");
 });
+
+test("SwappableWorkersAITTS normalizes root gateway URL to /openai/audio/speech and sends cf-access-token", async () => {
+  const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+  const tts = new SwappableWorkersAITTS(
+    { async run() { return new Response(new Uint8Array([9]), { status: 200 }); } },
+    () => ({ model: "openai/gpt-4o-mini-tts", speaker: "coral" }),
+    () => ({ baseURL: "https://gateway.example", headers: { Authorization: "Bearer secret-tok", "X-Requested-With": "xmlhttprequest" } }),
+    (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(url), headers: (init?.headers ?? {}) as Record<string, string> });
+      return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+    }) as typeof fetch,
+  );
+  const audio = await tts.synthesize("check gateway auth");
+  assert.equal(audio?.byteLength, 4);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].url, "https://gateway.example/openai/audio/speech");
+  assert.equal(seen[0].headers["cf-access-token"], "secret-tok");
+  assert.equal(seen[0].headers["Authorization"], undefined);
+});

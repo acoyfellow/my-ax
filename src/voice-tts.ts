@@ -329,6 +329,12 @@ async function synthesizeWithMeloTts(
   return null;
 }
 
+export function openaiSpeechGatewayUrl(baseURL: string): string {
+  const clean = baseURL.replace(/\/+$/, "");
+  const root = /\/openai$/.test(clean) ? clean : `${clean}/openai`;
+  return `${root}/audio/speech`;
+}
+
 async function synthesizeWithOpenAiGateway(
   gateway: VoiceTtsGatewayConfig,
   upstreamModel: string,
@@ -337,7 +343,7 @@ async function synthesizeWithOpenAiGateway(
   signal?: AbortSignal,
   fetchFn: typeof fetch = fetch,
 ): Promise<ArrayBuffer | null> {
-  const speechUrl = `${gateway.baseURL.replace(/\/$/, "")}/audio/speech`;
+  const speechUrl = openaiSpeechGatewayUrl(gateway.baseURL);
   const payload: Record<string, unknown> = {
     model: upstreamModel,
     voice: speaker,
@@ -349,11 +355,14 @@ async function synthesizeWithOpenAiGateway(
   }
   const response = await fetchFn(speechUrl, {
     method: "POST",
-    headers: { ...gateway.headers, "Content-Type": "application/json" },
+    headers: { ...googleLiveHeaders(gateway.headers), "Content-Type": "application/json" },
     body: JSON.stringify(payload),
     ...(signal ? { signal } : {}),
   });
-  if (!response.ok) return null;
+  if (!response.ok) {
+    console.warn("voice_tts_openai_gateway_failed", { model: upstreamModel, status: response.status });
+    return null;
+  }
   return await response.arrayBuffer();
 }
 
@@ -426,7 +435,10 @@ async function synthesizeWithGoogleLive(
   const headers = { ...googleLiveHeaders(gateway.headers), Upgrade: "websocket" };
   const response = await fetchFn(wsUrl, { headers, ...(signal ? { signal } : {}) });
   const ws = (response as Response & { webSocket?: WebSocket & { accept?: () => void } }).webSocket;
-  if (!ws) return null;
+  if (!ws) {
+    console.warn("voice_tts_google_live_no_ws", { model: upstreamModel, status: response.status });
+    return null;
+  }
   ws.accept?.();
 
   return await new Promise<ArrayBuffer | null>((resolve) => {
