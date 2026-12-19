@@ -136,7 +136,7 @@
   import { wantsWakeLock } from "./wake-lock";
   import { recordWebReceipt, wakeLockState, webFeatures } from "./web-platform.svelte";
   import { installLocationBridge } from "./location-request";
-  import { annotateTurnDurations, formatTurnDuration } from "./turn-duration";
+  import { annotateTurnDurations, formatTurnDuration, formatWaitDuration, waitingSinceMs } from "./turn-duration";
   import { TOOL_ROW_STATUS_LABEL, formatToolResult, toolArgFields, toolArgSummary, toolRowState, unescapeIfEscaped, type ToolRowState } from "./tool-row";
   import { classifyLookup, isOfflineFailure, planResume, type LookupOutcome } from "./bootstrap-resume";
   import { PiTranscript, type PiCompactionNote, type PiSnapshot } from "./pi-transcript";
@@ -1940,9 +1940,45 @@
   }
 
   const lastUserIndex = $derived(messages.findLastIndex((message) => message.role === "user"));
+  const lastAssistantIndex = $derived(messages.findLastIndex((message) => message.role === "assistant"));
+  let waitingNowMs = $state(Date.now());
+  const activeWaitingAnchorMs = $derived.by<number | null>(() => {
+    if (turnIsLive || lastAssistantIndex < 0 || lastAssistantIndex <= lastUserIndex) return null;
+    return waitingSinceMs(messages[lastAssistantIndex]);
+  });
+  $effect(() => {
+    const anchor = activeWaitingAnchorMs;
+    if (anchor === null || typeof window === "undefined") return;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const tickNow = () => { waitingNowMs = Date.now(); };
+    const start = () => {
+      if (timer !== null || document.visibilityState !== "visible") return;
+      tickNow();
+      timer = setInterval(tickNow, 1000);
+    };
+    const stop = () => {
+      if (timer === null) return;
+      clearInterval(timer);
+      timer = null;
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") start();
+      else stop();
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  });
   function showsTurnDuration(message: MessageView, index: number): boolean {
     if (message.role !== "assistant" || typeof message.durationMs !== "number") return false;
     return !(turnIsLive && index > lastUserIndex);
+  }
+  function showsWaitingDuration(message: MessageView, index: number): boolean {
+    if (turnIsLive || index !== lastAssistantIndex || index <= lastUserIndex) return false;
+    return waitingSinceMs(message) !== null;
   }
 
   // ── Message helpers ────────────────────────────────────────────────
@@ -5189,8 +5225,13 @@
                 <div class="step-row__body"><ToolResultWidget result={m.content} {toolName} /></div>
               </details>
             {/if}
-            {#if showsTurnDuration(m, mIdx)}
-              <div class="msg-duration" title="Time from your message to the end of this turn">Ran for {formatTurnDuration(m.durationMs)}</div>
+            {#if showsTurnDuration(m, mIdx) || showsWaitingDuration(m, mIdx)}
+              {@const showRan = showsTurnDuration(m, mIdx)}
+              {@const showWait = showsWaitingDuration(m, mIdx)}
+              {@const waitAnchor = showWait ? waitingSinceMs(m) : null}
+              <div class="msg-duration" data-wait-timer={showWait ? "1" : undefined} title="Time from your message to the end of this turn">
+                {#if showRan}Ran for {formatTurnDuration(m.durationMs)}{/if}{#if showRan && showWait} · {/if}{#if showWait && waitAnchor !== null}<span data-waiting-elapsed>Waiting {formatWaitDuration(waitingNowMs - waitAnchor)}</span>{/if}
+              </div>
             {/if}
             {#if showTurnMetrics && turnMetricsByMsg[m.id]}
               <div class="text-[11px] font-mono text-fg-mut mt-1" data-layer-metrics>{formatTurnLayerMetrics(turnMetricsByMsg[m.id])}</div>
