@@ -1,0 +1,42 @@
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+const origin='http://127.0.0.1:18792';
+const browser=await chromium.launch();
+const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:'block'});
+context.setDefaultTimeout(5000);
+const page=await context.newPage();
+const writes=[];
+let slug;
+try {
+  await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  await context.routeWebSocket('**/*',()=>{});
+  await page.goto(origin);
+  context.on('request',r=>{if(r.method()!=='GET') writes.push(new URL(r.url()).pathname)});
+  const click=name=>page.getByRole('button',{name,exact:true}).first().click();
+  await click('Toggle conversations sidebar');
+  await click('Spores');
+  await page.getByText('Idea Collider',{exact:true}).first().click();
+  await click('Create calculator');
+  await click('Cancel');
+  assert.deepEqual(writes,[]);
+  await click('Create calculator');
+  await page.getByRole('button',{name:'Create calculator',exact:true}).last().click();
+  const link=page.getByRole('link',{name:'Open calculator'});
+  slug=(await link.getAttribute('href')).split('/')[2];
+  assert.match(slug,/^compare-[a-f0-9-]+$/);
+  const popup=context.waitForEvent('page');
+  await link.click();
+  const app=await popup;
+  await app.getByLabel('Baseline').fill('10');
+  await app.getByLabel('Candidate').fill('7');
+  await app.getByText('Compare',{exact:true}).click();
+  await app.getByText(/^Reject:/).waitFor();
+  await app.getByRole('checkbox').check();
+  await app.getByText('Compare',{exact:true}).click();
+  await app.getByText('Improvement on entered values: 3').waitFor();
+  assert.deepEqual(writes,['/api/personal-apps']);
+  console.log('PASS calculator: cancel, create, serve, reject, compare; one authorized POST');
+} finally {
+  if(slug && /^compare-[a-f0-9-]+$/.test(slug)) await context.request.delete(origin+'/api/personal-apps/'+slug);
+  await browser.close();
+}

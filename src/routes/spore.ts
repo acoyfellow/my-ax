@@ -17,6 +17,7 @@ import {
   rewindSporeCheckpoint,
   writeSporeFile,
 } from "../spore/cell";
+import { setSporeTriage } from "../domain/Session/SporeTriage.store";
 import { vfsList, vfsRead, vfsWrite } from "../spore/vfs";
 import { IFC_LABELS } from "../spore/vendor/ifc-lattice.mjs";
 import { buildBoxPreviewManifest, serveBoxLivePreview } from "../spore/vendor/box-preview.mjs";
@@ -42,6 +43,32 @@ function notFound(c: Context<AppEnv>) {
 }
 
 export function registerSporeRoutes(app: Hono<AppEnv>) {
+  app.put("/api/spores/:id", async (c) => {
+    const id = c.req.param("id");
+    const owner = c.get("identity").email.toLowerCase();
+    const body = await c.req.json<{state?: unknown}>().catch(() => null);
+    const state = body?.state;
+    if (state !== "saved" && state !== "dismissed" && state !== "inbox") return c.json({ok:false},400);
+    if (!(await assertOwnedSession(c,id))) return notFound(c);
+    await setSporeTriage(c.env.DB, owner, id, state);
+    return c.json({ok:true,result:{state}});
+  });
+
+  app.get("/api/spores", async (c) => {
+    const owner = c.get("identity").email.toLowerCase();
+    const rows = await c.env.DB.prepare(`SELECT s.id, s.name, s.status, COALESCE(t.state,'inbox') AS triage,
+      (SELECT count(*) FROM session_spore_files f WHERE f.owner_email=s.owner_email AND f.session_id=s.id) AS files,
+      (SELECT count(*) FROM session_spore_checkpoints p WHERE p.owner_email=s.owner_email AND p.session_id=s.id) AS checkpoints,
+      (SELECT count(*) FROM session_spore_receipts r WHERE r.owner_email=s.owner_email AND r.session_id=s.id) AS receipts,
+      (SELECT outcome FROM session_spore_receipts r WHERE r.owner_email=s.owner_email AND r.session_id=s.id ORDER BY seq DESC LIMIT 1) AS outcome
+      FROM sessions s LEFT JOIN spore_triage t ON t.session_id=s.id AND t.owner_email=s.owner_email WHERE s.owner_email=? AND s.id IN (
+        SELECT session_id FROM session_spore_files WHERE owner_email=? UNION
+        SELECT session_id FROM session_spore_checkpoints WHERE owner_email=? UNION
+        SELECT session_id FROM session_spore_receipts WHERE owner_email=?
+      ) ORDER BY s.updated_at DESC LIMIT 100`).bind(owner,owner,owner,owner).all();
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ok:true, result:rows.results});
+  });
   app.get("/api/sessions/:id/spore/files", async (c) => {
     const sessionId = c.req.param("id");
     if (!(await assertOwnedSession(c, sessionId))) return notFound(c);

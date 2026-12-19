@@ -1,7 +1,7 @@
 export const PANEL_DEFAULT_WIDTH = 300;
 export const PANEL_MIN_WIDTH = 220;
 export const PANEL_MAX_WIDTH = 680;
-export const CONVERSATION_MIN_WIDTH = 420;
+export const CONVERSATION_MIN_WIDTH = 0;
 export const DOCK_BREAKPOINT = 900;
 export const LAYOUT_STORAGE_KEY = "my-ax-sessions-panel";
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
+import { ALL_MODEL_LAYER_OPTIONS } from "../model-layers";
 import { handlePageCall, PAGE_VERBS, pageVerbCatalog } from "./page-registry";
 
 // Minimal DOM/window/fetch shims so the pure verb logic is unit-testable in
@@ -78,7 +79,37 @@ beforeEach(() => {
 
 test("catalog exposes the v1 verb set with resolution metadata", () => {
   const names = pageVerbCatalog().map((v) => v.name).sort();
-  assert.deepEqual(names, ["applyDeskBoard", "deskRead", "deskWrite", "getLocation", "invokeArtifactTool", "listArtifactTools", "listNotifications", "listSessions", "navigate", "notify", "openAttention", "openDesk", "openSessions", "openSettings", "openTerminal", "readHealth", "readTranscriptTail", "readVersion", "readViewport", "reload", "sendToSession", "setViewportDebug", "switchSession"]);
+  assert.deepEqual(names, [
+    "applyDeskBoard",
+    "deskRead",
+    "deskWrite",
+    "getAgentSettings",
+    "getLocation",
+    "getVoiceSettings",
+    "invokeArtifactTool",
+    "listArtifactTools",
+    "listNotifications",
+    "listSessions",
+    "navigate",
+    "notify",
+    "openAgentSettings",
+    "openAttention",
+    "openDesk",
+    "openSessions",
+    "openSettings",
+    "openTerminal",
+    "readDiagnostics",
+    "readHealth",
+    "readTranscriptTail",
+    "readVersion",
+    "readViewport",
+    "reload",
+    "sendToSession",
+    "setViewportDebug",
+    "setVoiceSettings",
+    "switchSession",
+    "updateAgentSettings",
+  ]);
   assert.equal(pageVerbCatalog().find((v) => v.name === "switchSession")?.resolution, "ack");
   assert.equal(pageVerbCatalog().find((v) => v.name === "listSessions")?.resolution, "receipt");
 });
@@ -321,4 +352,33 @@ test("listNotifications fails instead of returning data when the attention read 
   installGlobals({ fetchResponse: { status: 401 } });
   const { frame } = await handlePageCall({ type: "page_call", requestId: "denied", verb: "listNotifications" });
   assert.equal(frame.ok, false);
+});
+
+test("Astra persistent mode can be toggled without changing the chat's saved effort", async () => {
+  installGlobals({});
+  const sessionId = "00000000-0000-4000-8000-000000000001";
+  const base = { model: "gpt-6.3-astra", reasoning: "high" };
+  let settings = { ...base, persistentReasoning: false };
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, `/api/sessions/${sessionId}/agent-settings`);
+    if (init?.method === "PUT") settings = JSON.parse(String(init.body));
+    return Response.json({ ok: true, result: { settings } });
+  };
+  for (const persistentReasoning of [true, false]) {
+    const { frame } = await handlePageCall({ type: "page_call", requestId: "toggle", verb: "updateAgentSettings", args: { sessionId, persistentReasoning } });
+    assert.equal(frame.ok, true);
+    assert.deepEqual(settings, { ...base, persistentReasoning });
+  }
+});
+
+test("getAgentSettings populates availableLayers from ALL_MODEL_LAYER_OPTIONS", async () => {
+  installGlobals({});
+  const sessionId = "00000000-0000-4000-8000-000000000002";
+  globalThis.fetch = async () => Response.json({ ok: true, result: { settings: { model: "claude-opus-5-5", layers: ["clef-2-router"] } } });
+  const { frame } = await handlePageCall({ type: "page_call", requestId: "layers", verb: "getAgentSettings", args: { sessionId } });
+  assert.equal(frame.ok, true);
+  const result = frame.result as { availableLayers: string[] };
+  assert.deepEqual(result.availableLayers, ALL_MODEL_LAYER_OPTIONS.map((option) => option.id));
+  assert.ok(result.availableLayers.includes("llama-3.1-8b"));
+  assert.ok(!result.availableLayers.includes("llama-3.1-8b-fast"));
 });

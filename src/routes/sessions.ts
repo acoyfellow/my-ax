@@ -31,6 +31,17 @@ import { MAX_GENERATED_SESSION_TITLE_CODE_POINTS } from "../unicode-text";
 import { writeUsage } from "../usage-meter";
 import { amberEnabled, setAmber } from "../amber";
 import { clearRefusal, lookupSession, refuseIfRoot, ROOT_STABLE_NAME } from "../root-session";
+import {
+  buildPolicyContextSection,
+  inheritChildPolicyOnSpawn,
+  isChatTitleLocked,
+  isToolAllowedInMode,
+  maybeWakeParentOnce,
+  readChatPolicy,
+  resolveInheritedChildModel,
+  validateChatPolicyPatch,
+  writeChatPolicy,
+} from "../chat-policy";
 
 type SequencedConversationEntryRow = ConversationEntryRow & {
   sequence_number: number | null;
@@ -38,7 +49,7 @@ type SequencedConversationEntryRow = ConversationEntryRow & {
 
 type SessionRow = { id: string; name: string };
 
-type CreateSessionBody = { name?: unknown; model?: unknown; stableName?: unknown };
+type CreateSessionBody = { name?: unknown; model?: unknown; stableName?: unknown; parentId?: unknown; policy?: unknown };
 
 function stableSessionName(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -146,7 +157,12 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
         }
       }
       const sessions = [...pinned, ...unpinned];
+      const activeMissions = await c.env.DB.prepare(
+        "SELECT session_id, parent_session_id FROM missions WHERE owner_email = ? AND status = 'running'",
+      ).bind(email).all<{session_id:string|null; parent_session_id:string|null}>();
+      const runningSessions = new Set(activeMissions.results.flatMap(m => [m.session_id, m.parent_session_id]).filter(Boolean));
       for (const row of sessions as Array<Record<string, unknown>>) {
+        row.mission_running = runningSessions.has(String(row.id));
         row.tile_state = parseTileState(row.tile_state_json);
       }
       // Cursor tracks the UNPINNED tail only, so pinned rows never affect paging.
@@ -194,6 +210,16 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     }
     const name = trimmed.slice(0, 200);
     try {
+      if (await isChatTitleLocked(c.env.DB, c.get("identity").email, id)) {
+        return c.json(
+          {
+            ok: false,
+            command: `PATCH /api/sessions/${id}`,
+            error: { tag: "TitleLocked", message: "chat title is locked by policy" },
+          },
+          409,
+        );
+      }
       const r = await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S08_NAME, [name, id, c.get("identity").email]);
       if (!r.success || (r.meta?.changes ?? 0) === 0) {
         return c.json(
@@ -229,6 +255,98 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
   // POST /api/sessions/:id/pin  { pinned: boolean }
   // Pin (to the top of the pinned group) or unpin a conversation. Server holds
   // the authoritative pinned flag + fractional rank so it syncs across devices.
+  app.on(["GET", "PUT"], "/api/sessions/:id/composer-draft", async c => {
+    const id = c.req.param("id");
+    const {email} = c.get("identity");
+    c.header("Cache-Control", "private, no-store");
+    if (!(await requireOwnedSession(c.env,id,email))) return c.json({ok:false},404);
+    const {openPiChat} = await import("../pi-engine/routes");
+    const chat = await openPiChat(c.env,email,id);
+    if (c.req.method === "GET") {
+      const result = await rpc.query("PiChat.readComposerDraft", () => chat.readComposerDraft());
+      return c.json({ok:true,result});
+    }
+    const body = await c.req.json<{text:string;at:number}>().catch(()=>null);
+    if (!body || typeof body.text !== "string" || new TextEncoder().encode(body.text).length > 48000 || !Number.isSafeInteger(body.at) || body.at <= 0 || body.at > Date.now()+60000) return c.json({ok:false},400);
+    const saved = await rpc.command("PiChat.saveComposerDraft", () => chat.saveComposerDraft(body.text,body.at));
+    return c.json({ok:true,result:{saved}});
+  });
+
+  app.get("/api/sessions/:id/policy", async (c) => {
+    const id = c.req.param("id");
+    const email = c.get("identity").email;
+    if (!(await requireOwnedSession(c.env, id, email))) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found" }, next_actions: [] }, 404);
+    }
+    const [policy, inherited, briefing] = await Promise.all([
+      readChatPolicy(c.env.DB, email, id),
+      resolveInheritedChildModel(c.env.DB, email, id),
+      buildPolicyContextSection(c.env.DB, email, id),
+    ]);
+    return c.json<ApiResponse>({
+      ok: true,
+      command: c.req.path,
+      result: {
+        policy,
+        inheritedChildModel: inherited.choice?.id ?? null,
+        inheritedChildReasoning: inherited.reasoning ?? null,
+        inheritedFromSessionId: inherited.sourceSessionId,
+        briefing,
+      },
+      next_actions: [],
+    });
+  });
+
+  app.put("/api/sessions/:id/policy", async (c) => {
+    const id = c.req.param("id");
+    const email = c.get("identity").email;
+    if (!(await requireOwnedSession(c.env, id, email))) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found" }, next_actions: [] }, 404);
+    }
+    const raw = await c.req.json<unknown>().catch(() => null);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "JSON object required" }, next_actions: [] }, 400);
+    }
+    const checked = validateChatPolicyPatch(raw as Record<string, unknown>);
+    if (!checked.ok) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "INVALID_POLICY", message: checked.error }, next_actions: [] }, 400);
+    }
+    const policy = await writeChatPolicy(c.env.DB, email, id, checked.patch);
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { policy }, next_actions: [] });
+  });
+
+  app.post("/api/sessions/:id/policy/check-tool", async (c) => {
+    const id = c.req.param("id");
+    const email = c.get("identity").email;
+    if (!(await requireOwnedSession(c.env, id, email))) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found" }, next_actions: [] }, 404);
+    }
+    const body = await c.req.json<{ toolName?: unknown; args?: unknown }>().catch(() => ({} as Record<string, unknown>));
+    const toolName = typeof body.toolName === "string" ? body.toolName.trim() : "";
+    if (!toolName) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "toolName is required" }, next_actions: [] }, 400);
+    }
+    const policy = await readChatPolicy(c.env.DB, email, id);
+    const verdict = isToolAllowedInMode(policy.mode, toolName, body.args);
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { mode: policy.mode, ...verdict }, next_actions: [] });
+  });
+
+  app.post("/api/sessions/:id/policy/wake-parent", async (c) => {
+    const id = c.req.param("id");
+    const identity = c.get("identity");
+    if (!(await requireOwnedSession(c.env, id, identity.email))) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found" }, next_actions: [] }, 404);
+    }
+    const body = await c.req.json<{ dryRun?: unknown }>().catch(() => ({} as Record<string, unknown>));
+    const dryRun = body.dryRun === true;
+    const outcome = await maybeWakeParentOnce(c.env.DB, identity.email, id, async (parentId, message, key) => {
+      if (dryRun) return;
+      const { sessionControl } = await import("../session-control");
+      await (await sessionControl(c.env, identity, parentId)).inject(message, key);
+    });
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: outcome, next_actions: [] });
+  });
+
   app.get("/api/sessions/:id/agent-settings", async (c) => {
     const id = c.req.param("id");
     const identity = c.get("identity");
@@ -236,8 +354,10 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
     }
     const { openPiChat } = await import("../pi-engine/routes");
-    const settings = await (await openPiChat(c.env, identity.email, id)).getAgentSettings();
-    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { settings }, next_actions: [] });
+    const chat = await openPiChat(c.env, identity.email, id);
+    const settings = await rpc.query("PiChat.getAgentSettings", async () => chat.getAgentSettings());
+    const persistentReasoningStatus = await rpc.query("PiChat.getPersistentReasoningStatus", async () => chat.getPersistentReasoningStatus());
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { settings, persistentReasoningStatus }, next_actions: [] });
   });
 
   app.get("/api/sessions/:id/context", async (c) => {
@@ -295,8 +415,10 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "settings object is required" }, next_actions: [] }, 400);
     }
     const { openPiChat } = await import("../pi-engine/routes");
-    const settings = await (await openPiChat(c.env, identity.email, id)).setAgentSettings(body);
-    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { settings }, next_actions: [] });
+    const chat = await openPiChat(c.env, identity.email, id);
+    const settings = await rpc.command("PiChat.setAgentSettings", async () => chat.setAgentSettings(body));
+    const persistentReasoningStatus = await rpc.query("PiChat.getPersistentReasoningStatus", async () => chat.getPersistentReasoningStatus());
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { settings, persistentReasoningStatus }, next_actions: [] });
   });
 
   app.get("/api/sessions/:id/classifier", async (c) => {
@@ -544,7 +666,7 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
   app.post("/api/sessions/:id/amber", async (c) => {
     const id = c.req.param("id");
     const command = `POST /api/sessions/${id}/amber`;
-    if (!amberEnabled(c.env)) {
+    if (!amberEnabled(c.env) || (c.env.AMBER_PROBE_SESSION && c.env.AMBER_PROBE_SESSION !== id)) {
       return c.json<ApiResponse>({ ok: false, command, error: { code: "AMBER_DISABLED", message: "Amber is disabled (AMBER_ENABLED is not 1)" }, next_actions: [] }, 503);
     }
     const body = (await c.req.json<{ amber?: unknown }>().catch(() => ({}))) as { amber?: unknown };
@@ -653,19 +775,57 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
         }, 503);
       }
     } else {
-      try {
-        await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [id, name, identity.email]);
-      } catch {
+      const requestedParentId = typeof body.parentId === "string" ? body.parentId.trim() : "";
+      if (requestedParentId) {
+        const parentOwned = await c.env.DB
+          .prepare("SELECT id FROM sessions WHERE id = ? AND owner_email = ?")
+          .bind(requestedParentId, identity.email.toLowerCase())
+          .first<{ id: string }>();
+        if (!parentOwned) {
+          return c.json<ApiResponse>({
+            ok: false,
+            command: "POST /api/sessions",
+            error: { code: "PARENT_NOT_FOUND", message: "parent session not found or not owned" },
+            next_actions: [],
+          }, 404);
+        }
+        await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S05_OPEN, [id, name, identity.email, requestedParentId]);
+        await inheritChildPolicyOnSpawn(c.env.DB, identity.email, requestedParentId, id).catch(() => undefined);
+      } else {
+        try {
+          await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [id, name, identity.email]);
+        } catch {
+        }
       }
     }
 
+    if (body.policy && typeof body.policy === "object" && !Array.isArray(body.policy)) {
+      const checked = validateChatPolicyPatch(body.policy as Record<string, unknown>);
+      if (!checked.ok) {
+        return c.json<ApiResponse>({
+          ok: false,
+          command: "POST /api/sessions",
+          error: { code: "INVALID_POLICY", message: checked.error },
+          next_actions: [],
+        }, 400);
+      }
+      await writeChatPolicy(c.env.DB, identity.email, id, checked.patch).catch(() => undefined);
+    }
+
     if (created) writeUsage(c.env, { name: "session_created", owner: identity.email, sessionId: id });
+
+    const inheritedModel = await resolveInheritedChildModel(c.env.DB, identity.email, id).catch(() => null);
+    const savedPolicy = await readChatPolicy(c.env.DB, identity.email, id).catch(() => null);
 
     return c.json<ApiResponse>(
       {
         ok: true,
         command: "POST /api/sessions",
-        result: sessionCreationResponse(id, name, identity.email, requestedStableName, created),
+        result: {
+          ...sessionCreationResponse(id, name, identity.email, requestedStableName, created),
+          ...(savedPolicy ? { policy: savedPolicy } : {}),
+          ...(inheritedModel?.choice ? { inheritedChildModel: inheritedModel.choice.id } : {}),
+        },
         next_actions: [
           {
             command: `POST /api/sessions/${id}/ticket`,
@@ -783,6 +943,7 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
       await deleteSessionJobs(c.env.DB as unknown as JobStoreDb, id, email);
       await deleteSessionArtifacts(c.env, c.get("identity"), id);
       await deleteSessionAudioMessages(c.env, c.get("identity"), id);
+      await c.env.DB.prepare("DELETE FROM chat_policies WHERE session_id = ? AND owner_email = ?").bind(id, email.toLowerCase()).run().catch(() => undefined);
       await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S02_DELETE, [id, email]);
     } catch (error) {
       return c.json<ApiResponse>({

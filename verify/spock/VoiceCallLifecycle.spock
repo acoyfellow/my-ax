@@ -1,0 +1,348 @@
+const MAX_RETRIES: Int;
+const MAX_GEN: Int;
+const MAX_PLAYBACK: Int;
+const ENFORCE_PLAYBACK_GATE: Bool;
+const ENFORCE_GEN_GUARD: Bool;
+const ENFORCE_SINGLE_SPEAKER: Bool;
+const ENFORCE_STT_RETRY: Bool;
+
+type CallPhase =
+    | Idle
+    | Connecting
+    | Active
+    | Reconnecting
+    | Failed
+
+type ComposerSurface =
+    | TextInput
+    | VoiceConnecting
+    | VoiceActive
+    | VoiceError
+
+type SttState =
+    | Closed
+    | Open
+    | Dropped
+
+struct State {
+    phase: CallPhase,
+    composer: ComposerSurface,
+    stt: SttState,
+    stt_attempts: Int,
+    mic_open: Bool,
+    playback_ticks: Int,
+    opener_speaking: Bool,
+    proactive_speaking: Bool,
+    active_gen: Int,
+    bg_running: Bool,
+    bg_gen: Int,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: Idle,
+            composer: TextInput,
+            stt: Closed,
+            stt_attempts: 0,
+            mic_open: false,
+            playback_ticks: 0,
+            opener_speaking: false,
+            proactive_speaking: false,
+            active_gen: 0,
+            bg_running: false,
+            bg_gen: 0,
+        }
+    }
+
+    action start_call(self) -> State {
+        require self.phase == Idle || self.phase == Failed;
+        Self {
+            ..self,
+            phase: Connecting,
+            composer: VoiceConnecting,
+            stt: Closed,
+            stt_attempts: 0,
+            mic_open: false,
+            playback_ticks: 0,
+            opener_speaking: false,
+            proactive_speaking: false,
+            bg_running: false,
+        }
+    }
+
+    action stt_connected(self) -> State {
+        require self.phase == Connecting || self.phase == Reconnecting;
+        Self {
+            ..self,
+            phase: Active,
+            composer: VoiceActive,
+            stt: Open,
+            stt_attempts: 0,
+            mic_open: self.playback_ticks == 0,
+        }
+    }
+
+    action user_utterance_opener(self) -> State {
+        require self.phase == Active;
+        require self.stt == Open;
+        require self.mic_open;
+        require self.active_gen < MAX_GEN;
+        require !ENFORCE_SINGLE_SPEAKER || !self.proactive_speaking;
+        let next_gen = self.active_gen + 1;
+        Self {
+            ..self,
+            mic_open: false,
+            opener_speaking: true,
+            playback_ticks: MAX_PLAYBACK,
+            active_gen: next_gen,
+            bg_running: true,
+            bg_gen: next_gen,
+        }
+    }
+
+    action opener_audio_sent(self) -> State {
+        require self.phase == Active;
+        require self.opener_speaking;
+        Self {
+            ..self,
+            opener_speaking: false,
+            mic_open: !ENFORCE_PLAYBACK_GATE && self.playback_ticks > 0,
+        }
+    }
+
+    action playback_drain_tick(self) -> State {
+        require self.playback_ticks > 0;
+        let remaining = self.playback_ticks - 1;
+        let can_rearm = self.phase == Active
+            && self.stt == Open
+            && !self.opener_speaking
+            && !self.proactive_speaking
+            && remaining == 0;
+        Self {
+            ..self,
+            playback_ticks: remaining,
+            mic_open: if can_rearm { true } else { self.mic_open },
+        }
+    }
+
+    action user_stop_or_steer(self) -> State {
+        require self.phase == Active;
+        require self.stt == Open;
+        require self.mic_open;
+        require self.active_gen < MAX_GEN;
+        Self {
+            ..self,
+            active_gen: self.active_gen + 1,
+            proactive_speaking: false,
+        }
+    }
+
+    action bg_speak_proactively(self) -> State {
+        require self.phase == Active;
+        require self.bg_running;
+        require !ENFORCE_SINGLE_SPEAKER || !self.opener_speaking;
+        require !ENFORCE_GEN_GUARD || self.bg_gen == self.active_gen;
+        Self {
+            ..self,
+            mic_open: false,
+            proactive_speaking: true,
+            playback_ticks: MAX_PLAYBACK,
+        }
+    }
+
+    action bg_finish(self) -> State {
+        require self.bg_running;
+        Self {
+            ..self,
+            bg_running: false,
+            proactive_speaking: false,
+        }
+    }
+
+    action stt_transient_drop(self) -> State {
+        require self.phase == Active || self.phase == Reconnecting;
+        require self.stt_attempts < MAX_RETRIES;
+        let next_attempts = self.stt_attempts + 1;
+        let drop_to_failed = !ENFORCE_STT_RETRY;
+        Self {
+            ..self,
+            phase: if drop_to_failed { Failed } else { Reconnecting },
+            composer: if drop_to_failed { VoiceError } else { VoiceConnecting },
+            stt: Dropped,
+            stt_attempts: next_attempts,
+            mic_open: false,
+            opener_speaking: false,
+            proactive_speaking: false,
+            playback_ticks: 0,
+        }
+    }
+
+    action stt_exhaust_retries(self) -> State {
+        require self.phase == Reconnecting;
+        require self.stt == Dropped;
+        require self.stt_attempts >= MAX_RETRIES;
+        Self {
+            ..self,
+            phase: Failed,
+            composer: VoiceError,
+            stt: Closed,
+            mic_open: false,
+            opener_speaking: false,
+            proactive_speaking: false,
+            playback_ticks: 0,
+            bg_running: false,
+        }
+    }
+
+    action dismiss_error(self) -> State {
+        require self.phase == Failed;
+        Self {
+            ..self,
+            phase: Idle,
+            composer: TextInput,
+            stt: Closed,
+            stt_attempts: 0,
+            mic_open: false,
+            playback_ticks: 0,
+            opener_speaking: false,
+            proactive_speaking: false,
+            bg_running: false,
+        }
+    }
+
+    action end_call(self) -> State {
+        require self.phase != Idle;
+        Self {
+            ..self,
+            phase: Idle,
+            composer: TextInput,
+            stt: Closed,
+            stt_attempts: 0,
+            mic_open: false,
+            playback_ticks: 0,
+            opener_speaking: false,
+            proactive_speaking: false,
+            bg_running: false,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.start_call(),
+            self.stt_connected(),
+            self.user_utterance_opener(),
+            self.opener_audio_sent(),
+            self.playback_drain_tick(),
+            self.user_stop_or_steer(),
+            self.bg_speak_proactively(),
+            self.bg_finish(),
+            self.stt_transient_drop(),
+            self.stt_exhaust_retries(),
+            self.dismiss_error(),
+            self.end_call(),
+        }
+    }
+
+    fn no_self_barge_in(self) -> Bool {
+        self.playback_ticks > 0 ==> !self.mic_open
+    }
+
+    fn single_audio_output(self) -> Bool {
+        !(self.opener_speaking && self.proactive_speaking)
+    }
+
+    fn stale_generation_muted(self) -> Bool {
+        self.proactive_speaking ==> (self.bg_gen == self.active_gen)
+    }
+
+    fn transient_drop_recovers(self) -> Bool {
+        (self.stt == Dropped && self.stt_attempts <= MAX_RETRIES) ==> self.phase != Failed
+    }
+
+    fn exclusive_composer_surface(self) -> Bool {
+        (self.phase == Idle ==> self.composer == TextInput)
+            && ((self.phase == Connecting || self.phase == Reconnecting) ==> self.composer == VoiceConnecting)
+            && (self.phase == Active ==> self.composer == VoiceActive)
+            && (self.phase == Failed ==> self.composer == VoiceError)
+    }
+
+    fn mic_only_when_active_and_stt_open(self) -> Bool {
+        self.mic_open ==> (self.phase == Active && self.stt == Open)
+    }
+
+    fn active_gen_monotonic(self, next: State) -> Bool {
+        self.active_gen <= next.active_gen
+    }
+
+    fn valid_bounds() -> Bool {
+        MAX_RETRIES >= 1 && MAX_GEN >= 1 && MAX_PLAYBACK >= 1
+    }
+}
+
+model bounded {
+    const MAX_RETRIES = 2;
+    const MAX_GEN = 2;
+    const MAX_PLAYBACK = 2;
+    const ENFORCE_PLAYBACK_GATE = true;
+    const ENFORCE_GEN_GUARD = true;
+    const ENFORCE_SINGLE_SPEAKER = true;
+    const ENFORCE_STT_RETRY = true;
+    assumptions = [State::valid_bounds];
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::no_self_barge_in,
+        State::single_audio_output,
+        State::stale_generation_muted,
+        State::transient_drop_recovers,
+        State::exclusive_composer_surface,
+        State::mic_only_when_active_and_stt_open,
+    ];
+    step_properties = [
+        State::active_gen_monotonic,
+    ];
+}
+
+model unbounded_proof {
+    const ENFORCE_PLAYBACK_GATE = true;
+    const ENFORCE_GEN_GUARD = true;
+    const ENFORCE_SINGLE_SPEAKER = true;
+    const ENFORCE_STT_RETRY = true;
+    assumptions = [State::valid_bounds];
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::no_self_barge_in,
+        State::single_audio_output,
+        State::stale_generation_muted,
+        State::transient_drop_recovers,
+        State::exclusive_composer_surface,
+        State::mic_only_when_active_and_stt_open,
+    ];
+    deadlock = false;
+}
+
+model mutant_rearm_before_playback_done {
+    ..bounded;
+    const ENFORCE_PLAYBACK_GATE = false;
+    expect = invariant(State::no_self_barge_in);
+}
+
+model mutant_stale_bg_speaks {
+    ..bounded;
+    const ENFORCE_GEN_GUARD = false;
+    expect = invariant(State::stale_generation_muted);
+}
+
+model mutant_overlapping_tts {
+    ..bounded;
+    const ENFORCE_SINGLE_SPEAKER = false;
+    expect = invariant(State::single_audio_output);
+}
+
+model mutant_stt_drop_kills_call {
+    ..bounded;
+    const ENFORCE_STT_RETRY = false;
+    expect = invariant(State::transient_drop_recovers);
+}

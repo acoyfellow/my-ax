@@ -8,7 +8,7 @@
   import { parseDeskApp, type DeskApp } from "../desk-app";
   import { ArtifactOutboundBridge, type OutboundVerb } from "./artifact-outbound";
   import { handlePageCall, type PageCallFrame } from "./page-registry";
-  import { getSharedGetFresh, primeSharedGet } from "./session-list-cache";
+  import { fetchJsonShared } from "./session-list-cache";
   import { installWidgetRuntimeHost } from "./widget-runtime-host";
 
   let open = $state(false);
@@ -116,19 +116,9 @@
   }
 
   async function refreshApp(force = false) {
-    if (!force) {
-      const cached = getSharedGetFresh("/api/desk/app", 3000);
-      if (cached) {
-        deskApp = parseDeskApp(cached?.result);
-        pushStateToApp();
-        return;
-      }
-    }
     try {
-      const response = await fetch("/api/desk/app", { credentials: "include" });
-      if (!response.ok) return;
-      const body = await response.json();
-      primeSharedGet("/api/desk/app", body);
+      const body = await fetchJsonShared("/api/desk/app", { ttlMs: 3000, force });
+      if (!body) return;
       deskApp = parseDeskApp(body?.result);
       pushStateToApp();
     } catch {}
@@ -294,7 +284,7 @@
   .desk-drawer__handle span { width: 44px; height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 22%, transparent); }
   :global(html[data-desk-open="1"] body > div.contents > *) { transform: scale(var(--desk-bg-scale, 1)); transform-origin: 50% 100%; border-radius: calc(16px * var(--desk-progress, 0)); overflow: hidden; transition: transform 500ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 500ms cubic-bezier(0.22, 1, 0.36, 1); }
   :global(html[data-desk-dragging="1"] body > div.contents > *) { transition: none; }
-  .desk-drawer__close { position: absolute; z-index: 4; top: max(8px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 7px; color: var(--fg-mut); background: var(--bg); transition: color 120ms, border-color 120ms, background 120ms; -webkit-app-region: no-drag; app-region: no-drag; }
+  .desk-drawer__close { position: absolute; z-index: 4; top: max(8px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 8px; color: var(--fg-mut); background: var(--bg); -webkit-app-region: no-drag; app-region: no-drag; }
   @media (display-mode: window-controls-overlay) {
     .desk-drawer {
       padding-top: env(titlebar-area-height, 0px);
@@ -355,12 +345,12 @@
   }
   .notif-detail-source {
     margin-top: 8px;
-    border-radius: 0.5rem;
-    background: var(--brand);
-    padding: 0.4rem 0.7rem;
-    font-size: 0.75rem;
-    font-weight: 700;
-    color: white;
+    border-radius: 8px;
+    background: var(--fg);
+    padding: 0.45rem 0.75rem;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--bg);
   }
   .notif-pill {
     flex: none;

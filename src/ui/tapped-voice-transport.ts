@@ -123,6 +123,10 @@ export class TappedVoiceTransport implements VoiceTransport {
     this.#onMessage = listener;
   }
 
+  getRemainingPlaybackMs(now = performance.now()): number {
+    return Math.max(0, Math.ceil(this.#outputCursor - now));
+  }
+
   getOutputLevel(): number {
     const now = performance.now();
     while (this.#outputEnvelopes[this.#outputEnvelopeIndex]?.endsAt <= now) {

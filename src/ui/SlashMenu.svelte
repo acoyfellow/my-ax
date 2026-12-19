@@ -183,10 +183,10 @@
     box-sizing: border-box;
     max-width: 100%;
     z-index: 20;
-    border: 1px solid var(--color-line, rgba(127, 127, 127, 0.25));
+    border: 0;
     border-radius: 10px;
-    background: var(--color-surface, var(--color-bg, #fff));
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+    background: var(--color-bg-alt, var(--color-bg));
+    box-shadow: 0 0 0 1px var(--color-line), 0 8px 28px rgb(0 0 0 / 0.18);
     padding: 4px;
   }
   .slash-menu__item {
@@ -213,7 +213,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
     font-weight: 600;
   }
   .slash-menu__detail {
@@ -223,10 +223,9 @@
     opacity: 0.7;
   }
   .slash-menu__badge {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    opacity: 0.55;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--color-fg-mut);
   }
   .slash-menu__empty,
   .slash-menu__hint {

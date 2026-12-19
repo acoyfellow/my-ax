@@ -4,7 +4,9 @@
   import { modelState, sessionState } from "@my-ax/store";
   import { PI_ENGINE_MODEL_CHOICES } from "../pi-engine/pi-model-choices";
   import { VERIFIED_LAYER_OPTIONS, MODEL_LAYER_GATEWAY_OPTIONS, MAX_MODEL_LAYERS, DEFAULT_LAYER_IDS } from "../model-layers";
+  import { defaultVoiceTtsConfig, findVoiceTtsModel, sanitizeVoiceTtsConfig, VOICE_TTS_MODELS, VOICE_TTS_STORAGE_KEY, type VoiceTtsConfig } from "../voice-tts";
   import { MAX_AGENT_INSTRUCTIONS_LENGTH } from "../agent-settings-limits";
+  import { DEFAULT_PREDICTIVE_REPLY_MODEL, PREDICTIVE_REPLY_MODELS, type ReplyStyle, type ReplyTiming } from "../predictive-reply";
   import {
     CLASSIFIER_PRESETS,
     MAX_CLASSIFIER_TEXT_LENGTH,
@@ -50,7 +52,9 @@
   const REASONING_CHOICES = ["low", "medium", "high"] as const;
   const LAYER_MODES: readonly LayerMode[] = ["default", "0", "1", "2", "3"];
   const CLASSIFIER_ENGINES: readonly { id: ClassifierEngine; label: string }[] = [
-    { id: "clef", label: "Clef" },
+    { id: "clef-2", label: "Clef-2" },
+    { id: "clef-omni", label: "Clef Omni" },
+    { id: "clef", label: "Clef Flash" },
     { id: "warden", label: "INT8 pack" },
   ];
   const CLASSIFIER_HOOKS: readonly { id: ClassifierHook; label: string }[] = [
@@ -65,7 +69,12 @@
     { id: "route_fast", label: "Fast" },
   ];
 
+  import type { replayReplies } from "../reply-replay";
+  type Comparison = ReturnType<typeof replayReplies>;
+  let { compareReplies }: { compareReplies?: (id: string) => Comparison | null } = $props();
+  let comparison = $state<Comparison | null | undefined>(undefined);
   let open = $state(false);
+  let voiceTts = $state<VoiceTtsConfig>(defaultVoiceTtsConfig());
   let classifier = $state<CustomClassifierConfig>(defaultCustomClassifierConfig());
   let classifierStatus = $state<ClassifierStatus | null>(null);
   let classifierTestInput = $state("");
@@ -79,10 +88,26 @@
   let title = $state("");
   let model = $state("");
   let reasoning = $state<string>("");
+  let persistentReasoning = $state(false);
+  type PersistentReasoningStatusView = {
+    enabled: boolean;
+    active: boolean;
+    modelSupported: boolean;
+    deadline: string | null;
+    reason: string | null;
+    expired: boolean;
+    lastIncompleteReason: string | null;
+  };
+  let persistentStatus = $state<PersistentReasoningStatusView | null>(null);
+  const effectiveModelId = $derived(model || modelState.selected || "");
+  const astraPersistentAvailable = $derived(effectiveModelId === "gpt-6.3-astra");
   let layerMode = $state<LayerMode>("default");
   let layerIds = $state<string[]>([...DEFAULT_LAYER_IDS]);
   let instructions = $state("");
   let showMetrics = $state(false);
+  let replyStyle = $state<"default" | ReplyStyle>("default");
+  let replyModel = $state(DEFAULT_PREDICTIVE_REPLY_MODEL);
+  let replyTiming = $state<ReplyTiming>("streaming");
   type Hook = { id: string; label: string; baseUrl: string };
   let hooks = $state<Hook[]>([]);
   let hookLabel = $state("");
@@ -110,6 +135,25 @@
   let contextBusy = $state(false);
   let saving = $state(false);
   let error = $state("");
+
+  function loadStoredVoiceTts(): VoiceTtsConfig {
+    if (typeof localStorage === "undefined") return defaultVoiceTtsConfig();
+    try {
+      const raw = localStorage.getItem(VOICE_TTS_STORAGE_KEY);
+      return raw ? sanitizeVoiceTtsConfig(JSON.parse(raw)) : defaultVoiceTtsConfig();
+    } catch {
+      return defaultVoiceTtsConfig();
+    }
+  }
+
+  function updateVoiceTts(next: VoiceTtsConfig) {
+    const clean = sanitizeVoiceTtsConfig(next);
+    voiceTts = clean;
+    try { localStorage.setItem(VOICE_TTS_STORAGE_KEY, JSON.stringify(clean)); } catch {}
+    window.dispatchEvent(new CustomEvent("my-ax:voice-tts-changed", { detail: clean }));
+  }
+
+  const activeTtsOption = $derived(findVoiceTtsModel(voiceTts.model) ?? VOICE_TTS_MODELS[0]);
 
   const memoryPreset = $derived<MemoryPreset>(
     autoCompact === "default" && preserveFirst === "default" && compactionNotes.trim() === ""
@@ -162,7 +206,7 @@
   });
   const barScale = $derived(snapshot ? Math.max(snapshot.compactAtTokens, snapshot.activeTokens, 1) : 1);
 
-  function applySettings(settings: { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean; context?: ContextPolicy; classifier?: CustomClassifierConfig }) {
+  function applySettings(settings: { model: string | null; reasoning: string | null; persistentReasoning?: boolean; layers: string[] | null; instructions: string | null; showMetrics: boolean; replyStyle?: ReplyStyle; replyModel?: string | null; replyTiming?: ReplyTiming; context?: ContextPolicy; classifier?: CustomClassifierConfig }) {
     const context = settings.context;
     autoCompact = boolToTri(context?.autoCompact ?? null);
     compactAt = context?.compactAtTokens ?? null;
@@ -171,8 +215,12 @@
     compactionNotes = context?.compactionNotes ?? "";
     classifier = settings.classifier ? { ...defaultCustomClassifierConfig(), ...settings.classifier } : defaultCustomClassifierConfig();
     showMetrics = settings.showMetrics;
+    replyStyle = settings.replyStyle ?? "default";
+    replyModel = settings.replyModel || DEFAULT_PREDICTIVE_REPLY_MODEL;
+    replyTiming = settings.replyTiming ?? "streaming";
     model = settings.model ?? "";
     reasoning = settings.reasoning ?? "";
+    persistentReasoning = settings.persistentReasoning === true;
     instructions = settings.instructions ?? "";
     if (settings.layers === null) {
       layerMode = "default";
@@ -187,9 +235,13 @@
     return {
       model: model || null,
       reasoning: reasoning || null,
+      persistentReasoning,
       layers: count === null ? null : layerIds.slice(0, count),
       instructions: instructions.trim() || null,
       showMetrics,
+      replyStyle: replyStyle === "default" ? null : replyStyle,
+      replyModel: replyModel === DEFAULT_PREDICTIVE_REPLY_MODEL ? null : replyModel,
+      replyTiming: replyTiming === "streaming" ? null : replyTiming,
       context: contextPayload(),
       classifier: { ...classifier },
     };
@@ -352,6 +404,7 @@
 
   async function loadFor(id: string, nextTitle?: string) {
     const epoch = ++modalLoadEpoch;
+    comparison = undefined;
     sessionId = id;
     title = nextTitle || sessionState.title || "Untitled";
     error = "";
@@ -365,6 +418,7 @@
     classifierStatus = null;
     classifierTestVerdict = null;
     classifierNotice = "";
+    voiceTts = loadStoredVoiceTts();
     void loadHooks(id, epoch);
     void refreshSnapshot(id, epoch);
     void refreshClassifierStatus(id, epoch);
@@ -374,6 +428,7 @@
       if (epoch !== modalLoadEpoch || sessionId !== id) return;
       if (!response.ok || !body?.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
       applySettings(body.result.settings);
+      persistentStatus = body.result.persistentReasoningStatus ?? null;
     } catch (err) {
       if (epoch === modalLoadEpoch && sessionId === id) error = err instanceof Error ? err.message : String(err);
     }
@@ -431,7 +486,10 @@
       });
       const json = await response.json();
       if (!response.ok || !json?.ok) throw new Error(json?.error?.message ?? `HTTP ${response.status}`);
-      if (epoch === modalLoadEpoch && sessionId === targetId) applySettings(json.result.settings);
+      if (epoch === modalLoadEpoch && sessionId === targetId) {
+        applySettings(json.result.settings);
+        persistentStatus = json.result.persistentReasoningStatus ?? null;
+      }
       window.dispatchEvent(new CustomEvent("my-ax:agent-settings-saved", { detail: { sessionId: targetId, settings: json.result.settings } }));
       return true;
     } catch (err) {
@@ -454,9 +512,13 @@
       await persist({
         model: null,
         reasoning: null,
+        persistentReasoning: false,
         layers: null,
         instructions: null,
         showMetrics: false,
+        replyStyle: null,
+        replyModel: null,
+        replyTiming: null,
         context: { autoCompact: null, compactAtTokens: null, keepRecentTokens: null, preserveFirstMessage: null, compactionNotes: null },
         classifier: defaultCustomClassifierConfig(),
       })
@@ -549,12 +611,24 @@
         snapshot = { ...snapshot, compacting: Boolean(detail.compacting) };
       }
     };
+    const onSaved = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; settings?: unknown }>).detail;
+      if (detail?.sessionId === sessionId && detail.settings && typeof detail.settings === "object") {
+        applySettings(detail.settings as Parameters<typeof applySettings>[0]);
+      }
+    };
+    const onVoiceTtsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<VoiceTtsConfig>).detail;
+      if (detail) voiceTts = sanitizeVoiceTtsConfig(detail);
+    };
     const onClose = () => { if (open) close(false); };
     const onOverlaysClose = (event: Event) => {
       const except = (event as CustomEvent<{ except?: string }>).detail?.except;
       if (except !== "agent-settings" && open) close(false);
     };
     window.addEventListener("my-ax:agent-settings-open", onOpen);
+    window.addEventListener("my-ax:agent-settings-saved", onSaved);
+    window.addEventListener("my-ax:voice-tts-changed", onVoiceTtsChanged);
     window.addEventListener("my-ax:agent-settings-close", onClose);
     window.addEventListener("my-ax:overlays-close", onOverlaysClose);
     window.addEventListener("my-ax:context-compacting", onCompacting);
@@ -562,6 +636,8 @@
     return () => {
       mq.removeEventListener("change", syncDock);
       window.removeEventListener("my-ax:agent-settings-open", onOpen);
+      window.removeEventListener("my-ax:agent-settings-saved", onSaved);
+      window.removeEventListener("my-ax:voice-tts-changed", onVoiceTtsChanged);
       window.removeEventListener("my-ax:agent-settings-close", onClose);
       window.removeEventListener("my-ax:overlays-close", onOverlaysClose);
       window.removeEventListener("my-ax:context-compacting", onCompacting);
@@ -603,11 +679,82 @@
     <div class="agent-settings__field">
       <span>Reasoning effort</span>
       <div class="agent-settings__seg" role="radiogroup" aria-label="Reasoning effort">
-        <button type="button" role="radio" aria-checked={reasoning === ""} onclick={() => (reasoning = "")}>Default</button>
+        <button type="button" role="radio" aria-checked={reasoning === ""} disabled={persistentReasoning && astraPersistentAvailable} onclick={() => (reasoning = "")}>Default</button>
         {#each REASONING_CHOICES as level (level)}
-          <button type="button" role="radio" aria-checked={reasoning === level} onclick={() => (reasoning = level)}>{level}</button>
+          <button type="button" role="radio" aria-checked={reasoning === level} disabled={persistentReasoning && astraPersistentAvailable} onclick={() => (reasoning = level)}>{level}</button>
         {/each}
       </div>
+    </div>
+
+    <label class="agent-settings__field">
+      <span>Tab replies in this chat</span>
+      <small>Choose how suggested follow-ups are generated. Accept with Tab to edit before sending.</small>
+      <select bind:value={replyStyle} data-reply-style-select>
+        <option value="default">Follow-up question · Standard</option>
+        <option value="short">Follow-up question · Short</option>
+        <option value="next-step">Next practical step</option>
+        <option value="semantic">Limited suggestions · Clef</option>
+        <option value="off">Off</option>
+      </select>
+    </label>
+
+    {#if replyStyle !== "off" && replyStyle !== "semantic"}
+      <label class="agent-settings__field">
+        <span>Tab reply model</span>
+        <small>Workers AI models run at the edge for lowest latency. AI Gateway models can give richer suggestions.</small>
+        <select bind:value={replyModel} data-reply-model-select>
+          {#each PREDICTIVE_REPLY_MODELS as option (option.id)}
+            <option value={option.id}>{option.label}</option>
+          {/each}
+        </select>
+      </label>
+
+      <label class="agent-settings__field">
+        <span>When to generate Tab replies</span>
+        <small>While streaming pre-generates a draft before the reply finishes so it appears with minimal lag.</small>
+        <select bind:value={replyTiming} data-reply-timing-select>
+          <option value="streaming">While streaming (fastest)</option>
+          <option value="after-turn">After reply finishes</option>
+        </select>
+      </label>
+    {/if}
+
+    {#if compareReplies}
+      <div class="agent-settings__field">
+        <button type="button" onclick={() => comparison = compareReplies?.(sessionId)}>Compare drafts on this chat</button>
+        {#if comparison}
+          <small role="status">{comparison.suggested} suggestions across {comparison.opportunities} short replies. Estimated characters saved: Standard {comparison.standard}, Short {comparison.short}. Based on up to 100 loaded messages, assuming you accept only helpful drafts. No messages sent.</small>
+        {:else if comparison === null}
+          <small role="status">Open this chat and wait for the turn to finish.</small>
+        {/if}
+      </div>
+    {/if}
+
+    <div class="agent-settings__field" data-astra-persistent-toggle>
+      <label class="agent-settings__check">
+        <input
+          type="checkbox"
+          bind:checked={persistentReasoning}
+          disabled={!astraPersistentAvailable && !persistentReasoning}
+        />
+        <span>Persistent reasoning (24h · GPT-6.3 Astra)</span>
+      </label>
+      {#if !astraPersistentAvailable}
+        <small>Opt-in per chat. Select GPT-6.3 Astra to activate 24h persistent reasoning with the hosted clock tool.</small>
+      {:else if persistentReasoning}
+        <small>
+          Applies on the next request. Switch off to return to your saved reasoning effort.
+          {#if persistentStatus?.deadline}
+            {#if persistentStatus.expired}
+              Deadline expired ({persistentStatus.deadline}); renews automatically on the next turn.
+            {:else}
+              Last reported deadline: {persistentStatus.deadline}{#if persistentStatus.reason} ({persistentStatus.reason}){/if}.
+            {/if}
+          {/if}
+        </small>
+      {:else}
+        <small>Switch on for up to 24 hours of persistent reasoning per turn in this chat. Your usual effort setting is preserved.</small>
+      {/if}
     </div>
 
     <label class="agent-settings__field">
@@ -778,6 +925,32 @@
 
     <div hidden={tab !== "experiments"}>
     <div class="agent-settings__panel" data-agent-experiments>
+    <div class="agent-settings__field" data-voice-tts-settings>
+      <span>Voice TTS model</span>
+      <select
+        aria-label="Voice TTS model"
+        value={voiceTts.model}
+        onchange={(e) => {
+          const nextModel = (e.currentTarget as HTMLSelectElement).value;
+          const opt = findVoiceTtsModel(nextModel);
+          updateVoiceTts({ model: nextModel, speaker: opt?.defaultSpeaker ?? voiceTts.speaker });
+        }}
+      >
+        {#each VOICE_TTS_MODELS as opt (opt.id)}
+          <option value={opt.id}>{opt.label}</option>
+        {/each}
+      </select>
+      <select
+        aria-label="Voice TTS speaker"
+        value={voiceTts.speaker}
+        onchange={(e) => updateVoiceTts({ model: voiceTts.model, speaker: (e.currentTarget as HTMLSelectElement).value })}
+      >
+        {#each activeTtsOption.speakers as speaker (speaker)}
+          <option value={speaker}>{speaker}</option>
+        {/each}
+      </select>
+    </div>
+
     <div class="agent-settings__field">
       <span>Model layers</span>
       <div class="agent-settings__seg" role="radiogroup" aria-label="Model layers">
@@ -853,7 +1026,7 @@
           </div>
         </div>
 
-        {#if classifier.engine === "clef"}
+        {#if classifier.engine !== "warden"}
           <label class="agent-settings__field">
             <span>Question</span>
             <input type="text" maxlength={MAX_CLASSIFIER_TEXT_LENGTH} bind:value={classifier.question} placeholder="Does this touch prod or secrets?" />
@@ -961,7 +1134,7 @@
             <button type="button" onclick={() => copy(createdHook!.baseUrl)}>Copy URL</button>
             <button type="button" onclick={() => copy(createdHook!.token)}>Copy token</button>
           </div>
-          <small>Token is shown once. Send as Authorization: Bearer &lt;token&gt;.</small>
+          <small>Token is shown once. Send it in the <code>Authorization</code> Bearer header.</small>
         </div>
       {/if}
     </div>
@@ -991,19 +1164,19 @@
   .agent-settings__id { min-width: 0; }
   .agent-settings__head h2 { font-size: 14px; font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .agent-settings__sub { display: flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.2; color: var(--fg-mut); }
-  .agent-settings__sub code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; }
+  .agent-settings__sub code { font-family: var(--font-mono); font-size: 11px; }
   .agent-settings__field { display: flex; flex-direction: column; gap: 6px; }
   .agent-settings__field > span { font-size: 12px; font-weight: 600; color: var(--fg-mut); }
   .agent-settings__field small { align-self: flex-end; font-size: 11px; color: var(--fg-mut); }
-  .agent-inspector select, .agent-inspector textarea, .agent-inspector input[type="text"] { width: 100%; padding: 6px 8px; font-size: 13px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 7px; transition: border-color 120ms, box-shadow 120ms; }
+  .agent-inspector select, .agent-inspector textarea, .agent-inspector input[type="text"] { width: 100%; padding: 6px 8px; font-size: 14px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 9px; }
   .agent-inspector select:focus-visible, .agent-inspector textarea:focus-visible, .agent-inspector input[type="text"]:focus-visible { outline: none; border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 22%, transparent); }
   .agent-inspector input[type="text"] { flex: 1; min-width: 0; }
-  .agent-settings__seg { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--color-surface-1); }
-  .agent-settings__seg > button { flex: 1; height: 28px; font-size: 12px; font-weight: 500; border: 1px solid transparent; border-radius: 6px; color: var(--fg-mut); text-transform: capitalize; transition: color 120ms, background 120ms, border-color 120ms; }
+  .agent-settings__seg { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--s-track); }
+  .agent-settings__seg > button { flex: 1; height: 28px; font-size: 12px; font-weight: 500; border: 1px solid transparent; border-radius: 6px; color: var(--fg-mut); text-transform: capitalize; }
   .agent-settings__seg > button:hover { color: var(--fg); }
   .agent-settings__seg > button[aria-checked="true"] { background: var(--bg); color: var(--fg); border-color: var(--line); box-shadow: none; }
   .agent-settings__row { display: flex; gap: 8px; }
-  .agent-settings__row > button, .agent-settings__foot > button { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; font-size: 12.5px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); transition: color 120ms, border-color 120ms, background 120ms; }
+  .agent-settings__row > button, .agent-settings__foot > button { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 12px; font-size: 13px; font-weight: 500; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-alt); color: var(--fg); }
   .agent-settings__row > button:hover:not(:disabled), .agent-settings__foot > button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--surface-2); }
   .agent-settings__foot { flex: none; display: flex; justify-content: space-between; gap: 8px; padding: 10px 14px 14px; border-top: 1px solid var(--line); }
   .agent-settings__save { background: var(--fg) !important; color: var(--bg) !important; border-color: var(--fg) !important; }
@@ -1016,8 +1189,8 @@
   .agent-settings__hook code { font-size: 11px; word-break: break-all; color: var(--fg-mut); }
   .agent-settings__hook > button { align-self: flex-start; height: 28px; padding: 0 10px; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); }
   .agent-settings__hook > button:hover:not(:disabled) { background: var(--surface-2); }
-  .agent-settings__tabs { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--color-surface-1); }
-  .agent-settings__tabs > button { flex: 1; height: 28px; font-size: 12px; font-weight: 500; border: 1px solid transparent; border-radius: 6px; color: var(--fg-mut); transition: color 120ms, background 120ms, border-color 120ms; }
+  .agent-settings__tabs { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--s-track); }
+  .agent-settings__tabs > button { flex: 1; height: 28px; font-size: 12px; font-weight: 500; border: 1px solid transparent; border-radius: 6px; color: var(--fg-mut); }
   .agent-settings__tabs > button:hover { color: var(--fg); }
   .agent-settings__tabs > button[aria-selected="true"] { background: var(--bg); color: var(--fg); border-color: var(--line); box-shadow: none; }
   .agent-settings__panel { display: flex; flex-direction: column; gap: 14px; }
@@ -1051,7 +1224,7 @@
   .ctx-legend i { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
   .ctx-legend b { color: var(--fg); font-weight: 500; }
   .ctx-actions { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
-  .ctx-btn { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; font-size: 12.5px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); transition: background 120ms, border-color 120ms; }
+  .ctx-btn { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 12px; font-size: 13px; font-weight: 500; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-alt); color: var(--fg); }
   .ctx-btn:hover:not(:disabled) { background: var(--surface-2); border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); }
   .ctx-btn--primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
   .ctx-btn--primary:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 88%, var(--bg)); }
@@ -1086,7 +1259,7 @@
   .clf-chip:hover { color: var(--fg); border-color: var(--fg-mut); }
   .clf-warden-meta { display: flex; flex-direction: column; gap: 8px; }
   .clf-warden-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .clf-warden-actions > button, .clf-upload-btn { height: 28px; padding: 0 10px; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: var(--bg); color: var(--fg); transition: background 120ms, border-color 120ms; }
+  .clf-warden-actions > button, .clf-upload-btn { height: 30px; padding: 0 10px; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: var(--bg-alt); color: var(--fg); }
   .clf-warden-actions > button:hover, .clf-upload-btn:hover { background: var(--surface-2); }
   .clf-test { display: flex; flex-direction: column; gap: 6px; }
   .clf-verdict { display: flex; align-items: center; gap: 8px; font-size: 11.5px; padding: 5px 8px; border-radius: 7px; background: var(--color-surface-1); color: var(--fg-mut); font-variant-numeric: tabular-nums; }

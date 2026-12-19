@@ -64,6 +64,53 @@ export function spanRow(record: SpanRecord, ownerEmail: string, source = "my-ax"
   };
 }
 
+export const LAYER_ROUTE_SPAN_NAME = "pi.layer.route";
+export const LAYER_OPENER_SPAN_NAME = "pi.layer.opener";
+
+function randomSpanHex(bytes: number): string {
+  const values = crypto.getRandomValues(new Uint8Array(bytes));
+  return Array.from(values, (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+export function normalizeTraceId(seed?: string): string {
+  if (seed) {
+    const hex = seed.replace(/[^0-9a-f]/gi, "").toLowerCase();
+    if (hex.length >= 32) return hex.slice(0, 32);
+  }
+  return randomSpanHex(16);
+}
+
+export function createLayerSpanRecord(input: {
+  name: typeof LAYER_ROUTE_SPAN_NAME | typeof LAYER_OPENER_SPAN_NAME;
+  chat: string;
+  traceId?: string;
+  phase: string;
+  layerId: string;
+  model?: string;
+  startedMs: number;
+  durMs: number;
+  status: "ok" | "error";
+  error?: string;
+}): SpanRecord {
+  return {
+    ev: "pi.span",
+    name: input.name,
+    traceId: normalizeTraceId(input.traceId),
+    spanId: randomSpanHex(8),
+    chat: input.chat,
+    startedMs: Math.round(input.startedMs),
+    durMs: Math.max(0, Math.round(input.durMs)),
+    status: input.status,
+    ...(input.error ? { error: input.error.slice(0, 300) } : {}),
+    attrs: {
+      phase: input.phase,
+      "task.name": "pi.layer",
+      "tool.name": input.layerId,
+      ...(input.model ? { model: input.model } : {}),
+    },
+  };
+}
+
 export class SpanBuffer {
   private rows: SpanRow[] = [];
 
@@ -78,7 +125,12 @@ export class SpanBuffer {
     if (!owner || record.chat === "unbound") return;
     if (this.rows.length >= MAX_BUFFERED) this.rows.shift();
     this.rows.push(spanRow(record, owner));
-    if (record.name === "pi.durable.submit" || (record.name === "pi.durable.phase" && record.attrs["task.name"] === "pi.generation" && record.attrs.outcome === "done")) this.schedule(this.flush());
+    const shouldFlush =
+      record.name === "pi.durable.submit" ||
+      record.name === LAYER_ROUTE_SPAN_NAME ||
+      record.name === LAYER_OPENER_SPAN_NAME ||
+      (record.name === "pi.durable.phase" && record.attrs["task.name"] === "pi.generation" && record.attrs.outcome === "done");
+    if (shouldFlush) this.schedule(this.flush());
   }
 
   pending(): number {
@@ -103,7 +155,7 @@ export async function pruneSpans(db: D1Database, now = Date.now()): Promise<void
 
 const HEX = /^[0-9a-f]{8,64}$/;
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
-const SPAN_NAMES = new Set(["pi.durable.submit", "pi.durable.phase", "pi.ai.request"]);
+const SPAN_NAMES = new Set(["pi.durable.submit", "pi.durable.phase", "pi.ai.request", LAYER_ROUTE_SPAN_NAME, LAYER_OPENER_SPAN_NAME]);
 
 function bounded(value: unknown, max: number): string | null {
   return typeof value === "string" && value ? value.slice(0, max) : null;

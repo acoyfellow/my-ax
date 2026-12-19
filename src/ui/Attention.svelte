@@ -48,9 +48,8 @@
   }
   async function refreshFailedRuns() {
     try {
-      const r = await fetch("/api/runs?status=failed&limit=8", { credentials: "include" });
-      if (!r.ok) throw new Error("Failed runs unavailable");
-      const body = await r.json();
+      const body = await fetchJsonShared("/api/runs?status=failed&limit=8", { ttlMs: 3000 });
+      if (!body) throw new Error("Failed runs unavailable");
       failedRuns = Array.isArray(body?.result?.runs) ? body.result.runs : [];
     } catch {
       // A failed-runs fetch error is non-fatal for the stream; pings still show.
@@ -373,7 +372,6 @@
     padding: 0 10px;
     font-size: 12px;
     font-weight: 500;
-    transition: color 120ms, border-color 120ms, background 120ms;
   }
   .notif-clear-all:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--surface-2); }
   .notif-empty {
@@ -430,7 +428,7 @@
   .notif-detail-title {
     margin-top: 18px;
     font-size: 1.15rem;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.35;
     color: var(--fg);
   }
@@ -443,12 +441,12 @@
   }
   .notif-detail-source {
     margin-top: 24px;
-    border-radius: 0.5rem;
-    background: var(--brand);
-    padding: 0.6rem 0.85rem;
-    font-size: 0.8rem;
-    font-weight: 700;
-    color: white;
+    border-radius: 8px;
+    background: var(--fg);
+    padding: 0.6rem 0.9rem;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--bg);
   }
   .notif-detail-source:hover { opacity: 0.9; }
   .notif-actions { display: flex; flex: none; align-items: center; gap: 4px; }

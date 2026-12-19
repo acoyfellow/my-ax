@@ -131,9 +131,12 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
         return;
       }
       try {
-        const transport = isNoAuth
+        const headers: Record<string, string> = {};
+        if (!isNoAuth && token) headers.Authorization = `Bearer ${token}`;
+        if (mcp.auth.kind === "bearer" && mcp.auth.box) headers["x-spore-box"] = mcp.auth.box;
+        const transport = Object.keys(headers).length === 0
           ? { type: "streamable-http" as const }
-          : { type: "streamable-http" as const, headers: { Authorization: `Bearer ${token}` } };
+          : { type: "streamable-http" as const, headers };
         const result = await this.addMcpServer(id, upstream, { id, transport });
         const checkedAt = new Date().toISOString();
         if (result.state === "authenticating") {

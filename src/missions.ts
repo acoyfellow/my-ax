@@ -48,6 +48,8 @@ export interface MissionRow {
   ticks_used: number;
   budget_usd: number;
   spent_usd: number;
+  baseline_spent_usd?: number | null;
+  spend_started_ms?: number | null;
   session_id: string | null;
   parent_session_id?: string | null;
   schedule_id: string | null;
@@ -609,20 +611,65 @@ async function sumSessionSpanCostUsd(
   }
 }
 
+async function writeMissionSpendBaseline(
+  env: Env,
+  ownerEmail: string,
+  missionId: string,
+  sessionId: string | null | undefined,
+  startedMs: number,
+  markStarted = true,
+): Promise<{ baselineSpentUsd: number; spendStartedMs: number }> {
+  const effectiveStartMs = Math.floor(startedMs);
+  const storedStartMs = markStarted ? effectiveStartMs : 0;
+  const baselineSpentUsd = await sumSessionSpanCostUsd(env, ownerEmail, sessionId, effectiveStartMs);
+  try {
+    await env.DB.prepare(
+      `UPDATE missions SET baseline_spent_usd = ?, spend_started_ms = ? WHERE id = ? AND owner_email = ?`,
+    ).bind(baselineSpentUsd, storedStartMs, missionId, ownerEmail.toLowerCase()).run();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.includes("no such column")) {
+      console.error("mission_spend_baseline_update_failed", { missionId, err: msg });
+    }
+  }
+  return { baselineSpentUsd, spendStartedMs: storedStartMs };
+}
+
+function hasRecordedSpendStart(row: Pick<MissionRow, "spend_started_ms">): boolean {
+  return typeof row.spend_started_ms === "number" && Number.isFinite(row.spend_started_ms) && row.spend_started_ms > 0;
+}
+
+function isUnstartedMission(row: Pick<MissionRow, "status" | "ticks_used" | "spend_started_ms">): boolean {
+  return (
+    row.ticks_used === 0 &&
+    !hasRecordedSpendStart(row) &&
+    (row.status === "draft" || row.status === "armed" || row.status === "halted")
+  );
+}
+
 async function syncMissionSpend(
   env: Env,
   row: MissionRow,
   fallbackSessionId?: string | null,
 ): Promise<MissionRow> {
-  let observed = await sumSessionSpanCostUsd(env, row.owner_email, row.session_id);
+  if (isUnstartedMission(row)) {
+    return row;
+  }
+  const recordedStartMs =
+    typeof row.spend_started_ms === "number" && Number.isFinite(row.spend_started_ms) && row.spend_started_ms > 0
+      ? Math.floor(row.spend_started_ms)
+      : undefined;
+  const createdMs = Date.parse(row.created_at);
+  const sinceMs = recordedStartMs ?? (Number.isFinite(createdMs) ? createdMs : undefined);
+  const baselineUsd =
+    typeof row.baseline_spent_usd === "number" && Number.isFinite(row.baseline_spent_usd) && row.baseline_spent_usd > 0
+      ? row.baseline_spent_usd
+      : 0;
+
+  const primaryTotal = await sumSessionSpanCostUsd(env, row.owner_email, row.session_id, sinceMs);
+  let observed = Math.max(0, Math.round((primaryTotal - baselineUsd) * 10000) / 10000);
   if (observed === 0 && fallbackSessionId && fallbackSessionId !== row.session_id) {
-    const createdMs = Date.parse(row.created_at);
-    observed = await sumSessionSpanCostUsd(
-      env,
-      row.owner_email,
-      fallbackSessionId,
-      Number.isFinite(createdMs) ? createdMs - 5_000 : undefined,
-    );
+    observed = await sumSessionSpanCostUsd(env, row.owner_email, fallbackSessionId, sinceMs);
   }
   const current = Number(row.spent_usd);
   if (observed <= current) return row;
@@ -935,7 +982,8 @@ export async function createMission(env: Env, ownerEmail: string, input: CreateM
   const budgetUsd = clampBudgetUsd(input.budgetUsd, 0);
   const status: MissionStatus = hasCompleteContract({ goal, gate, proof }) ? "armed" : "draft";
   const id = `msn_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
   const initialSessionId =
     (typeof input.sessionId === "string" && input.sessionId.trim() ? input.sessionId.trim() : null) ??
     (typeof input.parentSessionId === "string" && input.parentSessionId.trim() ? input.parentSessionId.trim() : null);
@@ -968,6 +1016,7 @@ export async function createMission(env: Env, ownerEmail: string, input: CreateM
   if (input.parentSessionId) {
     await writeMissionParentSession(env, email, id, input.parentSessionId);
   }
+  await writeMissionSpendBaseline(env, email, id, initialSessionId, nowMs, false);
 
   const created = await getMissionRow(env, email, id);
   if (!created) throw new Error("Failed to read created mission");
@@ -1120,7 +1169,8 @@ export async function startMission(
   if (!hasCompleteContract(row)) {
     throw new Error("Lock mission contract (goal, gate, proof) before starting");
   }
-  const exhausted = budgetExhaustedReason(row);
+  const isInitialStart = isUnstartedMission(row);
+  const exhausted = budgetExhaustedReason(isInitialStart ? { ...row, spent_usd: 0 } : row);
   if (exhausted) throw new Error(exhausted);
 
   const event: MissionEvent = row.status === "waiting_decision" || row.status === "halted" ? "resume" : "start";
@@ -1162,16 +1212,45 @@ export async function startMission(
 
   const now = new Date();
   const nextTickAt = new Date(now.getTime() + row.cadence_secs * 1000).toISOString();
-  await env.DB.prepare(
-    `UPDATE missions
-       SET status = ?, session_id = ?, schedule_id = ?, last_error = NULL,
-           last_decision_id = CASE WHEN status = 'waiting_decision' THEN NULL ELSE last_decision_id END,
-           next_tick_at = ?, updated_at = ?
-     WHERE id = ? AND owner_email = ?`,
-  ).bind(nextStatus, sessionId, scheduleId, nextTickAt, now.toISOString(), id, email).run();
+  if (isInitialStart) {
+    await env.DB.prepare(
+      `UPDATE missions
+         SET status = ?, session_id = ?, schedule_id = ?, spent_usd = 0.0, last_error = NULL,
+             last_decision_id = CASE WHEN status = 'waiting_decision' THEN NULL ELSE last_decision_id END,
+             next_tick_at = ?, updated_at = ?
+       WHERE id = ? AND owner_email = ?`,
+    ).bind(nextStatus, sessionId, scheduleId, nextTickAt, now.toISOString(), id, email).run();
+    await writeMissionSpendBaseline(env, email, id, sessionId, now.getTime());
+  } else {
+    await env.DB.prepare(
+      `UPDATE missions
+         SET status = ?, session_id = ?, schedule_id = ?, last_error = NULL,
+             last_decision_id = CASE WHEN status = 'waiting_decision' THEN NULL ELSE last_decision_id END,
+             next_tick_at = ?, updated_at = ?
+       WHERE id = ? AND owner_email = ?`,
+    ).bind(nextStatus, sessionId, scheduleId, nextTickAt, now.toISOString(), id, email).run();
+  }
 
   const updated = await getMissionRow(env, email, id);
   if (!updated) throw new Error(`Mission ${id} vanished after start`);
+  if (updated.session_id) {
+    let scopeList: string[] = [];
+    try {
+      const parsed = JSON.parse(updated.scope_json);
+      if (Array.isArray(parsed)) scopeList = parsed.map((item) => String(item).trim()).filter(Boolean);
+    } catch {
+      scopeList = [];
+    }
+    await import("./chat-policy")
+      .then((mod) =>
+        mod.writeChatPolicy(env.DB, email, updated.session_id as string, {
+          titleLocked: true,
+          missionId: updated.id,
+          scope: scopeList,
+        }),
+      )
+      .catch(() => undefined);
+  }
   return missionRowToView(updated);
 }
 
@@ -1195,6 +1274,11 @@ export async function haltMission(
            last_error = ?, updated_at = ?
      WHERE id = ? AND owner_email = ?`,
   ).bind(reason.slice(0, 600), now, id, email).run();
+  if (row.session_id) {
+    await import("./chat-policy")
+      .then((mod) => mod.writeChatPolicy(env.DB, email, row.session_id as string, { titleLocked: false }))
+      .catch(() => undefined);
+  }
 
   if (options.notify) {
     const targetSessionId = row.parent_session_id || row.session_id;
@@ -1568,13 +1652,13 @@ export async function recordMissionTickOutcome(
       href,
       dedupeKey: `mission:tick_fail:${row.id}:${nextTicksUsed}`,
     }).catch(() => undefined);
-    if (nextSpent >= row.budget_usd) {
+    if (row.budget_usd > 0 && nextSpent >= row.budget_usd) {
       nextStatus = "halted";
       await cancelScheduleBestEffort(env, email, row.schedule_id);
       scheduleId = null;
       nextTickAt = null;
     }
-  } else if (nextSpent >= row.budget_usd) {
+  } else if (row.budget_usd > 0 && nextSpent >= row.budget_usd) {
     nextStatus = "halted";
     await cancelScheduleBestEffort(env, email, row.schedule_id);
     scheduleId = null;
@@ -1702,6 +1786,11 @@ export async function verifyAndCompleteMission(
 
   const updated = await getMissionRow(env, email, id);
   if (!updated) throw new Error(`Mission ${id} vanished after verify`);
+  if (updated.status === "done" && updated.session_id) {
+    await import("./chat-policy")
+      .then((mod) => mod.writeChatPolicy(env.DB, email, updated.session_id as string, { titleLocked: false }))
+      .catch(() => undefined);
+  }
   return missionRowToView(updated);
 }
 
@@ -1831,44 +1920,50 @@ export function renderMissionBoardHtml(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(mission.title)} · Mission Control</title>
 <style>
-  :root { color-scheme: light dark; --bg:#ffffff; --bg2:#f6f6f7; --fg:#111114; --mut:#666672; --line:#e4e4e7; --accent:#111114; --warn:#d97706; --warn-bg:rgba(245,158,11,0.1); }
+  @font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/inter-latin-wght.woff2") format("woff2"); }
+  @font-face { font-family: "Obel Mono"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/obel-mono-vf.woff2") format("woff2"); }
+  :root { color-scheme: light dark; --bg:#f3f1ec; --bg2:#ffffff; --fg:#1c1917; --mut:#4a4640; --line:rgb(28 25 23 / 0.14); --accent:#f6821f; --warn:#92400e; --warn-bg:rgb(245 158 11 / 0.12); }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#0d0d10; --bg2:#15151a; --fg:#f4f4f5; --mut:#9494a1; --line:#27272e; --accent:#f4f4f5; --warn:#f59e0b; --warn-bg:rgba(245,158,11,0.14); }
+    :root { --bg:#151514; --bg2:#1e1e1c; --fg:#f7f9fb; --mut:#b5b2ab; --line:rgb(255 255 255 / 0.11); --accent:#f6821f; --warn:#fbbf24; --warn-bg:rgb(251 191 36 / 0.12); }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Inter", sans-serif; background: var(--bg); color: var(--fg); padding: 16px; }
+  html { height: 100%; }
+  body { margin: 0; height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; font: 14px/1.5 "Inter", system-ui, -apple-system, sans-serif; font-optical-sizing: auto; background: var(--bg); color: var(--fg); padding: 16px; }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 14px; }
-  h1 { margin: 0; font-size: 16px; font-weight: 600; }
-  .mut { color: var(--mut); font-size: 12px; }
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--line); background: var(--bg2); text-transform: uppercase; letter-spacing: 0.04em; }
-  .pill[data-status="running"] { border-color: #22c55e; color: #16a34a; }
-  .pill[data-status="done"], .pill[data-status="verified"] { border-color: #16a34a; }
-  .pill[data-status="waiting_decision"] { border-color: #f59e0b; color: #d97706; }
+  h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .mut { color: var(--mut); font-size: 13px; }
+  .mono { font-family: "Obel Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  .pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 500; border: 1px solid var(--line); background: var(--bg2); }
+  .pill[data-status="running"] { border-color: #22c55e; color: #15803d; }
+  .pill[data-status="running"]::before { content: ""; width: 10px; height: 10px; box-sizing: border-box; margin-right: 6px; border-radius: 50%; border: 2px solid #16a34a40; border-top-color: currentColor; }
+  @media (prefers-reduced-motion: no-preference) { .pill[data-status="running"]::before { animation: mission-spin 700ms linear infinite; } }
+  @keyframes mission-spin { to { transform: rotate(360deg); } }
+  .pill[data-status="done"], .pill[data-status="verified"] { border-color: #16a34a; color: #15803d; }
+  .pill[data-status="waiting_decision"] { border-color: var(--warn); color: var(--warn); }
   .pill[data-status="halted"], .pill[data-status="failed"] { border-color: #ef4444; color: #dc2626; }
-  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
-  button, a.btn { appearance: none; border: 1px solid var(--line); background: var(--bg2); color: var(--fg); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 6px; cursor: pointer; text-decoration: none; }
-  button:hover, a.btn:hover { border-color: var(--accent); }
-  a.btn-decision, button.btn-decision { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); font-weight: 600; }
-  .decision-card { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  button, a.btn { appearance: none; border: 1px solid var(--line); background: var(--bg2); color: var(--fg); font: 500 13px/1 inherit; padding: 7px 12px; border-radius: 8px; cursor: pointer; text-decoration: none; }
+  button:hover, a.btn:hover { border-color: var(--fg); }
+  a.btn-decision, button.btn-decision { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); font-weight: 500; }
+  .decision-card { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 8px; }
   .decision-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .decision-q { white-space: pre-wrap; word-break: break-word; }
   .decision-opts { display: flex; flex-wrap: wrap; gap: 6px; }
   button.btn-opt { background: var(--bg); border-color: var(--warn); font-weight: 500; }
   button.btn-opt:disabled { opacity: 0.5; cursor: default; }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
-  .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg2); }
+  .card { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--bg2); }
   .bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; margin-top: 6px; }
   .bar > span { display: block; height: 100%; background: var(--accent); }
-  dl { margin: 0; display: grid; grid-template-columns: 72px 1fr; gap: 6px 10px; }
-  dt { color: var(--mut); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; padding-top: 2px; }
-  dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
+  dl { margin: 0; display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px 10px; }
+  dt { color: var(--mut); font-size: 12px; font-weight: 500; padding-top: 1px; }
+  dd { margin: 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
   ul { margin: 0; padding-left: 16px; }
   .ticks { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-  .tick { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
-  .tick-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-  .tick-body { white-space: pre-wrap; }
-  pre.proof { margin: 6px 0 0; padding: 8px; background: var(--bg2); border-radius: 6px; overflow-x: auto; font-size: 11px; }
+  .tick { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); padding: 10px 12px; }
+  .tick-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .tick-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre.proof { margin: 6px 0 0; padding: 8px 10px; max-width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -1913,7 +2008,7 @@ export function renderMissionBoardHtml(
       ${mission.lastError ? `<dt>Error</dt><dd>${escapeHtml(mission.lastError)}</dd>` : ""}
     </dl>
   </div>
-  <div class="mut" style="text-transform:uppercase;letter-spacing:0.05em">Tick History (${ticks.length})</div>
+  <div class="mut" style="font-weight:500;">Tick history (${ticks.length})</div>
   <div class="ticks">${ticksHtml}</div>
 <script>
 const MISSION_ID = ${JSON.stringify(mission.id)};

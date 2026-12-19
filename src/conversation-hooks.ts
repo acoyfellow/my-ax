@@ -4,11 +4,12 @@ export async function sha256Hex(secret: string): Promise<string> {
 }
 
 export function extractHookBearer(req: Request): string | null {
+  const header = req.headers.get("X-MyAx-Hook-Token")?.trim();
+  if (header) return header;
   const authorization = req.headers.get("Authorization");
   const bearer = authorization?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  if (bearer) return bearer;
-  const header = req.headers.get("X-MyAx-Hook-Token")?.trim();
-  return header || null;
+  if (!bearer || bearer.startsWith("oauth:")) return null;
+  return bearer;
 }
 
 export function constantTimeEqual(a: string, b: string): boolean {

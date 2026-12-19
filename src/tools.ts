@@ -6,6 +6,7 @@ import { coerceToolArguments } from "./tool-arguments";
 import { runGenerateImage, type GenerateImageArgs } from "./image-gen";
 import { PERSONAL_APP_TOOL } from "./personal-apps-tool";
 import { MISSION_TOOL } from "./missions-tool";
+import { CLOUDFLARE_ALERTS_TOOL } from "./cloudflare-alerts-tool";
 import { MCP_EVENTS_TOOL } from "./mcp-events-tool";
 import type { ToolDef, ToolContext } from "./types";
 import { createDecision } from "./routes/decisions";
@@ -452,7 +453,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "send_voice_message",
-    description: "Generate a short spoken audio clip (text-to-speech) and deliver it to the owner as an inline audio player in this conversation, plus a push notification deep-linking here. Use when a spoken message is more natural than text — a summary to listen to, an audible heads-up, or when the user asks you to 'say' or 'read' something aloud. Keep clips under a minute (roughly 1000 characters). Each call creates one new clip.",
+    description: "Generate a standalone saved audio clip (MP3) and attach an inline audio player to this conversation. Only use when the user explicitly asks to save or send a replayable voice note — never use it to reply during a live voice call (My AX's built-in live voice mode already speaks your normal text replies aloud automatically). Keep clips under ~1000 characters.",
     parameters: {
       type: "object",
       properties: {
@@ -551,6 +552,7 @@ export const TOOLS: ToolDef[] = [
   },
   PERSONAL_APP_TOOL,
   MISSION_TOOL,
+  CLOUDFLARE_ALERTS_TOOL,
   MCP_EVENTS_TOOL,
 ];
 

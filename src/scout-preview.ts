@@ -479,18 +479,21 @@ ${renderScoutExtraInvariantsSnippet()}
     } catch {}
     let reportsThisPage = 0;
     let watchTimer = null;
+    const reportKey = (item) => item.id === "no_storage_write_storm"
+      ? item.id + ":" + String(item.detail || "").split("last key: ").pop().split(":")[0].slice(0, 48)
+      : item.id + ":" + String(item.detail || "").slice(0, 80);
     const runProactiveWatchdog = () => {
       watchTimer = null;
       if (reportsThisPage >= 5 || document.visibilityState === "hidden") return;
       const checks = evaluateInvariants();
       const freshHigh = checks.filter((c) => {
         if (c.ok || c.severity !== "high") return false;
-        const key = c.id + ":" + String(c.detail || "").slice(0, 80);
+        const key = reportKey(c);
         return !sentKeys.has(key);
       });
       if (freshHigh.length === 0) return;
       for (const item of freshHigh) {
-        sentKeys.add(item.id + ":" + String(item.detail || "").slice(0, 80));
+        sentKeys.add(reportKey(item));
       }
       try { sessionStorage.setItem(storageKey, JSON.stringify(Array.from(sentKeys).slice(-40))); } catch {}
       reportsThisPage += 1;

@@ -20,14 +20,18 @@ function assertNotIncludes(haystack, needle, label) {
 assertIncludes(chat, 'm.role === "user" && isScheduledJobRunMessage(m.content) ? "Job"', "scheduled job injects are labeled Job, not You");
 assertIncludes(chat, 'if (composerLocked && wsState.status !== "done") return wsState.status;', "composer collapses completed turns back to Send");
 assertIncludes(chat, 'return "idle";', "composer falls back to Send after completed turns");
-assertIncludes(chat, 'aria-label={wsState.conn === "offline" ? "Offline — tap to retry" : sendStatus === "thinking" || sendStatus === "running" ? "Cancel message" : primaryAction === "voice" ? (voiceEnabled ? "End voice conversation" : "Start voice conversation") : "Send message"}', "composer action is Voice when empty, Send when typing, Cancel message while running, and Retry when terminally offline");
+assertIncludes(chat, 'aria-label={primaryAction === "retry" ? (voiceError ? "Voice error — tap to reconnect" : "Offline — tap to retry") : primaryAction === "error-disabled" ? "Voice unavailable" : primaryAction === "disabled" ? "Connecting…" : primaryAction === "stop" ? "Cancel message" : primaryAction === "voice" ? (voiceEnabled ? "End voice conversation" : "Start voice conversation") : "Send message"}', "composer single button covers voice, send, stop, disabled, retry, and error-disabled");
+assertNotIncludes(chat, 'class="voice-mode-button grok-composer__circle"', "duplicate mic button is removed");
 assertIncludes(chat, 'data-composer-state={composerVisualState}', "composer exposes explicit empty, single, and multiline states");
 assertIncludes(chat, 'data-primary-action={primaryAction}', "composer exposes primary button action");
 // Voice mode (#1 C1): hands-free & server-driven. The client input is disabled
 // and NO client-side transcript is shown while voice is active.
-assertIncludes(chat, '{#if voiceEnabled}', "voice mode renders a distinct hands-free state");
-assertIncludes(chat, 'class="voice-mode-active"', "voice mode shows an audio-active affordance, not a transcript");
-assertIncludes(chat, '{#if !voiceEnabled}\n              <textarea', "the text input is removed/disabled while voice is active");
+assertIncludes(chat, '{#if voiceError}', "voice error renders exclusively in the composer input slot");
+assertIncludes(chat, '{:else if voiceEnabled}', "voice mode renders a distinct hands-free state");
+assertIncludes(chat, 'class="voice-mode-active"', "voice mode shows an audio-active affordance");
+assertIncludes(chat, 'class="voice-mode-active__interim"', "voice mode renders live streaming interim words as the user speaks");
+assertIncludes(chat, '{:else if voiceStarting || voiceReconnecting}', "voice connecting/reconnecting renders exclusively in the composer input slot");
+assertIncludes(chat, '{:else}\n                {#if pendingFiles.length > 0', "the text input is mutually exclusive with voice active, connecting, and error states");
 assertNotIncludes(chat, 'class="voice-mode-interim"', "the old client-side interim transcript strip must be gone");
 assertNotIncludes(chat, '/entries?after=', "the chat screen never drains the D1 copy to draw a transcript");
 assertNotIncludes(chat, 'mergeTranscript(', "the chat screen never merges two transcript copies");

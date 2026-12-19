@@ -150,6 +150,7 @@ test("mission waiting_decision routes to parentSessionId (never Desk), keeps wat
   assert.equal(running.status, "running");
   assert.equal(running.parentSessionId, parentSessionId);
   assert.ok(running.sessionId);
+  assert.equal(running.sessionId, parentSessionId);
   assert.equal(scheduledAlarms.length, 1);
   assert.equal(scheduledAlarms[0]?.cadenceSecs, 180);
 
@@ -215,8 +216,9 @@ test("mission waiting_decision routes to parentSessionId (never Desk), keeps wat
     };
   };
   assert.equal(pendingJson.result.decision?.id, askRes.decisionId);
-  // Mission runs inside parentSessionId directly (same-session decision, not cross-session).
-  assert.equal(pendingJson.result.decision?.inline, undefined);
+  assert.equal(pendingJson.result.decision?.inline, true);
+  assert.deepEqual(pendingJson.result.decision?.options, ["Approve", "Hold"]);
+  assert.equal(pendingJson.result.decision?.missionId, created.id);
   assert.equal(
     pendingJson.result.decision?.href,
     `/?session=${encodeURIComponent(parentSessionId)}&decision=${encodeURIComponent(askRes.decisionId)}`,

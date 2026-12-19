@@ -1,8 +1,9 @@
 <script lang="ts">
+
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
   import { activeAppDocument, activeAppWindow, PIP_HOST_CHANGE_EVENT } from "./portal";
   import SessionSignalDot from "./SessionSignal.svelte";
-  import { sessionSignalOf, type SessionSignal } from "./session-signal";
+  import { runningAncestors, sessionSignalOf, type SessionSignal } from "./session-signal";
   import { recurringJobCount, recurringJobText } from "./session-job-indicator";
   import { emptyListView } from "./session-list-empty";
   import { fetchSessionsShared, invalidateSessionsCache } from "./session-list-cache";
@@ -25,9 +26,9 @@
   import { onMount } from "svelte";
   import { captureTitleEpoch, pushError, readTabSession, writeTabSession, FIRST_SEND_SESSION_ONCE_KEY, isTitleEpochCurrent, RESUME_SESSION_ONCE_KEY, SESSION_KEY, sessionState, setActiveSession, setActiveSessionParent, wsState, rememberSessionEngine } from "@my-ax/store";
   import { planKeyboardStep, planReorder, reorderAnnouncement, splitPinned } from "./pinned-reorder";
-  import { groupByTime, matchesTitle, runStateOf } from "./session-groups";
+  import { matchesTitle, runStateOf } from "./session-groups";
   import { nextSessionSortMode, readSessionSortMode, sortSessionsByLatest, writeSessionSortMode, type SessionSortMode } from "./session-sort";
-  import { ancestorIdsOf, buildSessionTree, countDescendants } from "./session-tree";
+  import { ancestorIdsOf, buildSessionTree, countDescendants, effectiveUpdatedDateOf, groupTreeLevel, treeGroupKey } from "./session-tree";
   import { pinSizeOf } from "../session-pin-size";
   import {
     BENTO_GAP_PX,
@@ -68,6 +69,7 @@
     pin_size?: string | null;
     engine?: string | null;
     active_jobs?: number | null;
+    mission_running?: boolean;
     amber?: number | null;
     parent_session_id?: string | null;
     pulse?: SeismoPulse | null;
@@ -143,11 +145,11 @@
   });
 
   const TILE_COLOR_PRESETS: Array<{ label: string; bg: string; fg: string }> = [
-    { label: "Obsidian", bg: "#0d0d10", fg: "#f4f4f5" },
+    { label: "Obsidian", bg: "#151514", fg: "#f7f9fb" },
     { label: "Slate", bg: "#1e293b", fg: "#f8fafc" },
-    { label: "Paper", bg: "#ffffff", fg: "#0a0a0a" },
-    { label: "Sand", bg: "#f5f1e8", fg: "#1c1917" },
-    { label: "Ember", bg: "#f6821f", fg: "#0a0a0a" },
+    { label: "Paper", bg: "#ffffff", fg: "#1c1917" },
+    { label: "Linen", bg: "#f3f1ec", fg: "#1c1917" },
+    { label: "Ember", bg: "#f6821f", fg: "#1c1917" },
     { label: "Forest", bg: "#064e3b", fg: "#ecfdf5" },
     { label: "Cobalt", bg: "#1d4ed8", fg: "#eff6ff" },
     { label: "Crimson", bg: "#991b1b", fg: "#fef2f2" },
@@ -314,7 +316,10 @@
   let resizing = false;
 
   function saveLayout() {
-    try { localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ open: dockOpen, width: panelWidth })); } catch {}
+    try {
+      const next = JSON.stringify({ open: dockOpen, width: panelWidth });
+      if (localStorage.getItem(LAYOUT_STORAGE_KEY) !== next) localStorage.setItem(LAYOUT_STORAGE_KEY, next);
+    } catch {}
   }
 
   function publishDock() {
@@ -369,7 +374,10 @@
     }
   }
   function saveSessions(rows: SessionRow[]) {
-    try { localStorage.setItem(SAVED_SESSIONS_KEY, JSON.stringify(rows.slice(0, PAGE_SIZE))); } catch {}
+    try {
+      const next = JSON.stringify(rows.slice(0, PAGE_SIZE));
+      if (localStorage.getItem(SAVED_SESSIONS_KEY) !== next) localStorage.setItem(SAVED_SESSIONS_KEY, next);
+    } catch {}
   }
   let sessions = $state<SessionRow[]>(typeof localStorage === "undefined" ? [] : savedSessions());
   let cursor = $state<string | null>(null);
@@ -394,9 +402,15 @@
       ? sortSessionsByLatest(visibleSessions, (iso) => parseServerTime(iso).getTime())
       : splitPinned(visibleSessions).unpinned,
   );
-  let fullSessionTree = $derived(buildSessionTree(visibleSessions));
-  let unpinnedTree = $derived(buildSessionTree(unpinnedRows));
-  let unpinnedGroups = $derived(groupByTime(unpinnedTree.roots, (row) => parseServerTime(row.updated_at), new Date()));
+  function serverTimeMs(iso: string | null | undefined): number {
+    return parseServerTime(iso)?.getTime() ?? 0;
+  }
+  let fullSessionTree = $derived(buildSessionTree(visibleSessions, (row) => serverTimeMs(row.updated_at)));
+  let unpinnedTree = $derived(buildSessionTree(unpinnedRows, (row) => serverTimeMs(row.updated_at)));
+  let groupClockNow = $derived.by(() => {
+    void unpinnedTree;
+    return new Date();
+  });
   let expandedParents = $state<Record<string, boolean>>({});
   let activeAncestors = $derived(new Set(ancestorIdsOf(currentId, fullSessionTree.parentById)));
   let pinAnnounce = $state("");
@@ -434,10 +448,13 @@
     return isNaN(d.getTime()) ? null : d;
   }
 
+  const delegated = $derived(runningAncestors(sessions, row => row.mission_running === true || sessionSignal(row, row.id === currentId) === "running"));
+
   function sessionSignal(row: SessionRow, active: boolean): SessionSignal {
     if (active && (wsState.status === "thinking" || wsState.status === "running")) return "running";
     const status = (row.status || "active").toLowerCase();
     if (status === "running" || status === "thinking") return "running";
+    if (row.mission_running && status !== "archived") return "mission";
     return sessionSignalOf(row.status);
   }
 
@@ -472,7 +489,10 @@
   }
   function toggleGroup(group: string) {
     collapsedGroups = collapsedGroups.includes(group) ? collapsedGroups.filter((item) => item !== group) : [...collapsedGroups, group];
-    try { localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify(collapsedGroups)); } catch {}
+    try {
+      const next = JSON.stringify(collapsedGroups);
+      if (localStorage.getItem(COLLAPSED_GROUPS_KEY) !== next) localStorage.setItem(COLLAPSED_GROUPS_KEY, next);
+    } catch {}
   }
   function toggleMenu(event: Event, id: string) {
     event.stopPropagation();
@@ -1081,8 +1101,8 @@
   tabindex={-1}
   style={docked ? `width:${panelWidth}px` : undefined}
   class={docked
-    ? "fixed z-30 top-[var(--appbar-height,52px)] bottom-0 left-0 bg-bg-alt border-r border-line flex flex-col"
-    : "fixed z-50 top-0 bottom-0 left-0 w-[88vw] max-w-[360px] bg-bg-alt border-r border-line shadow-2xl sessions-docked-motion flex flex-col"}
+    ? "fixed z-30 top-[var(--appbar-height,52px)] bottom-0 left-0 bg-[var(--s-sidebar)] border-r border-line flex flex-col"
+    : "fixed z-50 top-0 bottom-0 left-0 w-[88vw] max-w-[360px] bg-[var(--s-sidebar)] border-r border-line shadow-2xl sessions-docked-motion flex flex-col"}
   inert={!shown}
   class:sessions-docked-motion={docked}
   class:-translate-x-full={!shown}
@@ -1121,6 +1141,7 @@
     </div>
   </div>
 
+
   <div
     bind:this={scrollEl}
     class="sessions-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden [scrollbar-width:thin] pb-3"
@@ -1140,7 +1161,7 @@
       {@const empty = emptyListView(showArchived)}
       <div class="flex flex-col items-center gap-3 px-3 py-8">
         <p class="text-xs text-fg-mut">{empty.text}</p>
-        <button type="button" class="session-archive-toggle session-archive-link" aria-pressed={showArchived} onclick={toggleArchivedView}>
+        <button type="button" class="session-archive-toggle session-footer-btn" aria-pressed={showArchived} onclick={toggleArchivedView}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10h14V9M10 13h4" /></svg>
           {empty.toggleLabel}
         </button>
@@ -1207,7 +1228,9 @@
         {@const title = row.name || "Untitled"}
         {@const active = row.id === currentId}
         {@const signal = sessionSignal(row, active)}
-        {@const fullTime = parseServerTime(row.updated_at)?.toLocaleString() || ""}
+        {@const effectiveTime = pinnedGroup ? parseServerTime(row.updated_at) : effectiveUpdatedDateOf(row.id, unpinnedTree.effectiveUpdatedMs, parseServerTime(row.updated_at))}
+        {@const displayUpdatedAt = effectiveTime ? effectiveTime.toISOString() : row.updated_at}
+        {@const fullTime = effectiveTime?.toLocaleString() || ""}
         {@const bento = pinnedGroup ? effectiveBentoSize(row) : null}
         {@const legacyTileSize = bento ? legacyPinSizeForBento(bento) : undefined}
         {@const clampedCols = bento ? resolvedBentoCols(bento, bentoCols) : 1}
@@ -1243,7 +1266,7 @@
           ondragend={pinnedGroup ? onPinDragEnd : undefined}
         >
           <span class="session-row__status" data-testid="session-row-status">
-            <SessionSignalDot {signal} />
+            <SessionSignalDot signal={signal === "idle" && delegated.has(row.id) ? "delegated" : signal} />
             {#if hasRecurringJob(row)}
               <span class="session-row__job" data-testid="session-job-indicator" role="img" aria-label={recurringJobLabel(row)} title={recurringJobLabel(row)}>
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/><path d="M12 7v5l3 2"/></svg>
@@ -1272,7 +1295,7 @@
                     artifactId={row.tile_artifact_id}
                     sourceHash={row.tile_artifact_hash ?? undefined}
                     tileState={row.tile_state ?? {}}
-                    running={signal === "running"}
+                    running={signal === "running" || signal === "mission"}
                     blocked={row.amber === 1}
                     size={legacyTileSize}
                     updatedAt={shortSessionTime(row.updated_at)}
@@ -1283,11 +1306,11 @@
                     onContextMenu={(x, y) => { closeMenu(); contextMenu = { open: true, x, y, row }; }}
                   />
                 {:else}
-                  <Seismograph pulse={row.pulse ?? null} running={signal === "running"} blocked={row.amber === 1} size={legacyTileSize} />
+                  <Seismograph pulse={row.pulse ?? null} running={signal === "running" || signal === "mission"} blocked={row.amber === 1} size={legacyTileSize} />
                 {/if}
               </span>
             {/if}
-            <span class="session-row__meta">{shortSessionTime(row.updated_at)}</span>
+            <span class="session-row__meta">{shortSessionTime(displayUpdatedAt)}</span>
           </div>
           {#if childRows.length > 0}
             <button
@@ -1369,56 +1392,51 @@
         </ul>
         <div class="session-sep" aria-hidden="true"></div>
       {/if}
-      {#each unpinnedGroups as bucket (bucket.group)}
-        {@const collapsed = !searchQuery && collapsedGroups.includes(bucket.group)}
-        <h3 class="session-group-header">
-          <button type="button" class="session-group-toggle" aria-expanded={!collapsed} aria-controls={`session-group-${bucket.group}`} onclick={() => toggleGroup(bucket.group)}>
-            <svg class="session-group-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-            <span>{bucket.group}</span>
-            {#if collapsed}<span class="session-group-count">{bucket.rows.length}</span>{/if}
-          </button>
-        </h3>
-        {#if !collapsed}
-          <ul id={`session-group-${bucket.group}`} class="flex flex-col" aria-label={`${bucket.group} conversations`}>
-            {#each bucket.rows as row (row.id)}
-              {@render sessionRowItem(row, false, 0, 0, 0)}
-              {@const kids = unpinnedTree.childrenByParent.get(row.id) ?? []}
-              {#if kids.length > 0 && isParentExpanded(row.id)}
-                <ul class="session-tree-children" data-tree-children-of={row.id} aria-label={`Subagent threads of ${row.name || "Untitled"}`}>
-                  {#each kids as kid (kid.id)}
-                    {@render sessionRowItem(kid, false, 0, 0, 1)}
-                    {@const grandKids = unpinnedTree.childrenByParent.get(kid.id) ?? []}
-                    {#if grandKids.length > 0 && isParentExpanded(kid.id)}
-                      <ul class="session-tree-children" data-tree-children-of={kid.id}>
-                        {#each grandKids as gk (gk.id)}
-                          {@render sessionRowItem(gk, false, 0, 0, 2)}
-                        {/each}
-                      </ul>
-                    {/if}
-                  {/each}
-                </ul>
-              {/if}
-            {/each}
-          </ul>
-        {/if}
-      {/each}
+      {#snippet renderTreeBranch(branchRows: SessionRow[], parentId: string | null, depth: number)}
+        {@const buckets = groupTreeLevel(branchRows, unpinnedTree.effectiveUpdatedMs, (row) => parseServerTime(row.updated_at), groupClockNow)}
+        {#each buckets as bucket (bucket.group)}
+          {@const groupKey = treeGroupKey(parentId, bucket.group)}
+          {@const containsActive = bucket.rows.some((r) => r.id === currentId || activeAncestors.has(r.id))}
+          {@const collapsed = !searchQuery && !(depth > 0 && containsActive) && collapsedGroups.includes(groupKey)}
+          {@const listId = parentId ? `session-group-${parentId}-${bucket.group}` : `session-group-${bucket.group}`}
+          <h3 class={depth > 0 ? "session-group-header session-group-header--nested" : "session-group-header"} data-tree-group-depth={depth} data-tree-group={bucket.group}>
+            <button type="button" class="session-group-toggle" aria-expanded={!collapsed} aria-controls={listId} onclick={() => toggleGroup(groupKey)}>
+              <svg class="session-group-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              <span>{bucket.group}</span>
+              {#if collapsed}<span class="session-group-count">{bucket.rows.length}</span>{/if}
+            </button>
+          </h3>
+          {#if !collapsed}
+            <ul id={listId} class="flex flex-col" aria-label={`${bucket.group} conversations`}>
+              {#each bucket.rows as row (row.id)}
+                {@render sessionRowItem(row, false, 0, 0, depth)}
+                {@const kids = unpinnedTree.childrenByParent.get(row.id) ?? []}
+                {#if kids.length > 0 && isParentExpanded(row.id)}
+                  <ul class="session-tree-children" data-tree-children-of={row.id} data-tree-depth={depth + 1} aria-label={`Subagent threads of ${row.name || "Untitled"}`}>
+                    {@render renderTreeBranch(kids, row.id, depth + 1)}
+                  </ul>
+                {/if}
+              {/each}
+            </ul>
+          {/if}
+        {/each}
+      {/snippet}
+      {@render renderTreeBranch(unpinnedTree.roots, null, 0)}
       {#if visibleSessions.length === 0}
         <p class="px-3 py-4 text-center text-xs text-fg-mut">No conversation matches “{searchQuery}”.</p>
       {/if}
-      {#if cursor}
-        <div class="px-2 pt-2">
+      <div class="flex flex-col gap-2 px-2 pt-2 pb-2">
+        {#if cursor}
           <button
             type="button"
             onclick={loadMore}
             disabled={loadingMore}
-            class="w-full rounded-md bg-bg/40 border border-line/60 text-fg-mut text-xs px-3 py-2 min-h-[36px] hover:bg-surface-1 hover:text-fg hover:border-line active:bg-surface-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            class="session-footer-btn"
           >
             {loadingMore ? "Loading…" : "Load more"}
           </button>
-        </div>
-      {/if}
-      <div class="flex justify-center px-2 pt-3 pb-2">
-        <button type="button" class="session-archive-toggle session-archive-link" aria-pressed={showArchived} onclick={toggleArchivedView}>
+        {/if}
+        <button type="button" class="session-archive-toggle session-footer-btn" aria-pressed={showArchived} onclick={toggleArchivedView}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10h14V9M10 13h4" /></svg>
           {showArchived ? "Back to conversations" : "Archived"}
         </button>
@@ -1490,7 +1508,7 @@
           <input
             type="color"
             aria-label="Background color picker"
-            value={hexForColorInput(colorDialog.bg, "#101010")}
+            value={hexForColorInput(colorDialog.bg, "#151514")}
             oninput={(e) => { colorDialog = { ...colorDialog, bg: (e.currentTarget as HTMLInputElement).value }; }}
           />
           <input
@@ -1512,7 +1530,7 @@
           />
           <input
             type="text"
-            placeholder="e.g. #ffffff or #0a0a0a"
+            placeholder="e.g. #ffffff or #1c1917"
             value={colorDialog.fg}
             oninput={(e) => { colorDialog = { ...colorDialog, fg: (e.currentTarget as HTMLInputElement).value }; }}
           />
@@ -1556,6 +1574,7 @@
 {/snippet}
 
 <style>
+
   .session-group-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px; padding: 0; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
   .session-group-toggle:hover { color: var(--fg); }
   .session-group-chevron { flex: none; transition: transform 160ms ease; }
@@ -1563,8 +1582,10 @@
   .session-group-count { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
   @media (prefers-reduced-motion: reduce) { .session-group-chevron { transition: none; } }
   .sessions-new { color: var(--fg); }
-  .session-archive-link { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; color: var(--fg-mut); }
-  .session-archive-link:hover { color: var(--fg); background: var(--color-surface-1); }
+  .session-footer-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 36px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--bg) 40%, transparent); font-size: 13px; color: var(--fg-mut); }
+  .session-footer-btn:hover:not(:disabled) { color: var(--fg); background: var(--color-surface-1); border-color: var(--line); }
+  .session-footer-btn:active:not(:disabled) { background: var(--color-surface-2); }
+  .session-footer-btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .sessions-icon:hover { background: var(--color-surface-1); color: var(--fg); }
   .sessions-docked-motion { transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease; }
   #sessions-panel[data-open="1"] :global(.session-row:not(.session-tile)) { animation: session-row-in 320ms cubic-bezier(0.32, 0.72, 0, 1) backwards; }
@@ -1574,17 +1595,17 @@
   #sessions-panel[data-open="1"] :global(li.session-row:not(.session-tile):nth-child(n+5)) { animation-delay: 80ms; }
   @keyframes session-row-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .sessions-docked-motion { transition: none; } #sessions-panel :global(.session-row), #sessions-panel .session-root { animation: none; } }
-  .sessions-icon { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); display: grid; place-items: center; color: var(--fg-mut); transition: color 120ms, border-color 120ms, background 120ms; }
+  .sessions-icon { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); display: grid; place-items: center; color: var(--fg-mut); }
   .sessions-icon:hover { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--color-surface-2); color: var(--fg); }
   .sessions-head, .sessions-scroll { --rail-inset: 12px; --rail-gap: 6px; padding-inline: var(--rail-inset); scrollbar-gutter: stable; }
   .sessions-head { padding-block: 10px var(--rail-gap); overflow-y: hidden; scrollbar-width: thin; }
   .sessions-tools { display: flex; align-items: center; gap: var(--rail-gap); }
-  .sessions-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 9px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); background: color-mix(in srgb, var(--color-surface-1) 70%, var(--bg)); color: var(--fg-mut); transition: border-color 140ms ease, background-color 140ms ease; }
+  .sessions-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 9px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); background: color-mix(in srgb, var(--color-surface-1) 70%, var(--bg)); color: var(--fg-mut); }
   .sessions-search:hover { background: var(--color-surface-1); border-color: var(--line); }
   .sessions-search:focus-within { background: var(--bg); border-color: var(--line); }
-  .sessions-plus { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); transition: border-color 120ms, background 120ms; }
+  .sessions-plus { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
   .sessions-plus:hover { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--color-surface-2); }
-  .sessions-sort { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--fg-mut); transition: color 120ms, border-color 120ms, background 120ms; }
+  .sessions-sort { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg-mut); }
   .sessions-sort:hover { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--color-surface-2); color: var(--fg); }
   .sessions-sort--active { border-color: color-mix(in srgb, var(--brand) 55%, var(--line)); background: color-mix(in srgb, var(--brand) 12%, var(--bg)); color: var(--brand); }
   .sessions-search:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 55%, transparent); }
@@ -1621,7 +1642,7 @@
 
   :global(.session-row) { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; color: var(--fg); cursor: pointer; }
   :global(.session-row:hover) { background: var(--color-surface-1); }
-  :global(.session-row[data-active="1"]) { background: var(--bg); border-color: var(--line); box-shadow: none; }
+  :global(.session-row[data-active="1"]) { background: var(--s-card); border-color: var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
   :global(.session-row__main) { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; outline: none; }
   :global(.session-row__title) { flex: 1; min-width: 0; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   :global(.session-row__status) { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 12px; line-height: 0; }
@@ -1630,12 +1651,12 @@
   :global(.session-row__meta) { font-size: 11.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
   :global(.session-row__main:focus-visible) { box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 45%, transparent); border-radius: 6px; }
 
-  :global(.session-tile) { min-width: 0; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 0; height: 100%; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); box-shadow: none; transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease, color 140ms ease; }
+  :global(.session-tile) { min-width: 0; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 0; height: 100%; padding: 10px 12px; border-radius: 12px; background: var(--bg-alt); border: 1px solid var(--line); box-shadow: none; }
   :global(.session-tile:hover) { background: var(--bg); border-color: color-mix(in srgb, var(--fg) 20%, transparent); }
   :global(.session-tile[data-custom-bg="1"]),
   :global(.session-tile[data-custom-bg="1"]:hover) { background: var(--tile-bg); border-color: color-mix(in srgb, var(--tile-fg, var(--fg)) 22%, transparent); }
   :global(.session-tile[data-custom-fg="1"]) { color: var(--tile-fg); --fg: var(--tile-fg); --fg-mut: color-mix(in srgb, var(--tile-fg) 72%, transparent); }
-  :global(.session-tile[data-custom-fg="1"] .session-menu) { --fg: var(--color-fg, #f7f9fb); --fg-mut: var(--color-fg-mut, #9baaba); color: var(--fg); }
+  :global(.session-tile[data-custom-fg="1"] .session-menu) { --fg: var(--color-fg, #f7f9fb); --fg-mut: var(--color-fg-mut, #b5b2ab); color: var(--fg); }
   :global(.session-tile[data-active="1"]) { border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 16%, transparent); }
   :global(.session-tile .session-row__main) { flex-direction: column; align-items: stretch; justify-content: space-between; gap: 6px; min-height: 0; overflow: hidden; }
   :global(.session-tile .session-row__title) { flex: none; width: 100%; font-weight: 500; font-size: 13px; line-height: 1.25; padding-right: 20px; }
@@ -1664,7 +1685,7 @@
   :global(.session-row__reorder:focus-visible) { position: static; width: 22px; height: 22px; opacity: 1; border-radius: 5px; box-shadow: 0 0 0 2px var(--brand); }
 
   :global(.session-row[data-menu-open="1"]), :global(.session-tiles > li:has(.session-row[data-menu-open="1"])) { z-index: 30; }
-  :global(.session-menu) { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; width: max-content; min-width: 172px; max-width: min(260px, calc(100vw - 24px)); padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.28); cursor: default; }
+  :global(.session-menu) { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; width: max-content; min-width: 172px; max-width: min(260px, calc(100vw - 24px)); padding: 4px; background: var(--bg-alt); border: 0; border-radius: 10px; box-shadow: 0 0 0 1px var(--line), 0 12px 28px -10px rgb(0 0 0 / 0.28); cursor: default; }
   :global(.session-menu > button), :global(.session-menu > a) { display: flex; align-items: center; gap: 7px; width: 100%; height: 30px; padding: 0 8px; border-radius: 6px; font-size: 13px; color: var(--fg); text-decoration: none; text-align: left; }
   :global(.session-menu__icon) { flex: none; color: var(--fg-mut); }
   :global(.session-menu > .danger .session-menu__icon) { color: var(--bad); }
@@ -1675,11 +1696,13 @@
   :global(.session-row[data-dragging="1"]) { opacity: 0.45; }
   :global(.session-row[data-drag-over="1"]) { box-shadow: inset 0 2px 0 0 var(--brand); }
   .session-group-header { padding: 12px 10px 4px; font-size: 11px; font-weight: 600; color: var(--fg-mut); }
+  .session-group-header--nested { padding: 5px 6px 2px; font-size: 10.5px; }
   :global(.session-row[data-has-children="1"]:not(.session-tile)) { padding-right: 32px; }
   .session-tree-toggle { position: relative; z-index: 2; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 24px; min-height: 24px; height: 24px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--fg-mut); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
   .session-tree-toggle:hover { color: var(--fg); border-color: var(--fg-mut); }
   .session-tree-toggle__caret { font-size: 10px; line-height: 1; }
-  .session-tree-children { list-style: none; margin: 1px 0 3px 16px; padding: 0 0 0 8px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+  .session-tree-children { list-style: none; margin: 1px 0 3px 12px; padding: 0 0 0 8px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+  .session-tree-children .session-tree-children { margin-left: 8px; padding-left: 6px; }
   :global(.session-row--child) { font-size: 12.5px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   @media (max-width: 767px) {
@@ -1691,7 +1714,7 @@
     :global(.session-row:not(.session-tile) .session-row__meta) { visibility: hidden; }
   }
   .tile-color-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.45); }
-  .tile-color-modal { width: min(360px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35); }
+  .tile-color-modal { width: min(360px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; border: 0; background: var(--bg-alt); color: var(--fg); box-shadow: 0 0 0 1px var(--line), 0 20px 50px rgb(0 0 0 / 0.35); }
   .tile-color-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
   .tile-color-close { width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--fg-mut); font-size: 16px; line-height: 1; cursor: pointer; }
   .tile-color-close:hover { background: var(--color-surface-1); color: var(--fg); }
@@ -1702,7 +1725,7 @@
   .tile-color-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--fg-mut); }
   .tile-color-row { display: flex; align-items: center; gap: 8px; }
   .tile-color-row input[type="color"] { width: 32px; height: 30px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; }
-  .tile-color-row input[type="text"] { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .tile-color-row input[type="text"] { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font-family: var(--font-mono); font-size: 12px; }
   .tile-color-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; }
   .tile-color-actions__right { display: flex; align-items: center; gap: 6px; }
   .tile-color-btn { height: 30px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font-size: 12px; cursor: pointer; }

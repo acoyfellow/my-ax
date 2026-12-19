@@ -28,8 +28,19 @@ type WorkCall = {
   error?: string;
 };
 
+function scriptMethods(ctx: ToolContext) {
+  return ctx.scriptRun && ctx.scriptInspect && !ctx.sandboxOnly && !ctx.allowedWorkCapabilities ? [
+    {name:'script_run',description:'Run a durable Amber script {source}. Use tool("ask_user",{question,options}) and tool("write",{path,content}) for approval-gated small .txt files. Returns script id.'},
+    {name:'script_inspect',description:'Inspect a durable Amber script {id} in this conversation.'},
+  ] : [];
+}
+
 function workspaceProvider(ctx: ToolContext) {
   return {
+    ...(scriptMethods(ctx).length ? {
+      script_run:(input:{source:string})=>ctx.scriptRun!(input.source),
+      script_inspect:(input:{id:string})=>ctx.scriptInspect!(input.id),
+    }:{}),
     read: async (input: any) => ({ path: input?.path, content: await ctx.readFile(String(input?.path ?? "")) }),
     write: async (input: any) => {
       const path = String(input?.path ?? "");
@@ -126,7 +137,7 @@ export const WORK_SEARCH_TOOL: ToolDef = {
     const snippets = ctx.listSavedRecipes ? await ctx.listSavedRecipes().catch(() => []) : [];
     const pageCatalog = sandboxOnly ? FACTORY_PAGE_METHODS : PAGE_WORK_METHODS;
     const catalog = [
-      ...WORKSPACE_METHODS.map((method) => catalogEntry("workspace", method.name, method.description)),
+      ...[...WORKSPACE_METHODS,...scriptMethods(ctx)].map((method) => catalogEntry("workspace", method.name, method.description)),
       ...(sandboxOnly ? [] : machine.catalog.map((method) => catalogEntry("machine", method.name, method.description, machine.connected, method.inputSchema))),
       ...pageCatalog.map((method) => catalogEntry("page", method.name, method.description, Boolean(ctx.callPage))),
       ...CODEMODE_METHODS.map((method) => catalogEntry("codemode", method.name, method.description, true)),
@@ -189,7 +200,7 @@ export async function executeWorkCode(code: string, ctx: ToolContext, machineNam
   // keeps a single receipt/cost path for both call styles.
   const codemodeSources: CodemodeWorkSource[] = [
     {
-      connector: { name: "workspace", description: "My AX Workspace — canonical Sandbox-backed storage, shell, processes, and previews.", tools: WORKSPACE_METHODS.map((method) => ({ name: method.name, description: method.description, execute: workspaceFns[method.name] })) },
+      connector: { name: "workspace", description: "My AX Workspace — canonical Sandbox-backed storage, shell, processes, and previews.", tools: [...WORKSPACE_METHODS,...scriptMethods(executionContext)].map((method) => ({ name: method.name, description: method.description, execute: workspaceFns[method.name] })) },
       fns: workspaceFns,
     },
     ...(!sandboxOnly ? [{

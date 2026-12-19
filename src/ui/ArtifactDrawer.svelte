@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SessionSignalDot from "./SessionSignal.svelte";
   import { onMount } from "svelte";
   import { sessionState } from "@my-ax/store";
   import Terminal from "./Terminal.svelte";
@@ -87,7 +88,6 @@
   let personalApps = $state<Array<{ slug: string; title: string; description: string; liveUrl: string; pwaUrl: string }>>([]);
   let personalAppsLoaded = false;
   let missions = $state<Array<{ id: string; title: string; status: string; ticksUsed: number; maxTicks: number; boardUrl: string }>>([]);
-  let missionsLoaded = false;
 
   async function loadMissions() {
     try {
@@ -96,7 +96,6 @@
       const body = (await res.json()) as { result?: { missions?: typeof missions } };
       if (Array.isArray(body?.result?.missions)) {
         missions = body.result.missions;
-        missionsLoaded = true;
       }
     } catch {}
   }
@@ -194,7 +193,9 @@
 
   function persistPanelLayout() {
     try {
-      localStorage.setItem(ARTIFACT_PANEL_LAYOUT_KEY, JSON.stringify({ open, width, maximized }));
+      const serialized = JSON.stringify({ open, width, maximized });
+      if (localStorage.getItem(ARTIFACT_PANEL_LAYOUT_KEY) === serialized) return;
+      localStorage.setItem(ARTIFACT_PANEL_LAYOUT_KEY, serialized);
     } catch {}
   }
 
@@ -756,7 +757,7 @@
     if (addMenuOpen) {
       picker = null;
       if (!personalAppsLoaded) void loadPersonalApps();
-      if (!missionsLoaded) void loadMissions();
+      void loadMissions();
     }
   }
 
@@ -1103,7 +1104,7 @@
                 <span class="artifact-add-menu__icon">{@render kindIcon("app")}</span>
                 <span class="artifact-add-menu__copy">
                   <strong>{msn.title}</strong>
-                  <span>{msn.status} · {msn.ticksUsed}/{msn.maxTicks} ticks</span>
+                  <span class="flex items-center gap-2">{#if msn.status === "running"}<SessionSignalDot signal="mission" />{/if}{msn.status} · {msn.ticksUsed}/{msn.maxTicks} ticks</span>
                 </span>
               </button>
             {/each}
@@ -1276,13 +1277,15 @@
             data-drag-over={dragOverId === card.id && dragId !== card.id ? "1" : "0"}
             data-bento-size={formatBentoSpec(size)}
             style={layout.style}
-            draggable={cardResize.phase !== "dragging"}
-            ondragstart={(e) => onCardDragStart(e, card)}
             ondragover={(e) => onCardDragOver(e, card)}
             ondrop={(e) => onCardDrop(e, card)}
             ondragend={onCardDragEnd}
           >
-            <header class="artifact-card__head">
+            <header
+              class="artifact-card__head"
+              draggable={cardResize.phase !== "dragging"}
+              ondragstart={(e) => onCardDragStart(e, card)}
+            >
               <span class="artifact-card__grip" title="Drag to reorder" aria-hidden="true">
                 <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="4" r="1.2"/><circle cx="11" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="11" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="11" cy="12" r="1.2"/></svg>
               </span>
@@ -1540,6 +1543,9 @@
     left: 0;
     z-index: 20;
     width: 224px;
+    max-height: calc(100dvh - 72px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 4px;
     border-radius: 10px;
     border: 1px solid var(--line);
@@ -1756,11 +1762,9 @@
     color: var(--fg);
     text-align: left;
     cursor: pointer;
-    transition: border-color 140ms ease, transform 140ms ease;
   }
   .canvas-starter:hover:not(:disabled) {
     border-color: var(--fg-mut);
-    transform: translateY(-1px);
   }
   .canvas-starter:disabled {
     opacity: 0.45;
@@ -1871,12 +1875,11 @@
     flex: 1;
   }
   .artifact-card__kind {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: 11px;
+    font-weight: 500;
     color: var(--fg-mut);
-    padding: 1px 5px;
-    border-radius: 4px;
+    padding: 1px 6px;
+    border-radius: 6px;
     border: 1px solid var(--line);
     flex: none;
   }
@@ -1933,7 +1936,9 @@
     flex: 1;
     min-height: 0;
     position: relative;
-    overflow: hidden;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
     background: var(--bg);
   }
 
@@ -2092,9 +2097,9 @@
   }
   .bento-handle--right {
     top: 34px;
-    right: 0;
+    right: -2px;
     bottom: 14px;
-    width: 8px;
+    width: 6px;
     cursor: ew-resize;
   }
   .bento-handle--bottom {
@@ -2152,6 +2157,8 @@
   .artifact-fullscreen__body {
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
   }
 </style>

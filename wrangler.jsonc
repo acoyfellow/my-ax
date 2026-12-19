@@ -82,6 +82,7 @@
   // Dynamic Worker loader for Work Code Mode and MCP Code Mode.
   // Runner defaults remain bounded: no network/tools and read-only workspace.
   "worker_loaders": [{ "binding": "LOADER" }],
+  "oidc_tokens": [{ "binding": "OIDC_TOKEN", "audience": "my-ax" }],
   "services": [{ "binding": "RADAR", "service": "arxiv-radar", "entrypoint": "RadarTools" }],
 
   // Cloudflare Containers — Sandbox SDK runtime image (per-user shell).

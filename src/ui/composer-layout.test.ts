@@ -4,6 +4,7 @@ import {
   composerPlaceholder,
   deriveComposerVisualState,
   derivePrimaryAction,
+  effectiveComposerSizingText,
   shouldStayMultiline,
 } from "./composer-layout";
 
@@ -54,7 +55,19 @@ describe("composer-layout", () => {
     );
     assert.equal(
       derivePrimaryAction({ conn: "offline", sendStatus: "offline", composerEmptyIdle: true, voiceActive: false }),
-      "offline",
+      "retry",
+    );
+    assert.equal(
+      derivePrimaryAction({ conn: "reconnecting", sendStatus: "idle", composerEmptyIdle: true, voiceActive: false }),
+      "disabled",
+    );
+    assert.equal(
+      derivePrimaryAction({ conn: "live", sendStatus: "idle", composerEmptyIdle: true, voiceActive: false, voiceError: "Speech recognition connection was lost.", voiceErrorRetryable: true }),
+      "retry",
+    );
+    assert.equal(
+      derivePrimaryAction({ conn: "live", sendStatus: "idle", composerEmptyIdle: true, voiceActive: false, voiceError: "Microphone permission denied.", voiceErrorRetryable: false }),
+      "error-disabled",
     );
     assert.equal(
       derivePrimaryAction({ conn: "live", sendStatus: "idle", composerEmptyIdle: false, voiceActive: true }),
@@ -124,5 +137,27 @@ describe("composer-layout", () => {
     assert.equal(composerPlaceholder(), "Message My AX");
     assert.equal(composerPlaceholder("  "), "Message My AX");
     assert.equal(composerPlaceholder("Atlas"), "Message Atlas");
+  });
+
+  it("grows for wrapped placeholder suggestions when composer input is empty", () => {
+    const placeholder = "Which machine is the Air connected to?   ⇥ Tab";
+    const sizingText = effectiveComposerSizingText("", placeholder);
+    assert.equal(sizingText, placeholder);
+    assert.equal(
+      shouldStayMultiline({
+        text: sizingText,
+        currentlyMultiline: false,
+        scrollHeight: 48,
+        singleLineHeight: 24,
+        measuredTextWidthPx: 340,
+        singleLineSlotWidthPx: 260,
+      }),
+      true,
+    );
+    assert.equal(
+      deriveComposerVisualState({ text: "", wrapped: true, hasAttachments: false, hasFiles: false, cameraOn: false }),
+      "multiline",
+    );
+    assert.equal(effectiveComposerSizingText("hi", placeholder), "hi");
   });
 });

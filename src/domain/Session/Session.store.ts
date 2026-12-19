@@ -15,7 +15,24 @@ export type SessionWriteKind = "open" | "delete" | SessionDetail;
 export type SessionSqlEntry = { sql: string; kind: SessionWriteKind; id: number; owner: number | null; name: number | null };
 export type SessionWriteResult = { success: boolean; meta: { changes: number } };
 
-type SessionRow = { status: string; name: string | null; owner_email: string };
+type SessionRow = { status: string; name: string | null; owner_email: string; parent_id?: string | null };
+
+const TOUCH_ANCESTORS_BY_OWNER_SQL =
+  "WITH RECURSIVE ancestors(id, depth) AS (SELECT parent_id, 1 FROM sessions WHERE id = ? AND owner_email = ? AND parent_id IS NOT NULL UNION ALL SELECT s.parent_id, a.depth + 1 FROM sessions s JOIN ancestors a ON s.id = a.id WHERE s.owner_email = ? AND s.parent_id IS NOT NULL AND a.depth < 32) UPDATE sessions SET updated_at = datetime('now') WHERE owner_email = ? AND id IN (SELECT id FROM ancestors) AND id != ?";
+
+const TOUCH_ANCESTORS_BY_ID_SQL =
+  "WITH RECURSIVE ancestors(id, depth) AS (SELECT parent_id, 1 FROM sessions WHERE id = ? AND parent_id IS NOT NULL UNION ALL SELECT s.parent_id, a.depth + 1 FROM sessions s JOIN ancestors a ON s.id = a.id WHERE s.parent_id IS NOT NULL AND a.depth < 32) UPDATE sessions SET updated_at = datetime('now') WHERE id IN (SELECT id FROM ancestors) AND id != ?";
+
+async function touchSessionAncestors(db: SessionStoreDb, sessionId: string, ownerEmail: string | null): Promise<void> {
+  try {
+    if (ownerEmail) {
+      await db.prepare(TOUCH_ANCESTORS_BY_OWNER_SQL).bind(sessionId, ownerEmail, ownerEmail, ownerEmail, sessionId).run();
+    } else {
+      await db.prepare(TOUCH_ANCESTORS_BY_ID_SQL).bind(sessionId, sessionId).run();
+    }
+  } catch {
+  }
+}
 
 const REFUSED: SessionWriteResult = { success: true, meta: { changes: 0 } };
 
@@ -83,7 +100,18 @@ async function loadRow(db: SessionStoreDb, entry: SessionSqlEntry, binds: readon
 export async function sessionWrite(db: SessionStoreDb, entry: SessionSqlEntry, binds: readonly unknown[]): Promise<SessionWriteResult> {
   const row = await loadRow(db, entry, binds);
   if (row !== undefined && !allowed(entry, binds, row)) return REFUSED;
-  return (await db.prepare(entry.sql).bind(...binds).run()) as SessionWriteResult;
+  const result = (await db.prepare(entry.sql).bind(...binds).run()) as SessionWriteResult;
+  const changes = result?.meta?.changes ?? 0;
+  if (changes > 0) {
+    const id = String(binds[entry.id] ?? "");
+    const owner = entry.owner === null ? (row?.owner_email ?? null) : String(binds[entry.owner] ?? "");
+    const openedWithParent = entry === SESSION_SQL.S05_OPEN && typeof binds[3] === "string" && binds[3].trim() !== "";
+    const touchedChild = (entry.kind === "touch" || entry.kind === "name") && Boolean(row?.parent_id);
+    if (id && (openedWithParent || touchedChild)) {
+      await touchSessionAncestors(db, id, owner);
+    }
+  }
+  return result;
 }
 
 export function sessionWriteEffect(entry: SessionSqlEntry, binds: readonly unknown[]): Effect.Effect<boolean, DatabaseError, Database> {
@@ -123,6 +151,9 @@ export async function transitionSessionRecord(db: SessionStoreDb, session: { id:
   const result = await db.prepare(transition.sql).bind(transition.to, session.id, session.ownerEmail, ...transition.from).run();
   const changes = (result as { meta?: { changes?: unknown } } | null)?.meta?.changes;
   const applied = typeof changes === "number" && changes > 0;
+  if (applied && row?.parent_id && transition.sql.includes("datetime('now')")) {
+    await touchSessionAncestors(db, session.id, session.ownerEmail);
+  }
   if (row !== undefined) safely(() => shadowSession(event, session.ownerEmail, row?.status ?? null, applied ? "accepted" : "rejected"));
   return applied;
 }
