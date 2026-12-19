@@ -594,15 +594,17 @@
 
   function scrollActiveIntoView() {
     const active = scrollEl?.querySelector('.session-row[data-active="1"]');
-    if (!active) return;
-    try {
-      (active as HTMLElement).scrollIntoView({ block: "center", behavior: "instant" as ScrollBehavior });
-    } catch {
-      // Fallback (older browsers).
-      const el = active as HTMLElement;
-      const sc = scrollEl!;
-      sc.scrollTop = Math.max(0, el.offsetTop - sc.clientHeight / 2 + el.offsetHeight / 2);
-    }
+    if (!active || !scrollEl) return;
+    const el = active as HTMLElement;
+    const sc = scrollEl;
+    const scRect = sc.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const rawTarget =
+      elRect.height > 0
+        ? sc.scrollTop + (elRect.top - scRect.top) - sc.clientHeight / 2 + elRect.height / 2
+        : el.offsetTop - sc.clientHeight / 2 + el.offsetHeight / 2;
+    const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+    sc.scrollTop = Math.max(0, Math.min(rawTarget, maxTop));
   }
 
   // ── actions ───────────────────────────────────────────────────────

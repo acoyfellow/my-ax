@@ -22,7 +22,7 @@ function createFakeScrollElement(initial: { scrollHeight: number; clientHeight: 
   const element = {
     scrollHeight: initial.scrollHeight,
     clientHeight: initial.clientHeight,
-    style: { scrollBehavior: "" },
+    style: { scrollBehavior: "", overflowAnchor: "" },
     get scrollTop() {
       return _scrollTop;
     },
@@ -209,7 +209,9 @@ test("wheel up releases immediately and adjustScrollTop respects touch and follo
     assert.equal(follower.following(), true);
     raf.flush(now + 16);
     assert.equal(el.scrollTop, 1100);
+    assert.equal(el.style.overflowAnchor, "none");
     follower.dispose();
+    assert.equal(el.style.overflowAnchor, "");
   } finally {
     raf.restore();
   }

@@ -2493,7 +2493,7 @@
     pendingFiles = [];
     syncQueuedMessages();
     composerText = "";
-    void tick().then(() => requestAnimationFrame(() => autoGrow()));
+    void tick().then(() => autoGrow());
   }
   function recallQueueForEditing() {
     composerText = localQueue.takeForEditing();
@@ -3712,18 +3712,22 @@
     if (!composerEl || typeof ResizeObserver === "undefined") return;
     const root = document.documentElement;
     let prevHeight = composerEl.getBoundingClientRect().height;
+    if (binding.followsTab) {
+      root.style.setProperty("--page-composer-height", `${prevHeight}px`);
+    }
     let rafId: number | null = null;
     const observer = new ResizeObserver(() => {
       if (rafId !== null) return;
       rafId = requestAnimationFrame(() => {
         rafId = null;
         const nextHeight = composerEl?.getBoundingClientRect().height ?? 0;
+        const delta = nextHeight - prevHeight;
+        if (Math.abs(delta) < 0.5) return;
+        prevHeight = nextHeight;
         if (binding.followsTab) {
           root.style.setProperty("--page-composer-height", `${nextHeight}px`);
         }
-        const delta = nextHeight - prevHeight;
-        prevHeight = nextHeight;
-        if (delta !== 0 && logEl && scrollFollower) {
+        if (logEl && scrollFollower) {
           scrollFollower.adjustScrollTop(logEl.scrollTop + delta, { onlyWhenFollowing: true });
         }
       });
@@ -3803,9 +3807,8 @@
   });
   let pendingFirstReady = $state(false);
 
-  // Zero-collapse auto-grow: measure on an off-screen mirror, never reset the
-  // live textarea to height:auto (that collapse bounced the chat log on iOS).
-  function autoGrow() {
+  let autoGrowRaf: number | null = null;
+  function measureAndApplyAutoGrow() {
     if (!inputEl) return;
     const sizingText = effectiveComposerSizingText(composerText, composerPromptPlaceholder);
     if (!composerWrapped && !sizingText.includes("\n")) {
@@ -3832,6 +3835,19 @@
     }
     applyComposerHeight(inputEl, m.height);
   }
+  function autoGrow() {
+    if (!inputEl || autoGrowRaf !== null) return;
+    autoGrowRaf = requestAnimationFrame(() => {
+      autoGrowRaf = null;
+      measureAndApplyAutoGrow();
+    });
+  }
+  onDestroy(() => {
+    if (autoGrowRaf !== null) {
+      cancelAnimationFrame(autoGrowRaf);
+      autoGrowRaf = null;
+    }
+  });
   $effect(() => {
     void composerPromptPlaceholder;
     if (inputEl) autoGrow();
@@ -4171,7 +4187,7 @@
         localQueue.add(withAttachedFilesNote("", pendingFiles.map((file) => file.path)));
         pendingFiles = [];
         syncQueuedMessages();
-        requestAnimationFrame(() => autoGrow());
+        autoGrow();
       }
       return;
     }
@@ -4244,7 +4260,7 @@
       composerText = "";
       applyStatus("thinking");
       await tick();
-      requestAnimationFrame(() => autoGrow());
+      autoGrow();
     } finally {
       submitting = false;
     }

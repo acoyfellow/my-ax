@@ -101,6 +101,8 @@ export function createScrollFollower(
   let lastScrollTop = element.scrollTop;
   let lastProgrammaticTarget: number | null = null;
   let programmaticUntil = 0;
+  const previousOverflowAnchor = element.style?.overflowAnchor ?? "";
+  if (element.style) element.style.overflowAnchor = "none";
 
   const publish = () => onChange({ following, unread });
 
@@ -434,6 +436,7 @@ export function createScrollFollower(
     dispose() {
       clearPointerHold();
       cancelPendingJump();
+      if (element.style) element.style.overflowAnchor = previousOverflowAnchor;
       mutations?.disconnect();
       resizes?.disconnect();
       element.removeEventListener("wheel", onWheel);

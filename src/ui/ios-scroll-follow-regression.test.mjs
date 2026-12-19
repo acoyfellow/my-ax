@@ -61,6 +61,7 @@ try {
 
     const states = [];
     const follower = window.ScrollFollowMod.createScrollFollower(log, (s) => states.push({ ...s }));
+    const overflowAnchorWhileActive = getComputedStyle(log).overflowAnchor;
     follower.snapToBottom();
 
     const waitFrames = (n) =>
@@ -122,7 +123,10 @@ try {
     const followingAfterWheelUp = follower.following();
 
     follower.dispose();
+    const overflowAnchorAfterDispose = log.style.overflowAnchor;
     return {
+      overflowAnchorWhileActive,
+      overflowAnchorAfterDispose,
       pinnedBottomGap,
       pinnedFollowing,
       touchingDuringHold,
@@ -138,6 +142,8 @@ try {
     };
   });
 
+  assert.equal(result.overflowAnchorWhileActive, "none", "disables native overflow-anchor while scrollFollower is active");
+  assert.equal(result.overflowAnchorAfterDispose, "", "restores overflow-anchor on dispose");
   assert.equal(result.pinnedFollowing, true, "follows live stream initially");
   assert.ok(result.pinnedBottomGap <= 80, `stays near bottom while following (gap=${result.pinnedBottomGap})`);
   assert.equal(result.touchingDuringHold, true, "tracks active touch");
