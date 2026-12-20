@@ -29,6 +29,7 @@ import { buildPolicyContextSection, chatPolicyExtension, readChatPolicy, relayCh
 import { classifierGateExtension, runCustomClassifier, type PersistedWardenState } from "./custom-classifier-runner";
 import { decodeBase64Bytes, defaultWardenPackBytes, parseWardenPack } from "./warden-engine";
 import { sanitizeThinkingLevel, type ThinkingLevel } from "./thinking-level";
+import { workersAiNoReasoningInput, wrapCloudflareProvider } from "./workers-ai-compat";
 import { createLayerModelCompleter, LayerTurnController, runClefJointRouter, type LayerAiBinding, type LayerFrame } from "./model-layers-runner";
 import { imageReferences, imageExtension } from "./image-references";
 import { judgeTurn, turnLimitsFromEnv, nextProgressSample, STUCK_TURN_NOTE, TURN_WATCHDOG_INTERVAL_SECONDS, type ProgressSample } from "../turn-watchdog";
@@ -232,7 +233,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       ];
       const extraIds = new Set(extraCloudflareModels.map((model) => model.id));
       const getModels = () => [...cloudflare.getModels().filter((model) => !extraIds.has(model.id)), ...extraCloudflareModels];
-      models.setProvider({...cloudflare, getModels});
+      models.setProvider(wrapCloudflareProvider(cloudflare, getModels));
       installGatewayModels(models, this.env, { persistentReasoning: this.persistentReasoning });
       this.registry.install(chatWorkspaceExtension(() => this.chatWorkspace(), PI_ENGINE_INSTRUCTIONS));
       this.registry.install(siblingWorkspaceExtension(() => createWorkspaceDirectory(this.env, this.identity().email, { openChat: openPiChat, forkChat: forkPiChat, workspace: workspaceFor, publish: (change) => publishWorkspaceChange(this.env, this.identity().email, change) }), () => this.chatId()));
@@ -356,7 +357,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (isWorkersAiReplyModel(modelId)) {
       const ai = this.env.AI as unknown as LayerAiBinding | undefined;
       if (!ai) return "";
-      return ai.run(modelId, { messages, max_tokens: 128, temperature: 0.25 });
+      return ai.run(modelId, { messages, max_tokens: 128, temperature: 0.25, ...workersAiNoReasoningInput(modelId) });
     }
     const completeModel = createLayerModelCompleter(this.env);
     const systemPrompt = messages.find((m) => m.role === "system")?.content ?? "";

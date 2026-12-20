@@ -21,6 +21,7 @@ import { generateText } from "ai";
 import { CLEF_2_MODEL, CLEF_FLASH_MODEL, runClefModel } from "../clef-model";
 import { gatewayConfig, resolveMyAxModel } from "../llm";
 import { googleGatewayBaseUrl, googleGatewayHeaders } from "./gateway-models";
+import { workersAiNoReasoningInput } from "./workers-ai-compat";
 import type { Env } from "../types";
 import { NarrationThrottle } from "../voice-narration";
 import type { SpanSink } from "./span-log";
@@ -30,6 +31,19 @@ import type { ViewEvent } from "./view-events";
 export function createLayerModelCompleter(env: Env): LayerModelCompleter {
   return async (modelId, systemPrompt, userPrompt, maxTokens) => {
     const { model, meta } = resolveMyAxModel(env, modelId);
+    if (meta.route === "workers-ai" && env.AI) {
+      const ai = env.AI as unknown as LayerAiBinding;
+      const reply = (await ai.run(modelId, {
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+        max_tokens: Math.max(64, maxTokens),
+        temperature: 0.25,
+        ...workersAiNoReasoningInput(modelId),
+      })) as ChatReply;
+      return chatContentOf(reply ?? {});
+    }
     if (meta.route === "gateway-google") {
       const gw = gatewayConfig(env);
       const upstream = meta.upstreamId ?? modelId;
@@ -286,6 +300,7 @@ async function callLayerOption(
       { role: "user", content: userText.slice(0, 600) },
     ],
     max_tokens: option.maxTokens ?? 32,
+    ...workersAiNoReasoningInput(option.providerModel),
     ...(option.extra ?? {}),
   })) as ChatReply;
   return { text: chatContentOf(reply ?? {}) };

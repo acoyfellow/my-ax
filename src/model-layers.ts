@@ -55,7 +55,7 @@ export const MODEL_LAYER_OPTIONS: readonly ModelLayerOption[] = [
   { id: "gemma-4-26b", label: "Gemma 4 26B · timeout", providerModel: "@cf/google/gemma-4-26b-a4b-it", kind: "chat", p50Ms: 1200, fast: false, maxTokens: 32 },
   { id: "granite-4-micro", label: "Granite 4 Micro · timeout", providerModel: "@cf/ibm-granite/granite-4.0-h-micro", kind: "chat", p50Ms: 1200, fast: false, maxTokens: 32 },
   { id: "inkling-2-small", label: "Inkling 2 Small · timeout", providerModel: "@cf/thinkingmachines/inkling-2-small", kind: "chat", p50Ms: 1200, fast: false, maxTokens: 400, extra: { reasoning_effort: "none" } },
-  { id: "deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash · timeout", providerModel: "@cf/deepseek-ai/deepseek-v4.1-flash-1017", kind: "chat", p50Ms: 1200, fast: false, maxTokens: 32 },
+  { id: "deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash 1214 · opener", providerModel: "@cf/deepseek-ai/deepseek-v4.1-flash-1214", kind: "chat", p50Ms: 650, fast: false, maxTokens: 64, extra: { reasoning_effort: "none" } },
   { id: "gpt-oss-20b", label: "GPT-OSS 20B · timeout", providerModel: "@cf/openai/gpt-oss-20b", kind: "chat", p50Ms: 1200, fast: false, maxTokens: 300 },
 ];
 

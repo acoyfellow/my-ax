@@ -6,6 +6,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { withZdrSafeRequests } from "./zdr-request";
 import { createWorkersAI } from "workers-ai-provider";
+import { wrapWorkersAiBinding } from "./pi-engine/workers-ai-compat";
 import { createRetryFetch } from "./gateway-retry-fetch";
 import type { Env } from "./types";
 import { findModel, hasModelGateway, resolveAvailableModelId, type ModelEntry } from "./models";
@@ -102,7 +103,7 @@ export function resolveMyAxModel(env: Env, requestedModel?: string) {
   let model;
   if (meta.route === "workers-ai") {
     model = createWorkersAI({
-      binding: env.AI,
+      binding: env.AI ? wrapWorkersAiBinding(env.AI) : env.AI,
       ...(env.CLOUDFLARE_AI_GATEWAY_ID ? { gateway: { id: env.CLOUDFLARE_AI_GATEWAY_ID } } : {}),
     })(modelId as Parameters<ReturnType<typeof createWorkersAI>>[0]);
   } else if (meta.route === "gateway-anthropic") {
