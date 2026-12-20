@@ -282,3 +282,55 @@ test("done and halted missions freeze spend and never inflate from later session
   const listed = await listMissions(env, OWNER);
   assert.equal(listed.find((x) => x.id === m.id)?.spentUsd, 0.75);
 });
+
+test("previously double-counted halted shared-session missions self-heal downward to real tick-window spend", async () => {
+  const { env, db } = createMissionSpanEnv(true);
+  const sharedChatId = "sess-polluted-shared";
+
+  const m1 = await createMission(env, OWNER, {
+    title: "Polluted M1",
+    goal: "G1",
+    gate: "T1",
+    proof: "echo 1",
+    budgetUsd: null,
+    maxTicks: null,
+    sessionId: sharedChatId,
+    parentSessionId: sharedChatId,
+  });
+  const m2 = await createMission(env, OWNER, {
+    title: "Polluted M2",
+    goal: "G2",
+    gate: "T2",
+    proof: "echo 2",
+    budgetUsd: null,
+    maxTicks: null,
+    sessionId: sharedChatId,
+    parentSessionId: sharedChatId,
+  });
+  await startMission(env, OWNER, m1.id, { scheduleAlarm: false });
+  await startMission(env, OWNER, m2.id, { scheduleAlarm: false });
+
+  const baseMs = Date.now() + 1000;
+  db.prepare(
+    `INSERT INTO mission_ticks (id, mission_id, owner_email, tick_number, trigger, status, summary, proof_output, cost_usd, started_at, finished_at)
+     VALUES (?, ?, ?, 1, 'alarm', 'ok', 'M1 tick', '', 0.0, ?, ?)`,
+  ).run("mtk_p1", m1.id, OWNER, new Date(baseMs + 100).toISOString(), new Date(baseMs + 400).toISOString());
+  db.prepare(
+    `INSERT INTO mission_ticks (id, mission_id, owner_email, tick_number, trigger, status, summary, proof_output, cost_usd, started_at, finished_at)
+     VALUES (?, ?, ?, 1, 'alarm', 'ok', 'M2 tick', '', 0.0, ?, ?)`,
+  ).run("mtk_p2", m2.id, OWNER, new Date(baseMs + 800).toISOString(), new Date(baseMs + 1200).toISOString());
+
+  insertSpan(db, "sp_p1", sharedChatId, baseMs + 200, 3.25);
+  insertSpan(db, "sp_p2", sharedChatId, baseMs + 950, 0.85);
+  insertSpan(db, "sp_noise", sharedChatId, baseMs + 600, 155.89);
+
+  await haltMission(env, OWNER, m1.id, "halted");
+  await haltMission(env, OWNER, m2.id, "halted");
+
+  // Simulate pre-fix polluted D1 rows where both showed $159.9917
+  db.prepare(`UPDATE missions SET spent_usd = 159.9917 WHERE id IN (?, ?)`).run(m1.id, m2.id);
+
+  const list = await listMissions(env, OWNER);
+  assert.equal(list.find((x) => x.id === m1.id)?.spentUsd, 3.25);
+  assert.equal(list.find((x) => x.id === m2.id)?.spentUsd, 0.85);
+});
