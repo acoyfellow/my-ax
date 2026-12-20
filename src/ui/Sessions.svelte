@@ -608,31 +608,54 @@
   }
 
   // ── actions ───────────────────────────────────────────────────────
+  function prefersReducedMotion(): boolean {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function cubicOut(t: number): number {
+    const f = t - 1;
+    return f * f * f + 1;
+  }
+
+  function flipRow(
+    _node: Element,
+    { from, to }: { from: DOMRect; to: DOMRect },
+    params: { duration?: number } = {},
+  ) {
+    if (prefersReducedMotion()) return { duration: 0 };
+    const dx = from.left - to.left;
+    const dy = from.top - to.top;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return { duration: 0 };
+    return {
+      duration: params.duration ?? 160,
+      easing: cubicOut,
+      css: (_t: number, u: number) => `transform: translate(${dx * u}px, ${dy * u}px);`,
+    };
+  }
+
+  function prefetchRow(row: SessionRow) {
+    if (!row?.id || row.id === currentId || row.engine !== "pi") return;
+    window.dispatchEvent(new CustomEvent("my-ax:prefetch-session", { detail: { id: row.id, engine: row.engine } }));
+  }
+
   function switchTo(id: string) {
     if (Date.now() < suppressTileClickUntil) return;
-    // localStorage is updated synchronously by Chat.svelte's switch handler;
-    // unlike the sidebar's previous refresh-time snapshot, it cannot lag across
-    // rapid in-place switches.
     if (id === readTabSession()) {
       close();
       return;
     }
     const target = sessions.find((row) => row.id === id);
     const engine = target?.engine === "pi" ? "pi" : "think";
+    const knownTitle = typeof target?.name === "string" && target.name.trim() ? target.name.trim() : undefined;
     rememberSessionEngine(id, engine);
 
-    // Do NOT pre-write SESSION_KEY here: switchToSession() in the chat mount
-    // guards on `id === localStorage[SESSION_KEY]` and would no-op. Let the
-    // chat mount own the session swap; we just request it.
     close();
-    // In-place switch: the chat mount closes its socket and reconnects to the
-    // new session without a full page reload. Falls back to a reload only if
-    // the chat mount isn't listening (defensive).
     let handled = false;
     const ack = () => { handled = true; };
     window.addEventListener("my-ax:switch-session-ack", ack, { once: true });
-    window.dispatchEvent(new CustomEvent("my-ax:switch-session", { detail: { id } }));
-    setTimeout(() => { window.removeEventListener("my-ax:switch-session-ack", ack); if (!handled) { writeTabSession(id); setActiveSession(id, sessions.find((row) => row.id === id)?.name); sessionStorage.setItem(RESUME_SESSION_ONCE_KEY, "1"); location.reload(); } }, 600);
+    window.dispatchEvent(new CustomEvent("my-ax:switch-session", { detail: { id, title: knownTitle } }));
+    setTimeout(() => { window.removeEventListener("my-ax:switch-session-ack", ack); if (!handled) { writeTabSession(id); setActiveSession(id, knownTitle ?? sessions.find((row) => row.id === id)?.name); sessionStorage.setItem(RESUME_SESSION_ONCE_KEY, "1"); location.reload(); } }, 600);
   }
 
   async function rename(row: SessionRow) {
@@ -1241,7 +1264,8 @@
         {@const childRows = !pinnedGroup ? (unpinnedTree.childrenByParent.get(row.id) ?? []) : []}
         {@const descendantCount = !pinnedGroup && childRows.length > 0 ? countDescendants(row.id, unpinnedTree.childrenByParent) : 0}
         {@const childrenOpen = childRows.length > 0 && isParentExpanded(row.id)}
-        <li
+        <svelte:element
+          this={pinnedGroup ? "li" : "div"}
           class={pinnedGroup ? "session-row session-tile" : depth > 0 ? "session-row session-row--child" : "session-row"}
           data-size={pinnedGroup ? (legacyTileSize ?? pinSizeOf(row.pin_size)) : undefined}
           data-bento-size={bento ? formatBentoSpec(bento) : undefined}
@@ -1282,6 +1306,8 @@
             role="button"
             aria-label={`Switch to ${title}`}
             title={`${title} · ${fullTime}`}
+            onpointerdown={() => prefetchRow(row)}
+            ontouchstart={() => prefetchRow(row)}
             onclick={() => switchTo(row.id)}
             onkeydown={(e) => {
               if (e.key === "Enter" || e.key === " ") { e.preventDefault(); switchTo(row.id); }
@@ -1374,7 +1400,7 @@
               </svg>
             </button>
           {/if}
-        </li>
+        </svelte:element>
       {/snippet}
 
       <div class="sr-only" aria-live="polite" role="status">{pinAnnounce}</div>
@@ -1411,13 +1437,15 @@
           {#if !collapsed}
             <ul id={listId} class="session-group-list flex flex-col" aria-label={`${bucket.group} conversations`}>
               {#each bucket.rows as row (row.id)}
-                {@render sessionRowItem(row, false, 0, 0, depth)}
                 {@const kids = unpinnedTree.childrenByParent.get(row.id) ?? []}
-                {#if kids.length > 0 && isParentExpanded(row.id)}
-                  <ul class="session-tree-children" data-tree-children-of={row.id} data-tree-depth={depth + 1} aria-label={`Subagent threads of ${row.name || "Untitled"}`}>
-                    {@render renderTreeBranch(kids, row.id, depth + 1)}
-                  </ul>
-                {/if}
+                <li class="session-tree-item" animate:flipRow={{ duration: 160 }}>
+                  {@render sessionRowItem(row, false, 0, 0, depth)}
+                  {#if kids.length > 0 && isParentExpanded(row.id)}
+                    <ul class="session-tree-children" data-tree-children-of={row.id} data-tree-depth={depth + 1} aria-label={`Subagent threads of ${row.name || "Untitled"}`}>
+                      {@render renderTreeBranch(kids, row.id, depth + 1)}
+                    </ul>
+                  {/if}
+                </li>
               {/each}
             </ul>
           {/if}
@@ -1591,10 +1619,11 @@
   .sessions-icon:hover { background: var(--color-surface-1); color: var(--fg); }
   .sessions-docked-motion { transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease; }
   #sessions-panel[data-open="1"] :global(.session-row:not(.session-tile)) { animation: session-row-in 320ms cubic-bezier(0.32, 0.72, 0, 1) backwards; }
-  #sessions-panel[data-open="1"] :global(li.session-row:not(.session-tile):nth-child(2)) { animation-delay: 20ms; }
-  #sessions-panel[data-open="1"] :global(li.session-row:not(.session-tile):nth-child(3)) { animation-delay: 40ms; }
-  #sessions-panel[data-open="1"] :global(li.session-row:not(.session-tile):nth-child(4)) { animation-delay: 60ms; }
-  #sessions-panel[data-open="1"] :global(li.session-row:not(.session-tile):nth-child(n+5)) { animation-delay: 80ms; }
+  #sessions-panel[data-open="1"] :global(.session-tree-item:nth-child(2) > .session-row) { animation-delay: 20ms; }
+  #sessions-panel[data-open="1"] :global(.session-tree-item:nth-child(3) > .session-row) { animation-delay: 40ms; }
+  #sessions-panel[data-open="1"] :global(.session-tree-item:nth-child(4) > .session-row) { animation-delay: 60ms; }
+  #sessions-panel[data-open="1"] :global(.session-tree-item:nth-child(n+5) > .session-row) { animation-delay: 80ms; }
+  .session-tree-item { list-style: none; }
   @keyframes session-row-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .sessions-docked-motion { transition: none; } #sessions-panel :global(.session-row), #sessions-panel .session-root { animation: none; } }
   .sessions-icon { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); display: grid; place-items: center; color: var(--fg-mut); }

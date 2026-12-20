@@ -481,14 +481,28 @@
     queueScrollToBottom();
     return true;
   }
-  const PREFETCH_CHAT_LIMIT = 3;
+  const PREFETCH_CHAT_LIMIT = 8;
   let prefetchStarted = false;
+  const inFlightPrefetches = new Set<string>();
+  let deferredSwitchMetaTimer: ReturnType<typeof setTimeout> | null = null;
   function whenIdle(task: () => void) {
     setTimeout(() => {
       const idle = (window as unknown as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
       if (idle) idle(task, { timeout: 10_000 });
       else task();
-    }, 4_500);
+    }, 1_500);
+  }
+  async function prefetchSessionSnapshot(id: string) {
+    if (!id || id === readTabSession() || savedSnapshots.read(id) || inFlightPrefetches.has(id)) return;
+    inFlightPrefetches.add(id);
+    try {
+      rememberSessionEngine(id, "pi");
+      const live = await fetchPiLive(id);
+      if (live?.entries) savedSnapshots.write(id, { ...live, busy: false, partial: null, tools: [] });
+    } catch {
+    } finally {
+      inFlightPrefetches.delete(id);
+    }
   }
   async function prefetchRecentChats() {
     if (prefetchStarted) return;
@@ -499,13 +513,7 @@
       .slice(0, PREFETCH_CHAT_LIMIT)
       .filter((row) => row.engine === "pi" && row.id !== readTabSession() && !savedSnapshots.read(row.id));
     if (!targets.length || document.visibilityState !== "visible") return;
-    await Promise.allSettled(
-      targets.map(async (row) => {
-        rememberSessionEngine(row.id, "pi");
-        const live = await fetchPiLive(row.id);
-        if (live?.entries) savedSnapshots.write(row.id, { ...live, busy: false, partial: null, tools: [] });
-      })
-    );
+    await Promise.allSettled(targets.map((row) => prefetchSessionSnapshot(row.id)));
   }
   let savingSnapshots = false;
   let piOlderCount = $state(0);
@@ -2998,14 +3006,18 @@
   // In-place conversation switch — no full page reload. Closes the current
   // socket, swaps the active session, and reconnects so the server replays
   // history via cf_agent_chat_messages. Avoids the re-download/re-parse jank.
-  function switchToSession(id: string) {
+  function switchToSession(id: string, knownTitle?: string) {
     if (!id || id === readTabSession()) return;
-    if (knowsSessionEngine(id)) switchToSessionKnownEngine(id);
-    else void learnSessionEngine(id).then((lookup) => (lookup === "missing" ? showMissingSession(id) : switchToSessionKnownEngine(id)));
+    if (knowsSessionEngine(id)) switchToSessionKnownEngine(id, knownTitle);
+    else void learnSessionEngine(id).then((lookup) => (lookup === "missing" ? showMissingSession(id) : switchToSessionKnownEngine(id, knownTitle)));
   }
 
-  function switchToSessionKnownEngine(id: string) {
+  function switchToSessionKnownEngine(id: string, knownTitle?: string) {
     if (!id || id === readTabSession()) return;
+    if (deferredSwitchMetaTimer !== null) {
+      clearTimeout(deferredSwitchMetaTimer);
+      deferredSwitchMetaTimer = null;
+    }
     void stopVoiceMode();
     sessionGeneration.activate(id);
     pendingSends.clear();
@@ -3025,24 +3037,27 @@
     onboardingHidden = true;
     resumingExistingSession = true;
     sessionResumeVisible = true;
-    // Clear the leaving session's active-turn latch so a retired turn cannot
-    // pin "thinking" the next time that conversation is opened.
     forgetActiveTurn();
     writeTabSession(id);
-    setActiveSession(id);
+    const cleanTitle = typeof knownTitle === "string" && knownTitle.trim() ? knownTitle.trim() : undefined;
+    setActiveSession(id, cleanTitle);
     voiceActivation.clear();
     voiceClient = null;
     voiceReady = false;
-    void refreshPendingDecision(id);
-    void refreshAgentSettings(id);
-    void refreshActiveSessionTitle(id);
-    void refreshRemoteTurn(id);
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     void proto;
     setConn("reconnecting");
     ws = makeReconnectingSocket(chatSocketUrl(id));
     if (showSavedSnapshot(id)) sessionResumeVisible = false;
     else if (piTranscript) fetchLiveSnapshot(id);
+    deferredSwitchMetaTimer = setTimeout(() => {
+      deferredSwitchMetaTimer = null;
+      if (readTabSession() !== id) return;
+      void refreshPendingDecision(id);
+      void refreshAgentSettings(id);
+      void refreshRemoteTurn(id);
+      if (!cleanTitle) void refreshActiveSessionTitle(id);
+    }, 150);
   }
 
   const START_FRESH_ONCE_KEY = "my-ax-start-fresh-once";
@@ -4651,7 +4666,19 @@
     if (binding.followsTab) window.addEventListener("my-ax:deploy-update", onDeployUpdate);
     window.addEventListener("online", onVisibilityChange);
     document.addEventListener("visibilitychange", onVisibilityChange);
-    const onSwitch = (e: Event) => { const id = (e as CustomEvent<{ id?: string }>).detail?.id; if (id) { window.dispatchEvent(new Event("my-ax:switch-session-ack")); switchToSession(id); } };
+    const onSwitch = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; title?: string }>).detail;
+      if (detail?.id) {
+        window.dispatchEvent(new Event("my-ax:switch-session-ack"));
+        switchToSession(detail.id, detail.title);
+      }
+    };
+    const onPrefetch = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; engine?: string }>).detail;
+      if (detail?.id && (!detail.engine || detail.engine === "pi")) {
+        void prefetchSessionSnapshot(detail.id);
+      }
+    };
     const followDeepLink = (target: MyAxDeepLink) => {
       const intent = myAxDeepLinkIntent(target);
       if (intent.kind === "preserve") return;
@@ -4801,6 +4828,7 @@
     document.addEventListener("keydown", onPaletteShortcut);
     if (binding.followsTab) {
       window.addEventListener("my-ax:switch-session", onSwitch as EventListener);
+      window.addEventListener("my-ax:prefetch-session", onPrefetch as EventListener);
       window.addEventListener("my-ax:navigate", onNavigate as EventListener);
       window.addEventListener("my-ax:toast", onPageToast as EventListener);
       window.addEventListener("my-ax:terminal-open", onTerminalOpen);
@@ -4810,12 +4838,17 @@
     }
     window.addEventListener("message", onArtifactMessage);
     return () => {
+      if (deferredSwitchMetaTimer !== null) {
+        clearTimeout(deferredSwitchMetaTimer);
+        deferredSwitchMetaTimer = null;
+      }
       removeLocationBridge();
       window.removeEventListener("my-ax:deploy-update", onDeployUpdate);
       window.removeEventListener("my-ax:starters-refresh", onStartersRefresh);
       window.removeEventListener("my-ax:decision-answered", onDecisionAnswered);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("my-ax:switch-session", onSwitch as EventListener);
+      window.removeEventListener("my-ax:prefetch-session", onPrefetch as EventListener);
       window.removeEventListener("my-ax:navigate", onNavigate as EventListener);
       window.removeEventListener("my-ax:toast", onPageToast as EventListener);
       window.removeEventListener("my-ax:terminal-open", onTerminalOpen);
