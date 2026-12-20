@@ -91,6 +91,13 @@ declare global {
        */
       MCP_CODE_MODE_POLICY_JSON?: string;
 
+      /**
+       * tsrs (TypeScript 7 Wasm) preflight for work_code and personal_app:
+       * "off" (default) | "warn" | "strict". Fail-open when Wasm is unavailable.
+       * See src/tsrs-preflight.ts.
+       */
+      TSRS_PREFLIGHT?: string;
+
       /** Optional model gateway for non-Workers-AI catalog rows. */
       LLM_GATEWAY_URL?: string;
       LLM_GATEWAY_TOKEN?: string;

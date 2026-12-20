@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import { databaseLayer } from "./effect/database";
 import { reusableToolApprovalMode } from "./reusable-tool-preferences-program";
 import { coerceToolArguments } from "./tool-arguments";
+import { preflightSummary, preflightWorkCode } from "./tsrs-preflight";
 import { CODEMODE_METHODS, FACTORY_PAGE_METHODS, PAGE_WORK_METHODS, WORK_CODE_DESCRIPTION, WORK_SEARCH_DESCRIPTION, WORKSPACE_METHODS } from "./work-tools-catalog";
 
 
@@ -171,6 +172,12 @@ function buildSnippetHook(ctx: ToolContext): CodemodeSnippetHook | undefined {
 
 export async function executeWorkCode(code: string, ctx: ToolContext, machineName?: string) {
   if (!code || new TextEncoder().encode(code).byteLength > 32_000) return { ok: false, error: "code is required and must be <= 32000 bytes" };
+  // Gated tsrs type-check before anything executes (TSRS_PREFLIGHT, default off, fail-open).
+  const preflight = await preflightWorkCode(code, ctx.env);
+  const preflightReport = preflightSummary(preflight);
+  if (preflight.blocked) {
+    return { ok: false, error: `work_code was not executed: tsrs preflight found ${preflight.errorCount} TypeScript error(s). Fix them and retry.`, preflight: preflightReport };
+  }
   const executionState = resolveWorkCodeExecutionState(ctx.workCodeExecutionState);
   const sandboxOnly = ctx.sandboxOnly === true;
   const executionContext = {
@@ -338,6 +345,7 @@ export async function executeWorkCode(code: string, ctx: ToolContext, machineNam
     suggestedRecipe,
     reusableToolCandidate,
     reusableToolApprovalMode: reusableToolApprovalModeValue,
+    ...(preflightReport ? { preflight: preflightReport } : {}),
   };
 }
 
