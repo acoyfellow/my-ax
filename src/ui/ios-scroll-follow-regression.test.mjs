@@ -86,7 +86,7 @@ try {
       p.textContent = `Streaming chunk ${streamChunks} — live agent response tokens arriving quickly.`;
       streamBox.appendChild(p);
       follower.followIfPinned();
-    }, 16);
+    }, 32);
 
     await waitFrames(10);
     const pinnedBottomGap = log.scrollHeight - log.clientHeight - log.scrollTop;
