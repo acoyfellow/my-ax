@@ -68,6 +68,7 @@
   import { createReconnectingSocket } from "./reconnecting-socket";
   import { createScrollFollower, type ScrollFollower } from "./scroll-follow";
   import { createStopConfirmController } from "./stop-confirm-controller";
+  import { deriveVoiceBarPresentation, shortVoiceModelLabel } from "./voice-composer-bar";
   import { stepFlip } from "./step-motion";
   import { isTransientClientError } from "../transient-client-errors";
   import { createPendingSendQueue, RECONNECTING_SEND_ERROR } from "./pending-send";
@@ -918,14 +919,22 @@
   // ./voice-chime.ts for the pure transition logic.
   const chime = createChimeController();
 
-  function voiceActiveLabel(status: VoiceStatus, starting: boolean): string {
-    if (voiceReconnecting) return `Reconnecting audio… (${Math.max(1, voiceReconnectAttempt)}/${MAX_VOICE_RECONNECT_ATTEMPTS})`;
-    if (starting) return "Connecting audio…";
-    if (status === "speaking" || voiceOutputLevel > 0.008) return "Speaking…";
-    if (status === "listening") return piBusy ? "Working · Listening…" : "Listening…";
-    if (status === "thinking") return "Listening…";
-    return piBusy ? "Working · Listening…" : "Audio active";
-  }
+  const voiceBarLive = $derived(voiceEnabled || voiceStarting || voiceReconnecting);
+  const voiceBarPresentation = $derived(
+    deriveVoiceBarPresentation({
+      status: voiceStatus,
+      starting: voiceStarting,
+      reconnecting: voiceReconnecting,
+      reconnectAttempt: voiceReconnectAttempt,
+      maxReconnectAttempts: MAX_VOICE_RECONNECT_ATTEMPTS,
+      voiceReady,
+      piBusy,
+      outputLevel: voiceOutputLevel,
+      interim: voiceInterim,
+      mirrorDraftActive: Boolean(mirrorVisible && mirrored?.draft && mirrored.sessionId === currentSessionId()),
+    }),
+  );
+  const voiceShortModelLabel = $derived(shortVoiceModelLabel(voiceTts.model));
 
 
   function stopVoiceOutputMeter() {
@@ -5557,7 +5566,12 @@
             class="hidden"
             onchange={onImageInputChange}
           />
-          <div class="grok-composer" data-composer-state={composerVisualState}>
+          <div
+            class="grok-composer"
+            data-composer-state={composerVisualState}
+            data-voice-live={voiceBarLive ? "1" : "0"}
+            data-voice-tone={voiceBarLive ? voiceBarPresentation.tone : undefined}
+          >
             <div class="grok-composer__left">
               {#if cameraOn}
                 <button
@@ -5631,33 +5645,67 @@
                   <button type="button" class="voice-mode-error__close" onclick={dismissVoiceError} aria-label="Dismiss voice error">×</button>
                 </div>
               {:else if voiceEnabled}
-                <div class="voice-mode-active" data-voice-status={voiceReconnecting ? "reconnecting" : voiceStatus} aria-live="polite" role="status">
-                  <span class="voice-mode-active__pulse" aria-hidden="true"></span>
-                  <div class="voice-mode-active__body">
-                    <span class="voice-mode-active__label">{voiceActiveLabel(voiceStatus, voiceStarting)}</span>
-                    {#if voiceInterim && !(mirrorVisible && mirrored?.draft && mirrored.sessionId === currentSessionId())}
-                      <span class="voice-mode-active__interim">{voiceInterim}</span>
-                    {/if}
+                <div
+                  class="voice-mode-active"
+                  data-voice-status={voiceReconnecting ? "reconnecting" : voiceStatus}
+                  data-voice-tone={voiceBarPresentation.tone}
+                  aria-live="polite"
+                  role="status"
+                >
+                  <div class="voice-mode-active__top">
+                    <span class="voice-mode-active__status">
+                      <span class="voice-eq" aria-hidden="true">
+                        <span class="voice-eq__bar"></span>
+                        <span class="voice-eq__bar"></span>
+                        <span class="voice-eq__bar"></span>
+                      </span>
+                      <span class="voice-mode-active__label">{voiceBarPresentation.statusLabel}</span>
+                    </span>
+                    <div class="voice-model-picker" title={findVoiceTtsModel(voiceTts.model)?.label ?? voiceTts.model}>
+                      <span class="voice-model-picker__pill" aria-hidden="true">
+                        <span class="voice-model-picker__text">{voiceShortModelLabel}</span>
+                        <svg class="voice-model-picker__chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                      </span>
+                      <select
+                        class="voice-model-picker__native"
+                        aria-label="TTS voice model"
+                        value={voiceTts.model}
+                        onchange={(e) => {
+                          const nextModel = (e.currentTarget as HTMLSelectElement).value;
+                          const opt = findVoiceTtsModel(nextModel);
+                          persistVoiceTts({ model: nextModel, speaker: opt?.defaultSpeaker ?? voiceTts.speaker });
+                        }}
+                      >
+                        {#each VOICE_TTS_MODELS as opt (opt.id)}
+                          <option value={opt.id}>{opt.label}</option>
+                        {/each}
+                      </select>
+                    </div>
                   </div>
-                  <select
-                    class="voice-mode-tts"
-                    aria-label="TTS voice model"
-                    value={voiceTts.model}
-                    onchange={(e) => {
-                      const nextModel = (e.currentTarget as HTMLSelectElement).value;
-                      const opt = findVoiceTtsModel(nextModel);
-                      persistVoiceTts({ model: nextModel, speaker: opt?.defaultSpeaker ?? voiceTts.speaker });
-                    }}
-                  >
-                    {#each VOICE_TTS_MODELS as opt (opt.id)}
-                      <option value={opt.id}>{opt.label}</option>
-                    {/each}
-                  </select>
+                  <span
+                    class="voice-mode-active__interim"
+                    data-live-interim={voiceBarPresentation.isLiveInterim ? "1" : "0"}
+                  >{voiceBarPresentation.caption}</span>
                 </div>
               {:else if voiceStarting || voiceReconnecting}
-                <div class="voice-mode-active" data-voice-status={voiceReconnecting ? "reconnecting" : "idle"} aria-live="polite" role="status">
-                  <span class="voice-mode-active__pulse" aria-hidden="true"></span>
-                  <span class="voice-mode-active__label">{voiceReconnecting ? `Reconnecting audio… (${voiceReconnectAttempt}/${MAX_VOICE_RECONNECT_ATTEMPTS})` : voicePreparationLabel(voiceReady)}</span>
+                <div
+                  class="voice-mode-active"
+                  data-voice-status={voiceReconnecting ? "reconnecting" : "idle"}
+                  data-voice-tone={voiceBarPresentation.tone}
+                  aria-live="polite"
+                  role="status"
+                >
+                  <div class="voice-mode-active__top">
+                    <span class="voice-mode-active__status">
+                      <span class="voice-eq" aria-hidden="true">
+                        <span class="voice-eq__bar"></span>
+                        <span class="voice-eq__bar"></span>
+                        <span class="voice-eq__bar"></span>
+                      </span>
+                      <span class="voice-mode-active__label">{voiceBarPresentation.statusLabel}</span>
+                    </span>
+                  </div>
+                  <span class="voice-mode-active__interim" data-live-interim="0">{voiceBarPresentation.caption}</span>
                 </div>
               {:else}
                 {#if pendingFiles.length > 0 || pendingLargePastes.length > 0 || uploadingCount > 0}
@@ -5971,6 +6019,35 @@
   .grok-composer:focus-within {
     border-color: color-mix(in srgb, var(--brand) 65%, var(--line));
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent);
+  }
+  .grok-composer[data-voice-live="1"] {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 10px;
+    min-height: 60px;
+    padding: 8px 10px;
+    border-color: color-mix(in srgb, var(--brand) 44%, var(--line));
+    background: color-mix(in srgb, var(--brand) 4.5%, var(--s-card));
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--brand) 10%, transparent),
+      0 6px 20px color-mix(in srgb, var(--brand) 8%, transparent);
+  }
+  .grok-composer[data-voice-live="1"] .grok-composer__circle {
+    width: 44px;
+    height: 44px;
+  }
+  .grok-composer[data-voice-live="1"] .grok-composer__primary {
+    width: 44px;
+    height: 44px;
+  }
+  @media (pointer: coarse), (max-width: 639px) {
+    .grok-composer[data-voice-live="1"] {
+      column-gap: 8px;
+      padding: 7px 8px;
+    }
+    .grok-composer[data-voice-live="1"] .grok-composer__primary {
+      width: 46px;
+      height: 46px;
+    }
   }
   .grok-composer[data-composer-state="multiline"] {
     grid-template-columns: auto minmax(0, 1fr) auto;
