@@ -266,7 +266,7 @@
 .decision-banner__close { position: absolute; top: 50%; right: 22px; transform: translateY(-50%); margin-top: 4px; width: 24px; height: 24px; border-radius: 6px; color: var(--color-fg-mut, #888); font-size: 16px; line-height: 24px; text-align: center; background: transparent; z-index: 1; cursor: pointer; }
 .decision-banner__close:hover { background: var(--color-surface-2, rgba(0,0,0,.06)); color: var(--color-fg, inherit); }
 .msg-duration__stop:hover { background: color-mix(in srgb, var(--color-bad, #c33) 12%, transparent); }
-.step-group > .step-row.step-row, .step-group > .msg-tools.msg-tools, .step-group .msg-tools > .step-row.step-row { margin-top: 0; margin-bottom: 0; }
+.step-group .step-row.step-row, .step-group .msg-tools.msg-tools { margin-top: 0; margin-bottom: 0; }
 .step-group .step-row { border: 0; border-radius: 0; background: transparent; }
 .step-group .step-row + .step-row,
 .step-group .step-row + .msg-tools > .step-row:first-child,
@@ -280,8 +280,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  height: 34px;
   min-height: 34px;
-  padding: 5px 10px;
+  padding: 0 10px;
   cursor: pointer;
   list-style: none;
   color: var(--fg-mut);
@@ -299,7 +300,7 @@
 .step-row[data-step="thinking"] .step-row__status { color: var(--fg-mut); }
 .step-row__name { color: var(--fg); flex-shrink: 0; font-weight: 400; line-height: 1.45; }
 .step-row[data-state="error"] .step-row__name { color: var(--bad); }
-.step-row__summary-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.45; padding-block: 2px; color: var(--fg-mut); }
+.step-row__summary-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.45; color: var(--fg-mut); }
 .step-row__elapsed { flex-shrink: 0; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--fg-mut); opacity: 0.75; }
 .step-row__chevron { flex-shrink: 0; color: var(--fg-mut); transition: transform 120ms ease; }
 .step-row[open] > .step-row__summary .step-row__chevron { transform: rotate(90deg); }
