@@ -961,6 +961,8 @@
     sessionStorage.removeItem(RESUME_SESSION_ONCE_KEY);
     sessionStorage.removeItem(FIRST_SEND_SESSION_ONCE_KEY);
     sessionStorage.removeItem("my-ax-pending-first-message");
+    sessionStorage.removeItem("my-ax-pending-first-session");
+    sessionStorage.removeItem("my-ax-pending-first-attachments");
     sessionStorage.setItem(START_FRESH_ONCE_KEY, "1");
     location.reload();
   }

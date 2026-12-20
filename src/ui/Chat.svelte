@@ -79,6 +79,12 @@
   import { ArtifactOutboundBridge, type OutboundVerb } from "./artifact-outbound";
   import { formatShareDraft, installLaunchQueueConsumer, parseShareTargetQuery, stripShareQueryFromUrl } from "./pwa-launch";
   import { activeTurnIsRestorable, pendingFirstBelongsHere } from "./session-latch";
+  import {
+    canCommitSubmitForSession,
+    canWriteSessionSnapshot,
+    filterOptimisticMessagesForSession,
+    isSocketEventCurrent,
+  } from "./cross-thread-guard";
   import { captureConfig, frameDimensions, frameFilename } from "./webcam-frame";
   import { sessionTurnLocksComposer, type SessionTurnState } from "../session-turn";
   import { shouldApplyRemoteTurnResponse } from "./remote-turn-guard";
@@ -470,7 +476,14 @@
   function applyEarlySnapshot(sessionId: string, pending: Promise<PiSnapshot | null>) {
     const transcript = piTranscript;
     void pending.then((view) => {
-      if (!view || !transcript || piTranscript !== transcript || savingSnapshots || readTabSession() !== sessionId) return;
+      if (
+        !view
+        || !transcript
+        || piTranscript !== transcript
+        || piTranscriptSessionId !== sessionId
+        || savingSnapshots
+        || readTabSession() !== sessionId
+      ) return;
       const fp = piSnapshotFingerprint(view);
       if (lastRenderedSnapshot?.sessionId === sessionId && lastRenderedSnapshot.fingerprint === fp) return;
       transcript.applySnapshot(view);
@@ -484,7 +497,7 @@
   }
   function showSavedSnapshot(sessionId: string): boolean {
     const saved = savedSnapshots.read(sessionId);
-    if (!saved || !piTranscript) return false;
+    if (!saved || !piTranscript || piTranscriptSessionId !== sessionId || readTabSession() !== sessionId) return false;
     piTranscript.applySnapshot(saved);
     lastRenderedSnapshot = { sessionId, fingerprint: piSnapshotFingerprint(saved) };
     renderPiTranscript(false, { forcePinBottom: true });
@@ -2203,6 +2216,8 @@
   // ── Bootstrap & WebSocket ──────────────────────────────────────────
   let ws: WebSocket | null = null;
   let piTranscript: PiTranscript | null = null;
+  let piTranscriptSessionId: string | null = null;
+  let pendingSwitchSeq = 0;
   const isPiSession = (sessionId: string | null) => Boolean(sessionId);
   type SessionLookup = "known" | "missing" | "unknown";
   async function learnSessionEngine(sessionId: string): Promise<SessionLookup> {
@@ -2220,6 +2235,9 @@
   let missingSessionId = $state<string | null>(null);
   function showMissingSession(sessionId: string) {
     missingSessionId = sessionId;
+    piTranscript = null;
+    piTranscriptSessionId = null;
+    messages = [];
     writeTabSession(null);
     setActiveSession(null);
     sessionGeneration.activate(null);
@@ -2252,6 +2270,7 @@
     turnState = idleStreamingTurnState;
     remoteTurnEpoch += 1;
     piTranscript = new PiTranscript();
+    piTranscriptSessionId = sessionId;
     return `${proto}//${location.host}/agents/pi-chat/${encodeURIComponent(sessionId)}`;
   }
   const LAYER_BEATS_STORAGE_PREFIX = "my-ax-layer-beats:";
@@ -2396,17 +2415,44 @@
   }
   function flushSnapshotWrite(sessionId: string) {
     cancelScheduledSnapshotWrite();
-    if (!sessionId || !savingSnapshots || !piTranscript) return;
+    if (!piTranscript) return;
+    if (
+      !canWriteSessionSnapshot({
+        sessionId,
+        currentSessionId: currentSessionId(),
+        transcriptSessionId: piTranscriptSessionId,
+        savingSnapshots,
+        sameTranscript: true,
+      })
+    ) return;
     savedSnapshots.writeDeferred(sessionId, piTranscript.toSnapshot());
   }
   function scheduleSnapshotWrite(sessionId: string) {
-    if (!sessionId || !savingSnapshots || !piTranscript) return;
+    const transcript = piTranscript;
+    if (!transcript) return;
+    if (
+      !canWriteSessionSnapshot({
+        sessionId,
+        currentSessionId: currentSessionId(),
+        transcriptSessionId: piTranscriptSessionId,
+        savingSnapshots,
+        sameTranscript: true,
+      })
+    ) return;
     if (snapshotWriteTimer !== null) return;
     snapshotWriteTimer = setTimeout(() => {
       snapshotWriteTimer = null;
       whenIdle(() => {
-        if (currentSessionId() === sessionId && savingSnapshots && piTranscript) {
-          savedSnapshots.writeDeferred(sessionId, piTranscript.toSnapshot());
+        if (
+          canWriteSessionSnapshot({
+            sessionId,
+            currentSessionId: currentSessionId(),
+            transcriptSessionId: piTranscriptSessionId,
+            savingSnapshots,
+            sameTranscript: piTranscript === transcript,
+          })
+        ) {
+          savedSnapshots.writeDeferred(sessionId, transcript.toSnapshot());
         }
       });
     }, 1500);
@@ -2628,19 +2674,20 @@
 
   function renderPiTranscript(flushSnapshot = false, options: { forcePinBottom?: boolean } = {}) {
     if (!piTranscript) return;
+    const sessionId = currentSessionId();
+    if (!sessionId || piTranscriptSessionId !== sessionId) return;
     const isLoadPin = Boolean(options.forcePinBottom || pendingLoadPin || bootstrapPending || resumingExistingSession || sessionResumeVisible);
     const followLatest = isLoadPin || isLogPinned();
     piBusy = piTranscript.busy;
     const wasCompacting = piCompacting;
     piCompacting = piTranscript.compacting;
     if (piCompacting !== wasCompacting) {
-      window.dispatchEvent(new CustomEvent("my-ax:context-compacting", { detail: { sessionId: currentSessionId(), compacting: piCompacting } }));
+      window.dispatchEvent(new CustomEvent("my-ax:context-compacting", { detail: { sessionId, compacting: piCompacting } }));
       window.dispatchEvent(new Event("my-ax:context-refresh"));
     }
     piOlderCount = piTranscript.olderCount;
-    const sessionId = currentSessionId();
     if (!piBusy) restoreSuggestion(sessionId, piTranscript.latestEntryId());
-    const optimistic = messages.filter((message) => message.pending && message.role === "user");
+    const optimistic = filterOptimisticMessagesForSession(messages, sessionId);
     const prevById = new Map<string, MessageView>();
     for (const prev of messages) {
       if (!prev.streaming && !prev.pending && prev.sessionId === sessionId) prevById.set(prev.id, prev);
@@ -2798,12 +2845,13 @@
       return true;
     }
     if (frame.type === "pi_snapshot") {
+      const sessionId = currentSessionId();
+      if (!sessionId || piTranscriptSessionId !== sessionId) return true;
       savingSnapshots = true;
       switchInFlight = false;
       whenIdle(() => void prefetchRecentChats());
       const view = frame.view as PiSnapshot;
       applyAgentSettings(frame.view?.agentSettings);
-      const sessionId = currentSessionId();
       const fp = piSnapshotFingerprint(view);
       if (lastRenderedSnapshot?.sessionId === sessionId && lastRenderedSnapshot.fingerprint === fp) {
         bootstrapPending = false;
@@ -3047,6 +3095,7 @@
     sessionGeneration.isCurrent(expected, readTabSession());
 
   function attachFreshVoiceChatSession(sessionId: string) {
+    pendingSwitchSeq += 1;
     sessionGeneration.activate(sessionId);
     pendingSends.clear();
     localQueue.setSession(sessionId);
@@ -3056,7 +3105,7 @@
     sessionResumeVisible = false;
     setConn("reconnecting");
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    ws = makeReconnectingSocket(chatSocketUrl(sessionId));
+    ws = makeReconnectingSocket(chatSocketUrl(sessionId), sessionId);
     void refreshPendingDecision(sessionId);
   }
 
@@ -3064,6 +3113,7 @@
     setConn("reconnecting");
     showOAuthCallbackToast();
     const sessionId = await sessionForBootstrap();
+    pendingSwitchSeq += 1;
     sessionGeneration.activate(sessionId);
     pendingLoadPin = true;
     scrollFollower?.pin({ settleMs: 600 });
@@ -3080,7 +3130,7 @@
       if (view) rememberSessionEngine(sessionId, view.engine === "think" ? "think" : "pi");
       else if ((await learnSessionEngine(sessionId)) === "missing") return showMissingSession(sessionId);
     }
-    ws = makeReconnectingSocket(chatSocketUrl(sessionId));
+    ws = makeReconnectingSocket(chatSocketUrl(sessionId), sessionId);
     if (showSavedSnapshot(sessionId)) { bootstrapPending = false; sessionResumeVisible = false; }
     else if (piTranscript && early) applyEarlySnapshot(sessionId, early);
     void refreshPendingDecision(sessionId);
@@ -3091,12 +3141,20 @@
   // history via cf_agent_chat_messages. Avoids the re-download/re-parse jank.
   function switchToSession(id: string, knownTitle?: string) {
     if (!id || id === readTabSession()) return;
+    const seq = ++pendingSwitchSeq;
     if (knowsSessionEngine(id)) switchToSessionKnownEngine(id, knownTitle);
-    else void learnSessionEngine(id).then((lookup) => (lookup === "missing" ? showMissingSession(id) : switchToSessionKnownEngine(id, knownTitle)));
+    else {
+      void learnSessionEngine(id).then((lookup) => {
+        if (pendingSwitchSeq !== seq) return;
+        if (lookup === "missing") showMissingSession(id);
+        else switchToSessionKnownEngine(id, knownTitle);
+      });
+    }
   }
 
   function switchToSessionKnownEngine(id: string, knownTitle?: string) {
     if (!id || id === readTabSession()) return;
+    pendingSwitchSeq += 1;
     if (deferredSwitchMetaTimer !== null) {
       clearTimeout(deferredSwitchMetaTimer);
       deferredSwitchMetaTimer = null;
@@ -3108,6 +3166,8 @@
     void stopVoiceMode();
     sessionGeneration.activate(id);
     pendingSends.clear();
+    pendingFirstReady = false;
+    savingSnapshots = false;
     localQueue.setSession(id);
     syncQueuedMessages();
     try { ws?.close(); } catch {}
@@ -3140,12 +3200,13 @@
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     void proto;
     setConn("reconnecting");
-    ws = makeReconnectingSocket(chatSocketUrl(id));
+    ws = makeReconnectingSocket(chatSocketUrl(id), id);
     if (showSavedSnapshot(id)) {
       sessionResumeVisible = false;
       switchInFlight = false;
-    } else if (piTranscript) {
-      fetchLiveSnapshot(id);
+    } else {
+      messages = [];
+      if (piTranscript) fetchLiveSnapshot(id);
     }
     const targetIsPi = isPiSession(id);
     deferredSwitchMetaTimer = setTimeout(() => {
@@ -3284,31 +3345,44 @@
     return postSessionWithRetry(fetch);
   }
 
-  function makeReconnectingSocket(url: string) {
+  function makeReconnectingSocket(url: string, socketSessionId: string) {
     mirrorVisible = false;
     mirrored = null;
-    return createReconnectingSocket(url, {
+    const expectedGeneration = sessionGeneration.capture();
+    let socketHandle: WebSocket | null = null;
+    const isCurrent = () =>
+      isSocketEventCurrent({
+        socketSessionId,
+        currentSessionId: currentSessionId(),
+        generationCurrent: Boolean(expectedGeneration && sessionWorkIsCurrent(expectedGeneration)),
+        isCurrentSocket: socketHandle !== null && ws === socketHandle,
+      });
+    socketHandle = createReconnectingSocket(url, {
       onOpen() {
+        if (!isCurrent()) return;
         lastSocketActivityAt = Date.now();
         onOpen();
       },
       onClose(e) {
+        if (!isCurrent()) return;
         onClose(e);
       },
       onError() {
+        if (!isCurrent()) return;
         setConn("reconnecting");
       },
       onMessage(data) {
+        if (!isCurrent()) return;
         lastSocketActivityAt = Date.now();
         onMessage(data);
       },
-      // Bounded give-up: after repeated failed reconnects, stop spinning
-      // "Reconnecting…" forever and show a truthful offline state with Retry.
       onExhausted() {
+        if (!isCurrent()) return;
         setConn("offline");
         void detectAccessAuthenticationExpiry();
       },
-    }, undefined, { maxAttempts: 8 });
+    }, undefined, { maxAttempts: 8 }) as unknown as WebSocket;
+    return socketHandle;
   }
 
   function retryConnection() {
@@ -4318,31 +4392,47 @@
       pushError("Wait for the attachments to finish uploading");
       return;
     }
+    const submitSessionId = currentSessionId();
+    const submitGeneration = sessionGeneration.capture();
+    const submitSocket = ws;
     submitting = true;
     try {
       const expanded = await expandComposerText(composerText);
       if (expanded === null) return;
+      const generationStillCurrent = submitGeneration
+        ? sessionWorkIsCurrent(submitGeneration)
+        : !readTabSession();
+      if (
+        !canCommitSubmitForSession({
+          submitSessionId,
+          currentSessionId: currentSessionId(),
+          generationCurrent: generationStillCurrent,
+        })
+      ) return;
       const pasteBlocks = pendingLargePastes.map((p) => `--- ${p.name} (${formatByteSize(p.bytes)}) ---\n${p.text}`);
       const combinedText = pasteBlocks.length > 0
         ? [expanded.text.trim(), ...pasteBlocks].filter(Boolean).join("\n\n")
         : expanded.text;
       const text = withAttachedFilesNote(combinedText, [...pendingFiles.map((file) => file.path), ...expanded.files]);
       if (!text.trim() && pendingAttachments.length === 0) return;
+      if (ws !== submitSocket) return;
       if (ws && wsState.conn !== "live") {
         queueSendUntilOpen(text);
         return;
       }
 
       if (!ws) {
+        let createdSessionId: string;
         try {
-          await createSession();
+          createdSessionId = await createSession();
         } catch (err: any) {
           pushError(sessionCreateErrorMessage(err));
           return;
         }
+        if (currentSessionId() !== createdSessionId) return;
         sessionStorage.setItem(RESUME_SESSION_ONCE_KEY, "1");
         sessionStorage.setItem(FIRST_SEND_SESSION_ONCE_KEY, "1");
-        sessionStorage.setItem("my-ax-pending-first-session", currentSessionId());
+        sessionStorage.setItem("my-ax-pending-first-session", createdSessionId);
         sessionStorage.setItem("my-ax-pending-first-message", text || "Describe the attached image.");
         sessionStorage.setItem("my-ax-pending-first-attachments", JSON.stringify(pendingAttachments));
         pendingLargePastes = [];
@@ -4368,13 +4458,16 @@
           timestamp: Date.now(),
           ...messagePhase("optimistic"),
           parts: [],
-          sessionId: currentSessionId(),
+          sessionId: submitSessionId,
         },
       ];
       pinToLatest(450);
 
-      if (piTranscript) sendPiMessage(text, outgoingAttachments, clientMsgId);
-      else sendThinkMessage(text, outgoingAttachments, clientMsgId);
+      if (piTranscript && piTranscriptSessionId === submitSessionId) {
+        sendPiMessage(text, outgoingAttachments, clientMsgId);
+      } else if (!piTranscript) {
+        sendThinkMessage(text, outgoingAttachments, clientMsgId);
+      }
 
       composerText = "";
       applyStatus("thinking");
