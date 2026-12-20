@@ -258,3 +258,92 @@ export function decorateMcpAppHtml(rawHtml: string, theme: "light" | "dark"): st
   }
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${injection}</head><body>${rawHtml}</body></html>`;
 }
+
+// ── Host-routed tools (myax:*) ─────────────────────────────────────────────
+// MCP App iframes may call a small, explicit allow-list of native my-ax host
+// actions through /api/mcp-apps/call by using a tool name prefixed "myax:".
+// These never reach the third-party MCP server and always run as the
+// authenticated owner. Mutating actions keep the same 409 approval gate as
+// non-read-only connector tools.
+export const MYAX_HOST_TOOL_PREFIX = "myax:";
+
+export const MYAX_HOST_TOOLS = {
+  "myax:cloudflare_alerts_list": {
+    readOnly: true,
+    description: "List Cloudflare Alerts & Issues for the owner (read-only).",
+  },
+  "myax:cloudflare_alerts_investigate": {
+    readOnly: false,
+    description: "Open a read-only triage chat for one Cloudflare alert (requires owner approval).",
+  },
+} as const satisfies Record<string, { readOnly: boolean; description: string }>;
+
+export type MyaxHostToolName = keyof typeof MYAX_HOST_TOOLS;
+
+export function isMyaxHostToolCall(name: unknown): boolean {
+  return typeof name === "string" && name.trim().startsWith(MYAX_HOST_TOOL_PREFIX);
+}
+
+export function resolveMyaxHostTool(name: unknown): { name: MyaxHostToolName; readOnly: boolean } | null {
+  if (typeof name !== "string") return null;
+  const trimmed = name.trim();
+  if (!Object.prototype.hasOwnProperty.call(MYAX_HOST_TOOLS, trimmed)) return null;
+  const key = trimmed as MyaxHostToolName;
+  return { name: key, readOnly: MYAX_HOST_TOOLS[key].readOnly };
+}
+
+export function myaxHostToolNeedsApproval(name: unknown, approved: boolean): boolean {
+  const tool = resolveMyaxHostTool(name);
+  if (!tool) return true;
+  return !tool.readOnly && !approved;
+}
+
+/** Wrap a host result as an MCP CallToolResult so MCP Apps can consume it uniformly. */
+export function toMcpCallToolResult(structured: Record<string, unknown>, isError = false): Record<string, unknown> {
+  return {
+    content: [{ type: "text", text: JSON.stringify(structured).slice(0, 32_000) }],
+    structuredContent: structured,
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+// ── ui/update-model-context ────────────────────────────────────────────────
+export interface McpAppModelContext {
+  text: string;
+  structured?: Record<string, unknown>;
+  updatedAt: number;
+}
+
+const MODEL_CONTEXT_TEXT_MAX = 2_000;
+const MODEL_CONTEXT_STRUCTURED_MAX = 4_000;
+
+/**
+ * Compact the params of a "ui/update-model-context" request into a bounded
+ * summary. Returns null when the app sent nothing usable (which clears context).
+ */
+export function compactMcpAppModelContext(params: unknown, now = Date.now()): McpAppModelContext | null {
+  if (!params || typeof params !== "object" || Array.isArray(params)) return null;
+  const rec = params as Record<string, unknown>;
+  const parts: string[] = [];
+  if (typeof rec.text === "string") parts.push(rec.text);
+  if (Array.isArray(rec.content)) {
+    for (const item of rec.content.slice(0, 20)) {
+      if (item && typeof item === "object" && (item as { type?: unknown }).type === "text") {
+        const t = (item as { text?: unknown }).text;
+        if (typeof t === "string") parts.push(t);
+      }
+    }
+  }
+  let structured: Record<string, unknown> | undefined;
+  const sc = rec.structuredContent;
+  if (sc && typeof sc === "object" && !Array.isArray(sc)) {
+    try {
+      const json = JSON.stringify(sc);
+      if (json.length <= MODEL_CONTEXT_STRUCTURED_MAX) structured = sc as Record<string, unknown>;
+      else parts.push(json.slice(0, MODEL_CONTEXT_STRUCTURED_MAX));
+    } catch {}
+  }
+  const text = parts.join("\n").replace(/\s+\n/g, "\n").trim().slice(0, MODEL_CONTEXT_TEXT_MAX);
+  if (!text && !structured) return null;
+  return { text, ...(structured ? { structured } : {}), updatedAt: now };
+}

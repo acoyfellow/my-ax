@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { readTabSession } from "@my-ax/store";
+  import { compactMcpAppModelContext, type McpAppModelContext } from "../mcp-apps";
 
   let {
     server,
@@ -10,6 +11,7 @@
     renderUrl,
     toolInput,
     toolResultText,
+    toolResult,
   }: {
     server: string;
     toolName: string;
@@ -18,6 +20,8 @@
     renderUrl: string;
     toolInput?: Record<string, unknown>;
     toolResultText?: string;
+    /** Optional structured CallToolResult; pushed live into the mounted app when it changes. */
+    toolResult?: Record<string, unknown>;
   } = $props();
 
   type PendingApproval =
@@ -26,6 +30,7 @@
         rpcId: string | number | null;
         tool: string;
         arguments: Record<string, unknown>;
+        host?: boolean;
       }
     | {
         kind: "ui/message";
@@ -45,6 +50,52 @@
   let pinned = $state(false);
   let statusNote = $state<string | null>(null);
   let pendingApproval = $state<PendingApproval | null>(null);
+  // Latest compact model context pushed by the app via ui/update-model-context.
+  // Stored (not posted to chat) so the next chat turn / host can read it on demand.
+  let modelContext = $state<McpAppModelContext | null>(null);
+  let contextFlash = $state(false);
+  let contextFlashTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const contextKey = $derived(`${server}:${toolName}`);
+
+  type McpAppContextRegistry = Record<string, McpAppModelContext & { server: string; toolName: string; title: string }>;
+
+  function contextRegistry(): McpAppContextRegistry | null {
+    if (typeof window === "undefined") return null;
+    const w = window as unknown as { __myaxMcpAppContext?: McpAppContextRegistry };
+    w.__myaxMcpAppContext ??= {};
+    return w.__myaxMcpAppContext;
+  }
+
+  function publishModelContext(next: McpAppModelContext | null) {
+    modelContext = next;
+    const reg = contextRegistry();
+    if (reg) {
+      if (next) reg[contextKey] = { ...next, server, toolName, title };
+      else delete reg[contextKey];
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("my-ax:mcp-app-context", { detail: { key: contextKey, server, toolName, title, context: next } }),
+      );
+    }
+    if (next) {
+      contextFlash = true;
+      if (contextFlashTimer) clearTimeout(contextFlashTimer);
+      contextFlashTimer = setTimeout(() => { contextFlash = false; }, 900);
+    }
+  }
+
+  function contextAge(ts: number): string {
+    const d = new Date(ts);
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
+  let contextTooltip = $derived(
+    modelContext
+      ? `Context synced ${contextAge(modelContext.updatedAt)} \u2014 available to the next chat turn\n\n${modelContext.text || JSON.stringify(modelContext.structured ?? {})}`.slice(0, 1200)
+      : "",
+  );
 
   function currentTheme(): "light" | "dark" {
     if (typeof document === "undefined") return "dark";
@@ -85,7 +136,7 @@
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ server, method, params, approved }),
+        body: JSON.stringify({ server, method, params, approved, sessionId: readTabSession() || undefined }),
       });
       const body = await res.json().catch(() => null);
       if (res.status === 409 && body?.result?.requiresApproval && method === "tools/call") {
@@ -93,6 +144,7 @@
           kind: "tools/call",
           rpcId,
           tool: String(params.name ?? "tool"),
+          host: body.result.host === true,
           arguments:
             params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
               ? (params.arguments as Record<string, unknown>)
@@ -152,21 +204,61 @@
   }
 
   let deliveredInitPayload = false;
+  let lastPushedInput = "";
+  let lastPushedResult = "";
+
+  function toolResultParams(text: string | undefined, structured: Record<string, unknown> | undefined): Record<string, unknown> | null {
+    if (structured && typeof structured === "object") {
+      return {
+        ...(text && !("content" in structured) ? { content: [{ type: "text", text }] } : {}),
+        ...("content" in structured || "structuredContent" in structured ? structured : { structuredContent: structured }),
+      };
+    }
+    if (!text) return null;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch {}
+    return { content: [{ type: "text", text }] };
+  }
+
+  function pushToolInput(input: Record<string, unknown> | undefined) {
+    if (!input) return;
+    const key = JSON.stringify(input);
+    if (key === lastPushedInput) return;
+    lastPushedInput = key;
+    postToApp({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: input } });
+  }
+
+  function pushToolResult(text: string | undefined, structured: Record<string, unknown> | undefined) {
+    const params = toolResultParams(text, structured);
+    if (!params) return;
+    let key = "";
+    try { key = JSON.stringify(params); } catch { key = String(Date.now()); }
+    if (key === lastPushedResult) return;
+    lastPushedResult = key;
+    postToApp({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params });
+  }
 
   function deliverInitialToolPayload() {
     if (deliveredInitPayload) return;
     deliveredInitPayload = true;
-    if (toolInput) {
-      postToApp({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: toolInput } });
-    }
-    if (toolResultText) {
-      let parsed: unknown = { content: [{ type: "text", text: toolResultText }] };
-      try {
-        parsed = JSON.parse(toolResultText);
-      } catch {}
-      postToApp({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: parsed as Record<string, unknown> });
-    }
+    lastPushedInput = "";
+    lastPushedResult = "";
+    pushToolInput(toolInput);
+    pushToolResult(toolResultText, toolResult);
   }
+
+  // Live host-to-app push: when toolInput / toolResultText / toolResult change after the
+  // app has initialized, notify the already-mounted iframe instead of reloading it.
+  $effect(() => {
+    const input = toolInput;
+    const text = toolResultText;
+    const structured = toolResult;
+    if (!deliveredInitPayload) return;
+    pushToolInput(input);
+    pushToolResult(text, structured);
+  });
 
   function onMessage(event: MessageEvent) {
     if (!iframeEl || event.source !== iframeEl.contentWindow) return;
@@ -187,6 +279,7 @@
           serverResources: {},
           openLinks: {},
           message: {},
+          updateModelContext: { text: {}, structuredContent: {} },
         },
         hostContext: {
           theme: currentTheme(),
@@ -208,6 +301,13 @@
       if (Number.isFinite(h) && h > 0) {
         frameHeight = Math.max(160, Math.min(900, Math.round(h)));
       }
+      return;
+    }
+
+    if (method === "ui/update-model-context") {
+      // Store only the latest compact summary; never post a chat message per update.
+      publishModelContext(compactMcpAppModelContext(params));
+      sendRpcResult(rpcId, {});
       return;
     }
 
@@ -299,6 +399,9 @@
   });
 
   onDestroy(() => {
+    if (contextFlashTimer) clearTimeout(contextFlashTimer);
+    const reg = contextRegistry();
+    if (reg) delete reg[contextKey];
     if (typeof window !== "undefined") {
       window.removeEventListener("message", onMessage);
       window.removeEventListener("keydown", onKeydown);
@@ -312,11 +415,22 @@
   data-mcp-server={server}
   data-mcp-uri={resourceUri}
   data-fullscreen={fullscreen ? "1" : "0"}
+  data-mcp-model-context={modelContext ? (modelContext.text || JSON.stringify(modelContext.structured ?? {})).slice(0, 2000) : undefined}
+  data-mcp-model-context-at={modelContext ? String(modelContext.updatedAt) : undefined}
 >
   <header class="mcp-app__head">
     <div class="mcp-app__title-wrap">
       <strong class="mcp-app__title">{title}</strong>
       <span class="mcp-app__meta">MCP App · {server}</span>
+      {#if modelContext}
+        <span
+          class="mcp-app__ctx"
+          data-mcp-app-context-pill="1"
+          data-flash={contextFlash ? "1" : "0"}
+          title={contextTooltip}
+          aria-label="App context synced for the next chat turn"
+        ><span class="mcp-app__ctx-dot" aria-hidden="true"></span>context synced</span>
+      {/if}
     </div>
     <div class="mcp-app__actions">
       <button type="button" class="mcp-app__btn" disabled={pinning} onclick={pinToCanvas}>
@@ -344,7 +458,7 @@
       <div class="mcp-app__gate-text">
         {#if pendingApproval.kind === "tools/call"}
           <strong>Allow tool call?</strong>
-          <span>{server} · <code>{pendingApproval.tool}</code></span>
+          <span>{pendingApproval.host ? `my-ax host action (from ${server})` : server} · <code>{pendingApproval.tool}</code></span>
         {:else if pendingApproval.kind === "ui/message"}
           <strong>Allow app to post into chat?</strong>
           <span>{pendingApproval.text.slice(0, 140)}</span>
@@ -372,6 +486,9 @@
   .mcp-app__title-wrap { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
   .mcp-app__title { font-size: 13px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mcp-app__meta { font-size: 11px; color: var(--fg-mut); white-space: nowrap; }
+  .mcp-app__ctx { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; font-size: 10.5px; color: var(--fg-mut); white-space: nowrap; cursor: default; transition: border-color 0.3s ease, color 0.3s ease; }
+  .mcp-app__ctx[data-flash="1"] { border-color: var(--good, #3fb950); color: var(--fg); }
+  .mcp-app__ctx-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--good, #3fb950); }
   .mcp-app__actions { display: flex; gap: 6px; flex: none; }
   .mcp-app__btn { height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); font-size: 11.5px; font-weight: 600; cursor: pointer; }
   .mcp-app__btn:hover:not(:disabled) { border-color: var(--brand); }

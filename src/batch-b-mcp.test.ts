@@ -6,8 +6,13 @@ import {
   decorateMcpAppHtml,
   extractHtmlFromReadResourceResult,
   extractMcpAppFromToolExecution,
+  compactMcpAppModelContext,
+  isMyaxHostToolCall,
   isReadOnlyMcpTool,
+  myaxHostToolNeedsApproval,
+  resolveMyaxHostTool,
   sanitizeMcpAppUri,
+  toMcpCallToolResult,
 } from "./mcp-apps";
 import {
   createMcpEventSubscription,
@@ -223,4 +228,31 @@ test("MCP Apps: slimEntries preserves __myax_mcp_app__ receipt past SLIM_TEXT_LI
   const slimText = ((slimmed.entries[0].model?.[0] as { content?: Array<{ text?: string }> })?.content?.[0]?.text) ?? "";
   const widget = resolveToolResultWidget(slimText, "mcp__workers__get_game_by_id");
   assert.equal(widget.kind, "mcp-app");
+});
+
+test("MCP Apps: myax:* host tools are allow-listed and mutating ones need approval", () => {
+  assert.equal(isMyaxHostToolCall("myax:cloudflare_alerts_list"), true);
+  assert.equal(isMyaxHostToolCall("cloudflare_alerts_list"), false);
+  assert.deepEqual(resolveMyaxHostTool("myax:cloudflare_alerts_list"), { name: "myax:cloudflare_alerts_list", readOnly: true });
+  assert.equal(resolveMyaxHostTool("myax:delete_everything"), null);
+  assert.equal(resolveMyaxHostTool("myax:__proto__"), null);
+  assert.equal(myaxHostToolNeedsApproval("myax:cloudflare_alerts_list", false), false);
+  assert.equal(myaxHostToolNeedsApproval("myax:cloudflare_alerts_investigate", false), true);
+  assert.equal(myaxHostToolNeedsApproval("myax:cloudflare_alerts_investigate", true), false);
+  assert.equal(myaxHostToolNeedsApproval("myax:unknown", true), true);
+  const wrapped = toMcpCallToolResult({ ok: true, n: 1 });
+  assert.deepEqual(wrapped.structuredContent, { ok: true, n: 1 });
+  assert.equal((wrapped.content as Array<{ text: string }>)[0].text, JSON.stringify({ ok: true, n: 1 }));
+});
+
+test("MCP Apps: ui/update-model-context is compacted and bounded", () => {
+  assert.equal(compactMcpAppModelContext(null), null);
+  assert.equal(compactMcpAppModelContext({}), null);
+  const ctx = compactMcpAppModelContext({ content: [{ type: "text", text: "selected: star A" }, { type: "image", data: "x" }], structuredContent: { selected: "A" } }, 42);
+  assert.deepEqual(ctx, { text: "selected: star A", structured: { selected: "A" }, updatedAt: 42 });
+  const big = compactMcpAppModelContext({ text: "x".repeat(10_000) }, 1);
+  assert.equal(big?.text.length, 2000);
+  const hugeStructured = compactMcpAppModelContext({ structuredContent: { blob: "y".repeat(9_000) } }, 1);
+  assert.equal(hugeStructured?.structured, undefined);
+  assert.ok((hugeStructured?.text.length ?? 0) <= 2000);
 });
