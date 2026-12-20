@@ -1655,10 +1655,41 @@
       !queuedMessages.length &&
       agentSettings?.replyStyle !== "off",
   );
+  let lastReplyRequestKey = "";
   onDestroy(() => setReplyGenerating(false));
   $effect(() => {
     void currentSessionId();
+    lastReplyRequestKey = "";
     setReplyGenerating(false);
+  });
+  $effect(() => {
+    const sid = currentSessionId();
+    const entryId = piTranscript?.latestEntryId();
+    const style = agentSettings?.replyStyle;
+    if (
+      !piTranscript ||
+      !sid ||
+      sid === "unknown" ||
+      typeof entryId !== "number" ||
+      style === "off" ||
+      !composerEmptyIdle ||
+      composerText ||
+      replyGuess ||
+      replyGenerating ||
+      pendingDecision ||
+      voiceEnabled ||
+      voiceStarting ||
+      agentIsBusy() ||
+      queuedMessages.length ||
+      dismissedReply === replyKey
+    ) return;
+    if (!ws || (ws as any).readyState !== WebSocket.OPEN) return;
+    const reqKey = `${sid}:${entryId}:${style ?? "default"}`;
+    if (lastReplyRequestKey === reqKey) return;
+    lastReplyRequestKey = reqKey;
+    try {
+      (ws as any).send(JSON.stringify({ type: "pi_reply_request" }));
+    } catch {}
   });
   const composerPromptPlaceholder = $derived(replyGuess ? replyGuess + (isMobileComposer() ? "" : "   ⇥ Tab") : composerPlaceholder("My AX"));
 

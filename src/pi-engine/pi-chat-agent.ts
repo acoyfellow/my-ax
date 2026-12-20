@@ -10,6 +10,7 @@ import type { ConversationWatch, Report } from "@earendil-works/pi-durable";
 import {
   cachedReplyMatches,
   cleanPrediction,
+  fallbackPrediction,
   isWorkersAiReplyModel,
   latestEntryAnchor,
   predictionInput,
@@ -401,7 +402,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     const settings = this.readAgentSettings();
     const style = settings.replyStyle ?? "default";
     if (!session || style === "off" || style === "semantic" || ![...this.getConnections()].length) return;
-    if (liveDoc(view).runFailure || inboxLength(view)) return;
+    if ((!options.allowEmpty && liveDoc(view).runFailure) || inboxLength(view)) return;
     const modelId = resolveReplyModel(settings.replyModel);
     const anchorId = latestEntryAnchor(view.entries);
     const cached = this.ctx.storage.kv.get<CachedReplyDraft>("last-reply-draft");
@@ -439,11 +440,20 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     const started = Date.now();
     this.emitReplyStatus(session, "generating", modelId);
     try {
-      const raw = await this.runReplyPredictionModel(modelId, input.messages);
-      const text = cleanPrediction(raw, style);
+      let text = "";
+      try {
+        const raw = await this.runReplyPredictionModel(modelId, input.messages);
+        text = cleanPrediction(raw, style);
+      } catch {
+        text = "";
+      }
+      if (!text && options.allowEmpty) {
+        text = fallbackPrediction(view.entries, { style });
+      }
       if (!text || Date.now() - started > 8000 || (this.readAgentSettings().replyStyle ?? "default") !== style) return;
       if (resolveReplyModel(this.readAgentSettings().replyModel) !== modelId) return;
-      if (!this.watchedView || latestEntryAnchor(this.watchedView.entries) !== input.id || liveDoc(this.watchedView).run) return;
+      const currentView = this.watchedView ?? view;
+      if (latestEntryAnchor(currentView.entries) !== input.id || liveDoc(currentView).run) return;
       this.ctx.storage.kv.put("last-reply-draft", { entry: input.id, text, model: modelId, style });
       this.broadcast(JSON.stringify({ type: "pi_reply_draft", session, entry: input.id, text, model: modelId, style }));
     } finally {
@@ -548,8 +558,9 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       const cached = this.ctx.storage.kv.get<CachedReplyDraft>("last-reply-draft");
       if (session && style !== "off" && cachedReplyMatches(cached, anchorId, modelId, style)) {
         connection.send(JSON.stringify({ type: "pi_reply_draft", session, entry: cached!.entry, text: cached!.text, model: modelId, style }));
-      } else if (this.watchedView && style !== "off") {
-        this.ctx.waitUntil(this.offerReply(this.watchedView, { allowEmpty: true }).catch(() => undefined));
+      } else if (style !== "off") {
+        const replyView = this.watchedView ?? ({ entries: view.entries as unknown as Record<string, unknown>[], live: { run: null, runFailure: null, inbox: [] } } as unknown as WatchedView);
+        this.ctx.waitUntil(this.offerReply(replyView, { allowEmpty: true }).catch(() => undefined));
       }
     }
   }
@@ -581,6 +592,24 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
     if (frame.type === "pi_ping") {
       connection.send(JSON.stringify({ type: "pi_pong" }));
+      return;
+    }
+    if (frame.type === "pi_reply_request") {
+      const view = await this.slimLive();
+      if (!view.busy) {
+        const session = this.state?.chatId;
+        const settings = this.readAgentSettings();
+        const style = settings.replyStyle ?? "default";
+        const modelId = resolveReplyModel(settings.replyModel);
+        const anchorId = this.watchedView ? latestEntryAnchor(this.watchedView.entries) : latestEntryAnchor(view.entries as unknown as Record<string, unknown>[]);
+        const cached = this.ctx.storage.kv.get<CachedReplyDraft>("last-reply-draft");
+        if (session && style !== "off" && cachedReplyMatches(cached, anchorId, modelId, style)) {
+          connection.send(JSON.stringify({ type: "pi_reply_draft", session, entry: cached!.entry, text: cached!.text, model: modelId, style }));
+        } else if (style !== "off") {
+          const replyView = this.watchedView ?? ({ entries: view.entries as unknown as Record<string, unknown>[], live: { run: null, runFailure: null, inbox: [] } } as unknown as WatchedView);
+          this.ctx.waitUntil(this.offerReply(replyView, { allowEmpty: true }).catch(() => undefined));
+        }
+      }
       return;
     }
     if (frame.type === "my_ax_ping") {

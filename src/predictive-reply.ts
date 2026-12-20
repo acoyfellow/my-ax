@@ -48,7 +48,8 @@ function sanitizePredictionContext(text: string): string {
     .replace(/\b[0-9a-f]{32,}\b/gi, "[hash]")
     .replace(/@[a-z0-9._-]+\/[a-z0-9._-]+/gi, "[pkg]")
     .replace(/\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/gi, "[email]")
-    .replace(/@[a-z0-9_-]+/gi, "[ref]");
+    .replace(/@[a-z0-9_-]+/gi, "[ref]")
+    .replace(/bearer\s+\S+/gi, "bearer [redacted]");
 }
 
 function contentToText(content: unknown): string {
@@ -168,16 +169,11 @@ export function predictionInput(
     }
   }
 
-  if (lastMeaningfulKind === "pi.reset" || lastMeaningfulKind === "pi.stopped") {
-    return null;
-  }
-
-  if (!lastAssistant) {
-    if (!allowEmpty) return null;
+  const buildStarterInput = () => {
     const genericTitle = !chatTitle || /^(new chat|default|untitled|chat)$/i.test(chatTitle);
     const starterContext = genericTitle
       ? "Fresh conversation in My AX workspace with no messages yet. Suggest a concise, practical first question the owner might ask to check status or start work."
-      : `Fresh conversation titled "${sanitizePredictionContext(chatTitle).slice(0, 80)}" with no messages yet. Suggest a concise first question about this topic.`;
+      : `Conversation titled "${sanitizePredictionContext(chatTitle).slice(0, 80)}". Suggest a concise, practical next question about this topic.`;
     return {
       id: anchorId,
       answerChars: starterContext.length,
@@ -186,18 +182,38 @@ export function predictionInput(
         { role: "user", content: JSON.stringify({ userMessages: [], assistantAnswer: starterContext }) },
       ],
     };
+  };
+
+  if (lastMeaningfulKind === "pi.reset" || lastMeaningfulKind === "pi.stopped") {
+    return allowEmpty ? buildStarterInput() : null;
   }
 
-  const answerFull = extractEntryText(lastAssistant, "assistant", true);
-  if (!answerFull) return null;
+  if (!lastAssistant) {
+    if (!allowEmpty) return null;
+    return buildStarterInput();
+  }
+
+  let answerFull = extractEntryText(lastAssistant, "assistant", !allowEmpty);
+  if (!answerFull && allowEmpty) {
+    const msg = Array.isArray(lastAssistant.model) ? lastAssistant.model.at(-1) : null;
+    const raw = msg ? contentToText((msg as { content?: unknown }).content) : "";
+    const sanitized = raw.trim()
+      ? sanitizePredictionContext(raw).replace(sensitiveInput, "[redacted]")
+      : "";
+    answerFull = sanitized || null;
+  }
+  if (!answerFull) {
+    return allowEmpty ? buildStarterInput() : null;
+  }
 
   const history = recentUserHistory(entries, lastAssistant);
-  if (history === null) return null;
+  if (history === null && !allowEmpty) return null;
+  const safeHistory = history ?? [];
 
-  const summary = history.length ? "" : latestSummaryText(entries);
-  if (!history.length && !summary && !allowEmpty) return null;
+  const summary = safeHistory.length ? "" : latestSummaryText(entries);
+  if (!safeHistory.length && !summary && !allowEmpty) return null;
 
-  const userMessages = history.length ? history : summary ? [`[Earlier context] ${summary.slice(0, 300)}`] : [];
+  const userMessages = safeHistory.length ? safeHistory : summary ? [`[Earlier context] ${summary.slice(0, 300)}`] : [];
   const answer = answerFull.slice(-1200);
   return {
     id: anchorId,
@@ -256,4 +272,35 @@ export function cachedReplyMatches(
   if (cached.style && cached.style !== style) return false;
   if (!cached.style && style !== "default") return false;
   return true;
+}
+
+export function fallbackPrediction(
+  entries: readonly Record<string, unknown>[],
+  options: { style?: ReplyStyle | "default"; chatTitle?: string | null } = {},
+): string {
+  const style = options.style ?? "default";
+  if (style === "off") return "";
+  const title = typeof options.chatTitle === "string"
+    ? sanitizePredictionContext(options.chatTitle).replace(/[^\p{L}\p{N} ._-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 36)
+    : "";
+  const hasMessages = entries.some((e) => {
+    const k = String(e?.kind ?? "");
+    return k === "pi.user" || k === "pi.assistant" || k === "voice.user" || k === "voice.assistant";
+  });
+  const candidates = style === "next-step"
+    ? [
+        title ? `Check current status of ${title}` : "Check current status and next step",
+        hasMessages ? "Summarize what changed and what is left" : "Check active missions and recent updates",
+      ]
+    : [
+        hasMessages
+          ? (title ? `What is the next step for ${title}?` : "What is left to check next?")
+          : (title ? `What is the current status of ${title}?` : "What should we check first?"),
+        "What is left to verify next?",
+      ];
+  for (const candidate of candidates) {
+    const cleaned = cleanPrediction(candidate, style);
+    if (cleaned) return cleaned;
+  }
+  return style === "next-step" ? "Check current status and next step" : "What is left to verify next?";
 }
