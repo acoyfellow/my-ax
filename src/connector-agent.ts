@@ -192,9 +192,18 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
     });
   }
 
+  private findServerIdByName(serverName: string): string | undefined {
+    const entries = Object.entries(this.getMcpServers().servers);
+    const exact = entries.find(([, server]) => server.name === serverName);
+    if (exact) return exact[0];
+    const norm = (v: string) => v.replace(/[^a-zA-Z0-9]/g, "_").toLowerCase();
+    const target = norm(serverName);
+    return entries.find(([, server]) => norm(server.name) === target)?.[0];
+  }
+
   async connectorToolAnnotations(serverName: string, toolName: string): Promise<Record<string, unknown> | null> {
     await this.ensureNativeMcp();
-    const serverId = Object.entries(this.getMcpServers().servers).find(([, server]) => server.name === serverName)?.[0];
+    const serverId = this.findServerIdByName(serverName);
     if (!serverId) return null;
     const match = this.mcp.listTools().find((t) => t.serverId === serverId && t.name === toolName);
     if (!match) return null;
@@ -204,7 +213,7 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
 
   async connectorReadResourceByName(serverName: string, uri: string): Promise<unknown> {
     await this.ensureNativeMcp();
-    const serverId = Object.entries(this.getMcpServers().servers).find(([, server]) => server.name === serverName)?.[0];
+    const serverId = this.findServerIdByName(serverName);
     if (!serverId) throw new Error(`MCP "${serverName}" is not connected`);
     return callMcpWithReconnectRetry({
       serverId,
@@ -254,7 +263,7 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
 
   async connectorCallByName(serverName: string, toolName: string, args: Record<string, unknown>): Promise<string> {
     await this.ensureNativeMcp();
-    const serverId = Object.entries(this.getMcpServers().servers).find(([, server]) => server.name === serverName)?.[0];
+    const serverId = this.findServerIdByName(serverName);
     if (!serverId) throw new Error(`MCP "${serverName}" is not connected`);
     return this.connectorCall(serverId, toolName, args);
   }
