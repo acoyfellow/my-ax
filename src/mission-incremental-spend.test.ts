@@ -196,3 +196,89 @@ test("legacy DB without baseline migration still excludes historical chat spans 
   assert.equal(afterOutcome.status, "running");
   assert.equal(afterOutcome.spentUsd, 0.45);
 });
+
+test("multiple missions sharing one session isolate spend to their own tick windows and ignore unrelated chat turns", async () => {
+  const { env, db } = createMissionSpanEnv(true);
+  const sharedChatId = "sess-shared-two-missions";
+
+  const mA = await createMission(env, OWNER, {
+    title: "Mission A",
+    goal: "Goal A",
+    gate: "Gate A",
+    proof: "echo A",
+    budgetUsd: 5.0,
+    maxTicks: 10,
+    sessionId: sharedChatId,
+    parentSessionId: sharedChatId,
+  });
+  const mB = await createMission(env, OWNER, {
+    title: "Mission B",
+    goal: "Goal B",
+    gate: "Gate B",
+    proof: "echo B",
+    budgetUsd: 5.0,
+    maxTicks: 10,
+    sessionId: sharedChatId,
+    parentSessionId: sharedChatId,
+  });
+
+  await startMission(env, OWNER, mA.id, { scheduleAlarm: false });
+  await startMission(env, OWNER, mB.id, { scheduleAlarm: false });
+
+  const baseMs = Date.now() + 1000;
+  // Mission A tick window: [baseMs + 100, baseMs + 500]
+  db.prepare(
+    `INSERT INTO mission_ticks (id, mission_id, owner_email, tick_number, trigger, status, summary, proof_output, cost_usd, started_at, finished_at)
+     VALUES (?, ?, ?, 1, 'alarm', 'ok', 'A tick 1', '', 0.0, ?, ?)`,
+  ).run("mtk_a1", mA.id, OWNER, new Date(baseMs + 100).toISOString(), new Date(baseMs + 500).toISOString());
+
+  // Mission B tick window: [baseMs + 1000, baseMs + 1500]
+  db.prepare(
+    `INSERT INTO mission_ticks (id, mission_id, owner_email, tick_number, trigger, status, summary, proof_output, cost_usd, started_at, finished_at)
+     VALUES (?, ?, ?, 1, 'alarm', 'ok', 'B tick 1', '', 0.0, ?, ?)`,
+  ).run("mtk_b1", mB.id, OWNER, new Date(baseMs + 1000).toISOString(), new Date(baseMs + 1500).toISOString());
+
+  // Span during Mission A tick
+  insertSpan(db, "sp_a", sharedChatId, baseMs + 250, 1.1);
+  // Unrelated normal chat span between A and B
+  insertSpan(db, "sp_chat", sharedChatId, baseMs + 750, 9.99);
+  // Span during Mission B tick
+  insertSpan(db, "sp_b", sharedChatId, baseMs + 1250, 2.4);
+
+  const list = await listMissions(env, OWNER);
+  const viewA = list.find((m) => m.id === mA.id);
+  const viewB = list.find((m) => m.id === mB.id);
+  assert.equal(viewA?.spentUsd, 1.1);
+  assert.equal(viewB?.spentUsd, 2.4);
+});
+
+test("done and halted missions freeze spend and never inflate from later session spans", async () => {
+  const { env, db } = createMissionSpanEnv(true);
+  const chatId = "sess-frozen-spend";
+
+  const m = await createMission(env, OWNER, {
+    title: "Frozen After Halt",
+    goal: "Goal",
+    gate: "Gate",
+    proof: "echo ok",
+    budgetUsd: 5.0,
+    maxTicks: 10,
+    sessionId: chatId,
+    parentSessionId: chatId,
+  });
+  await startMission(env, OWNER, m.id, { scheduleAlarm: false });
+
+  insertSpan(db, "sp_active", chatId, Date.now() + 5, 0.75);
+  const active = await getMissionWithTicks(env, OWNER, m.id);
+  assert.equal(active?.mission.spentUsd, 0.75);
+
+  await haltMission(env, OWNER, m.id, "Done for now");
+
+  // Later unrelated chat spend in the same thread must NOT inflate the halted mission
+  insertSpan(db, "sp_after_halt", chatId, Date.now() + 50, 42.5);
+  const afterHalt = await getMissionWithTicks(env, OWNER, m.id);
+  assert.equal(afterHalt?.mission.spentUsd, 0.75);
+
+  const listed = await listMissions(env, OWNER);
+  assert.equal(listed.find((x) => x.id === m.id)?.spentUsd, 0.75);
+});

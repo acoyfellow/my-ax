@@ -647,12 +647,85 @@ function isUnstartedMission(row: Pick<MissionRow, "status" | "ticks_used" | "spe
   );
 }
 
+function isFrozenSpendMission(row: Pick<MissionRow, "status">): boolean {
+  return row.status === "done" || row.status === "halted";
+}
+
+async function countMissionsSharingSession(
+  env: Env,
+  ownerEmail: string,
+  sessionId: string | null | undefined,
+): Promise<number> {
+  if (!sessionId) return 0;
+  try {
+    const res = await env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM missions WHERE owner_email = ? AND session_id = ?`,
+    ).bind(ownerEmail.toLowerCase(), sessionId).first<{ cnt: number | null }>();
+    return Number(res?.cnt ?? 0);
+  } catch {
+    return 1;
+  }
+}
+
+async function sumMissionTickWindowSpanCostUsd(
+  env: Env,
+  ownerEmail: string,
+  missionId: string,
+  sessionId: string,
+  sinceMs?: number,
+): Promise<number> {
+  try {
+    const ticksRes = await env.DB.prepare(
+      `SELECT started_at, finished_at
+         FROM mission_ticks
+        WHERE mission_id = ? AND owner_email = ?
+        ORDER BY tick_number ASC`,
+    ).bind(missionId, ownerEmail.toLowerCase()).all<{
+      started_at: string;
+      finished_at: string | null;
+    }>();
+    const ticks = ticksRes.results ?? [];
+    if (ticks.length === 0) return 0;
+    const nowMs = Date.now();
+    const windows: Array<[number, number]> = [];
+    for (const t of ticks) {
+      const start = Date.parse(t.started_at);
+      if (!Number.isFinite(start)) continue;
+      const clampedStart =
+        typeof sinceMs === "number" && Number.isFinite(sinceMs)
+          ? Math.max(start, Math.floor(sinceMs))
+          : start;
+      const rawEnd = t.finished_at ? Date.parse(t.finished_at) : nowMs;
+      const end = Number.isFinite(rawEnd) ? Math.max(clampedStart, rawEnd) : nowMs;
+      if (windows.length > 0 && clampedStart <= windows[windows.length - 1]![1]) {
+        windows[windows.length - 1]![1] = Math.max(windows[windows.length - 1]![1], end);
+      } else {
+        windows.push([clampedStart, end]);
+      }
+    }
+    if (windows.length === 0) return 0;
+    let total = 0;
+    for (const [wStart, wEnd] of windows) {
+      const res = await env.DB.prepare(
+        `SELECT COALESCE(SUM(cost_usd), 0) AS total
+           FROM pi_spans
+          WHERE owner_email = ? AND chat_id = ? AND started_ms >= ? AND started_ms <= ?`,
+      ).bind(ownerEmail.toLowerCase(), sessionId, wStart, wEnd).first<{ total: number | null }>();
+      const part = Number(res?.total ?? 0);
+      if (Number.isFinite(part) && part > 0) total += part;
+    }
+    return total > 0 ? Math.round(total * 10000) / 10000 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 async function syncMissionSpend(
   env: Env,
   row: MissionRow,
   fallbackSessionId?: string | null,
 ): Promise<MissionRow> {
-  if (isUnstartedMission(row)) {
+  if (isUnstartedMission(row) || isFrozenSpendMission(row)) {
     return row;
   }
   const recordedStartMs =
@@ -666,10 +739,19 @@ async function syncMissionSpend(
       ? row.baseline_spent_usd
       : 0;
 
-  const primaryTotal = await sumSessionSpanCostUsd(env, row.owner_email, row.session_id, sinceMs);
-  let observed = Math.max(0, Math.round((primaryTotal - baselineUsd) * 10000) / 10000);
-  if (observed === 0 && fallbackSessionId && fallbackSessionId !== row.session_id) {
-    observed = await sumSessionSpanCostUsd(env, row.owner_email, fallbackSessionId, sinceMs);
+  const sharedCount = await countMissionsSharingSession(env, row.owner_email, row.session_id);
+  let observed: number;
+  if (sharedCount > 1 && row.session_id) {
+    observed = await sumMissionTickWindowSpanCostUsd(env, row.owner_email, row.id, row.session_id, sinceMs);
+  } else {
+    const primaryTotal = await sumSessionSpanCostUsd(env, row.owner_email, row.session_id, sinceMs);
+    observed = Math.max(0, Math.round((primaryTotal - baselineUsd) * 10000) / 10000);
+    if (observed === 0 && fallbackSessionId && fallbackSessionId !== row.session_id) {
+      const fbShared = await countMissionsSharingSession(env, row.owner_email, fallbackSessionId);
+      observed = fbShared > 1
+        ? await sumMissionTickWindowSpanCostUsd(env, row.owner_email, row.id, fallbackSessionId, sinceMs)
+        : await sumSessionSpanCostUsd(env, row.owner_email, fallbackSessionId, sinceMs);
+    }
   }
   const current = Number(row.spent_usd);
   if (observed <= current) return row;
