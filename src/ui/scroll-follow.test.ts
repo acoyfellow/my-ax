@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   computeSmoothScrollStep,
   createScrollFollower,
@@ -9,6 +10,7 @@ import {
   isNearBottom,
   isTouchDraggingUp,
   MOMENTUM_COOLDOWN_MS,
+  PIN_SETTLE_MS,
   REPIN_THRESHOLD_PX,
 } from "./scroll-follow";
 import { bytesToBase64Chunked } from "../dropped-files";
@@ -215,6 +217,93 @@ test("wheel up releases immediately and adjustScrollTop respects touch and follo
   } finally {
     raf.restore();
   }
+});
+
+test("pin with settle window re-glues detached user on submit and survives layout scroll events until user scrolls up", () => {
+  const raf = installFakeRaf();
+  let now = 4000;
+  try {
+    const el = createFakeScrollElement({ scrollHeight: 2000, clientHeight: 400, scrollTop: 1600 });
+    const changes: Array<{ following: boolean; unread: number }> = [];
+    const follower = createScrollFollower(el as unknown as HTMLElement, (s) => changes.push(s), { now: () => now });
+
+    el.dispatch("wheel", { deltaY: -40 });
+    el.userScrollTo(300);
+    assert.equal(follower.following(), false);
+
+    el.scrollHeight = 2200;
+    follower.pin({ settleMs: PIN_SETTLE_MS });
+    assert.equal(follower.following(), true);
+    assert.equal(el.scrollTop, 1800);
+    assert.equal(changes.at(-1)?.following, true);
+
+    now += 40;
+    el.scrollHeight = 2450;
+    el.userScrollTo(1750);
+    assert.equal(follower.following(), true);
+    assert.equal(el.scrollTop, 2050);
+
+    raf.flush(now + 16);
+    assert.equal(el.scrollTop, 2050);
+
+    now += 20;
+    el.dispatch("wheel", { deltaY: -18 });
+    assert.equal(follower.following(), false);
+
+    const writesAfterUserScroll = el.writes.length;
+    el.scrollHeight = 2700;
+    follower.followIfPinned();
+    raf.flush(now + 32);
+    assert.equal(el.writes.length, writesAfterUserScroll);
+    follower.dispose();
+  } finally {
+    raf.restore();
+  }
+});
+
+test("session switch emptying container and loading long transcript stays pinned at latest bottom message", () => {
+  const raf = installFakeRaf();
+  let now = 5000;
+  try {
+    const el = createFakeScrollElement({ scrollHeight: 3200, clientHeight: 400, scrollTop: 2800 });
+    const follower = createScrollFollower(el as unknown as HTMLElement, () => {}, { now: () => now });
+
+    follower.pin({ settleMs: 600 });
+    el.scrollHeight = 400;
+    el.userScrollTo(0);
+    assert.equal(follower.following(), true);
+
+    now += 30;
+    el.scrollHeight = 4200;
+    follower.snapToBottom({ settleMs: 600 });
+    assert.equal(follower.following(), true);
+    assert.equal(el.scrollTop, 3800);
+
+    now += 120;
+    el.scrollHeight = 4650;
+    el.userScrollTo(3800);
+    assert.equal(follower.following(), true);
+    assert.equal(el.scrollTop, 4250);
+
+    now += 600;
+    el.userScrollTo(3600);
+    assert.equal(follower.following(), false);
+    follower.dispose();
+  } finally {
+    raf.restore();
+  }
+});
+
+test("Chat.svelte pins to bottom on submit and on every conversation load/switch path", () => {
+  const chat = readFileSync(new URL("./Chat.svelte", import.meta.url), "utf8");
+  assert.match(chat, /let pendingLoadPin = true;/);
+  assert.match(chat, /function pinToLatest\(settleMs = 450\)/);
+  assert.match(chat, /function pinConversationLoad\(settleMs = 600\)/);
+  assert.match(chat, /function showSavedSnapshot[\s\S]*?renderPiTranscript\(false, \{ forcePinBottom: true \}\)/);
+  assert.match(chat, /function switchToSessionKnownEngine[\s\S]*?pendingLoadPin = true;[\s\S]*?scrollFollower\?\.pin\(\{ settleMs: 600 \}\);[\s\S]*?messages = \[\];/);
+  assert.match(chat, /function renderPiTranscript[\s\S]*?isLoadPin[\s\S]*?pinConversationLoad\(600\)/);
+  assert.match(chat, /function renderThinkHistory[\s\S]*?const isLoadPin = pendingLoadPin \|\| bootstrapPending \|\| resumingExistingSession \|\| sessionResumeVisible;/);
+  assert.match(chat, /async function onSubmit[\s\S]*?pinToLatest\(450\)/);
 });
 
 test("bytesToBase64Chunked encodes multi-chunk binary buffers accurately", () => {

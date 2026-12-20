@@ -3,6 +3,7 @@ export const REPIN_THRESHOLD_PX = 24;
 export const TOUCH_UPWARD_DRAG_PX = 6;
 export const MOMENTUM_COOLDOWN_MS = 450;
 export const PROGRAMMATIC_SETTLE_MS = 48;
+export const PIN_SETTLE_MS = 450;
 export const POINTER_HOLD_RESUME_MS = 380;
 export const SMOOTH_SCROLL_INSTANT_GAP_PX = 240;
 export const SMOOTH_SCROLL_SNAP_EPSILON_PX = 0.75;
@@ -69,9 +70,9 @@ export type ScrollFollower = {
   holdingPointer(): boolean;
   touching(): boolean;
   unread(): number;
-  pin(): void;
+  pin(options?: { settleMs?: number }): void;
   followIfPinned(instant?: boolean): void;
-  snapToBottom(): void;
+  snapToBottom(options?: { settleMs?: number }): void;
   preserveFromBottom(fromBottom: number): void;
   adjustScrollTop(nextTop: number, options?: { onlyWhenFollowing?: boolean }): void;
   noteArrival(): void;
@@ -101,6 +102,7 @@ export function createScrollFollower(
   let lastScrollTop = element.scrollTop;
   let lastProgrammaticTarget: number | null = null;
   let programmaticUntil = 0;
+  let pinSettleUntil = 0;
   const previousOverflowAnchor = element.style?.overflowAnchor ?? "";
   if (element.style) element.style.overflowAnchor = "none";
 
@@ -209,6 +211,7 @@ export function createScrollFollower(
     cancelPendingJump();
     lastProgrammaticTarget = null;
     programmaticUntil = 0;
+    pinSettleUntil = 0;
     if (!following) return;
     following = false;
     publish();
@@ -221,6 +224,7 @@ export function createScrollFollower(
   const onTouchStart = (event: TouchEvent) => {
     touchActive = true;
     touchDraggedUp = false;
+    pinSettleUntil = 0;
     cancelPendingJump();
     const touch = event.touches?.[0];
     touchStartY = touch ? touch.clientY : null;
@@ -299,6 +303,18 @@ export function createScrollFollower(
     const prevTop = lastScrollTop;
     lastScrollTop = currentTop;
 
+    if (element.scrollHeight <= element.clientHeight + 2) {
+      lastProgrammaticTarget = null;
+      programmaticUntil = 0;
+      return;
+    }
+
+    if (following && !touchActive && !pointerHoldTarget && now <= pinSettleUntil) {
+      const target = maxScrollTop();
+      if (target - currentTop > 1) writeScrollTop(target, true);
+      return;
+    }
+
     const inProgrammatic = now <= programmaticUntil && lastProgrammaticTarget !== null;
     if (inProgrammatic) {
       if (currentTop < lastProgrammaticTarget! - 2) {
@@ -352,7 +368,7 @@ export function createScrollFollower(
   const follow = () => {
     if (touchActive) return;
     if (anchorHoveredStep()) return;
-    if (following) jump();
+    if (following) jump(clock() <= pinSettleUntil);
   };
 
   const countArrivals = (records: MutationRecord[]) => {
@@ -394,28 +410,36 @@ export function createScrollFollower(
     holdingPointer: () => Boolean(pointerHoldTarget),
     touching: () => touchActive,
     unread: () => unread,
-    pin() {
+    pin(pinOptions?: { settleMs?: number }) {
       clearPointerHold();
       touchActive = false;
       touchDraggedUp = false;
       touchEndCooldownUntil = 0;
       following = true;
       unread = 0;
+      const settleMs = typeof pinOptions?.settleMs === "number" && pinOptions.settleMs > 0 ? pinOptions.settleMs : 0;
+      pinSettleUntil = settleMs > 0 ? clock() + settleMs : 0;
+      const target = maxScrollTop();
+      if (target > 0) writeScrollTop(target, true);
       jump(true);
       publish();
     },
     followIfPinned(instant = false) {
       if (!following || touchActive || pointerHoldTarget) return;
-      jump(instant);
+      jump(instant || clock() <= pinSettleUntil);
     },
-    snapToBottom() {
+    snapToBottom(snapOptions?: { settleMs?: number }) {
       clearPointerHold();
       cancelPendingJump();
+      touchActive = false;
       touchDraggedUp = false;
       touchEndCooldownUntil = 0;
       following = true;
       unread = 0;
+      const settleMs = typeof snapOptions?.settleMs === "number" && snapOptions.settleMs > 0 ? snapOptions.settleMs : 0;
+      pinSettleUntil = settleMs > 0 ? clock() + settleMs : 0;
       writeScrollTop(maxScrollTop(), true);
+      if (settleMs > 0) jump(true);
       publish();
     },
     preserveFromBottom(fromBottom: number) {

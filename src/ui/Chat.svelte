@@ -477,8 +477,7 @@
     const saved = savedSnapshots.read(sessionId);
     if (!saved || !piTranscript) return false;
     piTranscript.applySnapshot(saved);
-    renderPiTranscript();
-    queueScrollToBottom();
+    renderPiTranscript(false, { forcePinBottom: true });
     return true;
   }
   const PREFETCH_CHAT_LIMIT = 8;
@@ -539,6 +538,7 @@
       }
       const log = logEl;
       const fromBottom = log ? log.scrollHeight - log.scrollTop : 0;
+      pendingLoadPin = false;
       transcript.prependEntries(body.result.entries, nextOlderCount);
       renderPiTranscript();
       await tick();
@@ -669,6 +669,8 @@
   let taskNow = $state(Date.now());
   let unreadWhileAway = $state(0);
   let scrollFollower: ScrollFollower | null = null;
+  let pendingLoadPin = true;
+  let loadPinEpoch = 0;
   let pendingDecision = $state<{
     id: string;
     question: string;
@@ -1706,8 +1708,39 @@
   function queueScrollToBottom() {
     scrollFollower?.followIfPinned();
   }
-  function pinToLatest() {
-    scrollFollower?.pin();
+  function scheduleBottomSettle(settleMs: number, snapAfterTick: boolean) {
+    const epoch = ++loadPinEpoch;
+    void tick().then(() => {
+      if (epoch !== loadPinEpoch) return;
+      if (scrollFollower) {
+        if (scrollFollower.following()) {
+          if (snapAfterTick) scrollFollower.snapToBottom({ settleMs });
+          else scrollFollower.followIfPinned(true);
+        }
+      } else if (logEl) {
+        logEl.scrollTop = logEl.scrollHeight;
+        syncScrollToBottom();
+      }
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (epoch !== loadPinEpoch) return;
+          if (scrollFollower?.following()) scrollFollower.followIfPinned(true);
+        });
+      }
+    });
+  }
+  function pinToLatest(settleMs = 450) {
+    pendingLoadPin = false;
+    scrollToBottomVisible = false;
+    unreadWhileAway = 0;
+    scrollFollower?.pin({ settleMs });
+    scheduleBottomSettle(settleMs, false);
+  }
+  function pinConversationLoad(settleMs = 600) {
+    scrollToBottomVisible = false;
+    unreadWhileAway = 0;
+    scrollFollower?.pin({ settleMs });
+    scheduleBottomSettle(settleMs, true);
   }
   $effect(() => {
     if (!logEl) return;
@@ -1716,19 +1749,18 @@
       unreadWhileAway = unread;
     });
     scrollFollower = follower;
+    if (pendingLoadPin || messages.length > 0) {
+      follower.pin({ settleMs: 600 });
+      scheduleBottomSettle(600, true);
+    }
     return () => {
       follower.dispose();
       if (scrollFollower === follower) scrollFollower = null;
     };
   });
   async function revealResumedHistoryAtBottom() {
+    pinConversationLoad(600);
     await tick();
-    if (scrollFollower) {
-      scrollFollower.snapToBottom();
-    } else if (logEl) {
-      logEl.scrollTop = logEl.scrollHeight;
-      syncScrollToBottom();
-    }
     sessionResumeVisible = false;
   }
 
@@ -2501,6 +2533,7 @@
     pendingFiles = [];
     syncQueuedMessages();
     composerText = "";
+    pinToLatest(450);
     void tick().then(() => autoGrow());
   }
   function recallQueueForEditing() {
@@ -2564,9 +2597,10 @@
     return true;
   }
 
-  function renderPiTranscript(flushSnapshot = false) {
+  function renderPiTranscript(flushSnapshot = false, options: { forcePinBottom?: boolean } = {}) {
     if (!piTranscript) return;
-    const followLatest = bootstrapPending || resumingExistingSession || sessionResumeVisible || isLogPinned();
+    const isLoadPin = Boolean(options.forcePinBottom || pendingLoadPin || bootstrapPending || resumingExistingSession || sessionResumeVisible);
+    const followLatest = isLoadPin || isLogPinned();
     piBusy = piTranscript.busy;
     const wasCompacting = piCompacting;
     piCompacting = piTranscript.compacting;
@@ -2695,8 +2729,14 @@
     resumingExistingSession = false;
     sessionResumeVisible = false;
     onboardingHidden = messages.length > 0;
-    if (followLatest) queueScrollToBottom();
-    else syncScrollToBottom();
+    if (isLoadPin) {
+      if (messages.length > 0) pendingLoadPin = false;
+      pinConversationLoad(600);
+    } else if (followLatest) {
+      queueScrollToBottom();
+    } else {
+      syncScrollToBottom();
+    }
   }
   function onPiFrame(frame: any): boolean {
     if (!piTranscript) return false;
@@ -2984,6 +3024,8 @@
     showOAuthCallbackToast();
     const sessionId = await sessionForBootstrap();
     sessionGeneration.activate(sessionId);
+    pendingLoadPin = true;
+    scrollFollower?.pin({ settleMs: 600 });
     pendingSends.clear();
     localQueue.setSession(sessionId);
     syncQueuedMessages();
@@ -3030,6 +3072,8 @@
     streamingMsgId = null;
     responseRecoveryPending = false;
     dispatchTurn({ type: "session-switch" });
+    pendingLoadPin = true;
+    scrollFollower?.pin({ settleMs: 600 });
     messages = [];
     thinkMessages = [];
     if (binding.followsTab) toastBus.pending = [];
@@ -3551,6 +3595,7 @@
   function renderThinkHistory(historyMessages: any[], options: { beneathLiveTurn?: boolean } = {}) {
     if (piTranscript) return;
     if (activeRequestId && !options.beneathLiveTurn) return;
+    const isLoadPin = pendingLoadPin || bootstrapPending || resumingExistingSession || sessionResumeVisible;
     thinkMessages = historyMessages || [];
     const ownerHistory = ownerVisibleTranscript(thinkMessages);
     const existingTimestamps = new Map(messages.map((message) => [message.id, message.timestamp]));
@@ -3633,7 +3678,7 @@
     // pre-merge geometry BEFORE mutating `messages`, so the Think replay reconcile
     // never yanks the viewport. If they were at the bottom we settle at the bottom;
     // if they had scrolled up, we hold their position across any height change.
-    const wasPinned = logEl ? (logEl.scrollHeight - logEl.clientHeight - logEl.scrollTop < 80) : true;
+    const wasPinned = isLoadPin || isLogPinned();
     const prevTop = logEl?.scrollTop ?? 0;
     const prevHeight = logEl?.scrollHeight ?? 0;
     const sessionId = currentSessionId();
@@ -3642,6 +3687,7 @@
     messages = annotateTurnDurations(boundToSession([...thinkViews, ...liveViews], sessionId));
     if (thinkViews.some((view) => view.timestamp === undefined)) void loadThinkMessageTimes(sessionId);
     if (wasPinned) {
+      if (thinkViews.length > 0) pendingLoadPin = false;
       void revealResumedHistoryAtBottom();
     } else {
       void tick().then(() => {
@@ -4192,6 +4238,7 @@
       if (!text.trim()) return;
       composerText = "";
       composerRoute.sendToRoot?.(text);
+      pinToLatest(450);
       await tick();
       autoGrow();
       return;
@@ -4202,6 +4249,7 @@
         localQueue.add(withAttachedFilesNote("", pendingFiles.map((file) => file.path)));
         pendingFiles = [];
         syncQueuedMessages();
+        pinToLatest(450);
         autoGrow();
       }
       return;
@@ -4267,7 +4315,7 @@
           sessionId: currentSessionId(),
         },
       ];
-      pinToLatest();
+      pinToLatest(450);
 
       if (piTranscript) sendPiMessage(text, outgoingAttachments, clientMsgId);
       else sendThinkMessage(text, outgoingAttachments, clientMsgId);
@@ -4276,6 +4324,7 @@
       applyStatus("thinking");
       await tick();
       autoGrow();
+      if (scrollFollower?.following()) scrollFollower.followIfPinned(true);
     } finally {
       submitting = false;
     }
@@ -5407,7 +5456,7 @@
         {#if scrollToBottomVisible}
           <button
             type="button"
-            onclick={pinToLatest}
+            onclick={() => pinToLatest()}
             data-scroll-latest="1"
             data-streaming-below={turnIsLive ? "1" : "0"}
             class="scroll-fab rounded-full ring ring-line bg-bg/95 shadow-raise min-w-11 h-11 px-3 text-fg text-sm hover:ring-brand/60 flex items-center gap-1.5"

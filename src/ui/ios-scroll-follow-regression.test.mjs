@@ -122,6 +122,38 @@ try {
     log.dispatchEvent(new WheelEvent("wheel", { deltaY: -40, bubbles: true }));
     const followingAfterWheelUp = follower.following();
 
+    log.scrollTop = 120;
+    log.dispatchEvent(new Event("scroll"));
+    const sentMsg = document.createElement("div");
+    sentMsg.className = "msg";
+    sentMsg.textContent = "User sent a message while detached";
+    log.appendChild(sentMsg);
+    follower.pin({ settleMs: 450 });
+    await waitFrames(3);
+    const followingAfterDetachedSubmit = follower.following();
+    const gapAfterDetachedSubmit = log.scrollHeight - log.clientHeight - log.scrollTop;
+
+    follower.pin({ settleMs: 600 });
+    log.innerHTML = "";
+    await waitFrames(2);
+    for (let i = 0; i < 40; i++) {
+      const div = document.createElement("div");
+      div.className = "msg";
+      div.textContent = `Switched conversation message ${i}`;
+      log.appendChild(div);
+    }
+    follower.snapToBottom({ settleMs: 600 });
+    await waitFrames(3);
+    const lateWidget = document.createElement("div");
+    lateWidget.className = "msg";
+    lateWidget.style.height = "260px";
+    lateWidget.textContent = "Late settled markdown image/widget";
+    log.appendChild(lateWidget);
+    await waitFrames(3);
+    const followingAfterSwitchLoad = follower.following();
+    const gapAfterSwitchLoad = log.scrollHeight - log.clientHeight - log.scrollTop;
+    const scrollTopAfterSwitchLoad = log.scrollTop;
+
     follower.dispose();
     const overflowAnchorAfterDispose = log.style.overflowAnchor;
     return {
@@ -139,6 +171,11 @@ try {
       followingAfterPin,
       gapAfterPin,
       followingAfterWheelUp,
+      followingAfterDetachedSubmit,
+      gapAfterDetachedSubmit,
+      followingAfterSwitchLoad,
+      gapAfterSwitchLoad,
+      scrollTopAfterSwitchLoad,
     };
   });
 
@@ -162,6 +199,11 @@ try {
   assert.equal(result.followingAfterPin, true, "explicit pin re-engages follow");
   assert.ok(result.gapAfterPin <= 2, `explicit pin lands cleanly at bottom (gap=${result.gapAfterPin})`);
   assert.equal(result.followingAfterWheelUp, false, "wheel up releases follow immediately");
+  assert.equal(result.followingAfterDetachedSubmit, true, "submitting while detached immediately re-glues to bottom");
+  assert.ok(result.gapAfterDetachedSubmit <= 2, `detached submit lands at bottom (gap=${result.gapAfterDetachedSubmit})`);
+  assert.equal(result.followingAfterSwitchLoad, true, "switching into a long conversation stays pinned at latest bottom message");
+  assert.ok(result.scrollTopAfterSwitchLoad > 500, `switched conversation does not land at top (scrollTop=${result.scrollTopAfterSwitchLoad})`);
+  assert.ok(result.gapAfterSwitchLoad <= 2, `switched conversation settles cleanly at bottom after late widget (gap=${result.gapAfterSwitchLoad})`);
   console.log("✓ ios-scroll-follow-regression: mobile touch, anti-fight streaming, pin, and wheel-up verified");
 } finally {
   await browser.close();
