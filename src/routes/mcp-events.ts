@@ -1,24 +1,18 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import type { ApiResponse } from "../types";
-import type { AccessIdentity } from "../auth";
-import { sessionControl } from "../session-control";
-import { getUserAgent } from "../agent-stub";
-import * as rpc from "../rpc/contract";
-import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "../domain/Session/Session.store";
 import { resolveBridgeOrigin } from "../bridge-origin";
 import {
   createMcpEventSubscription,
   deleteMcpEventSubscription,
-  formatMcpEventWakeMessage,
   getMcpEventSubscription,
   isValidMcpEventSubId,
   listMcpEventSubscriptions,
   matchesMcpEventFilter,
   normalizeIncomingMcpEvent,
-  touchMcpEventSubscription,
   verifyMcpEventWebhookAuth,
 } from "../mcp-events";
+import { deliverMcpEventInWorker } from "../mcp-events-delivery";
 
 export function registerMcpEventWebhookRoute(app: Hono<AppEnv>) {
   app.post("/api/mcp-events/hook/:subId", async (c) => {
@@ -59,40 +53,19 @@ export function registerMcpEventWebhookRoute(app: Hono<AppEnv>) {
       });
     }
 
-    const updated = await touchMcpEventSubscription(c.env.AUDIT_KV, sub);
-    const identity: AccessIdentity = {
-      email: sub.ownerEmail,
-      sub: `mcp-event:${sub.id}`,
-    };
-
-    const wakeText = formatMcpEventWakeMessage(updated, normalized.event);
-    const ctrl = await sessionControl(c.env, identity, sub.targetSessionId);
-    await ctrl.inject(wakeText, `mcp-event:${sub.id}:${normalized.event.eventId}`);
-    await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S09_TOUCH, [sub.targetSessionId, sub.ownerEmail]).catch(() => undefined);
-
-    let missionWoken = false;
-    if (sub.targetMissionId) {
-      const targetMissionId = sub.targetMissionId;
-      try {
-        await rpc.command("UserAgent.wakeMission", async () => {
-          const ua = await getUserAgent(c.env, sub.ownerEmail);
-          return ua.scheduleMissionWakeup({ missionId: targetMissionId, ownerEmail: sub.ownerEmail, delaySecs: 1 });
-        }, 10_000);
-        missionWoken = true;
-      } catch {}
-    }
+    const delivered = await deliverMcpEventInWorker(c.env, sub, normalized.event);
 
     return c.json<ApiResponse>({
       ok: true,
       command: c.req.path,
       result: {
         accepted: true,
-        subId: sub.id,
+        subId: delivered.subId,
         eventId: normalized.event.eventId,
         eventType: normalized.event.eventType,
-        targetSessionId: sub.targetSessionId,
-        missionWoken,
-        eventCount: updated.eventCount,
+        targetSessionId: delivered.targetSessionId,
+        missionWoken: delivered.missionWoken,
+        eventCount: delivered.eventCount,
       },
       next_actions: [],
     });
