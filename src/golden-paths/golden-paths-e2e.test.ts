@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { testDb } from "../domain/test-db";
 import { DomainRejected } from "../domain/decide";
@@ -7,7 +8,7 @@ import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "../domain/Sessio
 import { applySessionEvent, type SessionStatusDb } from "../fsm/session-status";
 import { canAcceptDelta, messagePhase, phaseOf } from "../fsm/chat-message";
 import { initialSocketConnection, nextSocketConnection } from "../fsm/socket-connection";
-import { computeSmoothScrollStep } from "../ui/scroll-follow";
+import { computeSmoothScrollStep, createScrollFollower, distanceFromBottom } from "../ui/scroll-follow";
 import { stepRowFingerprint } from "../ui/step-motion";
 import {
   dismissRunRecord,
@@ -330,5 +331,115 @@ describe("Golden User Paths E2E (seeded D1 + DB write traces)", () => {
 
     const row = db.rows<{ status: string }>("SELECT status FROM saved_recipes WHERE id = ?", "rec-1")[0];
     assert.equal(row.status, "enabled");
+  });
+
+  it("GP-10 Conversation Switch Scroll Stickiness: switching into a conversation lands scrolled to the latest message and stays locked/stickied", () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancel = globalThis.cancelAnimationFrame;
+    let nextRafId = 1;
+    const rafQueue = new Map<number, (time: number) => void>();
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof cancelAnimationFrame;
+
+    const flushRaf = (time: number) => {
+      const entries = [...rafQueue.entries()];
+      rafQueue.clear();
+      for (const [, cb] of entries) cb(time);
+    };
+
+    try {
+      let now = 10_000;
+      const listeners = new Map<string, Set<(ev: any) => void>>();
+      let _scrollTop = 2600;
+      const fakeLog = {
+        scrollHeight: 3000,
+        clientHeight: 400,
+        style: { scrollBehavior: "", overflowAnchor: "" },
+        get scrollTop() {
+          return _scrollTop;
+        },
+        set scrollTop(value: number) {
+          _scrollTop = value;
+        },
+        addEventListener(type: string, fn: (ev: any) => void) {
+          let set = listeners.get(type);
+          if (!set) {
+            set = new Set();
+            listeners.set(type, set);
+          }
+          set.add(fn);
+        },
+        removeEventListener(type: string, fn: (ev: any) => void) {
+          listeners.get(type)?.delete(fn);
+        },
+        contains() {
+          return false;
+        },
+        dispatch(type: string, ev: any = {}) {
+          for (const fn of listeners.get(type) ?? []) fn(ev);
+        },
+      };
+
+      const states: Array<{ following: boolean; unread: number }> = [];
+      const follower = createScrollFollower(fakeLog as unknown as HTMLElement, (s) => states.push(s), { now: () => now });
+
+      fakeLog.dispatch("wheel", { deltaY: -48 });
+      _scrollTop = 400;
+      fakeLog.dispatch("scroll");
+      assert.equal(follower.following(), false);
+
+      follower.pin({ settleMs: 600 });
+      fakeLog.scrollHeight = 400;
+      _scrollTop = 0;
+      fakeLog.dispatch("scroll");
+      assert.equal(follower.following(), true);
+
+      now += 40;
+      fakeLog.scrollHeight = 4800;
+      follower.snapToBottom({ settleMs: 600 });
+      flushRaf(now + 16);
+      assert.equal(follower.following(), true);
+      assert.equal(distanceFromBottom(fakeLog), 0);
+      assert.equal(fakeLog.scrollTop, 4400);
+
+      now += 140;
+      fakeLog.scrollHeight = 5400;
+      fakeLog.dispatch("scroll");
+      flushRaf(now + 16);
+      assert.equal(follower.following(), true);
+      assert.equal(distanceFromBottom(fakeLog), 0);
+      assert.equal(fakeLog.scrollTop, 5000);
+      assert.equal(states.at(-1)?.following, true);
+
+      fakeLog.dispatch("wheel", { deltaY: -36 });
+      _scrollTop = 1200;
+      fakeLog.dispatch("scroll");
+      assert.equal(follower.following(), false);
+
+      fakeLog.scrollHeight = 5620;
+      follower.pin({ settleMs: 450 });
+      flushRaf(now + 32);
+      assert.equal(follower.following(), true);
+      assert.equal(distanceFromBottom(fakeLog), 0);
+
+      follower.dispose();
+
+      const sessions = readFileSync(new URL("../ui/Sessions.svelte", import.meta.url), "utf8");
+      const chat = readFileSync(new URL("../ui/Chat.svelte", import.meta.url), "utf8");
+      assert.match(sessions, /new CustomEvent\("my-ax:switch-session", \{ detail: \{ id, title: knownTitle \} \}\)/);
+      assert.match(chat, /function switchToSessionKnownEngine[\s\S]*?pendingLoadPin = true;[\s\S]*?scrollFollower\?\.pin\(\{ settleMs: 600 \}\);[\s\S]*?messages = \[\];/);
+      assert.match(chat, /function showSavedSnapshot[\s\S]*?renderPiTranscript\(false, \{ forcePinBottom: true \}\)/);
+      assert.match(chat, /function renderPiTranscript[\s\S]*?pinConversationLoad\(600\)/);
+      assert.match(chat, /function renderThinkHistory[\s\S]*?const isLoadPin = pendingLoadPin \|\| bootstrapPending \|\| resumingExistingSession \|\| sessionResumeVisible;/);
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancel;
+    }
   });
 });
