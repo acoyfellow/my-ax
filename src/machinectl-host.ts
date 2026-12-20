@@ -10,7 +10,7 @@ import { callOpId } from "./rpc/op-id";
 import { DurableObject } from "cloudflare:workers";
 import { laptopBusyResult } from "./machinectl-output";
 import { announceMachinesChanged } from "./machines-live";
-import { buildMachineOfflineEvent, planMachineHelloEvent } from "./machine-events";
+import { buildMachineOfflineEvent, parseLaptopEventFrame, planMachineHelloEvent } from "./machine-events";
 import { emitOwnerMcpEventInWorker } from "./mcp-events-delivery";
 import type { NormalizedMcpEvent } from "./mcp-events";
 import type { Env } from "./types";
@@ -24,6 +24,7 @@ interface PublishedTool {
 
 type LaptopFrame =
   | { type: "hello"; machineName: string; tools: PublishedTool[] }
+  | { type: "event"; eventType: string; payload?: Record<string, unknown> }
   | { type: "result"; id: string; ok: true; content: string; metrics?: { toolExecMs?: number; resultBytes?: number } }
   | { type: "result"; id: string; ok: false; error: string; metrics?: { toolExecMs?: number; resultBytes?: number } }
   | { type: "ping" }
@@ -245,6 +246,17 @@ export class MachineHost extends DurableObject<HostEnv> {
       if (event) {
         this.ctx.waitUntil(this.emitMachineEvent(event));
       }
+      return;
+    }
+    if (frame.type === "event") {
+      const event = parseLaptopEventFrame(frame, await this.machineName());
+      if (!event) {
+        console.warn("machinectl_event_dropped", {
+          eventType: typeof frame.eventType === "string" ? frame.eventType.slice(0, 80) : null,
+        });
+        return;
+      }
+      this.ctx.waitUntil(this.emitMachineEvent(event));
       return;
     }
     if (frame.type === "ping") {
