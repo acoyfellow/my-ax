@@ -1409,7 +1409,7 @@
             </button>
           </h3>
           {#if !collapsed}
-            <ul id={listId} class="flex flex-col" aria-label={`${bucket.group} conversations`}>
+            <ul id={listId} class="session-group-list flex flex-col" aria-label={`${bucket.group} conversations`}>
               {#each bucket.rows as row (row.id)}
                 {@render sessionRowItem(row, false, 0, 0, depth)}
                 {@const kids = unpinnedTree.childrenByParent.get(row.id) ?? []}
@@ -1642,11 +1642,13 @@
   }
   .session-sep { height: 1px; background: var(--line); margin: 2px 8px 2px; }
 
+  .session-group-list { gap: 3px; }
   :global(.session-row) { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; color: var(--fg); cursor: pointer; }
+  :global(.session-row:not(.session-tile)) { height: auto; min-height: 38px; padding: 8px 12px; gap: 9px; border-radius: 8px; }
   :global(.session-row:hover) { background: var(--color-surface-1); }
   :global(.session-row[data-active="1"]) { background: var(--s-card); border-color: var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
   :global(.session-row__main) { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; outline: none; }
-  :global(.session-row__title) { flex: 1; min-width: 0; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  :global(.session-row__title) { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   :global(.session-row__status) { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 12px; line-height: 0; }
   :global(.session-row__job) { display: inline-flex; flex: none; align-items: center; width: 11px; height: 11px; color: var(--accent, var(--fg-mut)); }
   :global(.session-row__job svg) { display: block; }
@@ -1681,7 +1683,7 @@
   :global(.session-row__more) { display: grid; width: 24px; height: 24px; border-radius: 5px; place-items: center; color: var(--fg-mut); font-size: 15px; line-height: 1; opacity: 0; }
   :global(.session-row__more:hover) { background: var(--color-surface-2); color: var(--fg); }
   :global(.session-row:hover .session-row__more), :global(.session-row:focus-within .session-row__more), :global(.session-row[data-menu-open="1"] .session-row__more) { opacity: 1; }
-  :global(.session-row:not(.session-tile) .session-row__actions) { position: absolute; right: 6px; top: 4px; }
+  :global(.session-row:not(.session-tile) .session-row__actions) { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
   :global(.session-row:not(.session-tile):hover .session-row__meta), :global(.session-row:not(.session-tile):focus-within .session-row__meta), :global(.session-row:not(.session-tile)[data-menu-open="1"] .session-row__meta) { visibility: hidden; }
   :global(.session-row__reorder) { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
   :global(.session-row__reorder:focus-visible) { position: static; width: 22px; height: 22px; opacity: 1; border-radius: 5px; box-shadow: 0 0 0 2px var(--brand); }
@@ -1703,11 +1705,13 @@
   .session-tree-toggle { position: relative; z-index: 2; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 24px; min-height: 24px; height: 24px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--fg-mut); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
   .session-tree-toggle:hover { color: var(--fg); border-color: var(--fg-mut); }
   .session-tree-toggle__caret { font-size: 10px; line-height: 1; }
-  .session-tree-children { list-style: none; margin: 1px 0 3px 12px; padding: 0 0 0 8px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+  .session-tree-children { list-style: none; margin: 2px 0 4px 12px; padding: 0 0 0 8px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; }
   .session-tree-children .session-tree-children { margin-left: 8px; padding-left: 6px; }
   :global(.session-row--child) { font-size: 12.5px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   @media (max-width: 767px) {
+    .session-group-list { gap: 4px; }
+    :global(.session-row:not(.session-tile)) { min-height: 44px; padding: 10px 12px; }
     :global(.session-row__more) { opacity: 1; }
     :global(.session-tile .session-row__status) { right: 32px; }
     :global(.session-tile .session-row__title) { padding-right: 28px; }
