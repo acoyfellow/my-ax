@@ -121,7 +121,7 @@
     "test:voice-think-agent": "tsx --test src/voice-think-agent.test.ts src/clef-model.test.ts src/voice-tts.test.ts src/voice-tts-providers.test.ts src/sanotts-fallback.test.ts src/voice-reconnecting-transcriber.test.ts src/ui/voice-reconnect.test.ts src/voice-dual-brain.test.ts src/golden-paths/voice-phone-call.test.ts",
     "test:session-ownership": "tsx --test src/session-ownership.test.ts",
     "test:fsm": "node --import ./scripts/cloudflare-test-loader.mjs --import tsx --test src/fsm/session-status.test.ts src/fsm/run-status.test.ts src/fsm/job-status.test.ts src/fsm/recipe-status.test.ts src/fsm/attention-item.test.ts src/fsm/desk-card.test.ts src/fsm/workspace-verification.test.ts src/fsm/machine-connection.test.ts src/fsm/socket-connection.test.ts src/fsm/chat-message.test.ts src/fsm/voice-status.test.ts scripts/fsm-audit.test.mjs",
-    "test:commands": "tsx --test src/commands/commands.test.ts src/message-times.test.ts src/ui/slash-menu-layout.test.ts",
+    "test:commands": "tsx --test src/commands/commands.test.ts src/commands/mention-sources.test.ts src/message-times.test.ts src/ui/slash-menu-layout.test.ts src/ui/slash-menu-mentions.test.ts",
     "test:email": "tsx --test src/email-in.test.ts",
     "test:amber": "node --import ./scripts/cloudflare-test-loader.mjs --import tsx --test src/amber.test.ts src/amber-resume.test.ts src/amber-effect.test.ts",
     "test:verify": "tsx --test verify/replays/job-pause-exhaust.replay.test.ts verify/replays/session-scan-live-turn.replay.test.ts verify/replays/socket-exhaustive.test.ts",

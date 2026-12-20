@@ -17,7 +17,7 @@ import {
 } from "../commands/registry";
 import { draftSkillFromTranscript, parseSkillMarkdown, SkillError, SkillService, skillInjection, skillMarkdown } from "../commands/skills";
 import { expandMessage, type MentionResolver } from "../commands/expand";
-import { listWorkspaceFiles } from "../commands/mention-sources";
+import { collectMentions, listWorkspaceFiles, MENTION_SOURCE_TIMEOUT_MS, WORKSPACE_MENTION_TIMEOUT_MS } from "../commands/mention-sources";
 import type { ConnectorExploreResult } from "../connector-explore";
 import * as rpc from "../rpc/contract";
 import { putPreference, type PreferenceDb } from "../domain/OwnerPreference/OwnerPreference.store";
@@ -147,15 +147,39 @@ export function registerCommandRoutes(app: Hono<AppEnv>) {
     try {
       const q = (c.req.query("q") ?? "").toLowerCase();
       const email = owner(c);
-      const { results: chats = [] } = await c.env.DB.prepare("SELECT id, name FROM sessions WHERE owner_email = ? AND (status IS NULL OR status != 'archived') AND lower(name) LIKE ? ORDER BY updated_at DESC LIMIT 8").bind(email, `%${q}%`).all<{ id: string; name: string }>();
-      const skillList = (await skills(c).list()).filter((skill) => skill.name.includes(q)).slice(0, 8);
-      const files = await listWorkspaceFiles(c, c.req.query("sessionId") ?? null, q).catch(() => []);
+      const sessionId = c.req.query("sessionId") ?? null;
+      const { mentions, timedOutSources, failedSources } = await collectMentions([
+        {
+          name: "files",
+          timeoutMs: WORKSPACE_MENTION_TIMEOUT_MS,
+          load: async () => {
+            const files = await listWorkspaceFiles(c, sessionId, q, WORKSPACE_MENTION_TIMEOUT_MS);
+            return files.map((path) => ({ kind: "file" as const, ref: path, label: path.split("/").pop() ?? path, detail: path }));
+          },
+        },
+        {
+          name: "chats",
+          timeoutMs: MENTION_SOURCE_TIMEOUT_MS,
+          load: async () => {
+            const { results: chats = [] } = await c.env.DB.prepare(
+              "SELECT id, name FROM sessions WHERE owner_email = ? AND (status IS NULL OR status != 'archived') AND lower(name) LIKE ? ORDER BY updated_at DESC LIMIT 8",
+            ).bind(email, `%${q}%`).all<{ id: string; name: string }>();
+            return chats.map((chat) => ({ kind: "chat" as const, ref: chat.id, label: chat.name, detail: "conversation" }));
+          },
+        },
+        {
+          name: "skills",
+          timeoutMs: MENTION_SOURCE_TIMEOUT_MS,
+          load: async () => {
+            const skillList = (await skills(c).list()).filter((skill) => skill.name.includes(q)).slice(0, 8);
+            return skillList.map((skill) => ({ kind: "skill" as const, ref: skill.name, label: skill.name, detail: skill.description }));
+          },
+        },
+      ]);
       return ok(c, {
-        mentions: [
-          ...files.map((path) => ({ kind: "file", ref: path, label: path.split("/").pop() ?? path, detail: path })),
-          ...chats.map((chat) => ({ kind: "chat", ref: chat.id, label: chat.name, detail: "conversation" })),
-          ...skillList.map((skill) => ({ kind: "skill", ref: skill.name, label: skill.name, detail: skill.description })),
-        ],
+        mentions,
+        partial: timedOutSources.length > 0 || failedSources.length > 0,
+        timedOutSources,
       });
     } catch (error) { return failure(c, error); }
   });
