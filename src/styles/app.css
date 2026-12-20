@@ -1084,7 +1084,32 @@ html {
   .msg-assistant .msg-body { white-space: normal; overflow-x: hidden; }
   .msg-assistant .prose { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
   .msg-assistant .prose img, .msg-assistant .prose video, .msg-assistant .prose iframe { max-width: 100%; }
-  .msg-assistant .prose table { display: block; max-width: 100%; overflow-x: auto; }
+  .msg-assistant .prose table,
+  .md table {
+    display: block;
+    width: max-content;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
+  }
+  .msg-assistant .prose th,
+  .msg-assistant .prose td,
+  .md th,
+  .md td {
+    word-break: normal;
+    overflow-wrap: normal;
+    vertical-align: top;
+  }
+  .msg-assistant .prose th,
+  .md th {
+    white-space: nowrap;
+  }
+  .msg-assistant .prose td,
+  .md td {
+    min-width: 7rem;
+  }
   .msg-assistant .prose pre { max-width: 100%; overscroll-behavior-x: contain; }
   .msg-assistant .msg-body[data-empty="1"] { display: none; }
   .prose, .prose-invert {
@@ -1181,9 +1206,28 @@ html {
     color: var(--fg-mut); margin: 0.6em 0;
   }
   .prose-invert :where(hr) { border: none; border-top: 1px solid var(--line); margin: 1em 0; }
-  .prose-invert :where(table) { border-collapse: collapse; margin: 0.6em 0; font-size: 0.93em; }
-  .prose-invert :where(th, td) { border: 1px solid var(--line); padding: 6px 10px; text-align: left; }
-  .prose-invert :where(th) { background: var(--color-surface-1); font-weight: 600; }
+  .prose-invert :where(table) {
+    display: block;
+    width: max-content;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
+    border-collapse: collapse;
+    margin: 0.6em 0;
+    font-size: 0.93em;
+  }
+  .prose-invert :where(th, td) {
+    border: 1px solid var(--line);
+    padding: 6px 10px;
+    text-align: left;
+    word-break: normal;
+    overflow-wrap: normal;
+    vertical-align: top;
+  }
+  .prose-invert :where(th) { background: var(--color-surface-1); font-weight: 600; white-space: nowrap; }
+  .prose-invert :where(td) { min-width: 7rem; }
 
   .prose-invert img[role="button"] { min-width: 24px; min-height: 24px; }
 
