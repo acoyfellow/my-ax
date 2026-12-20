@@ -28,7 +28,7 @@ test("the desk frame never gets same-origin access to the owner session", () => 
 });
 
 test("the desk reads its app state from the app endpoint", () => {
-  assert.match(desk, /fetch\("\/api\/desk\/app"/);
+  assert.match(desk, /(?:fetch|fetchJsonShared)\("\/api\/desk\/app"/);
 });
 
 test("the empty state tells the owner how a desk gets built", () => {

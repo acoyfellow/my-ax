@@ -89,7 +89,7 @@ test('speech uses configured Pi front layer before receipt; retry does not start
  const hold=new Promise<void>(resolve=>{release=resolve});
  const agent=Object.create(PiChatAgent.prototype);
  Object.defineProperties(agent,{
-  voiceAdmissions:{value:new Map()},voiceTurnLines:{value:new Map()},
+  voiceAdmissions:{value:new Map()},voiceTurnLines:{value:new Map()},state:{value:{}},
   env:{value:{AI:{run:async()=>({answers:{topic:{choice:'files'}}})}}},
   ctx:{value:{waitUntil:(p:Promise<unknown>)=>jobs.push(p)}},
   readAgentSettings:{value:()=>({model:'unit',layers:['clef-flash'],classifier:{enabled:false}})},

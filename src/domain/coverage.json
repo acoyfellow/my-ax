@@ -281,6 +281,23 @@
       "aggregate": null,
       "owner": "src/missions.ts",
       "state": []
+    },
+    "chat_policies": {
+      "kind": "workspace",
+      "aggregate": null,
+      "owner": "src/chat-policy.ts",
+      "state": [
+        "mode",
+        "child_model",
+        "child_reasoning",
+        "title_locked",
+        "mission_id",
+        "scope_json",
+        "open_request_id",
+        "noticed_request_id",
+        "needs_json",
+        "updated_at"
+      ]
     }
   },
   "durableObjects": {

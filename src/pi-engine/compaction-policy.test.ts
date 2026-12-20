@@ -7,8 +7,14 @@ test("every 1M gateway model compacts at 250K tokens, like local Pi, with a summ
   const settings = piCompactionSettings(gatewayModelWindows());
   const keys = Object.keys(settings.modelOverrides ?? {});
   assert.deepEqual(keys.sort(), [
+    "cloudflare/@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+    "cloudflare/@cf/moonshotai/kimi-k3.1-pro",
+    "cloudflare/@cf/thinkingmachines/inkling-2-small",
+    "cloudflare/@cf/zai-org/glm-5.3-flash",
     "myax-gateway-google/gemini-4-argon",
     "myax-gateway-google/gemini-4-carbon",
+    "myax-gateway-google/gemini-4-cobalt-m-eap",
+    "myax-gateway-google/gemini-4-helium",
     "myax-gateway-google/gemini-4-hydrogen",
     "myax-gateway-google/gemini-4-neon",
     "myax-gateway-openai/gpt-6.3-astra",

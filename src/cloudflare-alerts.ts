@@ -1,6 +1,5 @@
 import type { AccessIdentity } from "./auth";
 import type { Env } from "./types";
-import { makeOAuthClientStore } from "./oauth-store";
 import { raiseAttentionItem, type AttentionStoreDb } from "./domain/Attention/Attention.store";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import { writeChatPolicy, type ChatPolicy } from "./chat-policy";
@@ -283,6 +282,7 @@ export async function resolveCloudflareAlertsAuth(
   if (general) return { accountId, token: general, authSource: "env_api_token" };
   if (env.OAUTH_CLIENT) {
     try {
+      const { makeOAuthClientStore } = await import("./oauth-store");
       const store = makeOAuthClientStore(env.OAUTH_CLIENT, workerOrigin);
       const token = await store.getValidAccessToken(ownerEmail.toLowerCase(), "cloudflare");
       if (token && token.trim()) {

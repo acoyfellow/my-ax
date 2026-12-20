@@ -31,7 +31,7 @@ test("the sidebar has no Home tile; pins carry a size instead", () => {
 
 test("Today and Older groups collapse, remember it, and open while searching", () => {
   const sessions = readFileSync(new URL("./Sessions.svelte", import.meta.url), "utf8");
-  assert.match(sessions, /collapsed = !searchQuery && collapsedGroups\.includes\(bucket\.group\)/);
+  assert.match(sessions, /collapsed = !searchQuery && !\(depth > 0 && containsActive\) && collapsedGroups\.includes\(groupKey\)/);
   assert.match(sessions, /aria-expanded=\{!collapsed\}/);
   assert.match(sessions, /localStorage\.setItem\(COLLAPSED_GROUPS_KEY/);
 });

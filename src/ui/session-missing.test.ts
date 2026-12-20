@@ -13,7 +13,7 @@ test("bootstrap stops and shows not-found instead of opening a socket for a miss
 });
 
 test("switching to a missing session from inside the app also shows not-found", () => {
-  assert.match(chat, /lookup === "missing" \? showMissingSession\(id\) : switchToSessionKnownEngine\(id\)/);
+  assert.match(chat, /if \(lookup === "missing"\) showMissingSession\(id\);\s*else switchToSessionKnownEngine\(id, knownTitle\);/);
 });
 
 test("the missing-session state clears the bad id, drops the resume spinner, and offers a new conversation", () => {
