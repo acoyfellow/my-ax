@@ -4,6 +4,7 @@ import {
   cachedReplyMatches,
   cleanPrediction,
   DEFAULT_PREDICTIVE_REPLY_MODEL,
+  fallbackPrediction,
   isWorkersAiReplyModel,
   latestEntryAnchor,
   PREDICTIVE_REPLY_MODELS,
@@ -100,4 +101,30 @@ test('supports arrival generation for empty default chats, old compacted chats, 
   assert.equal(cachedReplyMatches({ entry: 12, text: 'Which table changed?' }, 12, DEFAULT_PREDICTIVE_REPLY_MODEL, 'default'), true);
   assert.equal(cachedReplyMatches({ entry: 12, text: 'Which table changed?' }, 12, 'gemini-4-hydrogen', 'default'), false);
   assert.equal(cachedReplyMatches({ entry: 12, text: 'Check logs', model: 'gemini-4-hydrogen', style: 'next-step' }, 12, 'gemini-4-hydrogen', 'next-step'), true);
+});
+
+test("allowEmpty on conversation open still generates input after stopped turn or sensitive keywords", () => {
+  const user = { kind: "pi.user", id: 1, model: [{ role: "user", content: "Check the deploy api_key and private key setup" }] };
+  const answer = { kind: "pi.assistant", id: 2, model: [{ role: "assistant", stopReason: "max_tokens", content: [{ type: "text", text: "The private key is scoped to staging and bearer secret123 was redacted." }] }] };
+  const stopped = { kind: "pi.stopped", id: 3 };
+
+  const afterSensitive = predictionInput([user, answer], { allowEmpty: true });
+  assert.ok(afterSensitive);
+  assert.equal(afterSensitive.id, 2);
+  assert.ok(!JSON.stringify(afterSensitive).includes("secret123"));
+
+  const afterStopped = predictionInput([user, answer, stopped], { allowEmpty: true, chatTitle: "Spore Ship" });
+  assert.ok(afterStopped);
+  assert.equal(afterStopped.id, 3);
+  assert.ok(JSON.stringify(afterStopped).includes("Spore Ship"));
+
+  const fbDefault = fallbackPrediction([user, answer], { style: "default", chatTitle: "Spore Ship" });
+  assert.ok(fbDefault.endsWith("?"));
+  assert.equal(cleanPrediction(fbDefault, "default"), fbDefault);
+
+  const fbNext = fallbackPrediction([user, answer], { style: "next-step", chatTitle: "Spore Ship" });
+  assert.ok(fbNext.length > 0);
+  assert.equal(cleanPrediction(fbNext, "next-step"), fbNext);
+
+  assert.equal(fallbackPrediction([user, answer], { style: "off" }), "");
 });
