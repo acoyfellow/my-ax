@@ -5359,16 +5359,29 @@
         {/if}
       </main>
 
-      <div class="scroll-fab-anchor" aria-hidden={!scrollToBottomVisible}>
+      <div
+        class="scroll-fab-anchor"
+        data-scroll-state={scrollToBottomVisible ? "detached" : "glued"}
+        data-streaming={turnIsLive ? "1" : "0"}
+      >
+        <div
+          class="scroll-glue-hairline"
+          data-scroll-glue="1"
+          data-visible={!scrollToBottomVisible && (messages.length > 0 || turnIsLive) ? "1" : "0"}
+          data-streaming={turnIsLive ? "1" : "0"}
+          aria-hidden="true"
+        ></div>
         {#if scrollToBottomVisible}
           <button
             type="button"
             onclick={pinToLatest}
             data-scroll-latest="1"
-            class="scroll-fab rounded-full ring ring-line bg-bg/95 shadow-raise min-w-11 h-11 px-3 text-fg text-sm hover:ring-brand/60 flex items-center gap-1"
-            aria-label={unreadWhileAway > 0 ? `Scroll to latest message, ${unreadWhileAway} unread` : "Scroll to latest message"}
-            title="Scroll to latest"
+            data-streaming-below={turnIsLive ? "1" : "0"}
+            class="scroll-fab rounded-full ring ring-line bg-bg/95 shadow-raise min-w-11 h-11 px-3 text-fg text-sm hover:ring-brand/60 flex items-center gap-1.5"
+            aria-label={unreadWhileAway > 0 ? `Scroll to latest message, ${unreadWhileAway} unread` : turnIsLive ? "Scroll to latest streaming message" : "Scroll to latest message"}
+            title={turnIsLive ? "Follow live stream" : "Scroll to latest"}
           >
+            {#if turnIsLive}<span class="scroll-fab__live-dot" data-scroll-live-dot="1" aria-hidden="true"></span>{/if}
             <span aria-hidden="true" class="text-xl leading-none">↓</span>
             {#if unreadWhileAway > 0}<span data-unread-count>{unreadWhileAway}</span>{/if}
           </button>
@@ -5868,12 +5881,65 @@
     z-index: 20;
     pointer-events: none;
   }
+  .scroll-glue-hairline {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1.5px;
+    margin: 0 auto;
+    max-width: 52rem;
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 10%,
+      color-mix(in srgb, var(--brand) 52%, var(--line)) 50%,
+      transparent 90%
+    );
+    transition: opacity 180ms ease;
+  }
+  .scroll-glue-hairline[data-visible="1"] {
+    opacity: 0.32;
+  }
+  .scroll-glue-hairline[data-visible="1"][data-streaming="1"] {
+    height: 2px;
+    opacity: 0.78;
+    background: linear-gradient(
+      90deg,
+      transparent 8%,
+      var(--brand) 50%,
+      transparent 92%
+    );
+    animation: scroll-glue-breathe 2.2s ease-in-out infinite;
+  }
   .scroll-fab {
     position: absolute;
     right: 1rem;
     bottom: 14px;
     pointer-events: auto;
     touch-action: manipulation;
+  }
+  .scroll-fab[data-streaming-below="1"] {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--brand) 55%, var(--line)),
+      0 4px 14px color-mix(in srgb, var(--brand) 16%, transparent);
+  }
+  .scroll-fab__live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--brand);
+    flex: none;
+    animation: scroll-fab-pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes scroll-glue-breathe {
+    0%, 100% { opacity: 0.78; }
+    50% { opacity: 0.36; }
+  }
+  @keyframes scroll-fab-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.82); }
   }
   .queued-messages-list {
     display: flex;
@@ -6037,8 +6103,13 @@
   @media (prefers-reduced-motion: reduce) {
     .grok-composer,
     .grok-composer__circle,
-    .grok-composer__primary {
+    .grok-composer__primary,
+    .scroll-glue-hairline {
       transition: none;
+    }
+    .scroll-glue-hairline[data-visible="1"][data-streaming="1"],
+    .scroll-fab__live-dot {
+      animation: none;
     }
   }
   @media (max-width: 280px), (max-height: 260px) {
