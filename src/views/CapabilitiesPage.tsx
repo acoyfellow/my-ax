@@ -41,15 +41,26 @@ const SCRIPT = String.raw`
       '<section class="cap-card cap-ask"><h2>Ask flow</h2><p>If the child needs more, it emits a request instead of searching broadly.</p><ul>'+asks+'</ul></section>'+ 
       '<details class="cap-details"><summary>Receipt JSON for audit</summary><pre>'+esc(JSON.stringify(proof,null,2))+'</pre></details>';
   }
+  let inFlight = false;
+  const submitBtn = form && form.querySelector('button[type="submit"]');
   async function run(ev){
     if(ev) ev.preventDefault();
+    if(inFlight) return;
+    inFlight = true;
+    if(submitBtn) submitBtn.disabled = true;
     status.textContent = 'Running proof…';
-    const body = { task: task.value, urls: urls.value.split(/\n+/).map(s => s.trim()).filter(Boolean) };
-    const response = await fetch('/api/capabilities/demo', { method:'POST', credentials:'include', headers:{'content-type':'application/json'}, body: JSON.stringify(body) });
-    const json = await response.json();
-    if(!response.ok || !json.ok){ status.textContent = json.error && json.error.message || 'Failed; keeping existing proof'; return; }
-    status.textContent = 'Proof passed';
-    render(json.result);
+    const idemKey = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now());
+    try {
+      const body = { task: task.value, urls: urls.value.split(/\n+/).map(s => s.trim()).filter(Boolean) };
+      const response = await fetch('/api/capabilities/demo', { method:'POST', credentials:'include', headers:{'content-type':'application/json', 'idempotency-key': idemKey}, body: JSON.stringify(body) });
+      const json = await response.json();
+      if(!response.ok || !json.ok){ status.textContent = json.error && json.error.message || 'Failed; keeping existing proof'; return; }
+      status.textContent = 'Proof passed';
+      render(json.result);
+    } finally {
+      inFlight = false;
+      if(submitBtn) submitBtn.disabled = false;
+    }
   }
   status.textContent = 'Proof passed';
   form.addEventListener('submit', run);

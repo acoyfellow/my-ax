@@ -40,10 +40,12 @@ export function withAttachedFilesNote(text: string, paths: readonly string[]): s
 }
 
 export function bytesToBase64Chunked(bytes: Uint8Array): string {
-  let binary = "";
+  const chunks: string[] = [];
   const chunk = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunk) binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
-  return btoa(binary);
+  for (let index = 0; index < bytes.length; index += chunk) {
+    chunks.push(String.fromCharCode(...bytes.subarray(index, index + chunk)));
+  }
+  return btoa(chunks.join(""));
 }
 
 export function isFileDrag(types: ArrayLike<string> | null | undefined): boolean {

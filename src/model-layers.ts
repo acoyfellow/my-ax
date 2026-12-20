@@ -40,6 +40,9 @@ export type ModelLayerOption = {
 
 export const MODEL_LAYER_OPTIONS: readonly ModelLayerOption[] = [
   { id: "fixed", label: "Fixed line + icon ack · 0.0s", providerModel: "none", kind: "fixed", p50Ms: 0, fast: true },
+  { id: "clef-2", label: "Clef-2 (topic opener) · 0.13s p50", providerModel: "@cf/cloudflare/clef-2", kind: "clef", p50Ms: 125, fast: true },
+  { id: "clef-2-router", label: "Clef-2 Router (opener + fast tier) · 0.14s", providerModel: "@cf/cloudflare/clef-2", kind: "clef-router", p50Ms: 140, fast: true },
+  { id: "clef-omni", label: "Clef Omni (30B MoE) · 0.16s p50", providerModel: "@cf/cloudflare/clef-omni", kind: "clef", p50Ms: 160, fast: true },
   { id: "clef-flash", label: "Clef Flash (topic opener) · 0.15s p50", providerModel: "@cf/cloudflare/clef-flash", kind: "clef", p50Ms: 150, fast: true },
   { id: "clef-router", label: "Clef Flash Router (opener + fast tier) · 0.18s", providerModel: "@cf/cloudflare/clef-flash", kind: "clef-router", p50Ms: 180, fast: true },
   { id: "clef", label: "Clef (topic opener) · 0.20s p50", providerModel: "@cf/cloudflare/clef", kind: "clef", p50Ms: 200, fast: true },
@@ -52,7 +55,7 @@ export const MODEL_LAYER_OPTIONS: readonly ModelLayerOption[] = [
   { id: "gemma-4-26b", label: "Gemma 4 26B · timeout", providerModel: "@cf/google/gemma-4-26b-a4b-it", kind: "chat", p50Ms: 1200, fast: false, maxTokens: 32 },
   { id: "granite-4-micro", label: "Granite 4 Micro · timeout", providerModel: "@cf/ibm-granite/granite-4.0-h-micro", kind: "chat", p50Ms: 1200, fast: false, maxTokens: 32 },
   { id: "inkling-2-small", label: "Inkling 2 Small · timeout", providerModel: "@cf/thinkingmachines/inkling-2-small", kind: "chat", p50Ms: 1200, fast: false, maxTokens: 400, extra: { reasoning_effort: "none" } },
-  { id: "deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash · timeout", providerModel: "@cf/deepseek-ai/deepseek-v4.1-flash-1017", kind: "chat", p50Ms: 1200, fast: false, maxTokens: 32 },
+  { id: "deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash 1214 · opener", providerModel: "@cf/deepseek-ai/deepseek-v4.1-flash-1214", kind: "chat", p50Ms: 650, fast: false, maxTokens: 64, extra: { reasoning_effort: "none" } },
   { id: "gpt-oss-20b", label: "GPT-OSS 20B · timeout", providerModel: "@cf/openai/gpt-oss-20b", kind: "chat", p50Ms: 1200, fast: false, maxTokens: 300 },
 ];
 
@@ -110,18 +113,41 @@ export function sanitizeModelLayersConfig(raw: unknown): ModelLayersConfig {
   return { count, layers, showMetrics: record.showMetrics === true };
 }
 
-export function sanitizeLayerIds(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
+const CLEF_ROUTER_IDS = new Set(["clef-router", "clef-2-router"]);
+const CLEF_REDUNDANT_WITH_ROUTER_IDS = new Set(["clef", "clef-2"]);
+
+export function dedupeLayerIds(layerIds: readonly string[]): string[] {
+  const hasRouter = layerIds.some((id) => CLEF_ROUTER_IDS.has(id));
+  const hasFlashRouter = layerIds.includes("clef-router");
+  const seen = new Set<string>();
+  let keptRouter = false;
   const out: string[] = [];
-  for (const item of raw) {
+  for (const id of layerIds) {
     if (out.length >= MAX_MODEL_LAYERS) break;
-    if (typeof item === "string" && OPTIONS_BY_ID.has(item)) out.push(item);
+    if (!OPTIONS_BY_ID.has(id) || seen.has(id)) continue;
+    if (CLEF_ROUTER_IDS.has(id)) {
+      if (keptRouter) continue;
+      keptRouter = true;
+    } else if (hasRouter && (CLEF_REDUNDANT_WITH_ROUTER_IDS.has(id) || (hasFlashRouter && id === "clef-flash"))) {
+      continue;
+    }
+    seen.add(id);
+    out.push(id);
   }
   return out;
 }
 
+export function sanitizeLayerIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: string[] = [];
+  for (const item of raw) {
+    if (typeof item === "string" && OPTIONS_BY_ID.has(item)) valid.push(item);
+  }
+  return dedupeLayerIds(valid);
+}
+
 export function activeLayerIds(config: ModelLayersConfig): string[] {
-  return config.layers.slice(0, Math.max(0, Math.min(MAX_MODEL_LAYERS, config.count)));
+  return dedupeLayerIds(config.layers.slice(0, Math.max(0, Math.min(MAX_MODEL_LAYERS, config.count))));
 }
 
 export const MYAX_OPENER_TOPICS: Readonly<Record<string, string>> = {

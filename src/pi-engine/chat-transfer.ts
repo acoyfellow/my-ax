@@ -12,7 +12,7 @@ export type ChatTransfer = {
 
 type SourceEntry = { id: number; kind: string; model?: readonly unknown[]; data?: unknown };
 
-const TRANSFERRED_KINDS = new Set(["pi.user", "pi.assistant", "pi.tool-result"]);
+const TRANSFERRED_KINDS = new Set(["voice.user", "pi.user", "pi.assistant", "pi.tool-result"]);
 export const TRANSFER_MAX_BYTES = 50 * 1024 * 1024;
 
 export function transferEntries(entries: readonly SourceEntry[], times: Record<number, number>): TransferEntry[] {

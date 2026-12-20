@@ -4,7 +4,10 @@ import { fileURLToPath } from "node:url";
 
 export const TEST_FILE_PATTERN = /\.test\.(ts|mjs|js|tsx)$/;
 
-export const ALLOWLIST = new Map([]);
+export const ALLOWLIST = new Map([
+  ["src/ui/cross-thread-leak-browser.test.mjs", "Playwright browser E2E regression script requiring local wrangler dev"],
+  ["src/ui/session-row-hit-browser.test.mjs", "Playwright browser E2E regression script requiring local wrangler dev"],
+]);
 
 const SKIPPED_DIRECTORIES = new Set(["node_modules", ".git", ".wrangler", "dist"]);
 

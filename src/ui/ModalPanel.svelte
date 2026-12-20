@@ -88,8 +88,9 @@
     max-height: min(680px, calc(100dvh - 1rem));
     margin: 0;
     transform: translateX(-50%);
+    border: 0;
     border-radius: 16px;
-    box-shadow: 0 28px 80px rgb(0 0 0 / 0.32), 0 2px 10px rgb(0 0 0 / 0.12);
+    box-shadow: 0 0 0 1px var(--line), 0 28px 80px rgb(0 0 0 / 0.32), 0 2px 10px rgb(0 0 0 / 0.12);
   }
   .modal-panel[data-size="wide"] {
     width: min(760px, calc(100vw - 1rem));
@@ -132,7 +133,6 @@
     background: var(--bg);
     font-size: 14px;
     line-height: 1;
-    transition: color 120ms, border-color 120ms, background 120ms;
   }
   .modal-panel__header :global(.modal-panel__control:hover:not(:disabled)) { color: var(--fg); border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--surface-2); }
   .modal-panel__header :global(.modal-panel__control:disabled) { opacity: 0.45; }

@@ -15,6 +15,7 @@ export type PiCompactionNote = {
 };
 
 export type PiChatMessage = {
+  voiceId?:string;
   id: string;
   role: "user" | "assistant" | "system" | "error";
   content: string;
@@ -107,6 +108,12 @@ export class PiTranscript {
     for (const [id, at] of Object.entries(times)) if (typeof at === "number") this.entryTimes.set(Number(id), at);
   }
 
+  latestEntryId(): number {
+    let latest = -1;
+    for (const id of this.entries.keys()) latest = Math.max(latest, id);
+    return latest;
+  }
+
   applySnapshot(snapshot: PiSnapshot): void {
     this.streamError = null;
     this.recordEntryTimes(snapshot.entryTimes);
@@ -153,7 +160,7 @@ export class PiTranscript {
     const ids: number[] = [];
     for (const entry of ordered) {
       if (entry.id < first) continue;
-      if (entry.id > first && entry.kind === "pi.user") break;
+      if (entry.id > first && (entry.kind === "pi.user" || entry.kind === "voice.user")) break;
       if (entry.clipped) ids.push(entry.id);
     }
     return ids;
@@ -283,6 +290,12 @@ export class PiTranscript {
         continue;
       }
       if (entry.kind === "pi.stopped") {
+        for (const tool of tools.values()) {
+          if (tool.state !== "pending") continue;
+          tool.state = "error";
+          tool.isError = true;
+          tool.result = "Turn stopped. Tool completion was not confirmed.";
+        }
         const previous = out[out.length - 1];
         if (previous?.role === "system" && previous.compaction?.kind === "stopped") {
           continue;
@@ -310,9 +323,10 @@ export class PiTranscript {
       for (const [index, message] of (entry.model ?? []).entries()) {
         const id = `pi-${entry.id}-${index}`;
         const timestamp = typeof message.timestamp === "number" ? message.timestamp : undefined;
-        if (entry.kind === "pi.user" && message.role === "user") {
+        if ((entry.kind === "pi.user" || entry.kind === "voice.user") && message.role === "user") {
           const images = imagesOf(message.content);
-          out.push({ id, role: "user", content: textOf(message.content), parts: [], ...(images.length ? { images } : {}), timestamp, streaming: false });
+          const voiceId=(entry.data as {voiceId?:unknown}|undefined)?.voiceId;
+          out.push({ id, ...(typeof voiceId==='string'?{voiceId}:{}), role: "user", content: textOf(message.content), parts: [], ...(images.length ? { images } : {}), timestamp, streaming: false });
         } else if (message.role === "assistant") {
           const { parts, reasoning } = assistantParts(message);
           for (const part of parts) if (part.kind === "tool") tools.set(part.tool.id, part.tool);

@@ -206,8 +206,9 @@
     max-height: calc(100dvh - max(1rem, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
     margin: 0;
     transform: translateX(-50%);
+    border: 0;
     border-radius: 18px;
-    box-shadow: 0 28px 80px rgb(0 0 0 / 0.32), 0 2px 10px rgb(0 0 0 / 0.12);
+    box-shadow: 0 0 0 1px var(--line), 0 28px 80px rgb(0 0 0 / 0.32), 0 2px 10px rgb(0 0 0 / 0.12);
   }
 
   .run-receipt-modal[open] {
@@ -270,7 +271,6 @@
     font-size: 16px;
     line-height: 1;
     box-shadow: none;
-    transition: color 120ms, border-color 120ms, background 120ms;
   }
 
   .run-receipt-modal__close:hover {

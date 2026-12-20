@@ -11,6 +11,7 @@
 
   import { onMount } from "svelte";
   import { connectorRowDisplay, type ConnectorStatusPayload } from "./connector-row";
+  import { fetchJsonShared, invalidateSharedGet } from "./session-list-cache";
   import McpExplorer from "./McpExplorer.svelte";
 
   let exploring = $state<string | null>(null);
@@ -31,6 +32,7 @@
       const response = await fetch(`/api/mcps/${encodeURIComponent(id)}`, { method: "PATCH", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ displayName: name }) });
       const body = await response.json().catch(() => null);
       if (!response.ok || !body?.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
+      invalidateSharedGet("/api/mcps");
       userMcps = userMcps.map((mcp) => (mcp.id === id ? { ...mcp, displayName: body.result.connector.displayName } : mcp));
       renaming = null;
     } catch (cause) {
@@ -92,7 +94,7 @@
   async function refresh() {
     void refreshUserMcps();
     try {
-      const d = await fetchJson("/api");
+      const d = await fetchJsonShared("/api", { ttlMs: 3000 });
       const conns = d?.result?.connectors ?? {};
       authStatus = conns;
     } catch {
@@ -100,11 +102,11 @@
     }
   }
 
-  async function refreshUserMcps() {
+  async function refreshUserMcps(force = false) {
     userMcpsLoading = true;
     userMcpsError = null;
     try {
-      const d = await fetchJson("/api/mcps");
+      const d = await fetchJsonShared("/api/mcps", { ttlMs: 3000, force });
       userMcps = Array.isArray(d?.result?.mcps)
         ? [...new Map(d.result.mcps.map((mcp: UserMcp) => [mcp.id, mcp])).values()] as UserMcp[]
         : [];
@@ -129,7 +131,8 @@
       console.warn("[mcp] delete failed", err);
       return;
     }
-    refreshUserMcps();
+    invalidateSharedGet("/api/mcps");
+    refreshUserMcps(true);
   }
 
   // ── add-MCP modal handlers ────────────────────────────────────────
@@ -196,7 +199,8 @@
         return;
       }
       closeModal();
-      refreshUserMcps();
+      invalidateSharedGet("/api/mcps");
+      refreshUserMcps(true);
     } catch (err: any) {
       modalError = "Network error: " + (err?.message || err);
     } finally {
@@ -272,7 +276,7 @@
       <button
         type="button"
         onclick={openModal}
-        class="inline-flex items-center gap-1 text-xs text-fg-mut hover:text-fg hover:bg-surface-2 rounded px-1.5 py-0.5 transition-colors"
+        class="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-line bg-bg-alt px-2.5 text-xs font-medium text-fg hover:border-brand/60 hover:bg-surface-2"
         title="Add an MCP server you can authorize"
         aria-label="Add MCP server"
       >
@@ -360,7 +364,7 @@
           <button
             type="button"
             onclick={closeModal}
-            class="w-7 h-7 rounded-md flex items-center justify-center text-fg-mut hover:text-fg hover:bg-surface-2 transition-colors"
+            class="w-7 h-7 rounded-md flex items-center justify-center text-fg-mut hover:text-fg hover:bg-surface-2"
             aria-label="Close"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -416,7 +420,7 @@
             type="button"
             onclick={testProbe}
             disabled={testing || !mcpUrl.trim()}
-            class="flex-1 rounded-md bg-bg border border-line text-[12px] font-medium text-fg px-3 py-2 min-h-[36px] hover:bg-surface-1 active:bg-surface-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            class="flex-1 rounded-md bg-bg border border-line text-[12px] font-medium text-fg px-3 py-2 min-h-[36px] hover:bg-surface-1 active:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
             title="Probe the URL without saving"
           >
             {testing ? "Testing…" : "Test"}
@@ -445,7 +449,7 @@
   }
   :global(.conn-row:last-child td) { border-bottom: none; }
   :global(.conn-row__name) {
-    font-family: 'JetBrains Mono Variable', monospace;
+    font-family: var(--font-mono);
     color: var(--fg);
     white-space: nowrap;
     overflow: hidden;
@@ -454,7 +458,8 @@
   }
   :global(.conn-row__count) {
     text-align: right;
-    font-family: 'JetBrains Mono Variable', monospace;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: var(--fg-mut);
     font-size: 11px;
   }
@@ -521,7 +526,6 @@
     color: var(--fg-mut);
     background: transparent;
     cursor: pointer;
-    transition: background 120ms, color 120ms;
     margin-left: 4px;
     border: none;
     padding: 0;

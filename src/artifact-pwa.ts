@@ -59,8 +59,8 @@ export function artifactWebManifest(input: ArtifactPwaInput) {
     display: "standalone",
     display_override: ["window-controls-overlay", "standalone", "minimal-ui"],
     orientation: "any",
-    background_color: "#0b1118",
-    theme_color: "#0b1118",
+    background_color: "#151514",
+    theme_color: "#151514",
     launch_handler: { client_mode: "focus-existing" },
     file_handlers: [
       {
@@ -225,7 +225,7 @@ export function artifactPwaShellHtml(input: ArtifactPwaInput): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>${title}</title>
-<meta name="theme-color" content="#0b1118">
+<meta name="theme-color" content="#151514">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -235,19 +235,19 @@ export function artifactPwaShellHtml(input: ArtifactPwaInput): string {
 <link rel="apple-touch-icon" sizes="180x180" href="${appPath}/icon.png">
 <style>
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;width:100%;height:100%;background:#0b1118;color:#f7f9fb;font-family:system-ui,-apple-system,sans-serif;overflow:hidden}
+html,body{margin:0;padding:0;width:100%;height:100%;background:#151514;color:#f7f9fb;font-family:"Inter",system-ui,-apple-system,sans-serif;overflow:hidden}
 body{display:flex;flex-direction:column;height:100dvh;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
-#pwa-bar{position:fixed;top:calc(10px + env(safe-area-inset-top));right:10px;z-index:20;display:flex;align-items:center;gap:6px;padding:4px 6px 4px 10px;border-radius:999px;background:rgba(17,26,36,0.9);border:1px solid rgba(255,255,255,0.16);backdrop-filter:blur(10px);box-shadow:0 4px 18px rgba(0,0,0,0.35);font-size:12px}
+#pwa-bar{position:fixed;top:calc(10px + env(safe-area-inset-top));right:10px;z-index:20;display:flex;align-items:center;gap:6px;padding:4px 6px 4px 10px;border-radius:999px;background:#1e1e1c;border:0;box-shadow:0 0 0 1px rgb(255 255 255 / 0.14),0 8px 24px rgb(0 0 0 / 0.42);font-size:13px}
 #pwa-bar[hidden]{display:none}
-#pwa-bar button,#pwa-bar a{appearance:none;border:0;background:transparent;color:#f7f9fb;font:inherit;cursor:pointer;text-decoration:none;padding:4px 8px;border-radius:999px}
-#pwa-install{background:#f6821f!important;color:#fff!important;font-weight:600!important}
-#pwa-install:hover{background:#ea580c!important}
-#pwa-dismiss{color:#9baaba!important;padding:4px 6px!important}
-#pwa-help{position:fixed;top:calc(52px + env(safe-area-inset-top));right:10px;z-index:20;max-width:300px;padding:12px 14px;border-radius:12px;background:rgba(17,26,36,0.96);border:1px solid rgba(255,255,255,0.18);box-shadow:0 8px 28px rgba(0,0,0,0.45);font-size:12px;line-height:1.45;color:#dbe4ee}
+#pwa-bar button,#pwa-bar a{appearance:none;border:0;background:transparent;color:#f7f9fb;font:500 13px/1 inherit;cursor:pointer;text-decoration:none;padding:5px 9px;border-radius:999px}
+#pwa-install{background:#f7f9fb!important;color:#151514!important;font-weight:500!important}
+#pwa-install:hover{opacity:0.88}
+#pwa-dismiss{color:#b5b2ab!important;padding:5px 7px!important}
+#pwa-help{position:fixed;top:calc(52px + env(safe-area-inset-top));right:10px;z-index:20;max-width:300px;padding:12px 14px;border-radius:12px;background:#1e1e1c;border:0;box-shadow:0 0 0 1px rgb(255 255 255 / 0.14),0 12px 32px rgb(0 0 0 / 0.5);font-size:13px;line-height:1.45;color:#b5b2ab}
 #pwa-help[hidden]{display:none}
 #pwa-help-actions{margin-top:8px;display:flex;gap:8px}
-#pwa-copy{appearance:none;border:1px solid rgba(255,255,255,0.2);background:transparent;color:#fff;border-radius:8px;padding:4px 10px;font:inherit;cursor:pointer}
-#pwa-wco-bar{display:none;flex:none;align-items:center;gap:8px;height:env(titlebar-area-height,36px);padding-left:max(12px,env(titlebar-area-x,12px));padding-right:max(12px,calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw)));background:#0b1118;border-bottom:1px solid rgba(255,255,255,0.1);font-size:12px;font-weight:600;color:#dbe4ee;-webkit-app-region:drag;app-region:drag;user-select:none}
+#pwa-copy{appearance:none;border:1px solid rgb(255 255 255 / 0.16);background:transparent;color:#f7f9fb;border-radius:8px;padding:5px 10px;font:500 13px/1 inherit;cursor:pointer}
+#pwa-wco-bar{display:none;flex:none;align-items:center;gap:8px;height:env(titlebar-area-height,36px);padding-left:max(12px,env(titlebar-area-x,12px));padding-right:max(12px,calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw)));background:#0e0e0d;border-bottom:1px solid rgb(255 255 255 / 0.11);font-size:13px;font-weight:600;color:#dbe4ee;-webkit-app-region:drag;app-region:drag;user-select:none}
 #pwa-wco-bar a{-webkit-app-region:no-drag;app-region:no-drag;margin-left:auto;color:#9baaba;text-decoration:none;font-weight:500;padding:2px 6px;border-radius:6px}
 #pwa-wco-bar a:hover{color:#fff;background:rgba(255,255,255,0.08)}
 @media (display-mode: window-controls-overlay){#pwa-wco-bar{display:flex}}

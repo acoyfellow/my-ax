@@ -112,10 +112,10 @@
 <style>
   .inline-terminal {
     margin: 0.5rem 0;
-    border: 1px solid var(--border, #2a3441);
-    border-radius: 0.6rem;
-    background: #0b1118;
-    color: #e6edf3;
+    border: 1px solid var(--color-line, rgb(255 255 255 / 0.11));
+    border-radius: 12px;
+    background: #0e0e0d;
+    color: #f7f9fb;
     min-width: 40ch;
     max-width: 100%;
     overflow: hidden;
@@ -125,7 +125,7 @@
     align-items: center;
     gap: 0.5rem;
     padding: 0.4rem 0.65rem;
-    border-bottom: 1px solid #2a3441;
+    border-bottom: 1px solid rgb(255 255 255 / 0.11);
   }
   .term-spacer { flex: 1; }
   .term-pill {

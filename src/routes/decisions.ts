@@ -26,7 +26,10 @@ export { jsonForHtml };
 
 const ID_RE = /^run-decision-[0-9a-f-]{36}$/i;
 
+type ScriptLink = { id: string; token: string };
+
 type DecisionBounds = {
+  script?: ScriptLink;
   surface: "decision";
   question: string;
   options: string[];
@@ -39,6 +42,7 @@ type DecisionBounds = {
 };
 
 export interface CreateDecisionExtra {
+  script?: ScriptLink;
   parentSessionId?: string;
   missionId?: string;
   rigInstanceId?: string;
@@ -110,9 +114,11 @@ export async function createDecision(
   const open = await env.DB.prepare("SELECT id, bounds_json FROM runs WHERE owner_email = ? AND session_id = ? AND status = 'open' AND task_summary = ? AND json_extract(bounds_json, '$.surface') = 'decision' ORDER BY created_at DESC")
     .bind(ownerEmail, sessionId, question.slice(0, 200)).all<{ id: string; bounds_json: string }>();
   const candidates = (open.results ?? []).map((row) => ({ id: row.id, bounds: parseBounds(row.bounds_json) }));
+  const sameScript = (bounds: DecisionBounds | null) => bounds?.script?.id === extra?.script?.id && bounds?.script?.token === extra?.script?.token;
   const identical = candidates.find(
     (candidate) =>
       candidate.bounds &&
+      sameScript(candidate.bounds) &&
       sameDecision(candidate.bounds, question, options) &&
       (candidate.bounds.amberProgramId ?? undefined) === (extra?.amberProgramId ?? undefined),
   );
@@ -123,13 +129,17 @@ export async function createDecision(
     question,
     options,
     sessionId,
+    ...(extra?.script ? { script: extra.script } : {}),
     ...(extra?.rigInstanceId ? { rigInstanceId: extra.rigInstanceId } : {}),
     ...(extra?.amberProgramId ? { amberProgramId: extra.amberProgramId } : {}),
     ...(extra?.amberCallName ? { amberCallName: extra.amberCallName } : {}),
   };
   await startRunRecord(env.DB as unknown as RunStoreDb, { id, ownerEmail, sessionId, status: "open", title: "Decision requested", taskSummary: question.slice(0, 200), boundsJson: JSON.stringify(bounds), createdAt: null });
-  const superseded = candidates.filter((candidate) => candidate.bounds?.question === question).map((candidate) => candidate.id);
+  const superseded = candidates.filter((candidate) => sameScript(candidate.bounds) && candidate.bounds?.question === question).map((candidate) => candidate.id);
   for (const staleId of superseded) await supersedeDecision(env, ownerEmail, staleId, id);
+  await import("../chat-policy")
+    .then((mod) => mod.relayDecisionOpenedToParent(env.DB, ownerEmail, sessionId, id, question))
+    .catch(() => undefined);
   return { id, href: decisionThreadHref(sessionId, id), ...(superseded.length ? { superseded } : {}) };
 }
 
@@ -182,7 +192,7 @@ export function decisionPage(id: string, question: string, options: string[], an
     ? `${closeBar}<h1>${esc(question)}</h1><p class="done">You answered: <strong>${esc(answered)}</strong></p>${returnLink}`
     : `${closeBar}<h1>${esc(question)}</h1><div id="opts">${choices}</div><button id="submit" disabled>Submit choice</button><p id="status"></p>${returnLink}`;
   const script = answered ? "" : `<script type="application/json" id="decision-data">${jsonForHtml({ id, options })}</script><script nonce="${nonce}">${DECISION_PAGE_SCRIPT}</script>`;
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>My AX decision</title><style>:root{color-scheme:dark}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;background:#0b1118;color:#f7f9fb;font-family:Inter,system-ui,sans-serif}main{position:relative;width:100%;max-width:32rem}h1{font-size:1.25rem;line-height:1.35;padding-right:2rem}#opts{display:grid;gap:.6rem;margin-top:1.25rem}.choice{display:flex;align-items:flex-start;gap:.7rem;padding:.85rem 1rem;border:1px solid rgba(181,198,211,.18);border-radius:.7rem;background:#111a24;cursor:pointer}.choice:has(input:checked){border-color:#f6821f;background:rgba(246,130,31,.08)}.choice input{margin-top:.18rem;accent-color:#f6821f}.choice span{line-height:1.35}#submit{width:100%;margin-top:1rem;padding:.85rem 1rem;border:0;border-radius:.7rem;background:#f6821f;color:#1b0900;font:700 1rem/1.2 inherit;cursor:pointer}#submit:disabled{opacity:.4;cursor:default}.done strong,#status strong{color:#f6821f}p{color:#9baaba;margin-top:1rem}.close{position:absolute;top:-.25rem;right:0;width:2rem;height:2rem;display:grid;place-items:center;border:1px solid rgba(181,198,211,.18);border-radius:.5rem;color:#9baaba;text-decoration:none;font-size:1.2rem;line-height:1}.close:hover{color:#f7f9fb;border-color:#f6821f}.return{display:inline-block;margin-top:1.25rem;color:#f6821f;text-decoration:none;font-weight:600}.return:hover{text-decoration:underline}</style></head><body><main>${body}${script}</main></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>My AX decision</title><style>@font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:swap;src:url("/static/fonts/inter-latin-wght.woff2") format("woff2")}:root{color-scheme:dark;--bg:#151514;--card:#1e1e1c;--fg:#f7f9fb;--mut:#b5b2ab;--line:rgb(255 255 255 / 0.14)}@media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#f3f1ec;--card:#ffffff;--fg:#1c1917;--mut:#4a4640;--line:rgb(28 25 23 / 0.14)}}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--fg);font-family:"Inter",system-ui,sans-serif;font-size:14px;line-height:1.5;font-optical-sizing:auto}main{position:relative;width:100%;max-width:32rem}h1{font-size:1.25rem;font-weight:600;line-height:1.3;padding-right:2.5rem;margin:0}#opts{display:grid;gap:.6rem;margin-top:1.25rem}.choice{display:flex;align-items:flex-start;gap:.7rem;padding:.85rem 1rem;border:1px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer}.choice:has(input:checked){border-color:#f6821f;background:rgb(246 130 31 / 0.08)}.choice input{margin-top:.18rem;accent-color:#f6821f}.choice span{line-height:1.4}#submit{width:100%;margin-top:1rem;padding:.75rem 1rem;border:0;border-radius:8px;background:var(--fg);color:var(--bg);font:500 14px/1.2 inherit;cursor:pointer}#submit:hover:not(:disabled){opacity:.88}#submit:disabled{opacity:.4;cursor:default}.done strong,#status strong{color:#f6821f;font-weight:500}p{color:var(--mut);margin-top:1rem}.close{position:absolute;top:-.1rem;right:0;width:2rem;height:2rem;display:grid;place-items:center;border:1px solid var(--line);border-radius:8px;color:var(--mut);text-decoration:none;font-size:1.1rem;line-height:1}.close:hover{color:var(--fg);border-color:#f6821f}.return{display:inline-block;margin-top:1.25rem;color:#f6821f;text-decoration:none;font-weight:500}.return:hover{text-decoration:underline}</style></head><body><main>${body}${script}</main></body></html>`;
 }
 
 export async function settleDecisionNotifications(env: AppEnv["Bindings"], email: string, decisionId: string): Promise<void> {
@@ -199,6 +209,36 @@ export async function settleDecisionNotifications(env: AppEnv["Bindings"], email
 export function registerDecisionRoutes(app: Hono<AppEnv>) {
   // Conversation UI uses this to offer a durable way back to an unanswered
   // widget after the user follows "View conversation" or dismisses the push.
+  app.post("/api/decisions", async (c) => {
+    const email = c.get("identity").email.toLowerCase();
+    const body = await c.req
+      .json<{ sessionId?: unknown; question?: unknown; options?: unknown }>()
+      .catch(() => ({} as Record<string, unknown>));
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+    const question = typeof body.question === "string" ? body.question.trim() : "";
+    const options = Array.isArray(body.options)
+      ? body.options.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean).slice(0, 8)
+      : [];
+    if (!sessionId || !question || options.length < 2) {
+      return c.json<ApiResponse>(
+        { ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "sessionId, question, and at least 2 options are required" }, next_actions: [] },
+        400,
+      );
+    }
+    const owned = await c.env.DB
+      .prepare("SELECT id FROM sessions WHERE id = ? AND owner_email = ?")
+      .bind(sessionId, email)
+      .first<{ id: string }>();
+    if (!owned) {
+      return c.json<ApiResponse>(
+        { ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found" }, next_actions: [] },
+        404,
+      );
+    }
+    const created = await createDecision(c.env, email, sessionId, question.slice(0, 400), options);
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: created, next_actions: [] }, 201);
+  });
+
   app.get("/api/decisions/pending", async (c) => {
     const sessionId = c.req.query("sessionId")?.trim() ?? "";
     if (!sessionId) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_SESSION", message: "sessionId is required" }, next_actions: [] }, 400);
@@ -227,8 +267,10 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
       let options: string[] = [];
       let missionId: string | null = null;
       let isCrossSession = row.session_id !== sessionId;
+      let scriptQuestion: string | undefined;
       try {
         const parsed = JSON.parse(row.bounds_json) as Partial<DecisionBounds>;
+        if (parsed.script && typeof parsed.question === "string") scriptQuestion = parsed.question;
         if (Array.isArray(parsed.options)) options = parsed.options.map((item) => String(item));
         if (typeof parsed.missionId === "string" && parsed.missionId.trim()) missionId = parsed.missionId.trim();
         if (typeof parsed.sessionId === "string" && parsed.sessionId.trim()) {
@@ -239,10 +281,10 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
       }
       decision = {
         id: row.id,
-        question: row.task_summary,
+        question: scriptQuestion ?? row.task_summary,
         href: decisionThreadHref(sessionId, row.id),
         createdAt: row.created_at,
-        ...(isCrossSession ? { inline: true, options, missionId } : {}),
+        ...(isCrossSession || missionId || scriptQuestion ? { inline: true, options, missionId } : {}),
       };
     }
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { decision }, next_actions: [] });
@@ -303,6 +345,25 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
     await import("../missions")
       .then((mod) => mod.unlinkDecisionFromMissions(c.env, email, id, { resumeIfWaiting: false }))
       .catch(() => undefined);
+    const dismissedRow = await c.env.DB
+      .prepare("SELECT session_id, task_summary FROM runs WHERE id = ? AND owner_email = ?")
+      .bind(id, email)
+      .first<{ session_id: string | null; task_summary: string | null }>()
+      .catch(() => null);
+    if (dismissedRow?.session_id) {
+      await import("../chat-policy")
+        .then((mod) =>
+          mod.relayDecisionResolvedToParent(
+            c.env.DB,
+            email,
+            dismissedRow.session_id as string,
+            id,
+            dismissedRow.task_summary ?? "Decision",
+            "dismissed",
+          ),
+        )
+        .catch(() => undefined);
+    }
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { id, outcome }, next_actions: [] });
   });
 
@@ -431,6 +492,13 @@ function formatDecisionInjectSuffix(note: string, attachments: readonly Decision
     };
     try {
       const resume = async () => {
+        if (bounds.script) {
+          const {openPiChat}=await import('../pi-engine/routes');
+          const {command}=await import('../rpc/contract');
+          const link=bounds.script;
+          await command('PiChat.answerScript',async()=> (await openPiChat(c.env,email,bounds.sessionId)).answerScript(link.id,link.token,choice));
+          return;
+        }
         if (bounds.rigInstanceId) {
           await resumeRigWorkflow(c.env, bounds.rigInstanceId, choice);
           return;
@@ -461,6 +529,21 @@ function formatDecisionInjectSuffix(note: string, attachments: readonly Decision
         await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S09_TOUCH, [bounds.sessionId, email]);
         await import("../missions")
           .then((mod) => mod.unlinkDecisionFromMissions(c.env, email, id, { resumeIfWaiting: true }))
+          .catch(() => undefined);
+        await import("../chat-policy")
+          .then((mod) =>
+            mod.relayDecisionResolvedToParent(
+              c.env.DB,
+              email,
+              bounds.sessionId,
+              id,
+              bounds.question,
+              choice,
+              async (parentId, message, key) => {
+                await (await sessionControl(c.env, c.get("identity"), parentId)).inject(message, key);
+              },
+            ),
+          )
           .catch(() => undefined);
       };
       const recorded = await Effect.runPromise(

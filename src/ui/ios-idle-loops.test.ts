@@ -32,10 +32,20 @@ test("the replay check runs from a derived href, not from every new result objec
 
 test("opening a chat warms only a few recent chats, when the phone is idle and visible", () => {
   const chat = read("./Chat.svelte");
-  assert.match(chat, /const PREFETCH_CHAT_LIMIT = 3;/);
+  const sessions = read("./Sessions.svelte");
+  assert.match(chat, /const PREFETCH_CHAT_LIMIT = 8;/);
   assert.match(chat, /whenIdle\(\(\) => void prefetchRecentChats\(\)\)/);
   assert.match(chat, /document\.visibilityState !== "visible"\) return;/);
   assert.doesNotMatch(chat, /setTimeout\(\(\) => void prefetchRecentChats\(\), 1500\)/);
+  assert.match(chat, /if \(!cleanTitle\) void refreshActiveSessionTitle\(id\);/);
+  assert.match(chat, /deferredSwitchMetaTimer = setTimeout\(/);
+  assert.match(chat, /my-ax:prefetch-session/);
+  assert.match(sessions, /animate:flipRow=\{\{ duration: 160 \}\}/);
+  assert.match(sessions, /easing: cubicOut/);
+  assert.match(sessions, /prefers-reduced-motion: reduce/);
+  assert.match(sessions, /onpointerdown=\{\(e\) => onRowPointerPrefetch\(e, row\)\}/);
+  assert.match(sessions, /ontouchstart=\{\(e\) => onRowPointerPrefetch\(e, row\)\}/);
+  assert.match(sessions, /detail: \{ id, title: knownTitle \}/);
 });
 
 test("the viewport debug probe only runs while debug is on", () => {

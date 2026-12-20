@@ -168,6 +168,36 @@ test("wait=0 returns 202 and X-MyAx-Hook-Token header works", async () => {
   assert.deepEqual(await response.json(), { ok: true, operationId: "op-1", status: "running" });
 });
 
+test("X-MyAx-Hook-Token takes precedence over Managed OAuth Authorization Bearer and bare oauth tokens are ignored", async () => {
+  const rows: Row[] = [];
+  const token = await seedHook(rows, "sess-pinned");
+  const oauthBearer = "oauth:opaque-access-token";
+  assert.equal(
+    extractHookBearer(new Request("https://x.test/api/hook/hook-1/message", {
+      headers: { Authorization: `Bearer ${oauthBearer}`, "X-MyAx-Hook-Token": token },
+    })),
+    token,
+  );
+  assert.equal(
+    extractHookBearer(new Request("https://x.test/api/hook/hook-1/message", {
+      headers: { Authorization: `Bearer ${oauthBearer}` },
+    })),
+    null,
+  );
+  const okRes = await build(rows, [], [])("/api/hook/hook-1/message?wait=0", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${oauthBearer}`, "X-MyAx-Hook-Token": token },
+    body: JSON.stringify({ text: "hello" }),
+  });
+  assert.equal(okRes.status, 202);
+  const missingRes = await build(rows, [], [])("/api/hook/hook-1/message?wait=0", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${oauthBearer}` },
+    body: JSON.stringify({ text: "hello" }),
+  });
+  assert.equal(missingRes.status, 401);
+});
+
 test("stream=1 emits SSE events", async () => {
   const rows: Row[] = [];
   const token = await seedHook(rows, "sess-pinned");

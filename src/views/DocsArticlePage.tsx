@@ -34,7 +34,7 @@ export const DocsArticlePage: FC<Props> = (props) => {
     <Layout title={`${props.page.title} · my · ax`} identityEmail={props.identityEmail} buildId={props.buildId} theme={props.theme} appOrigin={props.appOrigin} ownViewport={false} bodyClass="min-h-dvh bg-bg text-fg">
       <main class="mx-auto max-w-3xl px-4 py-10 sm:px-6">
         <nav class="mb-8 flex flex-wrap items-center gap-2 text-sm text-fg-mut">
-          <a class="text-brand hover:underline" href="/docs">Docs</a>
+          <a class="inline-flex min-h-6 items-center text-brand hover:underline" href="/docs">Docs</a>
           <span aria-hidden="true">/</span>
           <span class="text-fg">{props.page.title}</span>
         </nav>
@@ -47,7 +47,7 @@ export const DocsArticlePage: FC<Props> = (props) => {
               class={
                 p.slug === props.page.slug
                   ? "rounded-lg border border-brand/60 bg-brand/10 px-3 py-1.5 text-sm font-medium text-brand"
-                  : "rounded-lg border border-line px-3 py-1.5 text-sm text-fg transition-colors hover:border-brand/60"
+                  : "rounded-lg border border-line bg-bg-alt px-3 py-1.5 text-sm font-medium text-fg hover:border-brand/60"
               }
             >
               {p.title}
@@ -61,7 +61,7 @@ export const DocsArticlePage: FC<Props> = (props) => {
         />
 
         <footer class="mt-12 border-t border-line pt-6">
-          <a class="text-sm text-brand hover:underline" href="/docs">Back to docs</a>
+          <a class="inline-flex min-h-6 items-center text-sm text-brand hover:underline" href="/docs">Back to docs</a>
         </footer>
       </main>
     </Layout>

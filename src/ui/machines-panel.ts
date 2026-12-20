@@ -18,7 +18,6 @@ export function addMachineCommand(origin: string, rawName: string, allowShell: b
   return [
     `[ -d ~/machinectl ] || git clone ${MACHINECTL_REPO} ~/machinectl`,
     `cd ~/machinectl && git pull -q && npm install --silent && npm run build --silent`,
-    `cloudflared access login ${shellQuote(origin)}`,
     `node dist/index.js install-agent --url ${shellQuote(origin)}${nameFlag}${shellFlag}`,
   ].join(" && \\\n  ");
 }

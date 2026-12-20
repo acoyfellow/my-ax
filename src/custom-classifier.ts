@@ -1,4 +1,8 @@
-export type ClassifierEngine = "clef" | "warden";
+export type ClassifierEngine = "clef" | "clef-2" | "clef-omni" | "warden";
+
+export function isClefClassifierEngine(engine: ClassifierEngine): boolean {
+  return engine === "clef" || engine === "clef-2" || engine === "clef-omni";
+}
 export type ClassifierHook = "turn" | "tool" | "both";
 export type ClassifierAction = "shadow" | "ask" | "block" | "route_fast";
 
@@ -110,7 +114,10 @@ export function sanitizeCustomClassifierConfig(raw: unknown): CustomClassifierCo
   const base = defaultCustomClassifierConfig();
   if (!raw || typeof raw !== "object") return base;
   const source = raw as Record<string, unknown>;
-  const engine: ClassifierEngine = source.engine === "warden" ? "warden" : "clef";
+  const engine: ClassifierEngine =
+    source.engine === "warden" || source.engine === "clef-2" || source.engine === "clef-omni"
+      ? source.engine
+      : "clef";
   const hook: ClassifierHook = source.hook === "turn" || source.hook === "tool" || source.hook === "both" ? source.hook : base.hook;
   const action: ClassifierAction =
     source.action === "shadow" || source.action === "ask" || source.action === "block" || source.action === "route_fast"

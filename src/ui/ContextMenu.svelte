@@ -228,9 +228,9 @@
     max-width: 248px;
     padding: 5px;
     border-radius: 10px;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24), 0 2px 8px rgba(0, 0, 0, 0.12);
+    border: 0;
+    background: var(--bg-alt);
+    box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgb(0 0 0 / 0.24), 0 2px 8px rgb(0 0 0 / 0.12);
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -265,7 +265,7 @@
     text-align: left;
     text-decoration: none;
     cursor: pointer;
-    transition: background-color 90ms ease;
+
   }
   .ctx-menu__item:hover,
   .ctx-menu__item:focus-visible,

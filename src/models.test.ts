@@ -22,6 +22,7 @@ describe("model catalog", () => {
   });
   it("keeps Workers AI and AI Gateway rows in the full catalog", () => {
     assert.ok(findModel("@cf/moonshotai/kimi-k2.7-code"));
+    assert.equal(findModel("@cf/deepseek-ai/deepseek-v4.1-flash-1214")?.context, 1_048_576);
     assert.equal(findModel("@cf/zai-org/glm-5.3")?.context, 1_310_720);
     assert.equal(findModel("@cf/zai-org/glm-5.2"), undefined);
     assert.equal(findModel("gpt-5.5"), undefined);
@@ -35,8 +36,52 @@ describe("model catalog", () => {
   });
 
   it("shows gateway rows only when the installation has gateway config", () => {
-    assert.deepEqual(availableModels(minimalEnv).map((m) => m.id), ["@cf/moonshotai/kimi-k2.7-code", "@cf/zai-org/glm-5.3"]);
-    assert.deepEqual(availableModels(gatewayEnv).map((m) => m.id), ["@cf/moonshotai/kimi-k3", "@cf/moonshotai/kimi-k2.7-code", "@cf/zai-org/glm-5.3", "claude-opus-5-5", "claude-opus-5", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon", "claude-opus-4-8", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra"]);
+    assert.deepEqual(availableModels(minimalEnv).map((m) => m.id), [
+      "@cf/moonshotai/kimi-k3.1-pro",
+      "@cf/qwen/qwen3.8-27b",
+      "@cf/thinkingmachines/inkling-2-small",
+      "@cf/google/gemma-4-26b-a4b-it",
+      "@cf/moonshotai/kimi-k2.7-code",
+      "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+      "@cf/zai-org/glm-5.3",
+    ]);
+    assert.deepEqual(availableModels(gatewayEnv).map((m) => m.id), [
+      "gpt-6.3-astra",
+      "gpt-6.2-astra",
+      "gpt-6.2-sol",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "gpt-6-astra",
+      "gpt-6-luna",
+      "gpt-6-sol",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+      "claude-sonnet-5",
+      "claude-fable-5-2",
+      "claude-fable-5-1",
+      "claude-fable-5",
+      "@cf/zai-org/glm-5.3-flash",
+      "@cf/moonshotai/kimi-k3.1-pro",
+      "@cf/moonshotai/kimi-k3",
+      "@cf/qwen/qwen3.8-27b",
+      "@cf/thinkingmachines/inkling-2-small",
+      "@cf/google/gemma-4-26b-a4b-it",
+      "@cf/moonshotai/kimi-k2.7-code",
+      "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+      "@cf/zai-org/glm-5.3",
+      "claude-opus-5-5",
+      "claude-opus-5",
+      "gemini-4-helium",
+      "gemini-4-cobalt-m-eap",
+      "gemini-4-neon",
+      "gemini-4-hydrogen",
+      "gemini-4-argon",
+      "gemini-4-carbon",
+      "claude-opus-4-8",
+      "gpt-5.6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+    ]);
     assert.deepEqual(availableModels(serviceGatewayEnv).map((m) => m.id), availableModels(gatewayEnv).map((m) => m.id));
   });
 

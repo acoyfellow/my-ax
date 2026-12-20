@@ -89,12 +89,12 @@
 </section>
 
 <style>
-  .code-diff { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); }
+  .code-diff { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-alt); color: var(--fg); }
   header { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
   header div { min-width: 0; display: grid; gap: 2px; }
   header strong, header code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   header code { font-size: 11px; opacity: .72; }
-  header span { flex: none; font-size: 11px; font-weight: 700; text-transform: uppercase; opacity: .7; }
+  header span { flex: none; font-size: 12px; font-weight: 500; color: var(--fg-mut); }
   p, details { margin: 12px; }
   pre { max-height: 24rem; overflow: auto; white-space: pre-wrap; }
   .code-diff__host { min-height: 80px; overflow-x: auto; }

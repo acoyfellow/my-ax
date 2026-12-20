@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import type { ActiveToken, Command } from "../commands/registry";
-  import { chooseItem, KIND_LABEL, menuKey, tokenAt, type MenuItem, type MentionOption, type Replacement } from "./slash-menu-state";
+  import { chooseItem, KIND_LABEL, menuKey, tokenAt, type MenuItem, type Replacement } from "./slash-menu-state";
+  import { createMentionLoader } from "./slash-menu-mentions";
 
   type Props = {
     input: HTMLTextAreaElement | undefined;
@@ -17,11 +18,22 @@
   let items = $state<MenuItem[]>([]);
   let index = $state(0);
   let loading = $state(false);
+  let loadError = $state<string | null>(null);
   let dismissedAt = $state<number | null>(null);
   let commandCache: Command[] | null = null;
   let commandsEnabled = true;
-  let mentionTimer: ReturnType<typeof setTimeout> | undefined;
-  let mentionSeq = 0;
+
+  const mentionLoader = createMentionLoader({
+    onStateChange: (next) => {
+      loading = next.loading;
+      loadError = next.error;
+      if (!next.loading) {
+        items = next.mentions.map((mention) => ({ kind: "mention", mention }));
+        index = 0;
+      }
+    },
+  });
+  onDestroy(() => mentionLoader.dispose());
 
   const open = $derived(token !== null && dismissedAt !== token.start);
 
@@ -47,8 +59,8 @@
 
   async function refreshItems(current: ActiveToken) {
     if (current.kind === "slash") {
-      clearTimeout(mentionTimer);
-      mentionSeq += 1;
+      mentionLoader.cancel();
+      loadError = null;
       loading = commandCache === null;
       const all = await loadCommands().catch(() => []);
       if (!sameToken(token, current)) return;
@@ -58,20 +70,7 @@
       index = 0;
       return;
     }
-    clearTimeout(mentionTimer);
-    const seq = ++mentionSeq;
-    mentionTimer = setTimeout(async () => {
-      loading = true;
-      const params = new URLSearchParams({ q: current.query });
-      if (sessionId) params.set("sessionId", sessionId);
-      const response = await fetch(`/api/mentions?${params}`, { credentials: "include" }).catch(() => null);
-      const body = await response?.json().catch(() => null);
-      if (seq !== mentionSeq) return;
-      loading = false;
-      const mentions: MentionOption[] = Array.isArray(body?.result?.mentions) ? body.result.mentions : [];
-      items = mentions.map((mention) => ({ kind: "mention", mention }));
-      index = 0;
-    }, 120);
+    mentionLoader.request(current.query, sessionId);
   }
 
   $effect(() => {
@@ -87,9 +86,9 @@
 
   function syncToken(next: ActiveToken | null) {
     if (!next) {
-      clearTimeout(mentionTimer);
-      mentionSeq += 1;
+      mentionLoader.cancel();
       loading = false;
+      loadError = null;
       if (token !== null) token = null;
       if (dismissedAt !== null) dismissedAt = null;
       if (items.length) items = [];
@@ -125,7 +124,12 @@
     if (!result.handled) return false;
     event.preventDefault();
     index = result.index;
-    if (result.close) dismissedAt = token.start;
+    if (result.close) {
+      dismissedAt = token.start;
+      mentionLoader.cancel();
+      loading = false;
+      loadError = null;
+    }
     if (result.choose && items[index]) choose(items[index]);
     return true;
   }
@@ -147,6 +151,8 @@
   <div class="slash-menu" role="listbox" aria-label={token?.kind === "slash" ? "Commands" : "Mentions"} data-testid="slash-menu" data-kind={token?.kind}>
     {#if loading && items.length === 0}
       <div class="slash-menu__empty">Loading…</div>
+    {:else if loadError && items.length === 0}
+      <div class="slash-menu__empty" data-mention-error="1">{loadError}</div>
     {:else if items.length === 0}
       <div class="slash-menu__empty">{token?.kind === "slash" ? "No matching command" : "No matching file, chat or skill"}</div>
     {:else}
@@ -183,10 +189,10 @@
     box-sizing: border-box;
     max-width: 100%;
     z-index: 20;
-    border: 1px solid var(--color-line, rgba(127, 127, 127, 0.25));
+    border: 0;
     border-radius: 10px;
-    background: var(--color-surface, var(--color-bg, #fff));
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+    background: var(--color-bg-alt, var(--color-bg));
+    box-shadow: 0 0 0 1px var(--color-line), 0 8px 28px rgb(0 0 0 / 0.18);
     padding: 4px;
   }
   .slash-menu__item {
@@ -213,7 +219,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
     font-weight: 600;
   }
   .slash-menu__detail {
@@ -223,10 +229,9 @@
     opacity: 0.7;
   }
   .slash-menu__badge {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    opacity: 0.55;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--color-fg-mut);
   }
   .slash-menu__empty,
   .slash-menu__hint {

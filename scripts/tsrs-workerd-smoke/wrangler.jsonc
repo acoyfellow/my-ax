@@ -1,0 +1,10 @@
+// Local-only workerd smoke for the tsrs preflight Worker Loader engine.
+// Never deployed. Run: npm run build:vendor && npm run smoke:tsrs-workerd
+{
+  "name": "tsrs-preflight-smoke",
+  "main": "worker.ts",
+  "compatibility_date": "2026-04-21",
+  "compatibility_flags": ["nodejs_compat"],
+  "worker_loaders": [{ "binding": "LOADER" }],
+  "assets": { "directory": "../../public", "binding": "ASSETS", "run_worker_first": true }
+}

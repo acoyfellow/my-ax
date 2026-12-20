@@ -104,8 +104,8 @@ export async function popOutCanvasCard(
       const pip = await win.documentPictureInPicture.requestWindow({ width: 640, height: 480 });
       const doc = pip.document;
       doc.title = card.title;
-      doc.documentElement.style.cssText = "height:100%;margin:0;background:#0a0a0a;";
-      doc.body.style.cssText = "height:100%;margin:0;overflow:hidden;display:flex;flex-direction:column;background:#0a0a0a;";
+      doc.documentElement.style.cssText = "height:100%;margin:0;background:#151514;";
+      doc.body.style.cssText = "height:100%;margin:0;overflow:hidden;display:flex;flex-direction:column;background:#151514;";
       const iframe = doc.createElement("iframe");
       iframe.src = target.src;
       iframe.title = card.title;

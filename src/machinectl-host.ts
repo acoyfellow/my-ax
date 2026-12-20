@@ -10,6 +10,10 @@ import { callOpId } from "./rpc/op-id";
 import { DurableObject } from "cloudflare:workers";
 import { laptopBusyResult } from "./machinectl-output";
 import { announceMachinesChanged } from "./machines-live";
+import { buildMachineOfflineEvent, parseLaptopEventFrame, planMachineHelloEvent } from "./machine-events";
+import { emitOwnerMcpEventInWorker } from "./mcp-events-delivery";
+import type { NormalizedMcpEvent } from "./mcp-events";
+import type { Env } from "./types";
 import type { UserAgent } from "./user-agent";
 
 interface PublishedTool {
@@ -20,12 +24,13 @@ interface PublishedTool {
 
 type LaptopFrame =
   | { type: "hello"; machineName: string; tools: PublishedTool[] }
+  | { type: "event"; eventType: string; payload?: Record<string, unknown> }
   | { type: "result"; id: string; ok: true; content: string; metrics?: { toolExecMs?: number; resultBytes?: number } }
   | { type: "result"; id: string; ok: false; error: string; metrics?: { toolExecMs?: number; resultBytes?: number } }
   | { type: "ping" }
   | { type: "pong" };
 
-type HostEnv = { AUDIT_KV?: KVNamespace; USER_AGENT?: DurableObjectNamespace<UserAgent> };
+type HostEnv = Partial<Env> & { AUDIT_KV?: KVNamespace; USER_AGENT?: DurableObjectNamespace<UserAgent> };
 type SocketAttachment = { connectedAt: number; generation: string };
 type PendingCall = {
   resolve: (result: ToolResult) => void;
@@ -232,10 +237,26 @@ export class MachineHost extends DurableObject<HostEnv> {
         ws.close(1008, "invalid tool catalog");
         return;
       }
+      const prevTools = this.cachedTools ?? await this.ctx.storage.get<PublishedTool[]>(TOOLS_KEY);
       if (!await laptopAnnounced(this.ctx.storage, attachment?.generation, frame.machineName, frame.tools)) return;
       this.cachedMachineName = frame.machineName;
       this.cachedTools = frame.tools;
+      const event = planMachineHelloEvent(prevTools, frame.machineName, frame.tools);
       this.ctx.waitUntil(this.announce());
+      if (event) {
+        this.ctx.waitUntil(this.emitMachineEvent(event));
+      }
+      return;
+    }
+    if (frame.type === "event") {
+      const event = parseLaptopEventFrame(frame, await this.machineName());
+      if (!event) {
+        console.warn("machinectl_event_dropped", {
+          eventType: typeof frame.eventType === "string" ? frame.eventType.slice(0, 80) : null,
+        });
+        return;
+      }
+      this.ctx.waitUntil(this.emitMachineEvent(event));
       return;
     }
     if (frame.type === "ping") {
@@ -255,13 +276,14 @@ export class MachineHost extends DurableObject<HostEnv> {
 
   private async clearActiveSocket(ws: WebSocket, error: string): Promise<void> {
     const attachment = ws.deserializeAttachment() as SocketAttachment | null;
-    const owner = await this.machineUser();
+    const [owner, machineName] = await Promise.all([this.machineUser(), this.machineName()]);
     if (await laptopDisconnected(this.ctx.storage, attachment?.generation)) {
       this.cachedTools = undefined;
       this.cachedMachineName = undefined;
       this.cachedMachineUser = undefined;
       this.rejectPending(error);
       this.ctx.waitUntil(announceMachinesChanged(this.env, owner));
+      this.ctx.waitUntil(this.emitMachineEventForOwner(owner, buildMachineOfflineEvent(machineName, error)));
     }
   }
 
@@ -275,6 +297,22 @@ export class MachineHost extends DurableObject<HostEnv> {
 
   private async announce(): Promise<void> {
     await announceMachinesChanged(this.env, await this.machineUser());
+  }
+
+  private async emitMachineEvent(event: NormalizedMcpEvent): Promise<void> {
+    await this.emitMachineEventForOwner(await this.machineUser(), event);
+  }
+
+  private async emitMachineEventForOwner(ownerEmail: string, event: NormalizedMcpEvent): Promise<void> {
+    try {
+      await emitOwnerMcpEventInWorker(this.env, ownerEmail, event);
+    } catch (error) {
+      console.warn("machinectl_mcp_event_failed", {
+        ownerEmail,
+        eventType: event.eventType,
+        err: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   private rejectPending(error: string) {

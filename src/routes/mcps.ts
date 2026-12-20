@@ -8,9 +8,31 @@
 import { Effect } from "effect";
 import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
+import { validateBlankBoardPassport, validateSporeCrewPassport } from "../builder-loop";
+import type { Connector } from "../connectors";
 import { oauthStoreFor } from "../oauth-store";
+import { isValidEd25519PrivateJwk } from "../pi-engine/crew-signer";
 import { probeMcp } from "../mcp-probe";
+import { safePublicHttpUrl } from "../public-url";
 import type { ApiResponse } from "../types";
+
+type AddMcpBody = {
+  url?: string;
+  id?: string;
+  displayName?: string;
+  bearerToken?: string;
+  scheme?: "blank-key" | "spore-crew" | "bearer";
+  box?: string;
+  agentId?: string;
+  signingKeyJwk?: JsonWebKey;
+};
+
+function slugifyPassportId(rawId: string | undefined, url: string, scheme: string): string {
+  const candidate = (rawId ?? "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+  if (candidate) return candidate;
+  const host = new URL(url).hostname.replace(/^mcp\./, "").split(".")[0] ?? scheme;
+  return `${host}-${scheme}`.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").slice(0, 48) || "passport";
+}
 
 export function registerMcpsCrudRoutes(app: Hono<AppEnv>) {
   // POST /api/mcps/probe — read-only probe. Figures out OAuth metadata
@@ -99,9 +121,9 @@ export function registerMcpsCrudRoutes(app: Hono<AppEnv>) {
   // re-probes (rather than trusting a Connector record from the client)
   // to keep auth metadata fresh + tamper-proof.
   app.post("/api/mcps", async (c) => {
-    let body: { url?: string };
+    let body: AddMcpBody;
     try {
-      body = await c.req.json<{ url?: string }>();
+      body = await c.req.json<AddMcpBody>();
     } catch {
       return c.json<ApiResponse>(
         {
@@ -123,6 +145,89 @@ export function registerMcpsCrudRoutes(app: Hono<AppEnv>) {
         },
         400,
       );
+    }
+    if (typeof body.bearerToken === "string" && body.bearerToken.trim().length > 0) {
+      const token = body.bearerToken.trim();
+      const scheme = body.scheme ?? (token.startsWith("blk.") ? "blank-key" : token.startsWith("spk_") ? "spore-crew" : "bearer");
+      const safeUrl = safePublicHttpUrl(body.url, { httpsOnly: true });
+      if (!safeUrl) {
+        return c.json<ApiResponse>(
+          { ok: false, command: c.req.path, error: { message: "Passport MCP URL must be a public https URL", code: "BAD_REQUEST" }, next_actions: [] },
+          400,
+        );
+      }
+      let box: string | undefined;
+      let agentId: string | undefined;
+      try {
+        if (scheme === "blank-key") {
+          validateBlankBoardPassport({ url: safeUrl.toString(), key: token });
+        } else if (scheme === "spore-crew") {
+          if (!body.signingKeyJwk) {
+            throw new Error("Spore crew passport requires signingKeyJwk (Ed25519 private key JWK)");
+          }
+          const validated = validateSporeCrewPassport({
+            url: safeUrl.toString(),
+            token,
+            agentId: body.agentId ?? "",
+            box: body.box ?? "",
+            privateKeyJwk: body.signingKeyJwk,
+          });
+          box = validated.box;
+          agentId = validated.agentId;
+        } else if (body.signingKeyJwk && !isValidEd25519PrivateJwk(body.signingKeyJwk)) {
+          throw new Error("signingKeyJwk must be a valid Ed25519 private key JWK");
+        }
+      } catch (err) {
+        return c.json<ApiResponse>(
+          { ok: false, command: c.req.path, error: { message: err instanceof Error ? err.message : String(err), code: "BAD_REQUEST" }, next_actions: [] },
+          400,
+        );
+      }
+      const connector: Connector = {
+        id: slugifyPassportId(body.id, safeUrl.toString(), scheme),
+        upstream: safeUrl.toString(),
+        description: body.displayName?.trim() || `Scoped ${scheme} MCP`,
+        auth: { kind: "bearer", scheme, ...(box ? { box } : {}), ...(agentId ? { agentId } : {}) },
+        shape: "mcp",
+        displayName: body.displayName?.trim() || undefined,
+      };
+      const store = oauthStoreFor(c);
+      const email = c.get("identity").email;
+      try {
+        const persisted = await store.addUserMcp(email, connector);
+        const imported = await store.importToken(email, persisted.id, {
+          accessToken: token,
+          expiresIn: 0,
+          tokenType: "Bearer",
+          scope: scheme,
+        });
+        if (!imported.ok) {
+          await store.removeUserMcp(email, persisted.id).catch(() => undefined);
+          return c.json<ApiResponse>(
+            { ok: false, command: c.req.path, error: { message: imported.error, code: "TOKEN_STORE_FAILED" }, next_actions: [] },
+            400,
+          );
+        }
+        if (body.signingKeyJwk && isValidEd25519PrivateJwk(body.signingKeyJwk)) {
+          await store.setSigningKey(email, persisted.id, {
+            agentId: (agentId ?? body.agentId ?? persisted.id).trim(),
+            privateKeyJwk: body.signingKeyJwk,
+            ...(box ? { box } : {}),
+            createdAt: Date.now(),
+          });
+        }
+        return c.json<ApiResponse>({
+          ok: true,
+          command: c.req.path,
+          result: { connector: persisted, authorized: true, hasSigningKey: Boolean(body.signingKeyJwk) },
+          next_actions: [],
+        });
+      } catch (err) {
+        return c.json<ApiResponse>(
+          { ok: false, command: c.req.path, error: { message: String((err as Error).message), code: "CONFLICT" }, next_actions: [] },
+          409,
+        );
+      }
     }
     const probe = await Effect.runPromise(probeMcp(body.url));
     if (!probe.ok) {

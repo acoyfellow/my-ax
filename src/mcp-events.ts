@@ -102,6 +102,95 @@ export function matchesMcpEventFilter(eventTypes: readonly string[], incomingTyp
   return false;
 }
 
+export function matchesMcpEventSource(sourceServer: string | null | undefined, incomingSource: string | null | undefined): boolean {
+  const filter = sourceServer?.trim().toLowerCase() ?? "";
+  if (!filter || filter === "*") return true;
+  const incoming = incomingSource?.trim().toLowerCase() ?? "";
+  return incoming === filter;
+}
+
+export interface McpEventDeliveryResult {
+  subId: string;
+  targetSessionId: string;
+  targetMissionId: string | null;
+  missionWoken: boolean;
+  eventCount: number;
+}
+
+export interface McpEventDeliveryAdapters {
+  deliverToSession: (sub: McpEventSubscription, wakeText: string, clientMsgId: string) => Promise<void>;
+  wakeMission?: (missionId: string, ownerEmail: string) => Promise<boolean>;
+}
+
+export async function deliverMcpEventToSubscription(params: {
+  kv: KVNamespace;
+  sub: McpEventSubscription;
+  event: NormalizedMcpEvent;
+  deliverToSession: McpEventDeliveryAdapters["deliverToSession"];
+  wakeMission?: McpEventDeliveryAdapters["wakeMission"];
+}): Promise<McpEventDeliveryResult> {
+  const updated = await touchMcpEventSubscription(params.kv, params.sub);
+  const wakeText = formatMcpEventWakeMessage(updated, params.event);
+  await params.deliverToSession(updated, wakeText, `mcp-event:${updated.id}:${params.event.eventId}`);
+
+  let missionWoken = false;
+  if (updated.targetMissionId && params.wakeMission) {
+    try {
+      missionWoken = await params.wakeMission(updated.targetMissionId, updated.ownerEmail);
+    } catch {
+      missionWoken = false;
+    }
+  }
+
+  return {
+    subId: updated.id,
+    targetSessionId: updated.targetSessionId,
+    targetMissionId: updated.targetMissionId,
+    missionWoken,
+    eventCount: updated.eventCount,
+  };
+}
+
+export async function dispatchOwnerMcpEvent(params: {
+  kv: KVNamespace;
+  ownerEmail: string;
+  event: NormalizedMcpEvent;
+  deliverToSession: McpEventDeliveryAdapters["deliverToSession"];
+  wakeMission?: McpEventDeliveryAdapters["wakeMission"];
+  onError?: (sub: McpEventSubscription, error: unknown) => void;
+}): Promise<{ matched: number; delivered: number; results: McpEventDeliveryResult[] }> {
+  const owner = params.ownerEmail.trim().toLowerCase();
+  if (!owner || owner === "unknown") {
+    return { matched: 0, delivered: 0, results: [] };
+  }
+  const subscriptions = await listMcpEventSubscriptions(params.kv, owner);
+  const matching = subscriptions.filter(
+    (sub) =>
+      matchesMcpEventFilter(sub.eventTypes, params.event.eventType) &&
+      matchesMcpEventSource(sub.sourceServer, params.event.source),
+  );
+  if (matching.length === 0) {
+    return { matched: 0, delivered: 0, results: [] };
+  }
+
+  const results: McpEventDeliveryResult[] = [];
+  for (const sub of matching) {
+    try {
+      const delivered = await deliverMcpEventToSubscription({
+        kv: params.kv,
+        sub,
+        event: params.event,
+        deliverToSession: params.deliverToSession,
+        wakeMission: params.wakeMission,
+      });
+      results.push(delivered);
+    } catch (error) {
+      params.onError?.(sub, error);
+    }
+  }
+  return { matched: matching.length, delivered: results.length, results };
+}
+
 export function normalizeIncomingMcpEvent(rawBody: string): { ok: true; event: NormalizedMcpEvent } | { ok: false; error: string } {
   if (new TextEncoder().encode(rawBody).byteLength > MAX_EVENT_BODY_BYTES) {
     return { ok: false, error: "Event payload exceeds 64 KB limit." };

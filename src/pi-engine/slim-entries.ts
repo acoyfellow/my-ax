@@ -132,7 +132,8 @@ export function slimEntry<T extends SlimmableEntry>(entry: T): T & { clipped?: t
     clipped ||= result.clipped;
     return result.message;
   });
-  const slim = { id: entry.id, kind: entry.kind, model } as T;
+  const voiceId=(entry.data as {voiceId?:unknown}|undefined)?.voiceId;
+  const slim = { id: entry.id, kind: entry.kind, model, ...(entry.kind==='voice.user' && typeof voiceId==='string' && /^voice-[a-f0-9-]{36}$/.test(voiceId) ? {data:{voiceId}} : {}) } as T;
   return clipped ? { ...slim, clipped: true } : slim;
 }
 

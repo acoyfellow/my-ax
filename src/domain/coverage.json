@@ -1,6 +1,11 @@
 {
   "note": "Every D1 table my.ax writes. aggregate = the Domain aggregate that owns its state changes. kind: lifecycle (has a status or state), record (CRUD with no lifecycle), log (append-only), cache (derived, safe to drop). A lifecycle or record table without an aggregate is a coverage gap.",
   "tables": {
+    "spore_triage": {
+      "kind": "lifecycle",
+      "aggregate": "Session",
+      "state": ["state"]
+    },
     "sessions": {
       "kind": "lifecycle",
       "aggregate": "Session",
@@ -276,6 +281,23 @@
       "aggregate": null,
       "owner": "src/missions.ts",
       "state": []
+    },
+    "chat_policies": {
+      "kind": "workspace",
+      "aggregate": null,
+      "owner": "src/chat-policy.ts",
+      "state": [
+        "mode",
+        "child_model",
+        "child_reasoning",
+        "title_locked",
+        "mission_id",
+        "scope_json",
+        "open_request_id",
+        "noticed_request_id",
+        "needs_json",
+        "updated_at"
+      ]
     }
   },
   "durableObjects": {

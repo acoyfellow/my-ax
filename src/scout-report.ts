@@ -91,7 +91,10 @@ export function buildScoutAttentionPayloads(report: ParsedScoutReport): ScoutAtt
   return report.findings
     .filter((f) => f.severity === "high")
     .map((finding) => {
-      const fingerprint = shortFnv(`${finding.id}|${finding.detail.slice(0, 120)}`);
+      const detailKey = finding.id === "no_storage_write_storm"
+        ? finding.detail.split("last key: ").pop()?.split(":")[0].slice(0, 48)
+        : finding.detail.slice(0, 120);
+      const fingerprint = shortFnv(`${finding.id}|${detailKey}`);
       return {
         title: `Scout caught ${finding.id}`,
         body: `${finding.detail} (v:${versionTag}${report.stateHash ? ` · #${report.stateHash}` : ""})`,

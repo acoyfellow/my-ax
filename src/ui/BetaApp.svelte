@@ -8,6 +8,7 @@
   // Served at /beta (additive, behind the same Access). Prod / is untouched.
   //
   import { onMount, tick, type Component } from "svelte";
+  import { fetchJsonShared } from "./session-list-cache";
   import AppShell from "./AppShell.svelte";
   import Chat from "./Chat.svelte";
   import Sessions from "./Sessions.svelte";
@@ -162,6 +163,12 @@
     };
     window.addEventListener("my-ax:settings-open", onSettingsTrigger);
     window.addEventListener("my-ax:settings-toggle", onSettingsTrigger);
+    if (new URLSearchParams(window.location.search).get("action") === "settings") {
+      void fetchJsonShared("/api", { ttlMs: 3000 });
+      void fetchJsonShared("/api/mcps", { ttlMs: 3000 });
+      void fetchJsonShared("/api/cost-summary", { ttlMs: 3000 });
+      void ensureSettingsLoaded(new Event("my-ax:settings-open"));
+    }
     window.addEventListener("my-ax:skills-open", onSettingsTrigger);
     window.addEventListener("keydown", onSettingsShortcut);
     window.addEventListener("my-ax:artifacts-toggle", onArtifactTrigger);
@@ -206,9 +213,9 @@
   </div>
 {/if}
 
-<div class="h-full flex flex-col sessions-content-motion" style="padding-right: var(--artifacts-dock-width, 0px)">
+<div class="h-full min-w-0 flex flex-col sessions-content-motion" style="padding-right: var(--artifacts-dock-width, 0px)">
   <AppShell {identityEmail} />
-  <div class="flex-1 min-h-0 flex flex-col" class:sessions-content-motion={true} style="padding-left: var(--sessions-dock-width, 0px); padding-right: calc(var(--attention-dock-width, 0px) + var(--inspector-dock-width, 0px))">
+  <div class="flex-1 min-w-0 min-h-0 flex flex-col" class:sessions-content-motion={true} style="padding-left: min(100%, var(--sessions-dock-width, 0px)); padding-right: clamp(0px, calc(var(--attention-dock-width, 0px) + var(--inspector-dock-width, 0px)), 100% - var(--sessions-dock-width, 0px))">
     <Chat />
   </div>
 </div>

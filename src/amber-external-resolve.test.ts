@@ -127,10 +127,18 @@ function spockStatus(status: MissionStatus): string {
 }
 
 function spockState(m: MissionView) {
+  const hasStarted =
+    m.ticksUsed > 0 ||
+    m.status === "running" ||
+    m.status === "waiting_decision" ||
+    m.status === "verifying" ||
+    m.status === "done";
   return {
     status: spockStatus(m.status),
     contract_locked: Boolean(m.contractLocked),
+    has_started: hasStarted,
     ticks_used: m.ticksUsed,
+    spent_units: Math.round(m.spentUsd * 100),
     alarm_active: Boolean(m.scheduleId || m.nextTickAt),
     decision_linked: m.status === "waiting_decision" || Boolean(m.lastDecisionId),
     proof_verified: m.status === "done",

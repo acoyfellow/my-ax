@@ -132,11 +132,14 @@
 
   {#if adding}
     <div class="rounded-lg border border-brand/40 bg-bg p-3 space-y-2" data-add-steps>
-      <p class="text-xs text-fg">On the machine you want to add, open Terminal and run this. It asks you to sign in, then the machine shows up below for you to approve.</p>
+      <p class="text-xs text-fg">On the machine you want to add, open Terminal (or SSH) and run this. Approve the sign-in code in your browser, then approve the machine below.</p>
       <label class="block text-[11px] text-fg-mut">Name
         <input bind:value={newName} placeholder="work-laptop" class="mt-1 w-full rounded-md border border-line bg-bg-alt px-2 py-1 text-xs text-fg" />
       </label>
-      <label class="flex items-center gap-2 text-[11px] text-fg-mut"><input type="checkbox" bind:checked={allowShell} /> Also let the agent run terminal commands in the home folder</label>
+      <label class="flex min-h-[36px] items-center justify-between gap-3 text-xs text-fg-mut cursor-pointer">
+        <span>Also let the agent run terminal commands in the home folder</span>
+        <input type="checkbox" role="switch" class="machine-switch" bind:checked={allowShell} />
+      </label>
       <pre class="whitespace-pre-wrap break-all rounded-md border border-line bg-bg-alt p-2 font-mono text-[11px] text-fg" data-add-command>{command}</pre>
       <button type="button" onclick={copyCommand} class="job-action-button hover:border-brand/60">{copied ? "Copied" : "Copy"}</button>
     </div>

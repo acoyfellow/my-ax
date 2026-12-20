@@ -8,7 +8,7 @@ import { PI_ENGINE_MODEL_CHOICES } from "./pi-engine/gateway-models";
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("defaults inherit everything", () => {
-  assert.deepEqual(defaultAgentSettings(), { model: null, reasoning: null, layers: null, instructions: null, showMetrics: false, context: { autoCompact: null, compactAtTokens: null, keepRecentTokens: null, preserveFirstMessage: null, compactionNotes: null }, classifier: defaultCustomClassifierConfig() });
+  assert.deepEqual(defaultAgentSettings(), { model: null, reasoning: null, persistentReasoning: false, layers: null, instructions: null, showMetrics: false, context: { autoCompact: null, compactAtTokens: null, keepRecentTokens: null, preserveFirstMessage: null, compactionNotes: null }, classifier: defaultCustomClassifierConfig() });
 });
 
 test("sanitize drops invalid values and keeps valid ones", () => {
@@ -69,7 +69,8 @@ test("modal is wired into Sessions and Chat", () => {
   assert.match(modal, /Reset all to defaults/);
   assert.match(read("./ui/Sessions.svelte"), /Agent settings…/);
   const chat = read("./ui/Chat.svelte");
-  assert.match(chat, /<AgentSettingsModal \/>/);
+  assert.match(chat, /<AgentSettingsModal \{compareReplies\} \/>/);
+  assert.ok(modal.includes("compareReplies?.(sessionId)"));
   assert.match(chat, /model: modelState\.current \}\)\);/);
 });
 

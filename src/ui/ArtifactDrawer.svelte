@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SessionSignalDot from "./SessionSignal.svelte";
   import { onMount } from "svelte";
   import { sessionState } from "@my-ax/store";
   import Terminal from "./Terminal.svelte";
@@ -43,6 +44,12 @@
     type BentoResizeState,
   } from "../fsm/bento-resize";
   import { computeCanvasCardLayout } from "./canvas-card-layout";
+  import {
+    extractMissionIdFromCard,
+    missionBoardCardIds,
+    missionStatusPresentation,
+    type MissionStatusPresentation,
+  } from "./mission-card-status";
 
   interface ComputerOption {
     computer_id: string;
@@ -87,18 +94,32 @@
   let personalApps = $state<Array<{ slug: string; title: string; description: string; liveUrl: string; pwaUrl: string }>>([]);
   let personalAppsLoaded = false;
   let missions = $state<Array<{ id: string; title: string; status: string; ticksUsed: number; maxTicks: number; boardUrl: string }>>([]);
-  let missionsLoaded = false;
+  let missionsInFlight: Promise<void> | null = null;
+  const missionCardIdsKey = $derived(missionBoardCardIds(cards).sort().join(","));
+  const missionStatusById = $derived(new Map(missions.map((item) => [item.id, item.status])));
+
+  function missionPresentationForCard(card: CanvasCard): MissionStatusPresentation | null {
+    const missionId = extractMissionIdFromCard(card);
+    if (!missionId) return null;
+    return missionStatusPresentation(missionStatusById.get(missionId));
+  }
 
   async function loadMissions() {
-    try {
-      const res = await fetch("/api/missions", { headers: { accept: "application/json" } });
-      if (!res.ok) return;
-      const body = (await res.json()) as { result?: { missions?: typeof missions } };
-      if (Array.isArray(body?.result?.missions)) {
-        missions = body.result.missions;
-        missionsLoaded = true;
+    if (missionsInFlight) return missionsInFlight;
+    const req = (async () => {
+      try {
+        const res = await fetch("/api/missions", { headers: { accept: "application/json" } });
+        if (!res.ok) return;
+        const body = (await res.json()) as { result?: { missions?: typeof missions } };
+        if (Array.isArray(body?.result?.missions)) {
+          missions = body.result.missions;
+        }
+      } catch {} finally {
+        if (missionsInFlight === req) missionsInFlight = null;
       }
-    } catch {}
+    })();
+    missionsInFlight = req;
+    return req;
   }
 
   function addMissionCard(item: { id: string; title: string; boardUrl: string }) {
@@ -194,7 +215,9 @@
 
   function persistPanelLayout() {
     try {
-      localStorage.setItem(ARTIFACT_PANEL_LAYOUT_KEY, JSON.stringify({ open, width, maximized }));
+      const serialized = JSON.stringify({ open, width, maximized });
+      if (localStorage.getItem(ARTIFACT_PANEL_LAYOUT_KEY) === serialized) return;
+      localStorage.setItem(ARTIFACT_PANEL_LAYOUT_KEY, serialized);
     } catch {}
   }
 
@@ -756,12 +779,17 @@
     if (addMenuOpen) {
       picker = null;
       if (!personalAppsLoaded) void loadPersonalApps();
-      if (!missionsLoaded) void loadMissions();
+      void loadMissions();
     }
   }
 
   $effect(() => {
     void loadSessionCanvas(activeSessionId);
+  });
+
+  $effect(() => {
+    if (!open || !missionCardIdsKey) return;
+    void loadMissions();
   });
 
   $effect(() => {
@@ -806,6 +834,9 @@
         open = false;
         persistPanelLayout();
       }
+      if (open && missionBoardCardIds(cards).length > 0) {
+        void loadMissions();
+      }
     });
     const onKeydown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ".") {
@@ -839,6 +870,23 @@
     };
   });
 </script>
+
+{#snippet missionStatusIcon(vis: MissionStatusPresentation)}
+  {#if vis.iconKind === "pause"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>
+  {:else if vis.iconKind === "check"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+  {:else if vis.iconKind === "stop"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+  {:else if vis.iconKind === "alert"}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+  {:else}
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+  {/if}
+  {#if vis.dot}
+    <span class="artifact-card__status-dot" data-pulse={vis.pulse ? "1" : "0"} aria-hidden="true"></span>
+  {/if}
+{/snippet}
 
 {#snippet kindIcon(kind: CanvasCardKind)}
   {#if kind === "terminal"}
@@ -1103,7 +1151,7 @@
                 <span class="artifact-add-menu__icon">{@render kindIcon("app")}</span>
                 <span class="artifact-add-menu__copy">
                   <strong>{msn.title}</strong>
-                  <span>{msn.status} · {msn.ticksUsed}/{msn.maxTicks} ticks</span>
+                  <span class="flex items-center gap-2">{#if msn.status === "running"}<SessionSignalDot signal="mission" />{/if}{msn.status} · {msn.ticksUsed}/{msn.maxTicks} ticks</span>
                 </span>
               </button>
             {/each}
@@ -1266,29 +1314,48 @@
           {@const isResizingThis = cardResize.phase === "dragging" && cardResize.sessionId === card.id}
           {@const liveHeightPx = cardHeightDrag && cardHeightDrag.cardId === card.id ? cardHeightDrag.currentHeightPx : undefined}
           {@const layout = computeCanvasCardLayout(card, boardCols, size, liveHeightPx)}
+          {@const missionVis = missionPresentationForCard(card)}
           <li
             class="artifact-card"
             data-card-id={card.id}
             data-card-kind={card.kind}
+            data-mission-status={missionVis?.status}
             data-collapsed={card.collapsed ? "1" : "0"}
             data-resizing={isResizingThis ? "1" : "0"}
             data-dragging={dragId === card.id ? "1" : "0"}
             data-drag-over={dragOverId === card.id && dragId !== card.id ? "1" : "0"}
             data-bento-size={formatBentoSpec(size)}
             style={layout.style}
-            draggable={cardResize.phase !== "dragging"}
-            ondragstart={(e) => onCardDragStart(e, card)}
             ondragover={(e) => onCardDragOver(e, card)}
             ondrop={(e) => onCardDrop(e, card)}
             ondragend={onCardDragEnd}
           >
-            <header class="artifact-card__head">
+            <header
+              class="artifact-card__head"
+              draggable={cardResize.phase !== "dragging"}
+              ondragstart={(e) => onCardDragStart(e, card)}
+            >
               <span class="artifact-card__grip" title="Drag to reorder" aria-hidden="true">
                 <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="4" r="1.2"/><circle cx="11" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="11" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="11" cy="12" r="1.2"/></svg>
               </span>
-              <span class="artifact-card__icon">{@render kindIcon(card.kind)}</span>
+              {#if missionVis}
+                <span
+                  class="artifact-card__icon artifact-card__icon--mission"
+                  data-mission-tone={missionVis.tone}
+                  data-mission-status={missionVis.status}
+                  role="img"
+                  title={missionVis.ariaLabel}
+                  aria-label={missionVis.ariaLabel}
+                >{@render missionStatusIcon(missionVis)}</span>
+              {:else}
+                <span class="artifact-card__icon">{@render kindIcon(card.kind)}</span>
+              {/if}
               <span class="artifact-card__name" title={card.title}>{card.title}</span>
-              <span class="artifact-card__kind">{card.kind}</span>
+              {#if missionVis}
+                <span class="artifact-card__kind artifact-card__kind--mission" data-mission-tone={missionVis.tone} title={missionVis.ariaLabel}>{missionVis.pillLabel}</span>
+              {:else}
+                <span class="artifact-card__kind">{card.kind}</span>
+              {/if}
               <div class="artifact-card__actions">
                 {#if card.kind === "widget" && card.artifactId}
                   <button
@@ -1421,11 +1488,27 @@
 </aside>
 
 {#if fullscreenCard}
+  {@const fsMissionVis = missionPresentationForCard(fullscreenCard)}
   <div class="artifact-fullscreen" role="dialog" aria-modal="true" aria-label={fullscreenCard.title}>
     <header class="artifact-fullscreen__head">
-      <span class="artifact-card__icon">{@render kindIcon(fullscreenCard.kind)}</span>
-      <strong>{fullscreenCard.title}</strong>
-      <span class="artifact-card__kind">{fullscreenCard.kind}</span>
+      {#if fsMissionVis}
+        <span
+          class="artifact-card__icon artifact-card__icon--mission"
+          data-mission-tone={fsMissionVis.tone}
+          data-mission-status={fsMissionVis.status}
+          role="img"
+          title={fsMissionVis.ariaLabel}
+          aria-label={fsMissionVis.ariaLabel}
+        >{@render missionStatusIcon(fsMissionVis)}</span>
+      {:else}
+        <span class="artifact-card__icon">{@render kindIcon(fullscreenCard.kind)}</span>
+      {/if}
+      <strong title={fullscreenCard.title}>{fullscreenCard.title}</strong>
+      {#if fsMissionVis}
+        <span class="artifact-card__kind artifact-card__kind--mission" data-mission-tone={fsMissionVis.tone} title={fsMissionVis.ariaLabel}>{fsMissionVis.pillLabel}</span>
+      {:else}
+        <span class="artifact-card__kind">{fullscreenCard.kind}</span>
+      {/if}
       <button type="button" class="artifact-add-btn" onclick={() => { fullscreenCardId = null; }}>
         Close (Esc)
       </button>
@@ -1540,6 +1623,9 @@
     left: 0;
     z-index: 20;
     width: 224px;
+    max-height: calc(100dvh - 72px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 4px;
     border-radius: 10px;
     border: 1px solid var(--line);
@@ -1756,11 +1842,9 @@
     color: var(--fg);
     text-align: left;
     cursor: pointer;
-    transition: border-color 140ms ease, transform 140ms ease;
   }
   .canvas-starter:hover:not(:disabled) {
     border-color: var(--fg-mut);
-    transform: translateY(-1px);
   }
   .canvas-starter:disabled {
     opacity: 0.45;
@@ -1840,7 +1924,9 @@
     border-bottom: 1px solid var(--line);
     background: var(--bg-alt);
     flex: none;
+    min-width: 0;
     min-height: 34px;
+    overflow: hidden;
   }
   .artifact-card[data-collapsed="1"] .artifact-card__head {
     border-bottom: 0;
@@ -1856,9 +1942,52 @@
     flex: none;
   }
   .artifact-card__icon {
+    position: relative;
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
     color: var(--fg-mut);
     flex: none;
+  }
+  .artifact-card__icon--mission[data-mission-tone="live"] {
+    color: var(--good);
+  }
+  .artifact-card__icon--mission[data-mission-tone="warn"] {
+    color: var(--warn);
+  }
+  .artifact-card__icon--mission[data-mission-tone="paused"] {
+    color: color-mix(in srgb, var(--warn) 72%, var(--fg-mut));
+  }
+  .artifact-card__icon--mission[data-mission-tone="bad"] {
+    color: var(--bad);
+  }
+  .artifact-card__icon--mission[data-mission-tone="done"] {
+    color: var(--good);
+  }
+  .artifact-card__icon--mission[data-mission-tone="muted"] {
+    color: var(--fg-mut);
+  }
+  .artifact-card__status-dot {
+    position: absolute;
+    top: -2px;
+    right: -3px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: currentColor;
+    box-shadow: 0 0 0 1.5px var(--bg-alt);
+  }
+  .artifact-card__status-dot[data-pulse="1"] {
+    animation: mission-card-dot-pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes mission-card-dot-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.82); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .artifact-card__status-dot[data-pulse="1"] {
+      animation: none;
+    }
   }
   .artifact-card__name {
     font-size: 12px;
@@ -1868,23 +1997,40 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
-    flex: 1;
+    flex: 1 1 0;
   }
   .artifact-card__kind {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: 11px;
+    font-weight: 500;
     color: var(--fg-mut);
-    padding: 1px 5px;
-    border-radius: 4px;
+    padding: 1px 6px;
+    border-radius: 6px;
     border: 1px solid var(--line);
-    flex: none;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .artifact-card__kind--mission[data-mission-tone="live"],
+  .artifact-card__kind--mission[data-mission-tone="done"] {
+    color: var(--good);
+    border-color: color-mix(in srgb, var(--good) 38%, var(--line));
+  }
+  .artifact-card__kind--mission[data-mission-tone="warn"] {
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 44%, var(--line));
+  }
+  .artifact-card__kind--mission[data-mission-tone="paused"] {
+    color: color-mix(in srgb, var(--warn) 72%, var(--fg-mut));
+    border-color: color-mix(in srgb, var(--warn) 32%, var(--line));
+  }
+  .artifact-card__kind--mission[data-mission-tone="bad"] {
+    color: var(--bad);
+    border-color: color-mix(in srgb, var(--bad) 42%, var(--line));
   }
   .artifact-card__actions {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    flex: none;
+    flex: 0 0 auto;
   }
   .artifact-card__btn {
     display: inline-flex;
@@ -1933,7 +2079,9 @@
     flex: 1;
     min-height: 0;
     position: relative;
-    overflow: hidden;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
     background: var(--bg);
   }
 
@@ -2092,9 +2240,9 @@
   }
   .bento-handle--right {
     top: 34px;
-    right: 0;
+    right: -2px;
     bottom: 14px;
-    width: 8px;
+    width: 6px;
     cursor: ew-resize;
   }
   .bento-handle--bottom {
@@ -2144,14 +2292,21 @@
     border-bottom: 1px solid var(--line);
     background: var(--bg-alt);
     flex: none;
+    min-width: 0;
   }
   .artifact-fullscreen__head strong {
     font-size: 13px;
-    margin-right: auto;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .artifact-fullscreen__body {
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
   }
 </style>

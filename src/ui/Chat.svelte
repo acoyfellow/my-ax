@@ -20,14 +20,24 @@
   let imageFileEl: HTMLInputElement | null = $state(null);
   const readTabSession = () => binding.read();
   const readLastUsedSession = () => binding.lastUsed();
-  const writeTabSession = (id: string | null) => binding.write(id);
+  const writeTabSession = (id: string | null) => {
+    const changed = draftRestored && id !== draftSession;
+    if (changed) flushDrafts();
+    binding.write(id);
+    if (changed) {
+      composerText = "";
+      pendingAttachments = [];
+      restoreDraft();
+    }
+  };
   const setActiveSession = (id: string | null, title?: string | null) => { if (binding.followsTab) setPageActiveSession(id, title); };
   const embeddedWsState = $state({ conn: pageWsState.conn, status: pageWsState.status });
   const wsState = binding.followsTab ? pageWsState : embeddedWsState;
   const setConn = (state: typeof wsState.conn) => { if (binding.followsTab) setPageConn(state); else embeddedWsState.conn = state; };
   const setStatus = (status: typeof wsState.status) => { if (binding.followsTab) setPageStatus(status); else embeddedWsState.status = status; onStatus?.(status); };
   import { isFileDrag, planDroppedFiles, withAttachedFilesNote } from "../dropped-files";
-  import { PiSnapshotStore } from "./snapshot-store";
+  import { piSnapshotFingerprint, PiSnapshotStore } from "./snapshot-store";
+  import { PREFETCH_CONCURRENCY, runWithConcurrency, selectPrefetchTargets } from "./convo-switch-perf";
   import { marked } from "marked";
   import { hardenLinks, sanitizeRenderedMarkdown } from "./safe-markdown";
   import { renderUserMarkdown } from "./user-message-markdown";
@@ -40,6 +50,9 @@
   import { initialVoiceGateState, onStatusChange, rearm, withRearmTimer } from "./voice-half-duplex";
   import { VoiceActivationLifecycle, createAndPrepareVoiceSession, startCallWhenConnected } from "./voice-activation";
   import { shouldResumeVoiceCall } from "./voice-continue";
+  import { isRetryableVoiceError, MAX_VOICE_RECONNECT_ATTEMPTS, nextVoiceReconnectPlan } from "./voice-reconnect";
+  import { defaultVoiceTtsConfig, findVoiceTtsModel, isRealtimeVoiceModel, sanitizeVoiceTtsConfig, VOICE_TTS_MODELS, VOICE_TTS_STORAGE_KEY, type VoiceTtsConfig } from "../voice-tts";
+  import type { RealtimeVoiceClient } from "./voice-realtime";
   import { initialTranscriptGuard, onSuppress as guardSuppress, onReArm as guardReArm, acceptTranscript, type TranscriptGuardState } from "./voice-transcript-guard";
   import ToolResultWidget from "./ToolResultWidget.svelte";
   import { browserDecisionFocusEnv, focusDecision } from "./decision-focus";
@@ -55,25 +68,34 @@
   import { ownerVisibleTranscript } from "../compaction-summary";
   import { createReconnectingSocket } from "./reconnecting-socket";
   import { createScrollFollower, type ScrollFollower } from "./scroll-follow";
+  import { createStopConfirmController } from "./stop-confirm-controller";
+  import { deriveVoiceBarPresentation, shortVoiceModelLabel } from "./voice-composer-bar";
   import { stepFlip } from "./step-motion";
   import { isTransientClientError } from "../transient-client-errors";
   import { createPendingSendQueue, RECONNECTING_SEND_ERROR } from "./pending-send";
   import { accessReauthenticationHref, responseRequiresAuthentication } from "./auth-recovery";
-  import { handlePageCall, setArtifactBridge, type PageCallFrame } from "./page-registry";
+  import { handlePageCall, installPageDiagnosticsListener, recordPageDiagnosticError, setArtifactBridge, type PageCallFrame } from "./page-registry";
   import { SurfaceBridge, SURFACE_FRAME_SELECTOR } from "./surface-bridge";
   import { ArtifactOutboundBridge, type OutboundVerb } from "./artifact-outbound";
   import { formatShareDraft, installLaunchQueueConsumer, parseShareTargetQuery, stripShareQueryFromUrl } from "./pwa-launch";
   import { activeTurnIsRestorable, pendingFirstBelongsHere } from "./session-latch";
+  import {
+    canCommitSubmitForSession,
+    canWriteSessionSnapshot,
+    filterOptimisticMessagesForSession,
+    isSocketEventCurrent,
+  } from "./cross-thread-guard";
   import { captureConfig, frameDimensions, frameFilename } from "./webcam-frame";
   import { sessionTurnLocksComposer, type SessionTurnState } from "../session-turn";
   import { shouldApplyRemoteTurnResponse } from "./remote-turn-guard";
-  import { createSessionAsyncGuard, fetchSessionsShared, primeSharedGet } from "./session-list-cache";
+  import { createSessionAsyncGuard, fetchJsonShared, fetchSessionsShared } from "./session-list-cache";
   import { isScheduledJobRunMessage } from "../jobs-prompt";
   import { decideComposerKey, isMobileComposer } from "./composer-keys";
   import {
     composerPlaceholder,
     deriveComposerVisualState,
     derivePrimaryAction,
+    effectiveComposerSizingText,
     shouldStayMultiline,
   } from "./composer-layout";
   import { applyComposerHeight, createBrowserComposerSizer } from "./chat-autogrow";
@@ -84,7 +106,8 @@
     historicalToolName,
     thinkingSummary,
   } from "./chat-format";
-  import { createChimeController, voiceActiveLabel, voicePreparationLabel } from "./chat-voice-status";
+  import { summarizeStepRun, type StepGroupBlock } from "./step-group-summary";
+  import { createChimeController, voicePreparationLabel } from "./chat-voice-status";
   import {
     agentStatusFor,
     chunkMessageId,
@@ -122,7 +145,7 @@
   import { wantsWakeLock } from "./wake-lock";
   import { recordWebReceipt, wakeLockState, webFeatures } from "./web-platform.svelte";
   import { installLocationBridge } from "./location-request";
-  import { annotateTurnDurations, formatTurnDuration } from "./turn-duration";
+  import { annotateTurnDurations, formatTurnDuration, formatWaitDuration, waitingSinceMs } from "./turn-duration";
   import { TOOL_ROW_STATUS_LABEL, formatToolResult, toolArgFields, toolArgSummary, toolRowState, unescapeIfEscaped, type ToolRowState } from "./tool-row";
   import { classifyLookup, isOfflineFailure, planResume, type LookupOutcome } from "./bootstrap-resume";
   import { PiTranscript, type PiCompactionNote, type PiSnapshot } from "./pi-transcript";
@@ -229,7 +252,10 @@
   // ── State ──────────────────────────────────────────────────────────
   type Role = "user" | "assistant" | "system" | "error" | "tool";
 
+  import {visionCopy} from "./vision-copy";
   interface Attachment {
+    visionKey?: string;
+    visionBytes?: number;
     key: string;
     name?: string;
     mime?: string;
@@ -268,6 +294,19 @@
   const sublayerOpen = $state<Record<string, boolean>>({});
   let liveSublayerOpen = $state(false);
   const thinkingOpen = $state<Record<string, boolean>>({});
+  const stepGroupOpen = $state<Record<string, boolean>>({});
+  function stepGroupKey(msgId: string, runKey: string): string {
+    return `${msgId}:${runKey}`;
+  }
+  function stepGroupIsOpen(msgId: string, runKey: string, autoOpen: boolean): boolean {
+    const key = stepGroupKey(msgId, runKey);
+    if (key in stepGroupOpen) return stepGroupOpen[key];
+    return autoOpen;
+  }
+  function setStepGroupOpen(msgId: string, runKey: string, open: boolean) {
+    const key = stepGroupKey(msgId, runKey);
+    if (stepGroupOpen[key] !== open) stepGroupOpen[key] = open;
+  }
   function toolIsOpen(tool: ToolCallView, widgetKind: string): boolean {
     if (tool.id in toolOpen) return toolOpen[tool.id];
     if (tool.name === "ask_user" || widgetKind === "decision") return true;
@@ -347,12 +386,22 @@
       if (!(targetKey in thinkingOpen)) thinkingOpen[targetKey] = thinkingOpen[key];
       delete thinkingOpen[key];
     }
+    for (const key of Object.keys(stepGroupOpen)) {
+      if (!key.startsWith("pi-partial:")) continue;
+      const suffix = key.slice("pi-partial:".length);
+      const targetKey = `${settledId}:${suffix}`;
+      if (!(targetKey in stepGroupOpen)) stepGroupOpen[targetKey] = stepGroupOpen[key];
+      delete stepGroupOpen[key];
+    }
   }
   function resetLiveOpenState() {
     liveSublayerOpen = false;
     delete sublayerOpen["pi-partial"];
     for (const key of Object.keys(thinkingOpen)) {
       if (key.startsWith("pi-partial:")) delete thinkingOpen[key];
+    }
+    for (const key of Object.keys(stepGroupOpen)) {
+      if (key.startsWith("pi-partial:")) delete stepGroupOpen[key];
     }
   }
   function stepRunKey(run: { kind: "text"; block: { text: string; rendered?: string } } | { kind: "steps"; start: number; blocks: RenderBlock[] }, runIdx: number): string {
@@ -421,13 +470,26 @@
     inFlightPiLive.set(sessionId, req);
     return req;
   }
+  let lastRenderedSnapshot: { sessionId: string; fingerprint: string } | null = null;
+  let switchInFlight = false;
+  let deferredDraftTimer: ReturnType<typeof setTimeout> | null = null;
   function applyEarlySnapshot(sessionId: string, pending: Promise<PiSnapshot | null>) {
     const transcript = piTranscript;
     void pending.then((view) => {
-      if (!view || !transcript || piTranscript !== transcript || savingSnapshots || readTabSession() !== sessionId) return;
+      if (
+        !view
+        || !transcript
+        || piTranscript !== transcript
+        || piTranscriptSessionId !== sessionId
+        || savingSnapshots
+        || readTabSession() !== sessionId
+      ) return;
+      const fp = piSnapshotFingerprint(view);
+      if (lastRenderedSnapshot?.sessionId === sessionId && lastRenderedSnapshot.fingerprint === fp) return;
       transcript.applySnapshot(view);
+      lastRenderedSnapshot = { sessionId, fingerprint: fp };
       renderPiTranscript();
-      savedSnapshots.write(sessionId, transcript.toSnapshot());
+      savedSnapshots.writeDeferred(sessionId, transcript.toSnapshot());
     });
   }
   function fetchLiveSnapshot(sessionId: string) {
@@ -435,36 +497,47 @@
   }
   function showSavedSnapshot(sessionId: string): boolean {
     const saved = savedSnapshots.read(sessionId);
-    if (!saved || !piTranscript) return false;
+    if (!saved || !piTranscript || piTranscriptSessionId !== sessionId || readTabSession() !== sessionId) return false;
     piTranscript.applySnapshot(saved);
-    renderPiTranscript();
-    queueScrollToBottom();
+    lastRenderedSnapshot = { sessionId, fingerprint: piSnapshotFingerprint(saved) };
+    renderPiTranscript(false, { forcePinBottom: true });
     return true;
   }
-  const PREFETCH_CHAT_LIMIT = 3;
+  const PREFETCH_CHAT_LIMIT = 8;
   let prefetchStarted = false;
+  const inFlightPrefetches = new Set<string>();
+  let deferredSwitchMetaTimer: ReturnType<typeof setTimeout> | null = null;
   function whenIdle(task: () => void) {
     setTimeout(() => {
       const idle = (window as unknown as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
       if (idle) idle(task, { timeout: 10_000 });
       else task();
-    }, 4_500);
+    }, 1_500);
+  }
+  async function prefetchSessionSnapshot(id: string) {
+    if (!id || id === readTabSession() || savedSnapshots.has(id) || inFlightPrefetches.has(id)) return;
+    inFlightPrefetches.add(id);
+    try {
+      rememberSessionEngine(id, "pi");
+      const live = await fetchPiLive(id);
+      if (live?.entries) savedSnapshots.writeDeferred(id, { ...live, busy: false, partial: null, tools: [] });
+    } catch {
+    } finally {
+      inFlightPrefetches.delete(id);
+    }
   }
   async function prefetchRecentChats() {
     if (prefetchStarted) return;
     prefetchStarted = true;
-    const body = await fetchSessionsShared(PREFETCH_CHAT_LIMIT);
+    const body = await fetchSessionsShared(50);
     const rows = body?.result?.sessions ?? [];
-    const targets = rows
-      .slice(0, PREFETCH_CHAT_LIMIT)
-      .filter((row) => row.engine === "pi" && row.id !== readTabSession() && !savedSnapshots.read(row.id));
+    const targets = selectPrefetchTargets(rows, readTabSession(), (id) => savedSnapshots.has(id), PREFETCH_CHAT_LIMIT);
     if (!targets.length || document.visibilityState !== "visible") return;
-    await Promise.allSettled(
-      targets.map(async (row) => {
-        rememberSessionEngine(row.id, "pi");
-        const live = await fetchPiLive(row.id);
-        if (live?.entries) savedSnapshots.write(row.id, { ...live, busy: false, partial: null, tools: [] });
-      })
+    await runWithConcurrency(
+      targets,
+      PREFETCH_CONCURRENCY,
+      (row) => prefetchSessionSnapshot(row.id),
+      () => document.visibilityState === "visible" && !switchInFlight,
     );
   }
   let savingSnapshots = false;
@@ -479,13 +552,24 @@
     try {
       const response = await fetch(`/api/pi/chats/${encodeURIComponent(sessionId)}/entries?before=${before}&limit=80`, { credentials: "include" });
       const body = await response.json().catch(() => null);
-      if (piTranscript !== transcript || !Array.isArray(body?.result?.entries) || body.result.entries.length === 0) return false;
+      if (piTranscript !== transcript || !Array.isArray(body?.result?.entries)) return false;
+      const nextOlderCount = Number(body.result.olderCount ?? 0);
+      if (body.result.entryTimes && typeof body.result.entryTimes === "object") {
+        transcript.recordEntryTimes(body.result.entryTimes as Record<string, number>);
+      }
+      if (body.result.entries.length === 0) {
+        transcript.prependEntries([], nextOlderCount);
+        renderPiTranscript();
+        return false;
+      }
       const log = logEl;
       const fromBottom = log ? log.scrollHeight - log.scrollTop : 0;
-      transcript.prependEntries(body.result.entries, Number(body.result.olderCount ?? 0));
+      pendingLoadPin = false;
+      transcript.prependEntries(body.result.entries, nextOlderCount);
       renderPiTranscript();
       await tick();
-      if (log) log.scrollTop = Math.max(0, log.scrollHeight - fromBottom);
+      if (scrollFollower) scrollFollower.preserveFromBottom(fromBottom);
+      else if (log) log.scrollTop = Math.max(0, log.scrollHeight - fromBottom);
       return true;
     } finally {
       loadingOlderEntries = false;
@@ -611,6 +695,8 @@
   let taskNow = $state(Date.now());
   let unreadWhileAway = $state(0);
   let scrollFollower: ScrollFollower | null = null;
+  let pendingLoadPin = true;
+  let loadPinEpoch = 0;
   let pendingDecision = $state<{
     id: string;
     question: string;
@@ -636,6 +722,11 @@
   const DRAFT_KEY_PREFIX = "my-ax-draft:";
   const DRAFT_MAX_AGE_MS = 60 * 60 * 1000;
 
+  import { draftSync, localDraftWriter } from "./draft-sync";
+  const drafts = draftSync();
+  const localDraft = localDraftWriter();
+  function flushDrafts() { localDraft.flush(); drafts.flush(); }
+  let draftSession: string | null = null;
   let draftRestored = false;
 
   function draftKey(): string {
@@ -644,18 +735,21 @@
   }
 
   function saveDraft() {
-    if (!draftRestored) return;
-    try {
-      if (!composerText && pendingAttachments.length === 0) localStorage.removeItem(draftKey());
-      else localStorage.setItem(draftKey(), JSON.stringify({ at: Date.now(), text: composerText, attachments: pendingAttachments }));
-    } catch {}
+    if (!draftRestored || readTabSession() !== draftSession) return;
+    const at = drafts.update(draftSession,composerText);
+    const empty = !composerText && pendingAttachments.length === 0;
+    const value = empty && !draftSession ? null : JSON.stringify({ at, text: composerText, attachments: pendingAttachments });
+    localDraft.queue(draftKey(), value, empty);
   }
 
   function restoreDraft() {
+    const id = draftSession = readTabSession();
+    let at = 0;
     try {
       const raw = localStorage.getItem(draftKey());
       if (!raw) return;
       const draft = JSON.parse(raw) as { at?: number; text?: string; attachments?: Attachment[] };
+      at = draft.at || 0;
       if (!draft.at || Date.now() - draft.at > DRAFT_MAX_AGE_MS) {
         localStorage.removeItem(draftKey());
         return;
@@ -664,6 +758,20 @@
       if (!pendingAttachments.length && Array.isArray(draft.attachments)) pendingAttachments = draft.attachments;
     } catch {} finally {
       draftRestored = true;
+      const initial = composerText;
+      if (deferredDraftTimer !== null) {
+        clearTimeout(deferredDraftTimer);
+        deferredDraftTimer = null;
+      }
+      deferredDraftTimer = setTimeout(() => {
+        deferredDraftTimer = null;
+        if (id !== readTabSession()) return;
+        drafts.open(id, initial, at, (text) => {
+          if (id !== readTabSession() || initial !== composerText) return;
+          composerText = text;
+          void tick().then(() => autoGrow());
+        });
+      }, 250);
     }
   }
   let deployRefreshPending = $state(false);
@@ -706,16 +814,69 @@
   let voiceEnabled = $state(false);
   let voiceStarting = $state(false);
   let voiceStatus = $state<VoiceStatus>("idle");
+  import { acceptVoiceSnapshot, type VoiceSnapshot } from "../voice-mirror";
+  let mirrored = $state<VoiceSnapshot | null>(null);
+  let mirrorVisible = $state(false);
+  let expireMirror: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => clearTimeout(expireMirror));
+  const timelineRows=$derived.by(():MessageView[]=>{
+    const sessionId=currentSessionId();
+    if(!mirrorVisible || !mirrored || mirrored.sessionId!==sessionId)return messages;
+    const committed=new Set(messages.map(m=>m.clientMsgId));
+    const rows=[...messages];
+    for(const line of mirrored.finals??[]) {
+      if(!committed.has(line.id))rows.push({id:line.id,clientMsgId:line.id,role:'user',content:line.text,parts:[],...messagePhase("optimistic"),sessionId});
+    }
+    if(mirrored.draft && !committed.has(mirrored.draftId??''))rows.push({id:mirrored.draftId||'voice-live',role:'user',content:mirrored.draft,parts:[],...messagePhase("streaming"),sessionId});
+    return rows;
+  });
   let voiceInterim = $state<string | null>(null);
   let voiceOutputLevel = $state(0);
   let voiceError = $state<string | null>(null);
+  let voiceErrorRetryable = $state(true);
+  let voiceReconnecting = $state(false);
+  let voiceReconnectAttempt = $state(0);
+  let voiceReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let voiceReady = $state(false);
+  let voiceTts = $state<VoiceTtsConfig>(readStoredVoiceTts());
   let voiceClient: VoiceClient | null = null;
+  let realtimeVoiceClient: RealtimeVoiceClient | null = null;
   let voiceTransport: TappedVoiceTransport | null = null;
   let voiceOutputAnimationFrame: number | null = null;
   const voiceActivation = new VoiceActivationLifecycle<VoiceClient>();
   let voiceLifecycleGeneration = 0;
   let voiceSessionPreparation: Promise<void> | null = null;
+
+  function readStoredVoiceTts(): VoiceTtsConfig {
+    if (typeof localStorage === "undefined") return defaultVoiceTtsConfig();
+    try {
+      const raw = localStorage.getItem(VOICE_TTS_STORAGE_KEY);
+      return raw ? sanitizeVoiceTtsConfig(JSON.parse(raw)) : defaultVoiceTtsConfig();
+    } catch {
+      return defaultVoiceTtsConfig();
+    }
+  }
+
+  function persistVoiceTts(next: VoiceTtsConfig) {
+    const prevWasRealtime = isRealtimeVoiceModel(voiceTts.model);
+    const prevModel = voiceTts.model;
+    const clean = sanitizeVoiceTtsConfig(next);
+    const nextIsRealtime = isRealtimeVoiceModel(clean.model);
+    voiceTts = clean;
+    try { localStorage.setItem(VOICE_TTS_STORAGE_KEY, JSON.stringify(clean)); } catch {}
+    const sessionId = readTabSession();
+    if (sessionId && !nextIsRealtime) syncVoiceTts(sessionId, clean);
+    if ((voiceEnabled || voiceStarting) && (prevWasRealtime !== nextIsRealtime || (nextIsRealtime && prevModel !== clean.model))) {
+      void stopVoiceMode().then(() => toggleVoiceMode());
+    }
+  }
+
+  function clearVoiceReconnectTimer() {
+    if (voiceReconnectTimer !== null) {
+      clearTimeout(voiceReconnectTimer);
+      voiceReconnectTimer = null;
+    }
+  }
 
   // ── Half-duplex acoustic gate ──────────────────────────────────────
   // On a phone loudspeaker the mic hears the agent's own TTS; browser echo
@@ -740,6 +901,24 @@
   // agent is speaking or in the re-arm tail (assistant audio -> user input).
   let transcriptGuard: TranscriptGuardState = initialTranscriptGuard();
   let voiceEchoRejects = 0;
+  function scheduleVoiceRearmAfterPlayback(delayMs: number) {
+    clearVoiceRearmTimer();
+    const checkAndRearm = () => {
+      voiceRearmTimer = null;
+      const remainingMs = voiceTransport?.getRemainingPlaybackMs() ?? 0;
+      if (remainingMs > 40) {
+        voiceRearmTimer = setTimeout(checkAndRearm, Math.min(remainingMs + 250, 15_000));
+        return;
+      }
+      voiceGate = rearm(voiceGate);
+      setVoiceMicSuppressed(false);
+      transcriptGuard = guardReArm(transcriptGuard, Date.now());
+    };
+    const initialRemaining = voiceTransport?.getRemainingPlaybackMs() ?? 0;
+    const waitMs = initialRemaining > 40 ? Math.min(initialRemaining + 350, 15_000) : delayMs;
+    voiceRearmTimer = setTimeout(checkAndRearm, waitMs);
+  }
+
   function applyVoiceGate(status: VoiceStatus) {
     const { state, action } = onStatusChange(voiceGate, status);
     voiceGate = state;
@@ -751,13 +930,7 @@
       clearVoiceRearmTimer(); // agent resumed audio before the debounce fired
       transcriptGuard = guardSuppress(transcriptGuard);
     } else if (action.type === "schedule-rearm") {
-      clearVoiceRearmTimer();
-      voiceRearmTimer = setTimeout(() => {
-        voiceRearmTimer = null;
-        voiceGate = rearm(voiceGate);
-        setVoiceMicSuppressed(false);
-        transcriptGuard = guardReArm(transcriptGuard, Date.now());
-      }, action.delayMs);
+      scheduleVoiceRearmAfterPlayback(action.delayMs);
       // Mark the in-flight debounce so a repeated listening status won't
       // schedule a second timer (withRearmTimer stores a non-null marker).
       voiceGate = withRearmTimer(voiceGate, 1);
@@ -778,6 +951,22 @@
   // ./voice-chime.ts for the pure transition logic.
   const chime = createChimeController();
 
+  const voiceBarLive = $derived(voiceEnabled || voiceStarting || voiceReconnecting);
+  const voiceBarPresentation = $derived(
+    deriveVoiceBarPresentation({
+      status: voiceStatus,
+      starting: voiceStarting,
+      reconnecting: voiceReconnecting,
+      reconnectAttempt: voiceReconnectAttempt,
+      maxReconnectAttempts: MAX_VOICE_RECONNECT_ATTEMPTS,
+      voiceReady,
+      piBusy,
+      outputLevel: voiceOutputLevel,
+      interim: voiceInterim,
+      mirrorDraftActive: Boolean(mirrorVisible && mirrored?.draft && mirrored.sessionId === currentSessionId()),
+    }),
+  );
+  const voiceShortModelLabel = $derived(shortVoiceModelLabel(voiceTts.model));
 
 
   function stopVoiceOutputMeter() {
@@ -800,11 +989,15 @@
 
   function resetVoiceState() {
     stopVoiceOutputMeter();
+    clearVoiceReconnectTimer();
     voiceStarting = false;
     voiceStatus = "idle";
     voiceInterim = null;
     voiceOutputLevel = 0;
     voiceError = null;
+    voiceErrorRetryable = true;
+    voiceReconnecting = false;
+    voiceReconnectAttempt = 0;
     voiceReady = false;
     voiceTransport = null;
     clearVoiceRearmTimer();
@@ -813,10 +1006,195 @@
     transcriptGuard = initialTranscriptGuard();
   }
 
+  function dismissVoiceError() {
+    clearVoiceReconnectTimer();
+    voiceError = null;
+    voiceErrorRetryable = true;
+    voiceReconnecting = false;
+    voiceReconnectAttempt = 0;
+    if (!voiceEnabled || voiceStatus === "idle") {
+      void stopVoiceMode();
+    }
+  }
+
+  function scheduleVoiceReconnect(sessionId: string, reason: string) {
+    if (!voiceEnabled && !voiceStarting) return;
+    if (voiceReconnectTimer !== null) return;
+    const plan = nextVoiceReconnectPlan(voiceReconnectAttempt);
+    if (!plan.shouldRetry) {
+      voiceActivation.clear();
+      voiceClient = null;
+      voiceEnabled = false;
+      voiceStarting = false;
+      voiceReconnecting = false;
+      voiceError = reason;
+      voiceErrorRetryable = true;
+      return;
+    }
+    voiceReconnecting = true;
+    voiceReconnectAttempt = plan.attempt;
+    voiceError = null;
+    voiceInterim = null;
+    const generation = voiceLifecycleGeneration;
+    voiceReconnectTimer = setTimeout(() => {
+      voiceReconnectTimer = null;
+      if (generation !== voiceLifecycleGeneration || (!voiceEnabled && !voiceStarting) || readTabSession() !== sessionId) return;
+      voiceActivation.clear();
+      const attempt = voiceActivation.activate(sessionId, createVoiceClientForSession);
+      if (attempt.kind !== "started") return;
+      voiceClient = attempt.client;
+      voiceReady = attempt.client.connected;
+      if (voiceTransport) startVoiceOutputMeter(attempt.client, voiceTransport);
+      syncVoiceTts(sessionId, voiceTts);
+      void attempt.completion.then(
+        () => {
+          if (!voiceActivation.acceptsEvent(sessionId, attempt.client, readTabSession())) return;
+          voiceEnabled = true;
+          voiceReconnecting = false;
+          voiceReconnectAttempt = 0;
+          voiceError = null;
+          voiceStarting = false;
+        },
+        (err) => {
+          if (!voiceActivation.acceptsEvent(sessionId, attempt.client, readTabSession())) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          scheduleVoiceReconnect(sessionId, msg);
+        },
+      );
+    }, plan.delayMs);
+  }
+
+  function stopRealtimeVoice() {
+    if (!realtimeVoiceClient) return;
+    const current = realtimeVoiceClient;
+    realtimeVoiceClient = null;
+    current.stop();
+  }
+
+  function startRealtimeOutputMeter(client: RealtimeVoiceClient) {
+    stopVoiceOutputMeter();
+    const update = () => {
+      if (realtimeVoiceClient !== client) {
+        voiceOutputAnimationFrame = null;
+        return;
+      }
+      voiceOutputLevel = client.getOutputLevel();
+      voiceOutputAnimationFrame = requestAnimationFrame(update);
+    };
+    update();
+  }
+
+  async function startRealtimeVoice(sessionId: string) {
+    stopRealtimeVoice();
+    voiceActivation.clear();
+    voiceClient = null;
+    voiceStarting = true;
+    voiceReady = false;
+    voiceStatus = "idle";
+    voiceError = null;
+    const generation = voiceLifecycleGeneration;
+    try {
+      const { RealtimeVoiceClient: RealtimeCtor } = await import("./voice-realtime");
+      if (generation !== voiceLifecycleGeneration || readTabSession() !== sessionId) return;
+      const client = new RealtimeCtor(sessionId, voiceTts.model, voiceTts.speaker, {
+        onStatus: (nextStatus) => {
+          if (realtimeVoiceClient !== client) return;
+          voiceStatus = nextStatus;
+        },
+        onInterim: (text) => {
+          if (realtimeVoiceClient !== client) return;
+          voiceInterim = text;
+        },
+        onError: (message) => {
+          if (realtimeVoiceClient !== client) return;
+          stopRealtimeVoice();
+          voiceEnabled = false;
+          voiceStarting = false;
+          voiceError = message;
+          voiceErrorRetryable = true;
+        },
+        onClose: () => {
+          if (realtimeVoiceClient !== client) return;
+          realtimeVoiceClient = null;
+          voiceEnabled = false;
+          voiceStarting = false;
+          resetVoiceState();
+        },
+      });
+      realtimeVoiceClient = client;
+      localStorage.setItem("my-ax-voice-mode", "1");
+      await client.connect();
+      if (realtimeVoiceClient !== client || generation !== voiceLifecycleGeneration) {
+        client.stop();
+        return;
+      }
+      voiceReady = true;
+      voiceEnabled = true;
+      voiceStarting = false;
+      voiceError = null;
+      startRealtimeOutputMeter(client);
+    } catch (error) {
+      if (generation !== voiceLifecycleGeneration) return;
+      stopRealtimeVoice();
+      voiceEnabled = false;
+      voiceStarting = false;
+      const msg = error instanceof Error ? error.message : String(error);
+      voiceError = msg;
+      voiceErrorRetryable = !/permission|denied|microphone|notallowed|unsupported/i.test(msg);
+    }
+  }
+
+  function retryVoiceNow() {
+    const sessionId = readTabSession();
+    clearVoiceReconnectTimer();
+    voiceError = null;
+    voiceErrorRetryable = true;
+    voiceReconnectAttempt = 0;
+    voiceReconnecting = false;
+    if (!sessionId) {
+      void toggleVoiceMode();
+      return;
+    }
+    if (isRealtimeVoiceModel(voiceTts.model)) {
+      void startRealtimeVoice(sessionId);
+      return;
+    }
+    voiceEnabled = true;
+    voiceStarting = true;
+    voiceActivation.clear();
+    const attempt = voiceActivation.activate(sessionId, createVoiceClientForSession);
+    if (attempt.kind !== "started") {
+      voiceStarting = false;
+      return;
+    }
+    voiceClient = attempt.client;
+    voiceReady = attempt.client.connected;
+    if (voiceTransport) startVoiceOutputMeter(attempt.client, voiceTransport);
+    syncVoiceTts(sessionId, voiceTts);
+    void attempt.completion.then(
+      () => {
+        if (!voiceActivation.acceptsEvent(sessionId, attempt.client, readTabSession())) return;
+        voiceEnabled = true;
+        voiceStarting = false;
+        voiceError = null;
+        voiceReconnecting = false;
+        voiceReconnectAttempt = 0;
+      },
+      (err) => {
+        if (!voiceActivation.acceptsEvent(sessionId, attempt.client, readTabSession())) return;
+        voiceStarting = false;
+        voiceError = err instanceof Error ? err.message : String(err);
+        voiceErrorRetryable = isRetryableVoiceError(voiceError);
+      },
+    );
+  }
+
   async function stopVoiceMode() {
     clearVoiceRearmTimer();
+    clearVoiceReconnectTimer();
     voiceLifecycleGeneration += 1;
     voiceSessionPreparation = null;
+    stopRealtimeVoice();
     voiceActivation.clear();
     voiceClient = null;
     voiceEnabled = false;
@@ -835,31 +1213,48 @@
       if (!eventIsCurrent()) return;
       voiceStatus = nextVoiceStatus(voiceStatus, status);
       voiceStarting = false;
+      if (status === "listening") {
+        voiceReconnecting = false;
+        voiceReconnectAttempt = 0;
+        voiceError = null;
+      } else if (status === "speaking") {
+        voiceInterim = null;
+      }
       applyVoiceGate(status);
       chime.onStatus(status);
-      if (shouldResumeVoiceCall({ enabled: voiceEnabled, status, connected: client.connected })) {
-        void startCallWhenConnected(client).catch(() => {});
+      if (shouldResumeVoiceCall({ enabled: voiceEnabled, status, connected: client.connected }) && !voiceReconnecting && !voiceError) {
+        void startCallWhenConnected(client).catch((err) => {
+          if (!eventIsCurrent()) return;
+          scheduleVoiceReconnect(sessionId, err instanceof Error ? err.message : String(err));
+        });
       }
     });
-    client.addEventListener("transcriptchange", () => {});
-    // Fail-closed: ignore interim transcripts observed while the gate is
-    // suppressed or in the re-arm tail — those are probable loudspeaker
-    // self-echo of the agent's own TTS, not user speech.
-    client.addEventListener("interimtranscript", (text) => { if (eventIsCurrent() && voiceTranscriptAllowed()) voiceInterim = text; });
+    client.addEventListener("transcriptchange", () => {
+      if (eventIsCurrent()) voiceInterim = null;
+    });
+    client.addEventListener("interimtranscript", (text) => {
+      if (eventIsCurrent() && voiceTranscriptAllowed()) voiceInterim = text;
+    });
 
     client.addEventListener("error", (error) => {
       if (!eventIsCurrent()) return;
-      voiceError = error;
-      if (error && (voiceEnabled || voiceStarting)) {
-        const message = `Voice mode: ${error}`;
-        if (isTransientClientError(message)) pushSystem(message);
-        else pushError(message);
+      if (!error) return;
+      recordPageDiagnosticError("voice", error);
+      if ((voiceEnabled || voiceStarting) && isRetryableVoiceError(error)) {
+        scheduleVoiceReconnect(sessionId, error);
+        return;
       }
+      voiceError = error;
+      voiceErrorRetryable = isRetryableVoiceError(error);
+      voiceStarting = false;
     });
     client.addEventListener("metricschange", (metrics) => { if (eventIsCurrent() && metrics) console.info("[voice] pipeline metrics", metrics); });
     client.addEventListener("connectionchange", (connected) => {
       if (!eventIsCurrent()) return;
       voiceReady = connected;
+      if (!connected && voiceEnabled && !voiceStarting) {
+        scheduleVoiceReconnect(sessionId, "Voice socket disconnected");
+      }
     });
     voiceClient = client;
     voiceTransport = transport;
@@ -875,6 +1270,28 @@
     }).catch(() => undefined);
   }
 
+  function syncVoiceTts(sessionId: string, tts: VoiceTtsConfig) {
+    void fetch("/api/voice/tts", {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionId, model: tts.model, speaker: tts.speaker }),
+    }).catch(() => undefined);
+  }
+
+  $effect(() => {
+    const onTtsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<VoiceTtsConfig>).detail;
+      if (!detail) return;
+      const clean = sanitizeVoiceTtsConfig(detail);
+      voiceTts = clean;
+      const sessionId = readTabSession();
+      if (sessionId && (voiceEnabled || voiceClient)) syncVoiceTts(sessionId, clean);
+    };
+    window.addEventListener("my-ax:voice-tts-changed", onTtsChanged);
+    return () => window.removeEventListener("my-ax:voice-tts-changed", onTtsChanged);
+  });
+
   $effect(() => {
     const layers = (agentSettings?.layers ?? []).join(",");
     const sessionId = readTabSession();
@@ -886,6 +1303,7 @@
   function prepareVoiceClientForSession(sessionId: string): VoiceClient | null {
     if (readTabSession() !== sessionId) return null;
     syncVoiceLayers(sessionId);
+    syncVoiceTts(sessionId, voiceTts);
     const client = voiceActivation.prepare(sessionId, createVoiceClientForSession);
     voiceClient = client;
     voiceReady = client.connected;
@@ -916,8 +1334,33 @@
   }
 
   async function toggleVoiceMode() {
-    if (voiceEnabled) {
+    if (voiceEnabled || voiceStarting || voiceReconnecting) {
       void stopVoiceMode();
+      return;
+    }
+    if (isRealtimeVoiceModel(voiceTts.model)) {
+      let sessionId = readTabSession();
+      if (!sessionId) {
+        voiceStarting = true;
+        voiceStatus = "idle";
+        voiceError = null;
+        try {
+          const created = await createSession();
+          if (created?.id) {
+            attachFreshVoiceChatSession(created.id);
+            sessionId = created.id;
+          }
+        } catch (error) {
+          voiceStarting = false;
+          pushError(`Could not start voice conversation: ${error instanceof Error ? error.message : String(error)}`);
+          return;
+        }
+      }
+      if (!sessionId) {
+        voiceStarting = false;
+        return;
+      }
+      void startRealtimeVoice(sessionId);
       return;
     }
     voiceStarting = true;
@@ -942,6 +1385,7 @@
     voiceClient = attempt.client;
     voiceReady = attempt.client.connected;
     localStorage.setItem("my-ax-voice-mode", "1");
+    syncVoiceTts(sessionId!, voiceTts);
     if (voiceTransport) startVoiceOutputMeter(attempt.client, voiceTransport);
     void navigator.mediaDevices?.getUserMedia?.({ audio: true }).then((stream) => {
       for (const track of stream.getTracks()) track.stop();
@@ -952,12 +1396,19 @@
         voiceEnabled = true;
         voiceStarting = false;
         voiceError = null;
+        voiceReconnecting = false;
+        voiceReconnectAttempt = 0;
       },
       (error) => {
         if (!voiceActivation.acceptsEvent(sessionId!, attempt.client, readTabSession())) return;
+        voiceActivation.clear();
+        voiceClient = null;
+        voiceEnabled = false;
         voiceStarting = false;
-        void stopVoiceMode();
-        pushError(`Microphone access is required for voice mode: ${error instanceof Error ? error.message : String(error)}`);
+        voiceReconnecting = false;
+        const msg = error instanceof Error ? error.message : String(error);
+        voiceError = msg;
+        voiceErrorRetryable = isRetryableVoiceError(msg) || !/permission|denied|microphone|notallowed|unsupported/i.test(msg);
       },
     );
   }
@@ -1119,9 +1570,97 @@
       sendStatus,
       composerEmptyIdle,
       voiceActive: voiceEnabled || voiceStarting,
+      voiceError,
+      voiceErrorRetryable,
+      voiceReconnecting,
+      uploading: uploadingCount > 0,
     }),
   );
-  const composerPromptPlaceholder = $derived(composerPlaceholder("My AX"));
+  import { replyAction, suggestReply } from "../reply-suggestion";
+  import { cleanPrediction } from "../predictive-reply";
+  import { intentDraft } from "../reply-intent";
+  let semanticReply = $state<{session: string; entry: number; text: string} | null>(null);
+  let dismissedReply = $state("");
+  function rememberSuggestion(session: string, entry: number, text: string) {
+    if (!text || !Number.isSafeInteger(entry) || session === "unknown" || dismissedReply === replyKey) return;
+    if (semanticReply?.session === session && semanticReply.entry === entry && semanticReply.text === text) return;
+    semanticReply = {session,entry,text};
+    try { sessionStorage.setItem("ax-reply:" + session, JSON.stringify({entry,text,expires:Date.now()+3600000})); } catch {}
+  }
+  function restoreSuggestion(session: string, entry: number) {
+    if (session === "unknown" || composerText) return;
+    if (semanticReply?.session === session && semanticReply.entry === entry) return;
+    try {
+      const item = JSON.parse(sessionStorage.getItem("ax-reply:" + session) || "null");
+      if (item?.entry !== entry || item.expires <= Date.now()) return;
+      const text = cleanPrediction(item.text, agentSettings?.replyStyle);
+      if (text) semanticReply = {session,entry,text};
+    } catch {}
+  }
+  function dismissSuggestion() {
+    dismissedReply = replyKey;
+    semanticReply = null;
+    try { sessionStorage.removeItem("ax-reply:" + currentSessionId()); } catch {}
+  }
+  const replyKey = $derived(JSON.stringify([currentSessionId(), messages.at(-1)?.id]));
+  import { replayReplies } from "../reply-replay";
+  function replyTurns(limit: number) {
+    return messages.slice(-limit).map(message => ({
+      role: message.role,
+      text: message.role === "assistant" && message.parts.length
+        ? message.parts.map(part => part.kind === "text" ? part.text : "").join(" ")
+        : message.content || "",
+    }));
+  }
+  function compareReplies(id: string) {
+    if (id !== currentSessionId() || id !== sessionState.id || agentIsBusy()) return null;
+    return replayReplies(replyTurns(100));
+  }
+  const replyGuess = $derived.by(() => {
+    const last = messages.at(-1);
+    if (!composerEmptyIdle || composerText || pendingDecision || voiceEnabled || voiceStarting || agentIsBusy() || queuedMessages.length || dismissedReply === replyKey || last?.streaming || last?.id === "pi-partial") return "";
+    const style = agentSettings?.replyStyle;
+    if (style === "off") return "";
+    const hint = semanticReply;
+    const valid = hint && hint.session === currentSessionId() && hint.entry === piTranscript?.latestEntryId();
+    return valid ? hint.text : suggestReply(replyTurns(6), style);
+  });
+  let replyGenerating = $state(false);
+  let replySpinnerVisible = $state(false);
+  let replySpinnerTimer: ReturnType<typeof setTimeout> | null = null;
+  function setReplyGenerating(active: boolean) {
+    replyGenerating = active;
+    if (replySpinnerTimer) {
+      clearTimeout(replySpinnerTimer);
+      replySpinnerTimer = null;
+    }
+    if (!active) {
+      replySpinnerVisible = false;
+      return;
+    }
+    replySpinnerTimer = setTimeout(() => {
+      replySpinnerTimer = null;
+      if (replyGenerating) replySpinnerVisible = true;
+    }, 140);
+  }
+  const showReplySpinner = $derived(
+    replySpinnerVisible &&
+      composerEmptyIdle &&
+      !composerText &&
+      !replyGuess &&
+      !pendingDecision &&
+      !voiceEnabled &&
+      !voiceStarting &&
+      !agentIsBusy() &&
+      !queuedMessages.length &&
+      agentSettings?.replyStyle !== "off",
+  );
+  onDestroy(() => setReplyGenerating(false));
+  $effect(() => {
+    void currentSessionId();
+    setReplyGenerating(false);
+  });
+  const composerPromptPlaceholder = $derived(replyGuess ? replyGuess + (isMobileComposer() ? "" : "   ⇥ Tab") : composerPlaceholder("My AX"));
 
   // Keep the phone display awake only while the user is actively watching a
   // foreground turn. This is display polish, not a background execution
@@ -1209,13 +1748,41 @@
     scrollToBottomVisible = !isLogPinned();
   }
   function queueScrollToBottom() {
-    if (!logEl || !isLogPinned() || scrollFollower?.holdingPointer()) return;
-    requestAnimationFrame(() => {
-      if (logEl && isLogPinned() && !scrollFollower?.holdingPointer()) logEl.scrollTop = logEl.scrollHeight;
+    scrollFollower?.followIfPinned();
+  }
+  function scheduleBottomSettle(settleMs: number, snapAfterTick: boolean) {
+    const epoch = ++loadPinEpoch;
+    void tick().then(() => {
+      if (epoch !== loadPinEpoch) return;
+      if (scrollFollower) {
+        if (scrollFollower.following()) {
+          if (snapAfterTick) scrollFollower.snapToBottom({ settleMs });
+          else scrollFollower.followIfPinned(true);
+        }
+      } else if (logEl) {
+        logEl.scrollTop = logEl.scrollHeight;
+        syncScrollToBottom();
+      }
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (epoch !== loadPinEpoch) return;
+          if (scrollFollower?.following()) scrollFollower.followIfPinned(true);
+        });
+      }
     });
   }
-  function pinToLatest() {
-    scrollFollower?.pin();
+  function pinToLatest(settleMs = 450) {
+    pendingLoadPin = false;
+    scrollToBottomVisible = false;
+    unreadWhileAway = 0;
+    scrollFollower?.pin({ settleMs });
+    scheduleBottomSettle(settleMs, false);
+  }
+  function pinConversationLoad(settleMs = 600) {
+    scrollToBottomVisible = false;
+    unreadWhileAway = 0;
+    scrollFollower?.pin({ settleMs });
+    scheduleBottomSettle(settleMs, true);
   }
   $effect(() => {
     if (!logEl) return;
@@ -1224,25 +1791,18 @@
       unreadWhileAway = unread;
     });
     scrollFollower = follower;
+    if (pendingLoadPin || messages.length > 0) {
+      follower.pin({ settleMs: 600 });
+      scheduleBottomSettle(600, true);
+    }
     return () => {
       follower.dispose();
       if (scrollFollower === follower) scrollFollower = null;
     };
   });
   async function revealResumedHistoryAtBottom() {
-    // Render history behind the loading veil, jump to the latest message with
-    // smooth scrolling explicitly disabled, then reveal the conversation.
-    // Fresh loads should already be at the bottom when the spinner disappears.
+    pinConversationLoad(600);
     await tick();
-    if (logEl) {
-      const previousBehavior = logEl.style.scrollBehavior;
-      logEl.style.scrollBehavior = "auto";
-      logEl.scrollTop = logEl.scrollHeight;
-      syncScrollToBottom();
-      requestAnimationFrame(() => {
-        if (logEl) logEl.style.scrollBehavior = previousBehavior;
-      });
-    }
     sessionResumeVisible = false;
   }
 
@@ -1307,8 +1867,8 @@
         wrapper.querySelectorAll("pre > code").forEach((codeEl) => {
           const pre = codeEl.parentElement as HTMLPreElement;
           pre.classList.add("relative", "rounded-lg", "border", "border-line", "overflow-x-auto", "text-xs", "leading-relaxed");
-          pre.style.background = "#0a0a0a";
-          pre.style.color = "#e9e9ec";
+          pre.style.background = "var(--s-sidebar, #0e0e0d)";
+          pre.style.color = "var(--color-fg, #f7f9fb)";
           pre.style.padding = "12px 14px 12px 14px";
           const langMatch = (codeEl.className || "").match(/language-([\w-]+)/);
           if (langMatch && hljs.getLanguage(langMatch[1])) {
@@ -1342,7 +1902,8 @@
       btn.textContent = "copy";
       btn.addEventListener("click", () => {
         copyText(codeEl.textContent || "").then(
-          () => {
+          (copied) => {
+            if (!copied) return;
             btn.textContent = "copied";
             setTimeout(() => (btn.textContent = "copy"), 1200);
           },
@@ -1355,20 +1916,19 @@
     });
   }
 
+  let manualCopyDialog: HTMLDialogElement;
+  let manualCopyField: HTMLTextAreaElement;
   async function copyText(text: string) {
-    if (navigator.clipboard?.writeText) {
+    try {
       await navigator.clipboard.writeText(text);
-      return;
+      return true;
+    } catch {
+      manualCopyField.value = text;
+      manualCopyDialog.showModal();
+      manualCopyField.focus();
+      manualCopyField.select();
+      return false;
     }
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.left = "-9999px";
-    document.body.appendChild(ta);
-    ta.focus();
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
   }
 
   function messageMarkdown(message: MessageView): string {
@@ -1390,7 +1950,7 @@
   let forkingMessageId = $state<string | null>(null);
   async function copyMessage(message: MessageView) {
     try {
-      await copyText(messageMarkdown(message));
+      if (!await copyText(messageMarkdown(message))) return;
       copiedMessageId = message.id;
       setTimeout(() => { if (copiedMessageId === message.id) copiedMessageId = null; }, 1400);
     } catch (err) {
@@ -1454,9 +2014,45 @@
   }
 
   const lastUserIndex = $derived(messages.findLastIndex((message) => message.role === "user"));
+  const lastAssistantIndex = $derived(messages.findLastIndex((message) => message.role === "assistant"));
+  let waitingNowMs = $state(Date.now());
+  const activeWaitingAnchorMs = $derived.by<number | null>(() => {
+    if (turnIsLive || lastAssistantIndex < 0 || lastAssistantIndex <= lastUserIndex) return null;
+    return waitingSinceMs(messages[lastAssistantIndex]);
+  });
+  $effect(() => {
+    const anchor = activeWaitingAnchorMs;
+    if (anchor === null || typeof window === "undefined") return;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const tickNow = () => { waitingNowMs = Date.now(); };
+    const start = () => {
+      if (timer !== null || document.visibilityState !== "visible") return;
+      tickNow();
+      timer = setInterval(tickNow, 1000);
+    };
+    const stop = () => {
+      if (timer === null) return;
+      clearInterval(timer);
+      timer = null;
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") start();
+      else stop();
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  });
   function showsTurnDuration(message: MessageView, index: number): boolean {
     if (message.role !== "assistant" || typeof message.durationMs !== "number") return false;
     return !(turnIsLive && index > lastUserIndex);
+  }
+  function showsWaitingDuration(message: MessageView, index: number): boolean {
+    if (turnIsLive || index !== lastAssistantIndex || index <= lastUserIndex) return false;
+    return waitingSinceMs(message) !== null;
   }
 
   // ── Message helpers ────────────────────────────────────────────────
@@ -1620,6 +2216,8 @@
   // ── Bootstrap & WebSocket ──────────────────────────────────────────
   let ws: WebSocket | null = null;
   let piTranscript: PiTranscript | null = null;
+  let piTranscriptSessionId: string | null = null;
+  let pendingSwitchSeq = 0;
   const isPiSession = (sessionId: string | null) => Boolean(sessionId);
   type SessionLookup = "known" | "missing" | "unknown";
   async function learnSessionEngine(sessionId: string): Promise<SessionLookup> {
@@ -1637,6 +2235,9 @@
   let missingSessionId = $state<string | null>(null);
   function showMissingSession(sessionId: string) {
     missingSessionId = sessionId;
+    piTranscript = null;
+    piTranscriptSessionId = null;
+    messages = [];
     writeTabSession(null);
     setActiveSession(null);
     sessionGeneration.activate(null);
@@ -1669,6 +2270,7 @@
     turnState = idleStreamingTurnState;
     remoteTurnEpoch += 1;
     piTranscript = new PiTranscript();
+    piTranscriptSessionId = sessionId;
     return `${proto}//${location.host}/agents/pi-chat/${encodeURIComponent(sessionId)}`;
   }
   const LAYER_BEATS_STORAGE_PREFIX = "my-ax-layer-beats:";
@@ -1813,17 +2415,44 @@
   }
   function flushSnapshotWrite(sessionId: string) {
     cancelScheduledSnapshotWrite();
-    if (!sessionId || !savingSnapshots || !piTranscript) return;
-    savedSnapshots.write(sessionId, piTranscript.toSnapshot());
+    if (!piTranscript) return;
+    if (
+      !canWriteSessionSnapshot({
+        sessionId,
+        currentSessionId: currentSessionId(),
+        transcriptSessionId: piTranscriptSessionId,
+        savingSnapshots,
+        sameTranscript: true,
+      })
+    ) return;
+    savedSnapshots.writeDeferred(sessionId, piTranscript.toSnapshot());
   }
   function scheduleSnapshotWrite(sessionId: string) {
-    if (!sessionId || !savingSnapshots || !piTranscript) return;
+    const transcript = piTranscript;
+    if (!transcript) return;
+    if (
+      !canWriteSessionSnapshot({
+        sessionId,
+        currentSessionId: currentSessionId(),
+        transcriptSessionId: piTranscriptSessionId,
+        savingSnapshots,
+        sameTranscript: true,
+      })
+    ) return;
     if (snapshotWriteTimer !== null) return;
     snapshotWriteTimer = setTimeout(() => {
       snapshotWriteTimer = null;
       whenIdle(() => {
-        if (currentSessionId() === sessionId && savingSnapshots && piTranscript) {
-          savedSnapshots.write(sessionId, piTranscript.toSnapshot());
+        if (
+          canWriteSessionSnapshot({
+            sessionId,
+            currentSessionId: currentSessionId(),
+            transcriptSessionId: piTranscriptSessionId,
+            savingSnapshots,
+            sameTranscript: piTranscript === transcript,
+          })
+        ) {
+          savedSnapshots.writeDeferred(sessionId, transcript.toSnapshot());
         }
       });
     }, 1500);
@@ -1974,10 +2603,13 @@
     return piTranscript ? piBusy : wsState.status !== "idle" && wsState.status !== "done";
   }
   function queueComposerText() {
-    localQueue.add(composerText);
+    const text = withAttachedFilesNote(composerText, pendingFiles.map((file) => file.path));
+    localQueue.add(text);
+    pendingFiles = [];
     syncQueuedMessages();
     composerText = "";
-    void tick().then(autoGrow);
+    pinToLatest(450);
+    void tick().then(() => autoGrow());
   }
   function recallQueueForEditing() {
     composerText = localQueue.takeForEditing();
@@ -2040,19 +2672,22 @@
     return true;
   }
 
-  function renderPiTranscript(flushSnapshot = false) {
+  function renderPiTranscript(flushSnapshot = false, options: { forcePinBottom?: boolean } = {}) {
     if (!piTranscript) return;
-    const followLatest = bootstrapPending || resumingExistingSession || sessionResumeVisible || isLogPinned();
+    const sessionId = currentSessionId();
+    if (!sessionId || piTranscriptSessionId !== sessionId) return;
+    const isLoadPin = Boolean(options.forcePinBottom || pendingLoadPin || bootstrapPending || resumingExistingSession || sessionResumeVisible);
+    const followLatest = isLoadPin || isLogPinned();
     piBusy = piTranscript.busy;
     const wasCompacting = piCompacting;
     piCompacting = piTranscript.compacting;
     if (piCompacting !== wasCompacting) {
-      window.dispatchEvent(new CustomEvent("my-ax:context-compacting", { detail: { sessionId: currentSessionId(), compacting: piCompacting } }));
+      window.dispatchEvent(new CustomEvent("my-ax:context-compacting", { detail: { sessionId, compacting: piCompacting } }));
       window.dispatchEvent(new Event("my-ax:context-refresh"));
     }
     piOlderCount = piTranscript.olderCount;
-    const sessionId = currentSessionId();
-    const optimistic = messages.filter((message) => message.pending && message.role === "user");
+    if (!piBusy) restoreSuggestion(sessionId, piTranscript.latestEntryId());
+    const optimistic = filterOptimisticMessagesForSession(messages, sessionId);
     const prevById = new Map<string, MessageView>();
     for (const prev of messages) {
       if (!prev.streaming && !prev.pending && prev.sessionId === sessionId) prevById.set(prev.id, prev);
@@ -2071,6 +2706,7 @@
       }
       return {
         id: message.id,
+        clientMsgId: message.voiceId,
         role: message.role,
         content: message.content,
         parts: message.parts.map((part) => part.kind === "text"
@@ -2095,7 +2731,7 @@
     const migratedReactions: Record<string, { emoji: string; label?: string }> = { ...reactionsByMsg };
     let reactionsChanged = false;
     for (const view of rendered) {
-      if (view.role !== "user") continue;
+      if (view.role !== "user" || view.clientMsgId?.startsWith("voice-")) continue;
       const index = pendingUsers.findIndex((pending) => pending.content === view.content || (!pending.content.trim() && view.content === "Describe the attached image."));
       if (index < 0) continue;
       const [match] = pendingUsers.splice(index, 1);
@@ -2169,17 +2805,63 @@
     resumingExistingSession = false;
     sessionResumeVisible = false;
     onboardingHidden = messages.length > 0;
-    if (followLatest) queueScrollToBottom();
-    else syncScrollToBottom();
+    if (isLoadPin) {
+      if (messages.length > 0) pendingLoadPin = false;
+      pinConversationLoad(600);
+    } else if (followLatest) {
+      queueScrollToBottom();
+    } else {
+      syncScrollToBottom();
+    }
   }
   function onPiFrame(frame: any): boolean {
     if (!piTranscript) return false;
     lastTurnFrameAt = Date.now();
+    if (frame.type === "pi_reply_status") {
+      if (frame.session === currentSessionId()) {
+        setReplyGenerating(frame.status === "generating");
+      }
+      return true;
+    }
+    if (frame.type === "pi_reply_clear") {
+      if (frame.session === currentSessionId()) {
+        semanticReply = null;
+        try { sessionStorage.removeItem("ax-reply:" + frame.session); } catch {}
+      }
+      return true;
+    }
+    if (frame.type === "pi_reply_draft") {
+      if (frame.session === currentSessionId()) setReplyGenerating(false);
+      if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId()) {
+        rememberSuggestion(frame.session, frame.entry, cleanPrediction(frame.text, frame.style ?? agentSettings?.replyStyle));
+      }
+      return true;
+    }
+    if (frame.type === "pi_reply_intent") {
+      if (frame.session === currentSessionId()) setReplyGenerating(false);
+      if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId()) {
+        rememberSuggestion(frame.session, frame.entry, intentDraft(frame.choice, frame.confidence));
+      }
+      return true;
+    }
     if (frame.type === "pi_snapshot") {
+      const sessionId = currentSessionId();
+      if (!sessionId || piTranscriptSessionId !== sessionId) return true;
       savingSnapshots = true;
+      switchInFlight = false;
       whenIdle(() => void prefetchRecentChats());
-      piTranscript.applySnapshot(frame.view as PiSnapshot);
+      const view = frame.view as PiSnapshot;
       applyAgentSettings(frame.view?.agentSettings);
+      const fp = piSnapshotFingerprint(view);
+      if (lastRenderedSnapshot?.sessionId === sessionId && lastRenderedSnapshot.fingerprint === fp) {
+        bootstrapPending = false;
+        resumingExistingSession = false;
+        sessionResumeVisible = false;
+        savedSnapshots.writeDeferred(sessionId, view);
+        return true;
+      }
+      piTranscript.applySnapshot(view);
+      lastRenderedSnapshot = { sessionId, fingerprint: fp };
       renderPiTranscript(true);
       return true;
     }
@@ -2192,6 +2874,7 @@
       return true;
     }
     if (frame.type === "pi_layer") {
+      if (typeof frame.turnId==='string' && frame.turnId.startsWith('voice-') && !liveLayerBeats.length) layerTurnAnchorAssistantId=lastSettledAssistantId(messages);
       const elapsed = activeTurnMetric ? Math.max(0, Date.now() - activeTurnMetric.startedAt) : 0;
       if (frame.kind === "reaction" && typeof frame.emoji === "string") {
         setLatestUserReaction(frame.emoji, typeof frame.label === "string" ? frame.label : undefined);
@@ -2294,7 +2977,7 @@
   let connectionWatchdogId: ReturnType<typeof setInterval> | null = null;
   const ACTIVE_TURN_KEY_PREFIX = "my-ax-active-turn:";
 
-  type AgentSettingsView = { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean };
+  type AgentSettingsView = { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean; replyStyle?: "short" | "off" | "semantic" };
   let agentSettings = $state<AgentSettingsView | null>(null);
 
   const agentSettingsGuard = createSessionAsyncGuard();
@@ -2412,6 +3095,7 @@
     sessionGeneration.isCurrent(expected, readTabSession());
 
   function attachFreshVoiceChatSession(sessionId: string) {
+    pendingSwitchSeq += 1;
     sessionGeneration.activate(sessionId);
     pendingSends.clear();
     localQueue.setSession(sessionId);
@@ -2421,7 +3105,7 @@
     sessionResumeVisible = false;
     setConn("reconnecting");
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    ws = makeReconnectingSocket(chatSocketUrl(sessionId));
+    ws = makeReconnectingSocket(chatSocketUrl(sessionId), sessionId);
     void refreshPendingDecision(sessionId);
   }
 
@@ -2429,7 +3113,10 @@
     setConn("reconnecting");
     showOAuthCallbackToast();
     const sessionId = await sessionForBootstrap();
+    pendingSwitchSeq += 1;
     sessionGeneration.activate(sessionId);
+    pendingLoadPin = true;
+    scrollFollower?.pin({ settleMs: 600 });
     pendingSends.clear();
     localQueue.setSession(sessionId);
     syncQueuedMessages();
@@ -2443,7 +3130,7 @@
       if (view) rememberSessionEngine(sessionId, view.engine === "think" ? "think" : "pi");
       else if ((await learnSessionEngine(sessionId)) === "missing") return showMissingSession(sessionId);
     }
-    ws = makeReconnectingSocket(chatSocketUrl(sessionId));
+    ws = makeReconnectingSocket(chatSocketUrl(sessionId), sessionId);
     if (showSavedSnapshot(sessionId)) { bootstrapPending = false; sessionResumeVisible = false; }
     else if (piTranscript && early) applyEarlySnapshot(sessionId, early);
     void refreshPendingDecision(sessionId);
@@ -2452,17 +3139,35 @@
   // In-place conversation switch — no full page reload. Closes the current
   // socket, swaps the active session, and reconnects so the server replays
   // history via cf_agent_chat_messages. Avoids the re-download/re-parse jank.
-  function switchToSession(id: string) {
+  function switchToSession(id: string, knownTitle?: string) {
     if (!id || id === readTabSession()) return;
-    if (knowsSessionEngine(id)) switchToSessionKnownEngine(id);
-    else void learnSessionEngine(id).then((lookup) => (lookup === "missing" ? showMissingSession(id) : switchToSessionKnownEngine(id)));
+    const seq = ++pendingSwitchSeq;
+    if (knowsSessionEngine(id)) switchToSessionKnownEngine(id, knownTitle);
+    else {
+      void learnSessionEngine(id).then((lookup) => {
+        if (pendingSwitchSeq !== seq) return;
+        if (lookup === "missing") showMissingSession(id);
+        else switchToSessionKnownEngine(id, knownTitle);
+      });
+    }
   }
 
-  function switchToSessionKnownEngine(id: string) {
+  function switchToSessionKnownEngine(id: string, knownTitle?: string) {
     if (!id || id === readTabSession()) return;
+    pendingSwitchSeq += 1;
+    if (deferredSwitchMetaTimer !== null) {
+      clearTimeout(deferredSwitchMetaTimer);
+      deferredSwitchMetaTimer = null;
+    }
+    if (deferredDraftTimer !== null) {
+      clearTimeout(deferredDraftTimer);
+      deferredDraftTimer = null;
+    }
     void stopVoiceMode();
     sessionGeneration.activate(id);
     pendingSends.clear();
+    pendingFirstReady = false;
+    savingSnapshots = false;
     localQueue.setSession(id);
     syncQueuedMessages();
     try { ws?.close(); } catch {}
@@ -2472,31 +3177,48 @@
     streamingMsgId = null;
     responseRecoveryPending = false;
     dispatchTurn({ type: "session-switch" });
-    messages = [];
+    stopConfirmController.onTurnEnded();
+    switchInFlight = true;
+    lastRenderedSnapshot = null;
+    pendingLoadPin = true;
+    scrollFollower?.pin({ settleMs: 600 });
+    const hasSaved = isPiSession(id) && savedSnapshots.has(id);
+    if (!hasSaved) messages = [];
     thinkMessages = [];
     if (binding.followsTab) toastBus.pending = [];
     applyStatus("idle");
     onboardingHidden = true;
     resumingExistingSession = true;
-    sessionResumeVisible = true;
-    // Clear the leaving session's active-turn latch so a retired turn cannot
-    // pin "thinking" the next time that conversation is opened.
+    sessionResumeVisible = !hasSaved;
     forgetActiveTurn();
     writeTabSession(id);
-    setActiveSession(id);
+    const cleanTitle = typeof knownTitle === "string" && knownTitle.trim() ? knownTitle.trim() : undefined;
+    setActiveSession(id, cleanTitle);
     voiceActivation.clear();
     voiceClient = null;
     voiceReady = false;
-    void refreshPendingDecision(id);
-    void refreshAgentSettings(id);
-    void refreshActiveSessionTitle(id);
-    void refreshRemoteTurn(id);
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     void proto;
     setConn("reconnecting");
-    ws = makeReconnectingSocket(chatSocketUrl(id));
-    if (showSavedSnapshot(id)) sessionResumeVisible = false;
-    else if (piTranscript) fetchLiveSnapshot(id);
+    ws = makeReconnectingSocket(chatSocketUrl(id), id);
+    if (showSavedSnapshot(id)) {
+      sessionResumeVisible = false;
+      switchInFlight = false;
+    } else {
+      messages = [];
+      if (piTranscript) fetchLiveSnapshot(id);
+    }
+    const targetIsPi = isPiSession(id);
+    deferredSwitchMetaTimer = setTimeout(() => {
+      deferredSwitchMetaTimer = null;
+      if (readTabSession() !== id) return;
+      void refreshPendingDecision(id);
+      if (!targetIsPi) {
+        void refreshAgentSettings(id);
+        void refreshRemoteTurn(id);
+      }
+      if (!cleanTitle) void refreshActiveSessionTitle(id);
+    }, 150);
   }
 
   const START_FRESH_ONCE_KEY = "my-ax-start-fresh-once";
@@ -2517,7 +3239,12 @@
   async function latestServerSessionId(): Promise<string | null> {
     const body = await fetchSessionsShared(50);
     if (!body) {
-      const response = await fetch("/api/sessions?limit=1", { credentials: "include" });
+      const lookup = () => fetch("/api/sessions?limit=1", { credentials: "include", cache: "no-store" });
+      let response = await lookup();
+      if ([500, 502, 503, 504].includes(response.status)) {
+        await new Promise(resolve => setTimeout(resolve, 350));
+        response = await lookup();
+      }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const fallback = await response.json();
       const first = fallback?.result?.sessions?.[0];
@@ -2618,29 +3345,44 @@
     return postSessionWithRetry(fetch);
   }
 
-  function makeReconnectingSocket(url: string) {
-    return createReconnectingSocket(url, {
+  function makeReconnectingSocket(url: string, socketSessionId: string) {
+    mirrorVisible = false;
+    mirrored = null;
+    const expectedGeneration = sessionGeneration.capture();
+    let socketHandle: WebSocket | null = null;
+    const isCurrent = () =>
+      isSocketEventCurrent({
+        socketSessionId,
+        currentSessionId: currentSessionId(),
+        generationCurrent: Boolean(expectedGeneration && sessionWorkIsCurrent(expectedGeneration)),
+        isCurrentSocket: socketHandle !== null && ws === socketHandle,
+      });
+    socketHandle = createReconnectingSocket(url, {
       onOpen() {
+        if (!isCurrent()) return;
         lastSocketActivityAt = Date.now();
         onOpen();
       },
       onClose(e) {
+        if (!isCurrent()) return;
         onClose(e);
       },
       onError() {
+        if (!isCurrent()) return;
         setConn("reconnecting");
       },
       onMessage(data) {
+        if (!isCurrent()) return;
         lastSocketActivityAt = Date.now();
         onMessage(data);
       },
-      // Bounded give-up: after repeated failed reconnects, stop spinning
-      // "Reconnecting…" forever and show a truthful offline state with Retry.
       onExhausted() {
+        if (!isCurrent()) return;
         setConn("offline");
         void detectAccessAuthenticationExpiry();
       },
-    }, undefined, { maxAttempts: 8 });
+    }, undefined, { maxAttempts: 8 }) as unknown as WebSocket;
+    return socketHandle;
   }
 
   function retryConnection() {
@@ -2736,6 +3478,16 @@
     try {
       m = JSON.parse(raw);
     } catch {
+      return;
+    }
+    if (m?.type === "voice_snapshot") {
+      if (acceptVoiceSnapshot(m, currentSessionId(), mirrored)) {
+        mirrored = m;
+        mirrorVisible = true;
+        queueScrollToBottom();
+        clearTimeout(expireMirror);
+        expireMirror = setTimeout(() => { mirrorVisible = false; }, Math.min(30000, m.remainingMs ?? 30000));
+      }
       return;
     }
     if (onPiFrame(m)) {
@@ -2973,6 +3725,7 @@
   function renderThinkHistory(historyMessages: any[], options: { beneathLiveTurn?: boolean } = {}) {
     if (piTranscript) return;
     if (activeRequestId && !options.beneathLiveTurn) return;
+    const isLoadPin = pendingLoadPin || bootstrapPending || resumingExistingSession || sessionResumeVisible;
     thinkMessages = historyMessages || [];
     const ownerHistory = ownerVisibleTranscript(thinkMessages);
     const existingTimestamps = new Map(messages.map((message) => [message.id, message.timestamp]));
@@ -3055,7 +3808,7 @@
     // pre-merge geometry BEFORE mutating `messages`, so the Think replay reconcile
     // never yanks the viewport. If they were at the bottom we settle at the bottom;
     // if they had scrolled up, we hold their position across any height change.
-    const wasPinned = logEl ? (logEl.scrollHeight - logEl.clientHeight - logEl.scrollTop < 80) : true;
+    const wasPinned = isLoadPin || isLogPinned();
     const prevTop = logEl?.scrollTop ?? 0;
     const prevHeight = logEl?.scrollHeight ?? 0;
     const sessionId = currentSessionId();
@@ -3064,16 +3817,17 @@
     messages = annotateTurnDurations(boundToSession([...thinkViews, ...liveViews], sessionId));
     if (thinkViews.some((view) => view.timestamp === undefined)) void loadThinkMessageTimes(sessionId);
     if (wasPinned) {
+      if (thinkViews.length > 0) pendingLoadPin = false;
       void revealResumedHistoryAtBottom();
     } else {
-      // #5 hold position without a smooth animation: restore scrollTop adjusted for
-      // the height delta the merge introduced, so nothing visibly jumps.
       void tick().then(() => {
         if (!logEl) return;
-        const prevBehavior = logEl.style.scrollBehavior;
-        logEl.style.scrollBehavior = "auto";
-        logEl.scrollTop = prevTop + (logEl.scrollHeight - prevHeight);
-        requestAnimationFrame(() => { if (logEl) logEl.style.scrollBehavior = prevBehavior; });
+        const nextTop = prevTop + (logEl.scrollHeight - prevHeight);
+        if (scrollFollower) {
+          scrollFollower.adjustScrollTop(nextTop);
+        } else {
+          logEl.scrollTop = nextTop;
+        }
       });
     }
   }
@@ -3149,22 +3903,31 @@
     if (!composerEl || typeof ResizeObserver === "undefined") return;
     const root = document.documentElement;
     let prevHeight = composerEl.getBoundingClientRect().height;
+    if (binding.followsTab) {
+      root.style.setProperty("--page-composer-height", `${prevHeight}px`);
+    }
+    let rafId: number | null = null;
     const observer = new ResizeObserver(() => {
-      const nextHeight = composerEl?.getBoundingClientRect().height ?? 0;
-      if (binding.followsTab) {
-        root.style.setProperty("--page-composer-height", `${nextHeight}px`);
-      }
-      const delta = nextHeight - prevHeight;
-      prevHeight = nextHeight;
-      if (delta !== 0 && logEl) {
-        const distFromBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight;
-        if (distFromBottom <= Math.max(80, Math.abs(delta) + 24)) {
-          logEl.scrollTop += delta;
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        const nextHeight = composerEl?.getBoundingClientRect().height ?? 0;
+        const delta = nextHeight - prevHeight;
+        if (Math.abs(delta) < 0.5) return;
+        prevHeight = nextHeight;
+        if (binding.followsTab) {
+          root.style.setProperty("--page-composer-height", `${nextHeight}px`);
         }
-      }
+        if (logEl && scrollFollower) {
+          scrollFollower.adjustScrollTop(logEl.scrollTop + delta, { onlyWhenFollowing: true });
+        }
+      });
     });
     observer.observe(composerEl);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   });
   let slashMenu = $state<{ handleKey: (event: KeyboardEvent) => boolean; invalidate: () => void } | undefined>(undefined);
 
@@ -3235,17 +3998,17 @@
   });
   let pendingFirstReady = $state(false);
 
-  // Zero-collapse auto-grow: measure on an off-screen mirror, never reset the
-  // live textarea to height:auto (that collapse bounced the chat log on iOS).
-  function autoGrow() {
+  let autoGrowRaf: number | null = null;
+  function measureAndApplyAutoGrow() {
     if (!inputEl) return;
-    if (!composerWrapped && !composerText.includes("\n")) {
+    const sizingText = effectiveComposerSizingText(composerText, composerPromptPlaceholder);
+    if (!composerWrapped && !sizingText.includes("\n")) {
       const w = inputEl.clientWidth;
       if (w > 40) composerSingleLineWidthPx = w;
     }
-    const m = composerSizer.measure(inputEl, composerText, composerSingleLineWidthPx);
+    const m = composerSizer.measure(inputEl, sizingText, composerSingleLineWidthPx);
     const nextWrapped = shouldStayMultiline({
-      text: composerText,
+      text: sizingText,
       currentlyMultiline: composerWrapped,
       scrollHeight: m.contentHeight,
       singleLineHeight: m.metrics.singleLineHeight,
@@ -3256,11 +4019,57 @@
       composerWrapped = nextWrapped;
       void tick().then(() => {
         if (!inputEl) return;
-        applyComposerHeight(inputEl, composerSizer.measure(inputEl, composerText, composerSingleLineWidthPx).height);
+        const latestSizing = effectiveComposerSizingText(composerText, composerPromptPlaceholder);
+        applyComposerHeight(inputEl, composerSizer.measure(inputEl, latestSizing, composerSingleLineWidthPx).height);
       });
       return;
     }
     applyComposerHeight(inputEl, m.height);
+  }
+  function autoGrow() {
+    if (!inputEl || autoGrowRaf !== null) return;
+    autoGrowRaf = requestAnimationFrame(() => {
+      autoGrowRaf = null;
+      measureAndApplyAutoGrow();
+    });
+  }
+  onDestroy(() => {
+    if (autoGrowRaf !== null) {
+      cancelAnimationFrame(autoGrowRaf);
+      autoGrowRaf = null;
+    }
+  });
+  $effect(() => {
+    void composerPromptPlaceholder;
+    if (inputEl) autoGrow();
+  });
+  $effect(() => {
+    const el = inputEl;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const form = el.closest(".grok-composer");
+    if (!form) return;
+    let lastFormWidth = form.clientWidth;
+    const ro = new ResizeObserver(() => {
+      const nextWidth = form.clientWidth;
+      if (Math.abs(nextWidth - lastFormWidth) < 4) return;
+      lastFormWidth = nextWidth;
+      if (composerWrapped) {
+        const estimatedSlot = nextWidth - 112;
+        if (estimatedSlot > 40) composerSingleLineWidthPx = estimatedSlot;
+      }
+      autoGrow();
+    });
+    ro.observe(form);
+    return () => ro.disconnect();
+  });
+  function acceptMobileReply() {
+    if (!replyGuess || composerText) return;
+    composerText = replyGuess;
+    inputEl?.focus();
+    void tick().then(() => {
+      autoGrow();
+      inputEl?.setSelectionRange(composerText.length, composerText.length);
+    });
   }
   function onInputInput() {
     autoGrow();
@@ -3270,9 +4079,30 @@
       forceInlinePasteUntil = Date.now() + 500;
     }
     if (slashMenu?.handleKey(e)) return;
+    const action = replyAction(e, replyGuess);
+    if (action) {
+      e.preventDefault();
+      if (action === "accept") {
+        composerText = replyGuess;
+        void tick().then(() => {
+          autoGrow();
+          inputEl?.setSelectionRange(composerText.length, composerText.length);
+        });
+      }
+      if (action === "dismiss") dismissSuggestion();
+      return;
+    }
     if (shouldRecallQueue({ key: e.key, composerText, queued: localQueue.size, modifier: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
       e.preventDefault();
       recallQueueForEditing();
+      return;
+    }
+    if (e.key === "Escape") {
+      if (composerOwnsEscape(e) && agentIsBusy()) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelAgent();
+      }
       return;
     }
     const decision = decideComposerKey({
@@ -3323,7 +4153,7 @@
       inputEl?.focus();
     });
   }
-  async function addImageFile(file: File) {
+  async function uploadImage(file: File) {
     const formData = new FormData();
     formData.set("file", file);
     formData.set("sessionId", readTabSession() || "draft");
@@ -3337,35 +4167,81 @@
       pushError(body?.error?.message || "Image upload failed");
       return;
     }
-    pendingAttachments = [...pendingAttachments, body.result];
+    return body.result;
   }
+  async function addImageFile(file:File){
+    const session=readTabSession();
+    try {
+      const original=await uploadImage(file);
+      if(!original || session!==readTabSession())return;
+      const copy=await visionCopy(file).catch(()=>file);
+      if (session!==readTabSession()) return;
+      const vision=copy===file?original:await uploadImage(copy);
+      if(!vision || session!==readTabSession())return;
+      pendingAttachments=[...pendingAttachments,{...original,visionKey:vision.key,visionBytes:vision.bytes}];
+    } catch {pushError('Image upload failed. Please reattach the image.');}
+  }
+  const WORKSPACE_UPLOAD_TIMEOUT_MS = 90_000;
   async function addWorkspaceFile(file: File) {
     const sessionId = readTabSession();
     if (!sessionId || !ws) {
       pushError(`Send a first message, then drop ${file.name || "the file"} again`);
       return;
     }
-    const formData = new FormData();
-    formData.set("file", file);
-    const response = await fetch(`/api/workspaces/${encodeURIComponent(sessionId)}/attachments`, { method: "POST", credentials: "include", body: formData });
-    const body = await response.json().catch(() => null);
-    if (!response.ok || !body?.ok) {
-      pushError(body?.error?.message || `Could not attach ${file.name || "file"}`);
-      return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), WORKSPACE_UPLOAD_TIMEOUT_MS);
+    try {
+      const formData = new FormData();
+      formData.set("file", file);
+      const response = await fetch(`/api/workspaces/${encodeURIComponent(sessionId)}/attachments`, {
+        method: "POST",
+        credentials: "include",
+        body: formData,
+        signal: controller.signal,
+      });
+      const body = await response.json().catch(() => null);
+      if (sessionId !== readTabSession()) return;
+      if (!response.ok || !body?.ok) {
+        pushError(body?.error?.message || `Could not attach ${file.name || "file"}`);
+        return;
+      }
+      pendingFiles = [...pendingFiles, { path: body.result.path, name: file.name || body.result.path }];
+    } catch (error) {
+      if (sessionId !== readTabSession()) return;
+      const timedOut = error instanceof DOMException && error.name === "AbortError";
+      pushError(timedOut ? `Timed out uploading ${file.name || "file"}. Try again.` : `Could not upload ${file.name || "file"}. Please try again.`);
+    } finally {
+      window.clearTimeout(timer);
     }
-    pendingFiles = [...pendingFiles, { path: body.result.path, name: file.name || body.result.path }];
   }
   async function attachDroppedFiles(dropped: File[]) {
     const plan = planDroppedFiles(dropped);
+    if (pendingAttachments.length+plan.images.length>32) {
+      pushError('Select up to 32 images per message. Nothing from this batch was uploaded.');
+      return;
+    }
+    if (plan.files.some(file=>file.type.startsWith('image/'))) {
+      pushError('Images must be PNG, JPEG, WebP or GIF up to 10 MB each. Nothing from this batch was uploaded.');
+      return;
+    }
     for (const { reason } of plan.rejected) pushError(reason);
     uploadingCount += plan.images.length + plan.files.length;
     try {
       await Promise.all([
-        ...plan.images.map((file) => addImageFile(file).finally(() => { uploadingCount -= 1; })),
-        ...plan.files.map((file) => addWorkspaceFile(file).finally(() => { uploadingCount -= 1; })),
+        (async () => {
+          const session=readTabSession();
+          for (const file of plan.images) {
+            try {
+              if (session===readTabSession()) await addImageFile(file);
+            } finally {
+              uploadingCount = Math.max(0, uploadingCount - 1);
+            }
+          }
+        })(),
+        ...plan.files.map((file) => addWorkspaceFile(file).finally(() => { uploadingCount = Math.max(0, uploadingCount - 1); })),
       ]);
     } finally {
-      inputEl?.focus();
+      if (!isMobileComposer()) inputEl?.focus();
     }
   }
   function onFileDragEnter(e: DragEvent) {
@@ -3419,7 +4295,12 @@
       await tick();
       if (cameraEl) { cameraEl.srcObject = cameraStream; await cameraEl.play().catch(() => {}); }
     } catch (error) {
-      cameraOn = false;
+      stopCamera();
+      if (error instanceof DOMException && error.name === "NotAllowedError") {
+        const attach = await confirmDialog({title:"Camera access was denied",body:"Allow camera access in site and device settings, then try again. You can also attach an existing photo.",confirmLabel:"Choose file"});
+        if (attach) imageFileEl?.click();
+        return;
+      }
       pushError(`Camera access is required to share your webcam: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
@@ -3447,10 +4328,12 @@
     await addImageFile(new File([blob], frameFilename(), { type: cfg.mimeType }));
   }
   async function onImageInputChange(e: Event) {
-    const files = (e.target as HTMLInputElement).files;
-    if (!files) return;
-    await attachDroppedFiles(Array.from(files));
-    (e.target as HTMLInputElement).value = "";
+    const input = e.target as HTMLInputElement;
+    const files = input.files;
+    if (!files || files.length === 0) return;
+    const selected = Array.from(files);
+    input.value = "";
+    await attachDroppedFiles(selected);
   }
 
   function makeClientMsgId() {
@@ -3476,91 +4359,124 @@
     });
   }
 
+  let submitting = false;
   async function onSubmit(e: SubmitEvent) {
     e.preventDefault();
+    if (submitting) return;
     if (shouldSendToRoot(binding.followsTab, composerRoute)) {
       const text = composerText;
       if (!text.trim()) return;
       composerText = "";
       composerRoute.sendToRoot?.(text);
+      pinToLatest(450);
       await tick();
       autoGrow();
       return;
     }
     if (agentIsBusy() && ws) {
       if (composerText.trim()) queueComposerText();
+      else if (pendingFiles.length > 0) {
+        localQueue.add(withAttachedFilesNote("", pendingFiles.map((file) => file.path)));
+        pendingFiles = [];
+        syncQueuedMessages();
+        pinToLatest(450);
+        autoGrow();
+      }
+      return;
+    }
+    if (pendingAttachments.length>32 || pendingAttachments.reduce((sum,a)=>sum+(a.visionBytes??0),0)>12*1024*1024) {
+      pushError('Send up to 32 images and 12 MiB of optimized images per message. Remove some and send them separately.');
       return;
     }
     if (uploadingCount > 0) {
       pushError("Wait for the attachments to finish uploading");
       return;
     }
-    const expanded = await expandComposerText(composerText);
-    if (expanded === null) return;
-    const pasteBlocks = pendingLargePastes.map((p) => `--- ${p.name} (${formatByteSize(p.bytes)}) ---\n${p.text}`);
-    const combinedText = pasteBlocks.length > 0
-      ? [expanded.text.trim(), ...pasteBlocks].filter(Boolean).join("\n\n")
-      : expanded.text;
-    const text = withAttachedFilesNote(combinedText, [...pendingFiles.map((file) => file.path), ...expanded.files]);
-    if (!text.trim() && pendingAttachments.length === 0) return;
-    if (ws && wsState.conn !== "live") {
-      queueSendUntilOpen(text);
-      return;
-    }
-
-    if (!ws) {
-      // First message: spin a session, stash payload, reload.
-      try {
-        await createSession();
-      } catch (err: any) {
-        pushError(sessionCreateErrorMessage(err));
+    const submitSessionId = currentSessionId();
+    const submitGeneration = sessionGeneration.capture();
+    const submitSocket = ws;
+    submitting = true;
+    try {
+      const expanded = await expandComposerText(composerText);
+      if (expanded === null) return;
+      const generationStillCurrent = submitGeneration
+        ? sessionWorkIsCurrent(submitGeneration)
+        : !readTabSession();
+      if (
+        !canCommitSubmitForSession({
+          submitSessionId,
+          currentSessionId: currentSessionId(),
+          generationCurrent: generationStillCurrent,
+        })
+      ) return;
+      const pasteBlocks = pendingLargePastes.map((p) => `--- ${p.name} (${formatByteSize(p.bytes)}) ---\n${p.text}`);
+      const combinedText = pasteBlocks.length > 0
+        ? [expanded.text.trim(), ...pasteBlocks].filter(Boolean).join("\n\n")
+        : expanded.text;
+      const text = withAttachedFilesNote(combinedText, [...pendingFiles.map((file) => file.path), ...expanded.files]);
+      if (!text.trim() && pendingAttachments.length === 0) return;
+      if (ws !== submitSocket) return;
+      if (ws && wsState.conn !== "live") {
+        queueSendUntilOpen(text);
         return;
       }
-      sessionStorage.setItem(RESUME_SESSION_ONCE_KEY, "1");
-      sessionStorage.setItem(FIRST_SEND_SESSION_ONCE_KEY, "1");
-      // Bind the pending payload to the session it was typed for so a later
-      // session's onOpen cannot adopt a message meant for a different one.
-      sessionStorage.setItem("my-ax-pending-first-session", currentSessionId());
-      sessionStorage.setItem("my-ax-pending-first-message", text || "Describe the attached image.");
-      sessionStorage.setItem("my-ax-pending-first-attachments", JSON.stringify(pendingAttachments));
+
+      if (!ws) {
+        let createdSessionId: string;
+        try {
+          createdSessionId = await createSession();
+        } catch (err: any) {
+          pushError(sessionCreateErrorMessage(err));
+          return;
+        }
+        if (currentSessionId() !== createdSessionId) return;
+        sessionStorage.setItem(RESUME_SESSION_ONCE_KEY, "1");
+        sessionStorage.setItem(FIRST_SEND_SESSION_ONCE_KEY, "1");
+        sessionStorage.setItem("my-ax-pending-first-session", createdSessionId);
+        sessionStorage.setItem("my-ax-pending-first-message", text || "Describe the attached image.");
+        sessionStorage.setItem("my-ax-pending-first-attachments", JSON.stringify(pendingAttachments));
+        pendingLargePastes = [];
+        location.reload();
+        return;
+      }
+
+      if (binding.followsTab) toastBus.pending = [];
+      const clientMsgId = makeClientMsgId();
+      const outgoingAttachments = pendingAttachments;
+      pendingAttachments = [];
+      pendingFiles = [];
       pendingLargePastes = [];
-      location.reload();
-      return;
+      onboardingHidden = true;
+      messages = [
+        ...messages,
+        {
+          id: clientMsgId,
+          clientMsgId,
+          role: "user",
+          content: text,
+          attachments: outgoingAttachments,
+          timestamp: Date.now(),
+          ...messagePhase("optimistic"),
+          parts: [],
+          sessionId: submitSessionId,
+        },
+      ];
+      pinToLatest(450);
+
+      if (piTranscript && piTranscriptSessionId === submitSessionId) {
+        sendPiMessage(text, outgoingAttachments, clientMsgId);
+      } else if (!piTranscript) {
+        sendThinkMessage(text, outgoingAttachments, clientMsgId);
+      }
+
+      composerText = "";
+      applyStatus("thinking");
+      await tick();
+      autoGrow();
+      if (scrollFollower?.following()) scrollFollower.followIfPinned(true);
+    } finally {
+      submitting = false;
     }
-
-    if (binding.followsTab) toastBus.pending = [];
-    const clientMsgId = makeClientMsgId();
-    const outgoingAttachments = pendingAttachments;
-    pendingAttachments = [];
-    pendingFiles = [];
-    pendingLargePastes = [];
-    onboardingHidden = true;
-    messages = [
-      ...messages,
-      {
-        id: clientMsgId,
-        clientMsgId,
-        role: "user",
-        content: text,
-        attachments: outgoingAttachments,
-        timestamp: Date.now(),
-        ...messagePhase("optimistic"),
-        parts: [],
-        sessionId: currentSessionId(),
-      },
-    ];
-    pinToLatest();
-
-    if (piTranscript) sendPiMessage(text, outgoingAttachments, clientMsgId);
-    else sendThinkMessage(text, outgoingAttachments, clientMsgId);
-
-    composerText = "";
-    applyStatus("thinking");
-    // bind:value updates the DOM after state is flushed. Measure only then;
-    // measuring immediately sees the sent multi-line value and leaves a tall
-    // empty composer occupying the phone viewport.
-    await tick();
-    autoGrow();
   }
 
   $effect(() => {
@@ -3612,9 +4528,17 @@
   }
 
   function onPrimaryButtonClick(e: MouseEvent) {
-    if (wsState.conn === "offline") {
+    if (primaryAction === "disabled" || primaryAction === "error-disabled") {
       e.preventDefault();
-      retryConnection();
+      return;
+    }
+    if (primaryAction === "retry") {
+      e.preventDefault();
+      if (voiceError) {
+        retryVoiceNow();
+      } else {
+        retryConnection();
+      }
       return;
     }
     if (primaryAction === "voice") {
@@ -3625,22 +4549,78 @@
     onSendClick(e);
   }
 
+  let stopConfirmOpen = $state(false);
+  let stopInFlight = $state(false);
+  let stopPopoverEl: HTMLDivElement | null = $state(null);
+  let stopButtonWrapEl: HTMLDivElement | null = $state(null);
+
+  function turnIsCancellable(): boolean {
+    return piBusy || turnIsLive || (wsState.status !== "idle" && wsState.status !== "done");
+  }
+
+  const stopConfirmController = createStopConfirmController({
+    onStateChange: (next) => {
+      stopConfirmOpen = next.confirmOpen;
+      stopInFlight = next.stopping;
+    },
+    onExecuteStop: () => executeStopTurn(),
+  });
+  onDestroy(() => stopConfirmController.dispose());
+
+  $effect(() => {
+    const active = turnIsCancellable();
+    if (!active) stopConfirmController.onTurnEnded();
+  });
+
+  $effect(() => {
+    if (!stopConfirmOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      stopConfirmController.cancel();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (stopPopoverEl?.contains(target) || stopButtonWrapEl?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-stop-turn]")) return;
+      stopConfirmController.cancel();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  });
+
+  function requestStopTurn() {
+    if (!turnIsCancellable()) {
+      stopConfirmController.onTurnEnded();
+      return;
+    }
+    stopConfirmController.handleStopClick();
+  }
+
   function onSendClick(e: MouseEvent) {
     if (sendStatus === "idle") return;
-    const cancellable = piBusy || turnIsLive || (wsState.status !== "idle" && wsState.status !== "done");
-    if (!cancellable) return;
+    if (!turnIsCancellable()) return;
     e.preventDefault();
     e.stopPropagation();
-    confirmStopTurn();
+    requestStopTurn();
   }
   async function stopTurnOnServer() {
     const sessionId = currentSessionId();
     if (!sessionId || sessionId === "unknown") return;
     await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, { method: "POST", credentials: "include" }).catch(() => undefined);
   }
-  function confirmStopTurn() {
+  function executeStopTurn() {
     cancelAgent();
-    void stopTurnOnServer();
+    return stopTurnOnServer();
+  }
+  function confirmStopTurn() {
+    executeStopTurn();
   }
   function cancelAgent() {
     const active = piBusy || turnIsLive || (wsState.status !== "idle" && wsState.status !== "done");
@@ -3678,15 +4658,17 @@
     applyStatus("idle");
   }
 
-  // Global Esc → cancel agent, unless a modal or conversation sidebar is open.
-  function onGlobalKeydown(e: KeyboardEvent) {
-    if (e.key !== "Escape") return;
-    const settingsOpen = activeAppDocument().querySelector<HTMLDialogElement>("dialog#settings-drawer")?.open ?? false;
-    const sidebarOpen = document.documentElement.dataset.svelteSessionsOpen === "1";
-    if (settingsOpen || sidebarOpen) return;
-    cancelAgent();
+  function composerOwnsEscape(e: KeyboardEvent): boolean {
+    const field = inputEl;
+    if (!field || !binding.followsTab || e.target !== field || field.disabled || field.readOnly) return false;
+    if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+    const doc = field.ownerDocument;
+    if (doc.activeElement !== field || !doc.hasFocus() || field.closest("[inert], [hidden]")) return false;
+    if (doc.querySelector('dialog[open], [aria-modal="true"]:not([aria-hidden="true"]):not(dialog), :popover-open')) return false;
+    if (doc.documentElement.dataset.svelteSessionsOpen === "1") return false;
+    const rect = field.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && doc.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === field;
   }
-
   // ── Onboarding cards ──────────────────────────────────────────────
   // Owner-editable conversation starters. Seeded with sensible defaults so the
   // empty state is never blank; replaced by the owner's saved list (Settings
@@ -3701,10 +4683,11 @@
   ]);
   async function loadStarters() {
     try {
-      const r = await fetch("/api/starters", { credentials: "include" });
-      if (!r.ok) return;
-      const body = await r.json();
-      primeSharedGet("/api/starters", body);
+      const body = await fetchJsonShared("/api/starters", {
+        ttlMs: 3000,
+        fetcher: () => fetch("/api/starters", { credentials: "include" }),
+      });
+      if (!body) return;
       const list = body?.result?.starters;
       if (Array.isArray(list) && list.length) prompts = list;
     } catch {}
@@ -3784,8 +4767,17 @@
   $effect(() => {
     void composerText;
     void pendingAttachments;
-    const timer = setTimeout(saveDraft, 300);
-    return () => clearTimeout(timer);
+    untrack(saveDraft);
+  });
+  onMount(() => {
+    const onVisibility = () => { if (document.hidden) flushDrafts(); };
+    window.addEventListener("pagehide", flushDrafts);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flushDrafts);
+      document.removeEventListener("visibilitychange", onVisibility);
+      flushDrafts();
+    };
   });
 
   const taskRunning = $derived(sendStatus === "thinking" || sendStatus === "running");
@@ -3927,9 +4919,20 @@
     };
     if (binding.followsTab) window.addEventListener("my-ax:deploy-update", onDeployUpdate);
     window.addEventListener("online", onVisibilityChange);
-    if (binding.followsTab) document.addEventListener("keydown", onGlobalKeydown);
     document.addEventListener("visibilitychange", onVisibilityChange);
-    const onSwitch = (e: Event) => { const id = (e as CustomEvent<{ id?: string }>).detail?.id; if (id) { window.dispatchEvent(new Event("my-ax:switch-session-ack")); switchToSession(id); } };
+    const onSwitch = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; title?: string }>).detail;
+      if (detail?.id) {
+        window.dispatchEvent(new Event("my-ax:switch-session-ack"));
+        switchToSession(detail.id, detail.title);
+      }
+    };
+    const onPrefetch = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; engine?: string }>).detail;
+      if (detail?.id && (!detail.engine || detail.engine === "pi")) {
+        void prefetchSessionSnapshot(detail.id);
+      }
+    };
     const followDeepLink = (target: MyAxDeepLink) => {
       const intent = myAxDeepLinkIntent(target);
       if (intent.kind === "preserve") return;
@@ -4074,10 +5077,12 @@
       }
     };
     window.addEventListener("my-ax:agent-settings-open", onAgentSettingsTrigger);
+    installPageDiagnosticsListener();
     window.addEventListener("my-ax:palette-open", onPaletteTrigger);
     document.addEventListener("keydown", onPaletteShortcut);
     if (binding.followsTab) {
       window.addEventListener("my-ax:switch-session", onSwitch as EventListener);
+      window.addEventListener("my-ax:prefetch-session", onPrefetch as EventListener);
       window.addEventListener("my-ax:navigate", onNavigate as EventListener);
       window.addEventListener("my-ax:toast", onPageToast as EventListener);
       window.addEventListener("my-ax:terminal-open", onTerminalOpen);
@@ -4085,15 +5090,27 @@
       window.addEventListener("my-ax:decision-answered", onDecisionAnswered);
       navigator.serviceWorker?.addEventListener("message", onServiceWorkerMessage);
     }
+    const onPageHideFlush = () => savedSnapshots.flushPending();
+    window.addEventListener("pagehide", onPageHideFlush);
     window.addEventListener("message", onArtifactMessage);
     return () => {
+      window.removeEventListener("pagehide", onPageHideFlush);
+      savedSnapshots.flushPending();
+      if (deferredSwitchMetaTimer !== null) {
+        clearTimeout(deferredSwitchMetaTimer);
+        deferredSwitchMetaTimer = null;
+      }
+      if (deferredDraftTimer !== null) {
+        clearTimeout(deferredDraftTimer);
+        deferredDraftTimer = null;
+      }
       removeLocationBridge();
       window.removeEventListener("my-ax:deploy-update", onDeployUpdate);
       window.removeEventListener("my-ax:starters-refresh", onStartersRefresh);
       window.removeEventListener("my-ax:decision-answered", onDecisionAnswered);
-      document.removeEventListener("keydown", onGlobalKeydown);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("my-ax:switch-session", onSwitch as EventListener);
+      window.removeEventListener("my-ax:prefetch-session", onPrefetch as EventListener);
       window.removeEventListener("my-ax:navigate", onNavigate as EventListener);
       window.removeEventListener("my-ax:toast", onPageToast as EventListener);
       window.removeEventListener("my-ax:terminal-open", onTerminalOpen);
@@ -4130,7 +5147,7 @@
   <CommandPaletteComp />
 {/if}
 {#if AgentSettingsModal}
-  <AgentSettingsModal />
+  <AgentSettingsModal {compareReplies} />
 {/if}
 <div class="h-full flex flex-col">
   {#if authenticationRecovery.accessRequired}
@@ -4277,8 +5294,8 @@
             <button type="button" class="session-missing__action" onclick={() => { missingSessionId = null; onboardingHidden = false; }}>Start a new conversation</button>
           </div>
         {/if}
-        {#if !bootstrapPending && !onboardingHidden && messages.length === 0}
-          <div class="max-w-3xl mx-auto mt-6 sm:mt-12 px-1 sm:px-6 text-center">
+        {#if !bootstrapPending && !onboardingHidden && timelineRows.length === 0}
+          <div class="w-full min-w-0 max-w-3xl mx-auto mt-6 sm:mt-12 px-1 sm:px-6 text-center">
             <div class="grid sm:grid-cols-2 gap-2 text-left">
               {#each prompts.slice(0, 5) as p (p.title)}
                 <button type="button" class="prompt-card" onclick={() => pickPrompt(p.prompt)}>
@@ -4297,7 +5314,7 @@
             </button>
           </div>
         {/if}
-        {#each messages as m, mIdx (m.id)}
+        {#each timelineRows as m, mIdx (m.clientMsgId?.startsWith("voice-") ? m.clientMsgId : m.id)}
           {#if m.compaction}
             {@const c = m.compaction}
             {@const cTime = m.timestamp ? formatMsgTime(new Date(m.timestamp)) : ""}
@@ -4465,45 +5482,71 @@
                     {#if run.kind === "text"}
                       <div class="msg-body">{@render textBlock(run.block)}</div>
                     {:else}
+                    {@const runKey = stepRunKey(run, runIdx)}
+                    {@const groupSummary = summarizeStepRun(
+                      run.blocks as StepGroupBlock[],
+                      (tool) => tool.name === "ask_user" || resolveToolResultWidget(tool.result, tool.name).kind === "decision",
+                    )}
                     <div class="step-group" data-steps={run.blocks.length}>
-                    {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
-                    {@const blockIdx = run.start + offset}
-                    {#if block.kind === "thinking"}
-                      <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
-                        {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
-                        <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
-                      </details>
-                    {:else if block.kind === "tools"}
-                      <div class="msg-tools" data-count={block.tools.length}>
-                        {#each block.tools as tool, toolIdx (tool.id || `${m.id}-tool-${blockIdx}-${toolIdx}`)}
-                          {@const resolved = resolveToolResultWidget(tool.result, tool.name)}
-                          <!--
-                            Duplicate collapse: preserve every underlying receipt
-                            container, but if this receipt resolves to a reusable-tool
-                            candidate and a newer receipt for the same fingerprint
-                            exists in this conversation, render it as an inert raw
-                            receipt instead of emitting another candidate card.
-                          -->
-                          {@const isSuppressedCandidate = resolved.kind === "reusable-tool-candidate" && !visibleReusableCandidateIds.has(tool.id)}
-                          {@const effectiveKind = isSuppressedCandidate ? "raw-text" : resolved.kind}
-                          <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} use:stickyDetails={{ key: `tool:${tool.id}`, open: !isSuppressedCandidate && toolIsOpen(tool, effectiveKind), hasManualState: tool.id in toolOpen, onToggle: (next) => setToolOpen(tool.id, next) }}>
-                            {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
-                            <div class="step-row__body">
-                              {#if effectiveKind !== "decision"}{@render toolArgs(tool.arguments)}{/if}
-                              <div class="step-row__section-label">Result</div>
-                              {#if tool.state === "pending"}
-                                <pre class="tool-call__result step-row__waiting">Waiting for the result…</pre>
-                              {:else if isSuppressedCandidate}
-                                <pre class="tool-call__result" data-tool-widget="raw-text">{formatToolResult(tool.result)}</pre>
-                              {:else}
-                                <ToolResultWidget result={tool.result} toolName={tool.name} />
-                              {/if}
+                    {#if groupSummary.shouldCollapse}
+                      <details
+                        class="step-row step-group__fold"
+                        data-step="group"
+                        data-state={groupSummary.state}
+                        data-tool-count={groupSummary.toolCount}
+                        use:stickyDetails={{
+                          key: stepGroupKey(m.id, runKey),
+                          open: stepGroupIsOpen(m.id, runKey, groupSummary.autoOpen),
+                          hasManualState: stepGroupKey(m.id, runKey) in stepGroupOpen,
+                          onToggle: (next) => setStepGroupOpen(m.id, runKey, next),
+                        }}
+                      >
+                        {@render stepRow("tool", groupSummary.state, groupSummary.label, groupSummary.summary, groupSummary.elapsed)}
+                        <div class="step-group__items">
+                          {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
+                          {@const blockIdx = run.start + offset}
+                          {#if block.kind === "thinking"}
+                            <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
+                              {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
+                              <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
+                            </details>
+                          {:else if block.kind === "tools"}
+                            <div class="msg-tools" data-count={block.tools.length}>
+                              {#each block.tools as tool, toolIdx (tool.id || `${m.id}-tool-${blockIdx}-${toolIdx}`)}
+                                {@const resolved = resolveToolResultWidget(tool.result, tool.name)}
+                                {@const isSuppressedCandidate = resolved.kind === "reusable-tool-candidate" && !visibleReusableCandidateIds.has(tool.id)}
+                                {@const effectiveKind = isSuppressedCandidate ? "raw-text" : resolved.kind}
+                                <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} use:stickyDetails={{ key: `tool:${tool.id}`, open: !isSuppressedCandidate && toolIsOpen(tool, effectiveKind), hasManualState: tool.id in toolOpen, onToggle: (next) => setToolOpen(tool.id, next) }}>
+                                  {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
+                                  <div class="step-row__body">
+                                    {#if effectiveKind !== "decision"}{@render toolArgs(tool.arguments)}{/if}
+                                    <div class="step-row__section-label">Result</div>
+                                    {#if tool.state === "pending"}
+                                      <pre class="tool-call__result step-row__waiting">Waiting for the result…</pre>
+                                    {:else if isSuppressedCandidate}
+                                      <pre class="tool-call__result" data-tool-widget="raw-text">{formatToolResult(tool.result)}</pre>
+                                    {:else}
+                                      <ToolResultWidget result={tool.result} toolName={tool.name} />
+                                    {/if}
+                                  </div>
+                                </details>
+                              {/each}
                             </div>
-                          </details>
-                        {/each}
-                      </div>
+                          {/if}
+                          {/each}
+                        </div>
+                      </details>
+                    {:else}
+                      {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
+                      {@const blockIdx = run.start + offset}
+                      {#if block.kind === "thinking"}
+                        <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
+                          {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
+                          <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
+                        </details>
+                      {/if}
+                      {/each}
                     {/if}
-                    {/each}
                     </div>
                     {/if}
                   {/each}
@@ -4521,8 +5564,13 @@
                 <div class="step-row__body"><ToolResultWidget result={m.content} {toolName} /></div>
               </details>
             {/if}
-            {#if showsTurnDuration(m, mIdx)}
-              <div class="msg-duration" title="Time from your message to the end of this turn">Ran for {formatTurnDuration(m.durationMs)}</div>
+            {#if showsTurnDuration(m, mIdx) || showsWaitingDuration(m, mIdx)}
+              {@const showRan = showsTurnDuration(m, mIdx)}
+              {@const showWait = showsWaitingDuration(m, mIdx)}
+              {@const waitAnchor = showWait ? waitingSinceMs(m) : null}
+              <div class="msg-duration" data-wait-timer={showWait ? "1" : undefined} title="Time from your message to the end of this turn">
+                {#if showRan}Ran for {formatTurnDuration(m.durationMs)}{/if}{#if showRan && showWait} · {/if}{#if showWait && waitAnchor !== null}<span data-waiting-elapsed>Waiting {formatWaitDuration(waitingNowMs - waitAnchor)}</span>{/if}
+              </div>
             {/if}
             {#if showTurnMetrics && turnMetricsByMsg[m.id]}
               <div class="text-[11px] font-mono text-fg-mut mt-1" data-layer-metrics>{formatTurnLayerMetrics(turnMetricsByMsg[m.id])}</div>
@@ -4596,7 +5644,7 @@
                 <span class="layer-voice-ticker" data-layer-voice="1">{liveFrontVoice}</span>
               {/key}
             {/if}
-            {#if turnIsLive && sendStatus !== "running" && sendStatus !== "thinking"}<button type="button" class="msg-duration__stop" data-stop-turn onclick={confirmStopTurn}>Stop</button>{/if}
+            {#if turnIsLive && sendStatus !== "running" && sendStatus !== "thinking"}<button type="button" class="msg-duration__stop" data-stop-turn onclick={requestStopTurn}>Stop</button>{/if}
           </div>
         {/if}
         {#if terminalOpen}
@@ -4606,37 +5654,55 @@
         {/if}
       </main>
 
-      {#if scrollToBottomVisible}
-        <button
-          type="button"
-          onclick={pinToLatest}
-          class="{binding.followsTab ? 'fixed' : 'absolute'} z-20 right-5 bottom-28 sm:bottom-24 rounded-full ring ring-line bg-bg/95 shadow-raise min-w-11 h-11 px-3 text-fg text-sm hover:ring-brand/60 flex items-center gap-1"
-          aria-label={unreadWhileAway > 0 ? `Scroll to latest message, ${unreadWhileAway} unread` : "Scroll to latest message"}
-          title="Scroll to latest"
-        >
-          <span aria-hidden="true" class="text-xl leading-none">↓</span>
-          {#if unreadWhileAway > 0}<span data-unread-count>{unreadWhileAway}</span>{/if}
-        </button>
-      {/if}
+      <div
+        class="scroll-fab-anchor"
+        data-scroll-state={scrollToBottomVisible ? "detached" : "glued"}
+        data-streaming={turnIsLive ? "1" : "0"}
+      >
+        <div
+          class="scroll-glue-hairline"
+          data-scroll-glue="1"
+          data-visible={!scrollToBottomVisible && (messages.length > 0 || turnIsLive) ? "1" : "0"}
+          data-streaming={turnIsLive ? "1" : "0"}
+          aria-hidden="true"
+        ></div>
+        {#if scrollToBottomVisible}
+          <button
+            type="button"
+            onclick={() => pinToLatest()}
+            data-scroll-latest="1"
+            data-streaming-below={turnIsLive ? "1" : "0"}
+            class="scroll-fab rounded-full ring ring-line bg-bg/95 shadow-raise min-w-11 h-11 px-3 text-fg text-sm hover:ring-brand/60 flex items-center gap-1.5"
+            aria-label={unreadWhileAway > 0 ? `Scroll to latest message, ${unreadWhileAway} unread` : turnIsLive ? "Scroll to latest streaming message" : "Scroll to latest message"}
+            title={turnIsLive ? "Follow live stream" : "Scroll to latest"}
+          >
+            {#if turnIsLive}<span class="scroll-fab__live-dot" data-scroll-live-dot="1" aria-hidden="true"></span>{/if}
+            <span aria-hidden="true" class="text-xl leading-none">↓</span>
+            {#if unreadWhileAway > 0}<span data-unread-count>{unreadWhileAway}</span>{/if}
+          </button>
+        {/if}
+      </div>
 
       <!-- Composer -->
       <div bind:this={composerEl} class="flex-none bg-bg" class:hidden={composerHidden} inert={bootstrapPending || sessionResumeVisible} data-composer-target={binding.followsTab ? composerRoute.target : "embedded"}>
         {#if queuedMessages.length > 0}
-          <div class="w-full max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
-            {#each queuedMessages as queued (queued.id)}
-              <div class="flex items-start gap-2 rounded-xl ring ring-line bg-bg-alt px-3 py-1.5 text-sm">
-                <span class="flex-none text-[11px] uppercase tracking-wide text-fg-mut pt-0.5">Queued</span>
-                <span class="flex-1 min-w-0 whitespace-pre-wrap break-words text-fg">{queued.text}</span>
-                <button type="button" class="flex-none text-fg-mut hover:text-fg" aria-label="Remove queued message" onclick={() => removeQueued(queued.id)}>×</button>
-              </div>
-            {/each}
+          <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
+            <div class="queued-messages-list" data-queued-list="1">
+              {#each queuedMessages as queued (queued.id)}
+                <div class="queued-message-row flex items-start gap-2 rounded-xl ring ring-line bg-bg-alt px-3 py-1.5 text-sm">
+                  <span class="flex-none text-xs font-medium text-fg-mut pt-0.5">Queued</span>
+                  <span class="queued-message-row__text flex-1 min-w-0 whitespace-pre-wrap break-words text-fg">{queued.text}</span>
+                  <button type="button" class="flex-none text-fg-mut hover:text-fg min-w-6 min-h-6 inline-flex items-center justify-center" aria-label="Remove queued message" onclick={() => removeQueued(queued.id)}>×</button>
+                </div>
+              {/each}
+            </div>
             <div class="text-[11px] text-fg-mut">Sends as one message when the agent finishes. ↑ to edit.</div>
           </div>
         {/if}
         <form
           bind:this={formEl}
           onsubmit={onSubmit}
-          class="safe-area-composer w-full max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-1.5 pb-2.5 sm:pb-3"
+          class="safe-area-composer w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-1.5 pb-2.5 sm:pb-3"
           autocomplete="off"
         >
           <input
@@ -4646,7 +5712,12 @@
             class="hidden"
             onchange={onImageInputChange}
           />
-          <div class="grok-composer" data-composer-state={composerVisualState}>
+          <div
+            class="grok-composer"
+            data-composer-state={composerVisualState}
+            data-voice-live={voiceBarLive ? "1" : "0"}
+            data-voice-tone={voiceBarLive ? voiceBarPresentation.tone : undefined}
+          >
             <div class="grok-composer__left">
               {#if cameraOn}
                 <button
@@ -4700,7 +5771,7 @@
             </div>
 
             <div class="grok-composer__input relative min-w-0">
-              {#if !voiceEnabled}
+              {#if !voiceEnabled && !voiceStarting && !voiceReconnecting && !voiceError}
                 <SlashMenu bind:this={slashMenu} input={inputEl} text={composerText} sessionId={readTabSession() || null} onReplace={applySlashReplacement} onRun={runSlashCommand} />
               {/if}
               {#if cameraOn}
@@ -4711,109 +5782,209 @@
                   <button type="button" class="webcam-preview__stop" onclick={stopCamera} aria-label="Turn off webcam" title="Turn off camera">×</button>
                 </div>
               {/if}
-              {#if voiceEnabled}
-                <div class="voice-mode-active" data-voice-status={voiceStatus} aria-live="polite" role="status">
-                  <span class="voice-mode-active__pulse" aria-hidden="true"></span>
-                  <span class="voice-mode-active__label">{voiceActiveLabel(voiceStatus, voiceStarting)}</span>
+              {#if voiceError}
+                <div class="voice-mode-error" data-voice-error-banner="1" role="alert">
+                  <span class="voice-mode-error__text">{voiceError}</span>
+                  {#if voiceErrorRetryable}
+                    <button type="button" class="voice-mode-error__btn" onclick={retryVoiceNow}>Reconnect</button>
+                  {/if}
+                  <button type="button" class="voice-mode-error__close" onclick={dismissVoiceError} aria-label="Dismiss voice error">×</button>
                 </div>
-              {:else if voiceStarting}
-                <div class="voice-mode-active" data-voice-status="idle" aria-live="polite" role="status">
-                  <span class="voice-mode-active__pulse" aria-hidden="true"></span>
-                  <span class="voice-mode-active__label">{voicePreparationLabel(voiceReady)}</span>
+              {:else if voiceEnabled}
+                <div
+                  class="voice-mode-active"
+                  data-voice-status={voiceReconnecting ? "reconnecting" : voiceStatus}
+                  data-voice-tone={voiceBarPresentation.tone}
+                  aria-live="polite"
+                  role="status"
+                >
+                  <div class="voice-mode-active__top">
+                    <span class="voice-mode-active__status">
+                      <span class="voice-eq" aria-hidden="true">
+                        <span class="voice-eq__bar"></span>
+                        <span class="voice-eq__bar"></span>
+                        <span class="voice-eq__bar"></span>
+                      </span>
+                      <span class="voice-mode-active__label">{voiceBarPresentation.statusLabel}</span>
+                    </span>
+                    <div class="voice-model-picker" title={findVoiceTtsModel(voiceTts.model)?.label ?? voiceTts.model}>
+                      <span class="voice-model-picker__pill" aria-hidden="true">
+                        <span class="voice-model-picker__text">{voiceShortModelLabel}</span>
+                        <svg class="voice-model-picker__chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                      </span>
+                      <select
+                        class="voice-model-picker__native"
+                        aria-label="TTS voice model"
+                        value={voiceTts.model}
+                        onchange={(e) => {
+                          const nextModel = (e.currentTarget as HTMLSelectElement).value;
+                          const opt = findVoiceTtsModel(nextModel);
+                          persistVoiceTts({ model: nextModel, speaker: opt?.defaultSpeaker ?? voiceTts.speaker });
+                        }}
+                      >
+                        {#each VOICE_TTS_MODELS as opt (opt.id)}
+                          <option value={opt.id}>{opt.label}</option>
+                        {/each}
+                      </select>
+                    </div>
+                  </div>
+                  <span
+                    class="voice-mode-active__interim"
+                    data-live-interim={voiceBarPresentation.isLiveInterim ? "1" : "0"}
+                  >{voiceBarPresentation.caption}</span>
                 </div>
-              {/if}
-              {#if !voiceEnabled && (pendingFiles.length > 0 || pendingLargePastes.length > 0 || uploadingCount > 0)}
-                <div class="grok-composer__chips" data-pending-files="1">
-                  {#each pendingFiles as f, idx (`${f.path}-${idx}`)}
-                    <span class="grok-composer__chip" title={f.path}>
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-                      <span class="truncate max-w-[14rem]">{f.name}</span>
-                      <button type="button" onclick={() => removePendingFile(idx)} aria-label={`Remove ${f.name}`}>×</button>
+              {:else if voiceStarting || voiceReconnecting}
+                <div
+                  class="voice-mode-active"
+                  data-voice-status={voiceReconnecting ? "reconnecting" : "idle"}
+                  data-voice-tone={voiceBarPresentation.tone}
+                  aria-live="polite"
+                  role="status"
+                >
+                  <div class="voice-mode-active__top">
+                    <span class="voice-mode-active__status">
+                      <span class="voice-eq" aria-hidden="true">
+                        <span class="voice-eq__bar"></span>
+                        <span class="voice-eq__bar"></span>
+                        <span class="voice-eq__bar"></span>
+                      </span>
+                      <span class="voice-mode-active__label">{voiceBarPresentation.statusLabel}</span>
                     </span>
-                  {/each}
-                  {#each pendingLargePastes as paste (paste.id)}
-                    <span class="grok-composer__chip" data-large-paste-chip="1" title={`${paste.name} · ${formatByteSize(paste.bytes)}`}>
-                      <span class="truncate max-w-[14rem]">{paste.name} ({formatByteSize(paste.bytes)})</span>
-                      <button type="button" onclick={() => inlineLargePaste(paste.id)} aria-label={`Paste ${paste.name} inline`}>inline</button>
-                      <button type="button" onclick={() => removeLargePaste(paste.id)} aria-label={`Remove ${paste.name}`}>×</button>
+                  </div>
+                  <span class="voice-mode-active__interim" data-live-interim="0">{voiceBarPresentation.caption}</span>
+                </div>
+              {:else}
+                {#if pendingFiles.length > 0 || pendingLargePastes.length > 0 || uploadingCount > 0}
+                  <div class="grok-composer__chips" data-pending-files="1">
+                    {#each pendingFiles as f, idx (`${f.path}-${idx}`)}
+                      <span class="grok-composer__chip" title={f.path}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                        <span class="truncate max-w-[14rem]">{f.name}</span>
+                        <button type="button" onclick={() => removePendingFile(idx)} aria-label={`Remove ${f.name}`}>×</button>
+                      </span>
+                    {/each}
+                    {#each pendingLargePastes as paste (paste.id)}
+                      <span class="grok-composer__chip" data-large-paste-chip="1" title={`${paste.name} · ${formatByteSize(paste.bytes)}`}>
+                        <span class="truncate max-w-[14rem]">{paste.name} ({formatByteSize(paste.bytes)})</span>
+                        <button type="button" onclick={() => inlineLargePaste(paste.id)} aria-label={`Paste ${paste.name} inline`}>inline</button>
+                        <button type="button" onclick={() => removeLargePaste(paste.id)} aria-label={`Remove ${paste.name}`}>×</button>
+                      </span>
+                    {/each}
+                    {#if uploadingCount > 0}
+                      <span class="grok-composer__chip grok-composer__chip--mut" data-uploading="1">Uploading {uploadingCount}…</span>
+                    {/if}
+                  </div>
+                {/if}
+                {#if pendingAttachments.length > 0}
+                  <span class="text-xs text-fg-mut" role="status">{pendingAttachments.length}/32 images · {((pendingAttachments.reduce((sum,a)=>sum+(a.visionBytes??0),0))/1048576).toFixed(1)} / 12 MiB optimized</span>
+                  <div class="grok-composer__chips">
+                    {#each pendingAttachments as a, idx (`${a.key}-${idx}`)}
+                      <span class="grok-composer__chip">
+                        <span class="truncate max-w-[14rem]">{a.name || "image"}</span>
+                        <button
+                          type="button"
+                          onclick={() => removeAttachment(idx)}
+                          aria-label="Remove image"
+                        >×</button>
+                      </span>
+                    {/each}
+                  </div>
+                {/if}
+                <div class="grok-composer__textarea-wrap">
+                  <textarea
+                    bind:this={inputEl}
+                    bind:value={composerText}
+                    oninput={onInputInput}
+                    onkeydown={onInputKeydown}
+                    onpaste={onInputPaste}
+                    rows={1}
+                    placeholder={composerPromptPlaceholder}
+                    aria-describedby={composerShortcutId}
+                    class="grok-composer__textarea text-base sm:text-[15px]"
+                    aria-label="Message"
+                  ></textarea>
+                  {#if replyGuess && isMobileComposer()}
+                    <button
+                      type="button"
+                      class="grok-composer__reply-use"
+                      data-reply-use="1"
+                      aria-label="Use suggested reply"
+                      onclick={acceptMobileReply}
+                    >Use</button>
+                  {/if}
+                  {#if showReplySpinner}
+                    <span class="grok-composer__reply-spinner" data-reply-spinner="1" role="status" aria-label="Generating reply suggestion">
+                      <span class="grok-composer__reply-spinner-ring" aria-hidden="true"></span>
                     </span>
-                  {/each}
-                  {#if uploadingCount > 0}
-                    <span class="grok-composer__chip grok-composer__chip--mut" data-uploading="1">Uploading {uploadingCount}…</span>
                   {/if}
                 </div>
               {/if}
-              {#if !voiceEnabled && pendingAttachments.length > 0}
-                <div class="grok-composer__chips">
-                  {#each pendingAttachments as a, idx (`${a.key}-${idx}`)}
-                    <span class="grok-composer__chip">
-                      <span class="truncate max-w-[14rem]">{a.name || "image"}</span>
-                      <button
-                        type="button"
-                        onclick={() => removeAttachment(idx)}
-                        aria-label="Remove image"
-                      >×</button>
-                    </span>
-                  {/each}
-                </div>
-              {/if}
-              {#if !voiceEnabled}
-              <textarea
-                bind:this={inputEl}
-                bind:value={composerText}
-                oninput={onInputInput}
-                onkeydown={onInputKeydown}
-                onpaste={onInputPaste}
-                rows={1}
-                placeholder={composerPromptPlaceholder}
-                aria-describedby={composerShortcutId}
-                class="grok-composer__textarea text-base sm:text-[15px]"
-                aria-label="Message"
-              ></textarea>
-              {/if}
             </div>
 
-            <div class="grok-composer__right">
-              <button
-                type="button"
-                onclick={toggleVoiceMode}
-                class="voice-mode-button grok-composer__circle"
-                data-active={voiceEnabled || voiceStarting ? "1" : "0"}
-                data-status={voiceStatus}
-                style={voiceEnabled ? `--voice-level: ${Math.max(0.16, Math.min(1, voiceOutputLevel * 8))}` : undefined}
-                aria-label={voiceEnabled ? "End voice conversation" : voiceReady ? "Start voice conversation, audio ready" : "Prepare voice conversation"}
-                title={voiceEnabled ? `Voice mode · ${voiceStarting ? "starting" : voiceStatus}` : voiceStarting ? voicePreparationLabel(voiceReady) : "Voice mode"}
-              >
-                {#if voiceEnabled}
-                  <span class="voice-mode-button__live" aria-hidden="true"></span>
-                {:else}
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="9" y="2" width="6" height="11" rx="3" />
-                    <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-                    <path d="M12 18v3" />
-                    <path d="M8 21h8" />
-                  </svg>
-                {/if}
-              </button>
+            <div class="grok-composer__right" bind:this={stopButtonWrapEl}>
+              {#if stopConfirmOpen}
+                <div
+                  bind:this={stopPopoverEl}
+                  class="stop-confirm-popover"
+                  role="dialog"
+                  aria-label="Confirm stop"
+                  data-stop-confirm-popover="1"
+                >
+                  <p class="stop-confirm-popover__title">Stop current turn?</p>
+                  <p class="stop-confirm-popover__hint">Double-click Stop next time to cancel right away.</p>
+                  <div class="stop-confirm-popover__actions">
+                    <button
+                      type="button"
+                      class="stop-confirm-popover__btn stop-confirm-popover__btn--cancel"
+                      data-stop-cancel="1"
+                      onclick={() => stopConfirmController.cancel()}
+                    >Cancel</button>
+                    <button
+                      type="button"
+                      class="stop-confirm-popover__btn stop-confirm-popover__btn--stop"
+                      data-stop-confirm="1"
+                      disabled={stopInFlight}
+                      onclick={() => stopConfirmController.confirm()}
+                    >Stop</button>
+                  </div>
+                </div>
+              {/if}
               <button
                 type={primaryAction === "send" ? "submit" : "button"}
                 onclick={onPrimaryButtonClick}
                 data-status={sendStatus}
                 data-primary-action={primaryAction}
-                disabled={wsState.conn === "reconnecting" || (sendStatus === "offline" && wsState.conn !== "offline")}
+                data-stop-confirm-open={primaryAction === "stop" && stopConfirmOpen ? "1" : "0"}
+                data-voice-active={voiceEnabled || voiceStarting ? "1" : "0"}
+                style={voiceEnabled ? `--voice-level: ${Math.max(0.16, Math.min(1, voiceOutputLevel * 8))}` : undefined}
+                disabled={primaryAction === "disabled" || primaryAction === "error-disabled"}
                 class="grok-composer__primary"
-                aria-label={wsState.conn === "offline" ? "Offline — tap to retry" : sendStatus === "thinking" || sendStatus === "running" ? "Cancel message" : primaryAction === "voice" ? (voiceEnabled ? "End voice conversation" : "Start voice conversation") : "Send message"}
-                title={sendStatus === "offline" ? (wsState.conn === "reconnecting" ? "Reconnecting…" : "Offline — tap to retry") : sendStatus === "thinking" || sendStatus === "running" ? "Cancel message (Esc)" : primaryAction === "voice" ? (voiceEnabled ? "End voice mode" : "Start voice mode") : "Send (Enter)"}
+                aria-expanded={primaryAction === "stop" ? stopConfirmOpen : undefined}
+                aria-label={primaryAction === "retry" ? (voiceError ? "Voice error — tap to reconnect" : "Offline — tap to retry") : primaryAction === "error-disabled" ? "Voice unavailable" : primaryAction === "disabled" ? "Connecting…" : primaryAction === "stop" ? "Cancel message" : primaryAction === "voice" ? (voiceEnabled ? "End voice conversation" : "Start voice conversation") : "Send message"}
+                title={primaryAction === "retry" ? (voiceError ? "Voice error — tap to reconnect" : "Offline — tap to retry") : primaryAction === "error-disabled" ? (voiceError || "Unavailable") : primaryAction === "disabled" ? "Reconnecting…" : primaryAction === "stop" ? "Stop turn (double-click to stop immediately)" : primaryAction === "voice" ? (voiceEnabled ? "End voice mode" : "Start voice mode") : "Send (Enter)"}
               >
                 {#if primaryAction === "stop"}
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <rect x="6" y="6" width="12" height="12" rx="2.5" />
                   </svg>
                 {:else if primaryAction === "send"}
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 19V5" />
-                    <path d="m6 11 6-6 6 6" />
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 2 11 13" />
+                    <path d="m22 2-7 20-4-9-9-4Z" />
                   </svg>
+                {:else if primaryAction === "retry"}
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                    <polyline points="21 3 21 9 15 9" />
+                  </svg>
+                {:else if primaryAction === "error-disabled"}
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <line x1="12" y1="8" x2="12" y2="12" />
+                    <line x1="12" y1="16" x2="12.01" y2="16" />
+                  </svg>
+                {:else if voiceEnabled}
+                  <span class="voice-mode-button__live" aria-hidden="true"></span>
                 {:else}
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
                     <line x1="4" y1="10" x2="4" y2="14" />
@@ -4835,6 +6006,11 @@
 </div>
 
 <ImageLightbox />
+<dialog bind:this={manualCopyDialog} aria-label="Clipboard unavailable" class="m-auto rounded-xl bg-bg text-fg p-4" onclose={() => manualCopyField.value = ""}>
+  <p>Clipboard unavailable. Copy the selected text manually.</p>
+  <textarea bind:this={manualCopyField} aria-label="Copy manually" readonly rows="6" class="w-full"></textarea>
+  <button type="button" onclick={() => manualCopyDialog.close()}>Close</button>
+</dialog>
 
 {#snippet reactionIconSvg(icon: ReactionIconName)}
   {#if icon === "wrench" || icon === "hammer"}
@@ -4945,9 +6121,9 @@
   :global(.msg:not([data-streaming]):not(.msg-duration--running)) { content-visibility: auto; contain-intrinsic-size: auto 96px; }
   .layer-trace__list { margin: 0; display: flex; flex-direction: column; gap: 4px; }
   .layer-beat { display: grid; grid-template-columns: minmax(4.5rem, auto) 1fr; gap: 10px; align-items: baseline; }
-  .layer-beat__key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--fg-mut); text-transform: uppercase; letter-spacing: 0.02em; margin: 0; }
+  .layer-beat__key { font-family: var(--font-mono); font-size: 11px; color: var(--fg-mut); margin: 0; }
   .layer-beat__val { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fg); margin: 0; }
-  .layer-beat__ms { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; }
+  .layer-beat__ms { flex: none; font-family: var(--font-mono); font-size: 11px; color: var(--fg-mut); font-variant-numeric: tabular-nums; }
   .sublayer-drawer__body { display: flex; flex-direction: column; gap: 8px; }
   .sublayer-drawer__group, .sublayer-drawer__item { margin: 0; }
   .layer-front-voice { color: var(--fg); }
@@ -4981,17 +6157,43 @@
     padding: 7px 8px;
     border-radius: 28px;
     border: 1px solid var(--line);
-    background: color-mix(in srgb, var(--fg) 4.5%, var(--bg));
+    background: var(--s-card);
     transition:
       border-radius 180ms cubic-bezier(0.22, 1, 0.36, 1),
-      padding 180ms cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 150ms ease,
-      background-color 150ms ease,
-      box-shadow 150ms ease;
+      padding 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .grok-composer:focus-within {
-    border-color: color-mix(in srgb, var(--fg) 22%, var(--line));
-    box-shadow: 0 2px 14px color-mix(in srgb, #000 12%, transparent);
+    border-color: color-mix(in srgb, var(--brand) 65%, var(--line));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent);
+  }
+  .grok-composer[data-voice-live="1"] {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 10px;
+    min-height: 60px;
+    padding: 8px 10px;
+    border-color: color-mix(in srgb, var(--brand) 44%, var(--line));
+    background: color-mix(in srgb, var(--brand) 4.5%, var(--s-card));
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--brand) 10%, transparent),
+      0 6px 20px color-mix(in srgb, var(--brand) 8%, transparent);
+  }
+  .grok-composer[data-voice-live="1"] .grok-composer__circle {
+    width: 44px;
+    height: 44px;
+  }
+  .grok-composer[data-voice-live="1"] .grok-composer__primary {
+    width: 44px;
+    height: 44px;
+  }
+  @media (pointer: coarse), (max-width: 639px) {
+    .grok-composer[data-voice-live="1"] {
+      column-gap: 8px;
+      padding: 7px 8px;
+    }
+    .grok-composer[data-voice-live="1"] .grok-composer__primary {
+      width: 46px;
+      height: 46px;
+    }
   }
   .grok-composer[data-composer-state="multiline"] {
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -5015,11 +6217,218 @@
     justify-content: center;
     min-width: 0;
   }
+  .grok-composer__textarea-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    width: 100%;
+  }
+  .grok-composer__reply-use {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--brand) 28%, transparent);
+    background: color-mix(in srgb, var(--brand) 12%, transparent);
+    color: var(--brand);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .grok-composer__reply-use:hover {
+    background: color-mix(in srgb, var(--brand) 18%, transparent);
+  }
+  .grok-composer__reply-spinner {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .grok-composer__reply-spinner-ring {
+    width: 13px;
+    height: 13px;
+    border-radius: 999px;
+    border: 1.75px solid color-mix(in srgb, var(--fg-mut) 28%, transparent);
+    border-top-color: color-mix(in srgb, var(--fg-mut) 85%, transparent);
+    animation: reply-spin 0.7s linear infinite;
+  }
+  @keyframes reply-spin {
+    to { transform: rotate(360deg); }
+  }
+  .scroll-fab-anchor {
+    position: relative;
+    height: 0;
+    flex: none;
+    z-index: 20;
+    pointer-events: none;
+  }
+  .scroll-glue-hairline {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1.5px;
+    margin: 0 auto;
+    max-width: 52rem;
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 10%,
+      color-mix(in srgb, var(--brand) 52%, var(--line)) 50%,
+      transparent 90%
+    );
+    transition: opacity 180ms ease;
+  }
+  .scroll-glue-hairline[data-visible="1"] {
+    opacity: 0.32;
+  }
+  .scroll-glue-hairline[data-visible="1"][data-streaming="1"] {
+    height: 2px;
+    opacity: 0.78;
+    background: linear-gradient(
+      90deg,
+      transparent 8%,
+      var(--brand) 50%,
+      transparent 92%
+    );
+    animation: scroll-glue-breathe 2.2s ease-in-out infinite;
+  }
+  .scroll-fab {
+    position: absolute;
+    right: 1rem;
+    bottom: 14px;
+    pointer-events: auto;
+    touch-action: manipulation;
+  }
+  .scroll-fab[data-streaming-below="1"] {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--brand) 55%, var(--line)),
+      0 4px 14px color-mix(in srgb, var(--brand) 16%, transparent);
+  }
+  .scroll-fab__live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--brand);
+    flex: none;
+    animation: scroll-fab-pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes scroll-glue-breathe {
+    0%, 100% { opacity: 0.78; }
+    50% { opacity: 0.36; }
+  }
+  @keyframes scroll-fab-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.82); }
+  }
+  .queued-messages-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 5.5rem;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding: 1px;
+  }
+  .queued-message-row__text {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
   .grok-composer__right {
+    position: relative;
     grid-area: right;
     display: flex;
     align-items: center;
     gap: 6px;
+    padding-left: 4px;
+  }
+  .stop-confirm-popover {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 10px);
+    z-index: 40;
+    width: min(244px, calc(100vw - 32px));
+    padding: 12px 13px 11px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: var(--shadow-raise, 0 10px 28px rgba(0, 0, 0, 0.16));
+    animation: stop-popover-in 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .stop-confirm-popover__title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--fg);
+  }
+  .stop-confirm-popover__hint {
+    margin: 4px 0 0;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--fg-mut);
+  }
+  .stop-confirm-popover__actions {
+    margin-top: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .stop-confirm-popover__btn {
+    border-radius: 8px;
+    padding: 5px 11px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.3;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .stop-confirm-popover__btn--cancel {
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--fg-mut);
+  }
+  .stop-confirm-popover__btn--cancel:hover {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 5%, transparent);
+  }
+  .stop-confirm-popover__btn--stop {
+    border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
+    background: var(--bad);
+    color: #ffffff;
+  }
+  .stop-confirm-popover__btn--stop:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bad) 88%, #000);
+  }
+  .stop-confirm-popover__btn--stop:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  @keyframes stop-popover-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .stop-confirm-popover {
+      animation: none;
+    }
   }
   .grok-composer__textarea {
     width: 100%;
@@ -5062,7 +6471,7 @@
     background: color-mix(in srgb, var(--fg) 7.5%, transparent);
     color: var(--fg-mut);
     cursor: pointer;
-    transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+    transition: transform 120ms ease;
   }
   .grok-composer__circle:hover {
     background: color-mix(in srgb, var(--fg) 13%, transparent);
@@ -5078,14 +6487,16 @@
     color: var(--brand);
   }
   .grok-composer__primary {
+    position: relative;
     flex: none;
-    width: 40px;
-    height: 40px;
+    width: 42px;
+    height: 42px;
     border-radius: 9999px;
     border: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    touch-action: manipulation;
     background: var(--brand);
     color: #ffffff;
     cursor: pointer;
@@ -5094,6 +6505,22 @@
       color 150ms ease,
       opacity 150ms ease,
       transform 120ms ease;
+  }
+  .grok-composer__primary::before {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    border-radius: 9999px;
+  }
+  @media (pointer: coarse), (max-width: 639px) {
+    .grok-composer__primary {
+      width: 48px;
+      height: 48px;
+      margin-left: 2px;
+    }
+    .grok-composer__primary::before {
+      inset: -6px;
+    }
   }
   .grok-composer__primary:hover:not(:disabled) {
     background: color-mix(in srgb, var(--brand) 88%, #000);
@@ -5142,8 +6569,13 @@
   @media (prefers-reduced-motion: reduce) {
     .grok-composer,
     .grok-composer__circle,
-    .grok-composer__primary {
+    .grok-composer__primary,
+    .scroll-glue-hairline {
       transition: none;
+    }
+    .scroll-glue-hairline[data-visible="1"][data-streaming="1"],
+    .scroll-fab__live-dot {
+      animation: none;
     }
   }
   @media (max-width: 280px), (max-height: 260px) {

@@ -4,6 +4,7 @@
 // call time — operators control which gateway model ids their users may access.
 
 import type { Env } from "./types";
+import { hasFederatedAnthropic, hasFederatedOpenAI } from "./oidc-bindings";
 
 export type ModelRoute = "workers-ai" | "gateway-openai" | "gateway-anthropic" | "gateway-workers-ai" | "gateway-google";
 
@@ -46,14 +47,204 @@ export const MODELS: ModelEntry[] = [
     label: "fable",
   },
   {
+    id: "gpt-6.3-astra",
+    route: "gateway-openai",
+    owned_by: "openai",
+    context: 1_050_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "GPT-6.3 Astra",
+  },
+  {
+    id: "gpt-6.2-astra",
+    route: "gateway-openai",
+    owned_by: "openai",
+    context: 1_050_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "GPT-6.2 Astra",
+  },
+  {
+    id: "gpt-6.2-sol",
+    route: "gateway-openai",
+    owned_by: "openai",
+    context: 1_050_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "GPT-6.2 Sol",
+  },
+  {
+    id: "gpt-6.1-sol",
+    route: "gateway-openai",
+    owned_by: "openai",
+    context: 1_050_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "GPT-6.1 Sol",
+  },
+  {
+    id: "gpt-6.1-terra",
+    route: "gateway-openai",
+    owned_by: "openai",
+    context: 1_050_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "GPT-6.1 Terra",
+  },
+  {
+    id: "gpt-6-astra",
+    route: "gateway-openai",
+    owned_by: "openai",
+    context: 1_050_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "GPT-6 Astra",
+  },
+  {
+    id: "gpt-6-luna",
+    route: "gateway-openai",
+    owned_by: "openai",
+    context: 1_050_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "GPT-6 Luna",
+  },
+  {
+    id: "gpt-6-sol",
+    route: "gateway-openai",
+    owned_by: "openai",
+    context: 1_050_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "GPT-6 Sol",
+  },
+  {
+    id: "claude-sonnet-5-5",
+    route: "gateway-anthropic",
+    owned_by: "anthropic",
+    context: 1_000_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Sonnet 5.5",
+  },
+  {
+    id: "claude-haiku-5-5",
+    route: "gateway-anthropic",
+    owned_by: "anthropic",
+    context: 1_000_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Haiku 5.5",
+  },
+  {
+    id: "claude-sonnet-5",
+    route: "gateway-anthropic",
+    owned_by: "anthropic",
+    context: 1_000_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Sonnet 5",
+  },
+  {
+    id: "claude-fable-5-2",
+    route: "gateway-anthropic",
+    owned_by: "anthropic",
+    context: 1_000_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Fable 5.2",
+  },
+  {
+    id: "claude-fable-5-1",
+    route: "gateway-anthropic",
+    owned_by: "anthropic",
+    context: 1_000_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Fable 5.1",
+  },
+  {
+    id: "claude-fable-5",
+    route: "gateway-anthropic",
+    owned_by: "anthropic",
+    context: 1_000_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Fable 5",
+  },
+  {
+    id: "@cf/zai-org/glm-5.3-flash",
+    route: "gateway-workers-ai",
+    owned_by: "zai",
+    context: 1_310_720,
+    reasoning: true,
+    tools: true,
+    vision: false,
+    label: "GLM 5.3 Flash",
+  },
+  {
+    id: "@cf/moonshotai/kimi-k3.1-pro",
+    route: "workers-ai",
+    owned_by: "moonshotai",
+    context: 1_048_576,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Kimi K3.1 Pro",
+  },
+  {
     id: "@cf/moonshotai/kimi-k3",
     route: "gateway-workers-ai",
     owned_by: "moonshotai",
-    context: 262_144,
+    context: 1_048_576,
     reasoning: true,
     tools: true,
     vision: true,
     label: "Kimi K3",
+  },
+  {
+    id: "@cf/qwen/qwen3.8-27b",
+    route: "workers-ai",
+    owned_by: "qwen",
+    context: 262_144,
+    reasoning: true,
+    tools: true,
+    vision: false,
+    label: "Qwen 3.8 27B",
+  },
+  {
+    id: "@cf/thinkingmachines/inkling-2-small",
+    route: "workers-ai",
+    owned_by: "thinkingmachines",
+    context: 1_048_576,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Inkling 2 Small",
+  },
+  {
+    id: "@cf/google/gemma-4-26b-a4b-it",
+    route: "workers-ai",
+    owned_by: "google",
+    context: 131_072,
+    reasoning: true,
+    tools: true,
+    vision: false,
+    label: "Gemma 4 26B",
   },
   {
     id: "@cf/moonshotai/kimi-k2.7-code",
@@ -64,6 +255,16 @@ export const MODELS: ModelEntry[] = [
     tools: true,
     vision: true,
     label: "Kimi K2.7 Code",
+  },
+  {
+    id: "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+    route: "workers-ai",
+    owned_by: "deepseek-ai",
+    context: 1_048_576,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "DeepSeek V4.1 Flash 1214",
   },
   {
     id: "@cf/zai-org/glm-5.3",
@@ -94,6 +295,26 @@ export const MODELS: ModelEntry[] = [
     tools: true,
     vision: true,
     label: "Opus 5",
+  },
+  {
+    id: "gemini-4-helium",
+    route: "gateway-google",
+    owned_by: "google",
+    context: 1_048_576,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Gemini 4 Helium",
+  },
+  {
+    id: "gemini-4-cobalt-m-eap",
+    route: "gateway-google",
+    owned_by: "google",
+    context: 1_048_576,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Gemini 4 Cobalt M EAP",
   },
   {
     id: "gemini-4-neon",
@@ -201,20 +422,20 @@ export function hasModelGateway(env: Env): boolean {
 // the public engine; gateway rows are visible only when the deployment supplied
 // the private gateway URL and token needed to run them.
 export function availableModels(env: Env): ModelEntry[] {
+  const gateway = hasModelGateway(env);
+  const federatedAnthropic = hasFederatedAnthropic(env);
+  const federatedOpenAI = hasFederatedOpenAI(env);
   return MODELS.filter((model) => {
     if (model.route === "workers-ai") return true;
     if (model.gateway === "special") return Boolean(env.LLM_SPECIAL_GATEWAY_URL?.trim() && env.LLM_SPECIAL_GATEWAY_TOKEN?.trim());
-    return hasModelGateway(env);
+    if (model.route === "gateway-anthropic") return gateway || federatedAnthropic;
+    if (model.route === "gateway-openai") return gateway || federatedOpenAI;
+    return gateway;
   });
 }
 
-// The effective default for THIS installation: the gateway model when the
-// gateway is configured (and the model is actually in the available catalog),
-// otherwise the Workers-AI fallback. Callers that mint the initial/healed model
-// id must use this, not the bare DEFAULT_MODEL_ID constant, so a gateway deploy
-// starts on the resilient gateway route instead of the brittle Workers-AI one.
 export function defaultModelId(env: Env): string {
-  if (hasModelGateway(env) && availableModels(env).some((model) => model.id === DEFAULT_GATEWAY_MODEL_ID)) {
+  if ((hasModelGateway(env) || hasFederatedAnthropic(env)) && availableModels(env).some((model) => model.id === DEFAULT_GATEWAY_MODEL_ID)) {
     return DEFAULT_GATEWAY_MODEL_ID;
   }
   return DEFAULT_MODEL_ID;

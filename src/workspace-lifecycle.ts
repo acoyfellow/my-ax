@@ -78,7 +78,10 @@ export function createWorkspaceLifecycle(deps: LifecycleDeps): WorkspaceLifecycl
     try {
       return await operation();
     } catch (error) {
-      if (await stillAlive()) throw error;
+      if (await stillAlive()) {
+        if (kind === "idempotent" && error instanceof Error && error.message.includes("Sandbox operation files.writeFile was interrupted while the runtime connection was closing")) return operation();
+        throw error;
+      }
       await replace();
       if (kind === "side-effecting") throw new WorkspaceLost(LOST_MID_COMMAND_NOTE);
       return operation();

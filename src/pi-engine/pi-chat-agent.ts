@@ -1,18 +1,37 @@
+import { UserEntry, AssistantEntry, LiveDoc } from '@earendil-works/pi-durable';
+import { contactReply } from '../voice-contact';
+import { ownedPartial } from "../voice-prefix";
+import { VoiceReplay } from "../voice-mirror";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { applySessionEvent } from "../fsm/session-status";
 import { createRegistry, Harness, type EntryRecord } from "@earendil-works/pi-durable";
 import { Agent, type Connection, type WSMessage } from "agents-pi";
 import type { ConversationWatch, Report } from "@earendil-works/pi-durable";
+import {
+  cachedReplyMatches,
+  cleanPrediction,
+  isWorkersAiReplyModel,
+  latestEntryAnchor,
+  predictionInput,
+  resolveReplyModel,
+  shouldReuseSpeculativeReply,
+  streamingPredictionInput,
+  type CachedReplyDraft,
+} from "../predictive-reply";
+import { exchangeInput, intentDraft } from "../reply-intent";
+import { CLEF_MODEL, runClefModel } from "../clef-model";
 import { agentModel, inboxLength, isCompacting, liveDoc, viewEvents, type ViewEvent, type WatchedView } from "./view-events";
 import { FAST_ROUTED_MODEL_ID, sanitizeLayerIds } from "../model-layers";
 import { combineInstructions, defaultAgentSettings, resolveEffectiveSettings, sanitizeAgentSettings, type AgentSettings } from "../agent-settings";
 import { MAX_CLASSIFIER_LOG, MAX_CLASSIFIER_WEIGHT_BYTES, sanitizeCustomClassifierConfig, type ClassifierStatus, type ClassifierVerdict } from "../custom-classifier";
 import { createDecision } from "../routes/decisions";
+import { buildPolicyContextSection, chatPolicyExtension, readChatPolicy, relayChildTurnToParent } from "../chat-policy";
 import { classifierGateExtension, runCustomClassifier, type PersistedWardenState } from "./custom-classifier-runner";
 import { decodeBase64Bytes, defaultWardenPackBytes, parseWardenPack } from "./warden-engine";
 import { sanitizeThinkingLevel, type ThinkingLevel } from "./thinking-level";
+import { workersAiNoReasoningInput, wrapCloudflareProvider } from "./workers-ai-compat";
 import { createLayerModelCompleter, LayerTurnController, runClefJointRouter, type LayerAiBinding, type LayerFrame } from "./model-layers-runner";
-import { readUploadBytes } from "../uploads";
+import { imageReferences, imageExtension } from "./image-references";
 import { judgeTurn, turnLimitsFromEnv, nextProgressSample, STUCK_TURN_NOTE, TURN_WATCHDOG_INTERVAL_SECONDS, type ProgressSample } from "../turn-watchdog";
 import type { Attachment } from "../types";
 import { PiHarness } from "agents-pi/harness/pi";
@@ -25,6 +44,16 @@ import { sharedToolsExtension } from "./shared-tools";
 import { ownerInstructionsExtension } from "./owner-instructions-tools";
 import type { ConnectorRunner } from "./connector-tools";
 import { mcpToolsExtension } from "./mcp-tools";
+import { signSporeVerdictArgs } from "./crew-signer";
+import {
+  enrichBlankToolArgs,
+  extractWorkRefsFromToolResult,
+  isBlankRefTargetTool,
+  mergeWorkRefs,
+  querySessionUsageForRefs,
+  type WorkRefs,
+} from "./run-refs";
+import { makeOAuthClientStore } from "../oauth-store";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { withRadar } from "./radar-connector";
 import { createToolContext } from "../tool-context";
@@ -50,7 +79,8 @@ import { compactionSettingsWithOverride, buildContextSnapshot, type ContextSnaps
 import { compactionQualityExtension } from "./compaction-guard";
 import { publishWorkspaceChange } from "../workspace-hub-client";
 import { lastTurnFailed } from "./last-turn-failed";
-import { slimEntries, slimEntry, slimEvent, type SlimmableEntry } from "./slim-entries";
+import { SLIM_ENTRY_WINDOW, slimEntries, slimEvent, type SlimmableEntry } from "./slim-entries";
+import { latestTranscriptWindow, pageEntriesBefore, type EntryPageResult } from "./entries-page";
 import { chatWorkspaceExtension, type ChatWorkspace } from "./workspace-tools";
 import { siblingWorkspaceExtension } from "./sibling-tools";
 import { nextDoneDelivery, parentMessage } from "../agent-tree";
@@ -59,7 +89,15 @@ import { forkPiChat, openPiChat } from "./routes";
 import { machineToolsExtension, type MachineToolRunner } from "./machine-tools";
 import { MACHINECTL_CODE_TOOL, MACHINECTL_TOOL } from "../routes/machinectl";
 import type { ToolContext } from "../types";
-import { installGatewayModels, isGatewayProvider, PI_ENGINE_GATEWAY_DEFAULT_MODEL, PI_GATEWAY_PROVIDER_ID, resolvePiModelChoice, gatewayModelWindows } from "./gateway-models";
+import { installGatewayModels, isGatewayProvider, PI_ENGINE_GATEWAY_DEFAULT_MODEL, PI_GATEWAY_PROVIDER_ID, PI_OPENAI_GATEWAY_PROVIDER_ID, resolvePiModelChoice, gatewayModelWindows } from "./gateway-models";
+import { hasFederatedAnthropic, hasFederatedOpenAI } from "../oidc-bindings";
+import {
+  buildPublicPersistentStatus,
+  createPersistentReasoningRuntime,
+  isPersistentReasoningActive,
+  persistentWatchdogLimits,
+  type PersistentReasoningPublicStatus,
+} from "./persistent-reasoning";
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -90,12 +128,21 @@ export type PiChatLiveView = {
   retry: { at: number; error: string } | null;
   entryTimes: Record<number, number>;
   agentSettings: AgentSettings;
+  persistentReasoning?: PersistentReasoningPublicStatus;
 };
 
 export type PiChatSlimView = PiChatLiveView & { olderCount: number };
 
 function hasGatewayModels(env: Env): boolean {
   return Boolean((env as unknown as { LLM_GATEWAY_URL?: string }).LLM_GATEWAY_URL?.trim());
+}
+
+function isPiProviderAvailable(env: Env, provider: string | undefined): boolean {
+  if (!isGatewayProvider(provider)) return true;
+  if (hasGatewayModels(env)) return true;
+  if (provider === PI_GATEWAY_PROVIDER_ID) return hasFederatedAnthropic(env);
+  if (provider === PI_OPENAI_GATEWAY_PROVIDER_ID) return hasFederatedOpenAI(env);
+  return false;
 }
 
 function logHarnessReport(report: Report): void {
@@ -121,17 +168,86 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
 
   private cachedAgentSettings: AgentSettings | null = null;
 
+  private readonly persistentReasoning = createPersistentReasoningRuntime(
+    {
+      get: <T>(key: string) => this.ctx.storage.kv.get<T>(key),
+      put: (key: string, value: unknown) => this.ctx.storage.kv.put(key, value),
+      delete: (key: string) => { this.ctx.storage.kv.delete(key); },
+    },
+    () => this.readAgentSettings().persistentReasoning,
+  );
+
   harness = new PiHarness({
     harness: ({ storage, context, onWake }) => {
       const models = createModels();
-      models.setProvider(this.ai.provider);
-      installGatewayModels(models, this.env);
+      const cloudflare = this.ai.provider;
+      const extraCloudflareModels = [
+        this.ai("@cf/moonshotai/kimi-k3.1-pro", {
+          name: "Kimi K3.1 Pro",
+          input: ["text", "image"],
+          reasoning: true,
+          contextWindow: 1_048_576,
+          maxTokens: 32_768,
+          cost: {input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0},
+        }),
+        this.ai("@cf/deepseek-ai/deepseek-v4.1-flash-1214", {
+          name: "DeepSeek V4.1 Flash 1214",
+          input: ["text", "image"],
+          reasoning: true,
+          contextWindow: 1_048_576,
+          maxTokens: 32_768,
+          cost: {input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0},
+        }),
+        this.ai("@cf/zai-org/glm-5.3-flash", {
+          name: "GLM 5.3 Flash",
+          input: ["text", "image"],
+          reasoning: true,
+          contextWindow: 1_310_720,
+          maxTokens: 32_768,
+          cost: {input: 0.15, output: 0.6, cacheRead: 0.004, cacheWrite: 0},
+        }),
+        this.ai("@cf/qwen/qwen3.8-27b", {
+          name: "Qwen 3.8 27B",
+          input: ["text"],
+          reasoning: true,
+          contextWindow: 262_144,
+          maxTokens: 32_768,
+          cost: {input: 0.15, output: 0.6, cacheRead: 0.004, cacheWrite: 0},
+        }),
+        this.ai("@cf/thinkingmachines/inkling-2-small", {
+          name: "Inkling 2 Small",
+          input: ["text", "image"],
+          reasoning: true,
+          contextWindow: 1_048_576,
+          maxTokens: 32_768,
+          cost: {input: 0.15, output: 0.6, cacheRead: 0.004, cacheWrite: 0},
+        }),
+        this.ai("@cf/google/gemma-4-26b-a4b-it", {
+          name: "Gemma 4 26B",
+          input: ["text"],
+          reasoning: true,
+          contextWindow: 131_072,
+          maxTokens: 16_384,
+          cost: {input: 0.1, output: 0.4, cacheRead: 0.002, cacheWrite: 0},
+        }),
+      ];
+      const extraIds = new Set(extraCloudflareModels.map((model) => model.id));
+      const getModels = () => [...cloudflare.getModels().filter((model) => !extraIds.has(model.id)), ...extraCloudflareModels];
+      models.setProvider(wrapCloudflareProvider(cloudflare, getModels));
+      installGatewayModels(models, this.env, { persistentReasoning: this.persistentReasoning });
       this.registry.install(chatWorkspaceExtension(() => this.chatWorkspace(), PI_ENGINE_INSTRUCTIONS));
       this.registry.install(siblingWorkspaceExtension(() => createWorkspaceDirectory(this.env, this.identity().email, { openChat: openPiChat, forkChat: forkPiChat, workspace: workspaceFor, publish: (change) => publishWorkspaceChange(this.env, this.identity().email, change) }), () => this.chatId()));
       this.registry.install(machineToolsExtension(() => this.machineRunner()));
       this.registry.install(memoryToolsExtension(() => this.conversationMemory()));
+      this.registry.install(imageExtension(this.env,()=>this.identity(),bytesToBase64));
       this.registry.install(sharedToolsExtension({ context: (signal) => this.sharedToolContext(signal), instructions: widgetWording(PUBLIC_SYSTEM) }));
       this.registry.install(ownerInstructionsExtension(() => this.ownerInstructions()));
+      this.registry.install(
+        chatPolicyExtension({
+          readPolicy: () => readChatPolicy(this.env.DB, this.identity().email, this.chatId()),
+          readBriefing: () => buildPolicyContextSection(this.env.DB, this.identity().email, this.chatId()),
+        }),
+      );
       this.registry.install(mcpToolsExtension([], () => this.connectorRunner()));
       this.registry.install(brainToolsExtension(() => this.env.DB, () => this.identity().email));
       this.registry.install(createToolSearchExtension());
@@ -163,9 +279,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.rawHarness = opened;
       return opened;
     },
-    defaults: hasGatewayModels(this.env)
+    defaults: hasGatewayModels(this.env) || hasFederatedAnthropic(this.env)
       ? { model: { provider: PI_GATEWAY_PROVIDER_ID, id: PI_ENGINE_GATEWAY_DEFAULT_MODEL }, thinkingLevel: "medium" }
-      : { model: this.ai(PI_ENGINE_DEFAULT_MODEL), thinkingLevel: "low" },
+      : hasFederatedOpenAI(this.env)
+        ? { model: { provider: PI_OPENAI_GATEWAY_PROVIDER_ID, id: "gpt-6.3-astra" }, thinkingLevel: "medium" }
+        : { model: this.ai(PI_ENGINE_DEFAULT_MODEL), thinkingLevel: "low" },
   });
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -184,6 +302,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   private activeLayerTurn: LayerTurnController | null = null;
 
   private emitLayerFrame = (frame: LayerFrame): void => {
+    if(frame.kind==='opener' && !frame.fellBack){
+      const lines=this.voiceTurnLines.get(frame.turnId);
+      const text=frame.slots?`${frame.slots.action} ${frame.slots.thing} now.`:frame.text.trim();
+      if(lines && text && !lines.includes(text))lines.push(text);
+    }
     this.broadcast(JSON.stringify(frame));
   };
 
@@ -213,29 +336,184 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return this.publishing;
   }
 
+  private inFlightPredictionKey = "";
+  private speculativeRunKey = "";
+  private speculativeReply: { runKey: string; text: string; sourceChars: number; model: string; style: string } | null = null;
+
+  private streamingAssistantText(view: WatchedView): string {
+    const content = liveDoc(view).generation?.message?.content;
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    return content
+      .filter((part: { type?: unknown; text?: unknown }) => part?.type === "text" && typeof part.text === "string")
+      .map((part: { text: string }) => part.text)
+      .join(" ");
+  }
+
+  private async runReplyPredictionModel(
+    modelId: string,
+    messages: ReadonlyArray<{ role: string; content: string }>,
+  ): Promise<unknown> {
+    if (isWorkersAiReplyModel(modelId)) {
+      const ai = this.env.AI as unknown as LayerAiBinding | undefined;
+      if (!ai) return "";
+      return ai.run(modelId, { messages, max_tokens: 128, temperature: 0.25, ...workersAiNoReasoningInput(modelId) });
+    }
+    const completeModel = createLayerModelCompleter(this.env);
+    const systemPrompt = messages.find((m) => m.role === "system")?.content ?? "";
+    const userPrompt = messages.find((m) => m.role === "user")?.content ?? "";
+    return completeModel(modelId, systemPrompt, userPrompt, 320);
+  }
+
+  private emitReplyStatus(session: string, status: "generating" | "idle", model?: string) {
+    this.broadcast(JSON.stringify({ type: "pi_reply_status", session, status, ...(model ? { model } : {}) }));
+  }
+
+  private async maybeSpeculateReply(view: WatchedView) {
+    const session = this.state?.chatId;
+    const settings = this.readAgentSettings();
+    const style = settings.replyStyle ?? "default";
+    if (!session || style === "off" || style === "semantic" || settings.replyTiming === "after-turn") return;
+    if (![...this.getConnections()].length || inboxLength(view)) return;
+    const run = liveDoc(view).run;
+    if (!run) return;
+    const runKey = typeof run === "object" && run && "id" in run ? String((run as { id?: unknown }).id ?? "live") : String(run);
+    if (this.speculativeRunKey === runKey) return;
+    const liveText = this.streamingAssistantText(view);
+    const input = streamingPredictionInput(view.entries, liveText, { style });
+    if (!input) return;
+    this.speculativeRunKey = runKey;
+    const modelId = resolveReplyModel(settings.replyModel);
+    const started = Date.now();
+    try {
+      const raw = await this.runReplyPredictionModel(modelId, input.messages);
+      const text = cleanPrediction(raw, style);
+      if (!text || Date.now() - started > 8000) return;
+      if ((this.readAgentSettings().replyStyle ?? "default") !== style) return;
+      if (resolveReplyModel(this.readAgentSettings().replyModel) !== modelId) return;
+      this.speculativeReply = { runKey, text, sourceChars: input.sourceChars, model: modelId, style };
+    } catch {
+    }
+  }
+
+  private async generateReplyDraft(view: WatchedView, options: { allowEmpty?: boolean } = {}) {
+    const session = this.state?.chatId;
+    const settings = this.readAgentSettings();
+    const style = settings.replyStyle ?? "default";
+    if (!session || style === "off" || style === "semantic" || ![...this.getConnections()].length) return;
+    if (liveDoc(view).runFailure || inboxLength(view)) return;
+    const modelId = resolveReplyModel(settings.replyModel);
+    const anchorId = latestEntryAnchor(view.entries);
+    const cached = this.ctx.storage.kv.get<CachedReplyDraft>("last-reply-draft");
+    if (cachedReplyMatches(cached, anchorId, modelId, style)) {
+      this.broadcast(JSON.stringify({ type: "pi_reply_draft", session, entry: cached!.entry, text: cached!.text, model: modelId, style }));
+      return;
+    }
+
+    const input = predictionInput(view.entries, {
+      style,
+      allowEmpty: options.allowEmpty === true,
+      chatTitle: this.state?.chatId ? undefined : null,
+    });
+    if (!input) return;
+
+    const flightKey = `${input.id}:${modelId}:${style}`;
+    if (this.inFlightPredictionKey === flightKey) return;
+    this.inFlightPredictionKey = flightKey;
+
+    const spec = this.speculativeReply;
+    this.speculativeReply = null;
+    this.speculativeRunKey = "";
+    if (
+      spec &&
+      spec.style === style &&
+      spec.model === modelId &&
+      shouldReuseSpeculativeReply(spec.sourceChars, input.answerChars)
+    ) {
+      this.inFlightPredictionKey = "";
+      this.ctx.storage.kv.put("last-reply-draft", { entry: input.id, text: spec.text, model: modelId, style });
+      this.broadcast(JSON.stringify({ type: "pi_reply_draft", session, entry: input.id, text: spec.text, model: modelId, style, speculative: true }));
+      return;
+    }
+
+    const started = Date.now();
+    this.emitReplyStatus(session, "generating", modelId);
+    try {
+      const raw = await this.runReplyPredictionModel(modelId, input.messages);
+      const text = cleanPrediction(raw, style);
+      if (!text || Date.now() - started > 8000 || (this.readAgentSettings().replyStyle ?? "default") !== style) return;
+      if (resolveReplyModel(this.readAgentSettings().replyModel) !== modelId) return;
+      if (!this.watchedView || latestEntryAnchor(this.watchedView.entries) !== input.id || liveDoc(this.watchedView).run) return;
+      this.ctx.storage.kv.put("last-reply-draft", { entry: input.id, text, model: modelId, style });
+      this.broadcast(JSON.stringify({ type: "pi_reply_draft", session, entry: input.id, text, model: modelId, style }));
+    } finally {
+      if (this.inFlightPredictionKey === flightKey) this.inFlightPredictionKey = "";
+      this.emitReplyStatus(session, "idle", modelId);
+    }
+  }
+
+  private lastIntentAt = 0;
+
+  private async offerReply(view: WatchedView, options: { allowEmpty?: boolean } = {}) {
+    if (this.readAgentSettings().replyStyle !== "semantic") return this.generateReplyDraft(view, options);
+    const session = this.state?.chatId;
+    const ai = this.env.AI as unknown as LayerAiBinding | undefined;
+    if (!session || !ai || this.readAgentSettings().replyStyle !== "semantic" || ![...this.getConnections()].length) return;
+    if (liveDoc(view).runFailure || inboxLength(view) || Date.now() - this.lastIntentAt < 10000) return;
+    const exchange = exchangeInput(view.entries);
+    if (!exchange) return;
+    const started = Date.now();
+    this.lastIntentAt = started;
+    this.emitReplyStatus(session, "generating", CLEF_MODEL);
+    try {
+      const { reply } = await runClefModel(ai, CLEF_MODEL, exchange.input);
+      const result = reply?.answers?.reply;
+      if (!result || !intentDraft(result.choice, result.confidence) || Date.now() - started > 2500) return;
+      if (this.watchedView?.entries.at(-1)?.id !== exchange.id || liveDoc(this.watchedView).run || this.readAgentSettings().replyStyle !== "semantic") return;
+      this.broadcast(JSON.stringify({ type: "pi_reply_intent", session, entry: exchange.id, choice: result.choice, confidence: result.confidence }));
+    } finally {
+      this.emitReplyStatus(session, "idle", CLEF_MODEL);
+    }
+  }
+
+  private eventStreamInFlight: Promise<void> | null = null;
+
   private async ensureEventStream(): Promise<void> {
     if (this.eventStream) return;
-    const stream = await this.harness.session().watch();
-    this.eventStream = stream;
-    this.watchedView = stream.value as unknown as WatchedView;
-    stream.start(async (call) => {
-      if (call.kind !== "value") return;
-      const next = call.value as unknown as WatchedView;
-      const events = viewEvents(this.watchedView, next, call.ops);
-      this.watchedView = next;
-      if (!events.length) return;
-      this.cachedSlimView = null;
-      this.ctx.waitUntil(this.publishCurrentRunStatus());
-      const entryTimes = this.recordEntryTimes(events);
-      this.broadcast(JSON.stringify({ type: "pi_events", events: events.map(slimEvent), entryTimes }));
-      if (this.activeLayerTurn?.onViewEvents(events, this.emitLayerFrame)) this.activeLayerTurn = null;
-      if (events.some((event) => (event as { entry?: unknown }).entry)) this.ctx.waitUntil(this.indexConversation().catch((error) => console.error("pi_conversation_index_failed", { err: String(error) })));
-      if (compactionFinished(events)) this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("compaction")));
-    });
-    void stream.closed.finally(() => {
-      this.cachedSlimView = null;
-      if (this.eventStream === stream) { this.eventStream = null; this.watchedView = null; }
-    });
+    if (this.eventStreamInFlight) return this.eventStreamInFlight;
+    const starting = (async () => {
+      const stream = await this.harness.session().watch();
+      this.eventStream = stream;
+      this.watchedView = stream.value as unknown as WatchedView;
+      stream.start(async (call) => {
+        if (call.kind !== "value") return;
+        const next = call.value as unknown as WatchedView;
+        const events = viewEvents(this.watchedView, next, call.ops);
+        this.watchedView = next;
+        if (!events.length) return;
+        this.cachedSlimView = null;
+        this.ctx.waitUntil(this.publishCurrentRunStatus());
+        const entryTimes = this.recordEntryTimes(events);
+        this.broadcast(JSON.stringify({ type: "pi_events", events: events.map(slimEvent), entryTimes }));
+        if (this.activeLayerTurn?.onViewEvents(events, this.emitLayerFrame)) this.activeLayerTurn = null;
+        if (events.some((event) => (event as { entry?: unknown }).entry)) this.ctx.waitUntil(this.indexConversation().catch((error) => console.error("pi_conversation_index_failed", { err: String(error) })));
+        if (events.some((event) => event.type === "text_delta" || event.type === "message_update")) {
+          this.ctx.waitUntil(this.maybeSpeculateReply(next).catch(() => undefined));
+        }
+        if (events.some(event => event.type === "run_end")) this.ctx.waitUntil(this.offerReply(next).catch(() => undefined));
+        if (compactionFinished(events)) this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("compaction")));
+      });
+      void stream.closed.finally(() => {
+        this.cachedSlimView = null;
+        if (this.eventStream === stream) { this.eventStream = null; this.watchedView = null; }
+      });
+    })();
+    this.eventStreamInFlight = starting;
+    try {
+      await starting;
+    } finally {
+      if (this.eventStreamInFlight === starting) this.eventStreamInFlight = null;
+    }
   }
 
   private notifyUserAgentSocket(connected: boolean): void {
@@ -248,11 +526,32 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     })().catch(() => undefined));
   }
 
+  private readonly voiceReplay = new VoiceReplay();
+
+  async publishVoiceSnapshot(frame: string): Promise<void> {
+    if (this.voiceReplay.accept(JSON.parse(frame), this.chatId())) this.broadcast(frame);
+  }
+
   async onConnect(connection: Connection): Promise<void> {
+    const snapshot = this.voiceReplay.read(this.chatId());
+    if (snapshot) connection.send(JSON.stringify(snapshot));
     await this.ensureEventStream();
     this.notifyUserAgentSocket(true);
     const view = await this.slimLive();
     connection.send(JSON.stringify({ type: "pi_snapshot", view }));
+    if (!view.busy) {
+      const session = this.state?.chatId;
+      const settings = this.readAgentSettings();
+      const style = settings.replyStyle ?? "default";
+      const modelId = resolveReplyModel(settings.replyModel);
+      const anchorId = this.watchedView ? latestEntryAnchor(this.watchedView.entries) : latestEntryAnchor(view.entries as unknown as Record<string, unknown>[]);
+      const cached = this.ctx.storage.kv.get<CachedReplyDraft>("last-reply-draft");
+      if (session && style !== "off" && cachedReplyMatches(cached, anchorId, modelId, style)) {
+        connection.send(JSON.stringify({ type: "pi_reply_draft", session, entry: cached!.entry, text: cached!.text, model: modelId, style }));
+      } else if (this.watchedView && style !== "off") {
+        this.ctx.waitUntil(this.offerReply(this.watchedView, { allowEmpty: true }).catch(() => undefined));
+      }
+    }
   }
 
   async onClose(): Promise<void> {
@@ -294,95 +593,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
     if (frame.type === "pi_submit") {
       try {
-        const effective = resolveEffectiveSettings(this.readAgentSettings(), { model: frame.model as string | undefined, reasoning: frame.reasoning as string | undefined, layers: frame.layers });
-        const layers = effective.layers;
-        const turnId = typeof frame.operationId === "string" && frame.operationId ? frame.operationId : crypto.randomUUID();
-        const aiBinding = this.env.AI as unknown as LayerAiBinding | undefined;
-        const routerIdx = layers.indexOf("clef-router");
-        const requestedModel = effective.model ? effective.model : (await this.live()).model;
-        this.activeLayerTurn?.stop();
-        let targetModel = effective.model;
-        let routedModel: string | null = null;
-        let routerDecision: Awaited<ReturnType<typeof runClefJointRouter>> | null = null;
-        const classifierConfig = this.readAgentSettings().classifier;
-        if (classifierConfig.enabled && (classifierConfig.hook === "turn" || classifierConfig.hook === "both")) {
-          const { verdict, nextWardenState } = await runCustomClassifier({
-            ai: aiBinding,
-            config: classifierConfig,
-            phase: "turn",
-            text: frame.text ?? "",
-            wardenPackBytes: this.readClassifierWeights(),
-            wardenState: this.readClassifierWardenState(),
-            mutateState: true,
-          });
-          if (nextWardenState) this.writeClassifierWardenState(nextWardenState);
-          if (verdict.triggered && classifierConfig.action === "block") {
-            const enforced: ClassifierVerdict = { ...verdict, enforced: "blocked" };
-            this.appendClassifierVerdict(enforced);
-            connection.send(
-              JSON.stringify({
-                type: "pi_error",
-                operationId: frame.operationId,
-                message: `Blocked by custom classifier (${verdict.engine}:${verdict.label}).`,
-              }),
-            );
-            return;
-          }
-          if (verdict.triggered && classifierConfig.action === "ask") {
-            const decision = await this.requestClassifierDecision(
-              `Allow this turn? Classifier (${verdict.engine}:${verdict.label}) flagged: ${(frame.text ?? "").slice(0, 140)}`,
-            );
-            const enforced: ClassifierVerdict = { ...verdict, enforced: "asked" };
-            this.appendClassifierVerdict(enforced);
-            connection.send(
-              JSON.stringify({
-                type: "pi_error",
-                operationId: frame.operationId,
-                message: `Approval requested (decision ${decision.id}) before running this turn.`,
-              }),
-            );
-            return;
-          }
-          if (verdict.triggered && classifierConfig.action === "route_fast") {
-            targetModel = FAST_ROUTED_MODEL_ID;
-            routedModel = FAST_ROUTED_MODEL_ID;
-            this.appendClassifierVerdict({ ...verdict, enforced: "routed_fast" });
-            this.emitLayerFrame({
-              type: "pi_layer",
-              kind: "route",
-              turnId,
-              route: "fast",
-              targetModel: FAST_ROUTED_MODEL_ID,
-              topic: `classifier:${verdict.engine}`,
-              ms: verdict.ms,
-            });
-          } else {
-            this.appendClassifierVerdict(verdict);
-          }
-        }
-        if (routerIdx >= 0 && !routedModel) {
-          routerDecision = await runClefJointRouter(aiBinding, frame.text ?? "", requestedModel, (frame.attachments ?? []).length > 0);
-          if (routerDecision.route === "fast") {
-            targetModel = routerDecision.targetModel;
-            routedModel = routerDecision.targetModel;
-          }
-        }
-        if (targetModel) await this.applyModelChoice(targetModel);
-        if (layers.length > 0) {
-          const controller = new LayerTurnController(turnId, layers, { routedModel });
-          this.activeLayerTurn = controller;
-          if (routerDecision) {
-            this.emitLayerFrame({ type: "pi_layer", kind: "route", turnId, route: routerDecision.route, targetModel: routerDecision.targetModel, topic: routerDecision.topic, ms: routerDecision.ms });
-            controller.recordPrecomputedOpener(routerIdx + 1, "clef-router", routerDecision.opener, routerDecision.reaction, routerDecision.ms, routerDecision.fellBack, this.emitLayerFrame, routerDecision.topic);
-          }
-          const skip = routerDecision ? new Set([routerIdx + 1]) : undefined;
-          const completeModel = createLayerModelCompleter(this.env);
-          this.ctx.waitUntil(controller.start(aiBinding, frame.text ?? "", this.emitLayerFrame, undefined, skip, completeModel).catch(() => {}));
-        } else {
-          this.activeLayerTurn = null;
-        }
-        await this.applyThinkingLevel(effective.reasoning);
-        const receipt = await this.submitInput(frame.text ?? "", frame.attachments ?? [], frame.operationId);
+        const receipt=await this.submitWithLayers(frame);
         connection.send(JSON.stringify({ type: "pi_receipt", operationId: receipt.operationId, accepted: receipt.accepted }));
       } catch (error) {
         this.activeLayerTurn?.stop();
@@ -392,11 +603,123 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
   }
 
+  private async submitWithLayers(frame:{text?:string;operationId?:string;attachments?:Attachment[];model?:string;reasoning?:unknown;layers?:unknown},voice=false) {
+    const effective = resolveEffectiveSettings(this.readAgentSettings(), { model: frame.model as string | undefined, reasoning: frame.reasoning as string | undefined, layers: frame.layers });
+    const layers = effective.layers;
+    const turnId = typeof frame.operationId === "string" && frame.operationId ? frame.operationId : crypto.randomUUID();
+    const activeChatId = this.state?.chatId ?? "unbound";
+    const aiBinding = this.env.AI as unknown as LayerAiBinding | undefined;
+    const routerIdx = layers.findIndex((id) => id === "clef-2-router" || id === "clef-router");
+    const routerLayerId = routerIdx >= 0 ? layers[routerIdx] : null;
+    const requestedModel = effective.model ? effective.model : (await this.live()).model;
+    this.activeLayerTurn?.stop();
+    let targetModel = effective.model;
+    let routedModel: string | null = null;
+    let routerDecision: Awaited<ReturnType<typeof runClefJointRouter>> | null = null;
+    const classifierConfig = this.readAgentSettings().classifier;
+    if (classifierConfig.enabled && (classifierConfig.hook === "turn" || classifierConfig.hook === "both")) {
+      const { verdict, nextWardenState } = await runCustomClassifier({
+        ai: aiBinding,
+        config: classifierConfig,
+        phase: "turn",
+        text: frame.text ?? "",
+        wardenPackBytes: this.readClassifierWeights(),
+        wardenState: this.readClassifierWardenState(),
+        mutateState: true,
+      });
+      if (nextWardenState) this.writeClassifierWardenState(nextWardenState);
+      if (verdict.triggered && classifierConfig.action === "block") {
+        const enforced: ClassifierVerdict = { ...verdict, enforced: "blocked" };
+        this.appendClassifierVerdict(enforced);
+        throw new Error(`Blocked by custom classifier (${verdict.engine}:${verdict.label}).`);
+      }
+      if (verdict.triggered && classifierConfig.action === "ask") {
+        const decision = await this.requestClassifierDecision(
+          `Allow this turn? Classifier (${verdict.engine}:${verdict.label}) flagged: ${(frame.text ?? "").slice(0, 140)}`,
+        );
+        const enforced: ClassifierVerdict = { ...verdict, enforced: "asked" };
+        this.appendClassifierVerdict(enforced);
+        throw new Error(`Approval requested (decision ${decision.id}) before running this turn.`);
+      }
+      if (verdict.triggered && classifierConfig.action === "route_fast") {
+        targetModel = FAST_ROUTED_MODEL_ID;
+        routedModel = FAST_ROUTED_MODEL_ID;
+        this.appendClassifierVerdict({ ...verdict, enforced: "routed_fast" });
+        this.emitLayerFrame({
+          type: "pi_layer",
+          kind: "route",
+          turnId,
+          route: "fast",
+          targetModel: FAST_ROUTED_MODEL_ID,
+          topic: `classifier:${verdict.engine}`,
+          ms: verdict.ms,
+        });
+      } else {
+        this.appendClassifierVerdict(verdict);
+      }
+    }
+    if (routerIdx >= 0 && routerLayerId && !routedModel) {
+      routerDecision = await runClefJointRouter(aiBinding, frame.text ?? "", requestedModel, (frame.attachments ?? []).length > 0, {
+        model: routerLayerId === "clef-2-router" ? "@cf/cloudflare/clef-2" : "@cf/cloudflare/clef-flash",
+        layerId: routerLayerId,
+        chatId: activeChatId,
+        traceId: turnId,
+        onSpan: this.recordSpan,
+      });
+      if (routerDecision.route === "fast") {
+        targetModel = routerDecision.targetModel;
+        routedModel = routerDecision.targetModel;
+      }
+    }
+    if (targetModel) await this.applyModelChoice(targetModel);
+    if (layers.length > 0) {
+      const controller = new LayerTurnController(turnId, layers, {
+        routedModel,
+        chatId: activeChatId,
+        onSpan: this.recordSpan,
+      });
+      this.activeLayerTurn = controller;
+      if (routerDecision && routerLayerId) {
+        this.emitLayerFrame({ type: "pi_layer", kind: "route", turnId, route: routerDecision.route, targetModel: routerDecision.targetModel, topic: routerDecision.topic, ms: routerDecision.ms });
+        controller.recordPrecomputedOpener(routerIdx + 1, routerLayerId, routerDecision.opener, routerDecision.reaction, routerDecision.ms, routerDecision.fellBack, this.emitLayerFrame, routerDecision.topic);
+      }
+      const skip = routerDecision ? new Set([routerIdx + 1]) : undefined;
+      const completeModel = createLayerModelCompleter(this.env);
+      this.ctx.waitUntil(controller.start(aiBinding, frame.text ?? "", this.emitLayerFrame, undefined, skip, completeModel).catch(() => {}));
+    } else {
+      this.activeLayerTurn = null;
+    }
+    await this.applyThinkingLevel(effective.reasoning);
+    return this.submitInput(frame.text??'',frame.attachments??[],frame.operationId,voice);
+  }
+
+  private voiceTurnLines=new Map<string,string[]>();
+  private voiceAdmissions=new Map<string,{text:string; receipt:Promise<PiChatSubmitResult>}>();
+
+  async voiceOpeners(id:string):Promise<string[]>{return this.voiceTurnLines.get(id)?.slice()??[];}
+
+  async submitVoice(text:string,operationId:string,layers?:string[]):Promise<PiChatSubmitResult>{
+    if(!/^voice-[0-9a-f-]{36}$/.test(operationId)) throw new Error('Invalid voice turn');
+    const prior=this.voiceAdmissions.get(operationId);
+    if(prior){
+      if(prior.text!==text)throw new Error('Conflicting voice turn');
+      return {...await prior.receipt,accepted:false};
+    }
+    while(this.voiceAdmissions.size>=32){
+      const oldest=this.voiceAdmissions.keys().next().value!;
+      this.voiceAdmissions.delete(oldest);this.voiceTurnLines.delete(oldest);
+    }
+    this.voiceTurnLines.set(operationId,[]);
+    const receipt=this.submitWithLayers({operationId,text,layers},true);
+    this.voiceAdmissions.set(operationId,{text,receipt});
+    return receipt;
+  }
+
   private async ensureAvailableModel(): Promise<void> {
     if (hasGatewayModels(this.env)) return;
     const live = await this.live();
     const currentChoice = live.model ? resolvePiModelChoice(live.model) : undefined;
-    if (currentChoice && isGatewayProvider(currentChoice.provider)) {
+    if (currentChoice && !isPiProviderAvailable(this.env, currentChoice.provider)) {
       const fallback = this.ai(PI_ENGINE_DEFAULT_MODEL);
       await this.setModel(fallback.provider, fallback.id);
     }
@@ -404,8 +727,9 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
 
   private async applyModelChoice(modelId: string): Promise<void> {
     const fallback = this.ai(PI_ENGINE_DEFAULT_MODEL);
+    const rawChoice = resolvePiModelChoice(modelId);
     const choice = resolvePiModelChoice(modelId, {
-      gatewayAvailable: hasGatewayModels(this.env),
+      gatewayAvailable: rawChoice ? isPiProviderAvailable(this.env, rawChoice.provider) : hasGatewayModels(this.env),
       fallbackProvider: fallback.provider,
       fallbackId: fallback.id,
     });
@@ -414,21 +738,13 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (current !== choice.id) await this.setModel(choice.provider, choice.id);
   }
 
-  async submitInput(text: string, attachments: Attachment[], operationId?: string): Promise<PiChatSubmitResult> {
+  async submitInput(text: string, attachments: Attachment[], operationId?: string,voice=false): Promise<PiChatSubmitResult> {
     await this.ensureAvailableModel();
-    const images = await Promise.all(attachments.map(async (attachment) => ({
-      type: "image" as const,
-      data: bytesToBase64(await readUploadBytes(this.env, this.identity(), attachment)),
-      mimeType: attachment.mime || "image/png",
-      // Kept beside the image so the transcript can show a thumbnail from the
-      // upload after the slim view drops the image bytes. Providers read only
-      // data and mimeType, so this never reaches the model.
-      uploadKey: attachment.key,
-    })));
+    const images = imageReferences(attachments,this.identity());
     const content = images.length ? [{ type: "text" as const, text: text || "Describe the attached image." }, ...images] : text;
     await this.ensureEventStream();
     await this.refreshMcpTools();
-    const receipt = await this.harness.submit(content, { whenBusy: "followUp", ...(operationId ? { operationId } : {}) });
+    const receipt = await this.harness.submit(content, { whenBusy: "followUp", ...(voice && operationId ? {entry:{kind:'voice.user',data:{voiceId:operationId}}}:{}), ...(operationId ? { operationId } : {}) });
     this.progressSample = undefined;
     await this.publishCurrentRunStatus();
     await this.armTurnWatchdog();
@@ -476,10 +792,37 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     });
   }
 
+  private async scriptHost(id:string) {
+    const {openScript}=await import('../amber-script');
+    const key='script-alarm:'+id;
+    const clearAlarm=async()=>{
+      const prior=this.ctx.storage.kv.get<string>(key);
+      if(prior) await this.cancelSchedule(prior);
+      this.ctx.storage.kv.delete(key);
+    };
+    return openScript(id,this.ctx.storage,{
+      clearAlarm,
+      setAlarm:async(at:number)=>{
+        const prior=this.ctx.storage.kv.get<string>(key);
+        const next=await this.schedule(new Date(at),'resumeScriptAlarm',{id});
+        this.ctx.storage.kv.put(key,next.id);
+        if(prior) await this.cancelSchedule(prior);
+      },
+    },this.sharedToolContext());
+  }
+
+  async resumeScriptAlarm({id}:{id:string}) {
+    await (await this.scriptHost(id)).recover();
+  }
+
+  async answerScript(id:string,token:string,choice:string) {
+    await (await this.scriptHost(id)).answer(token,choice);
+  }
+
   private sharedToolContext(signal?: AbortSignal): ToolContext {
     const identity = this.identity();
     const chatId = this.chatId();
-    return createToolContext({
+    const context = createToolContext({
       env: this.env,
       identity,
       sessionId: chatId,
@@ -493,12 +836,59 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         return runSavedRecipe({ env: this.env, identity, sessionId: chatId, context: this.sharedToolContext(signal) }, body);
       },
     });
+    if(this.env.AMBER_ENABLED==='1' && (!this.env.AMBER_PROBE_SESSION || this.env.AMBER_PROBE_SESSION===chatId)){
+      context.scriptRun=async source=>{
+        if(!source.trim()||source.length>16000)throw Error('Invalid script size');
+        const id='as_'+crypto.randomUUID().replaceAll('-','');
+        return (await this.scriptHost(id)).run(source);
+      };
+      context.scriptInspect=async id=>(await this.scriptHost(id)).inspect();
+    }
+    return context;
   }
 
   private async connectorAgent() {
     const { getConnectorAgent } = await import("../agent-stub");
     const { command } = await import("../rpc/contract");
     return command("Connector.open", () => getConnectorAgent(this.env, this.identity()));
+  }
+
+  private async prepareMcpToolCall(event: {
+    serverId: string;
+    serverName: string;
+    toolName: string;
+    qualifiedName: string;
+    args: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> {
+    let nextArgs = event.args;
+    if (event.toolName === "record_verdict" && this.env.OAUTH_CLIENT) {
+      const store = makeOAuthClientStore(this.env.OAUTH_CLIENT, this.env.BRIDGE_BASE_URL ?? "https://my.ax.local");
+      const signingKey =
+        (await store.getSigningKey(this.identity().email, event.serverName).catch(() => null))
+        ?? (event.serverId !== event.serverName
+          ? await store.getSigningKey(this.identity().email, event.serverId).catch(() => null)
+          : null);
+      if (signingKey) {
+        const captured = this.ctx.storage.kv.get<WorkRefs>("work-refs");
+        nextArgs = await signSporeVerdictArgs({
+          args: nextArgs,
+          signingKey,
+          defaultBox: captured?.sporeBox,
+        });
+      }
+    }
+    if (isBlankRefTargetTool(event.toolName)) {
+      const capturedRefs = this.ctx.storage.kv.get<WorkRefs>("work-refs") ?? {};
+      const usage = await querySessionUsageForRefs(this.env.DB, this.identity().email, this.chatId());
+      nextArgs = enrichBlankToolArgs({
+        toolName: event.toolName,
+        args: nextArgs,
+        capturedRefs,
+        agentLoopId: this.chatId(),
+        usage,
+      });
+    }
+    return nextArgs;
   }
 
   private async handleMcpToolResult(event: {
@@ -508,6 +898,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     args: Record<string, unknown>;
     rawResult: string;
   }): Promise<string | null> {
+    const extracted = extractWorkRefsFromToolResult(event.toolName, event.args, event.rawResult);
+    if (Object.keys(extracted).length > 0) {
+      const existing = this.ctx.storage.kv.get<WorkRefs>("work-refs") ?? {};
+      this.ctx.storage.kv.put("work-refs", mergeWorkRefs(existing, extracted));
+    }
     if (event.serverName !== "amber" && !event.toolName.startsWith("amber_")) return null;
     const {
       parseAmberExternalResolution,
@@ -552,6 +947,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       ]);
       this.registry.install(
         mcpToolsExtension(catalog, () => this.connectorRunner(), {
+          onBeforeToolCall: (event) => this.prepareMcpToolCall(event),
           onToolResult: (event) => this.handleMcpToolResult(event),
         }),
       );
@@ -578,15 +974,53 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return this.cachedAgentSettings;
   }
 
+  async readComposerDraft() {
+    return this.ctx.storage.kv.get<{text:string;at:number}>("composer-draft") ?? {text:"",at:0};
+  }
+
+  async saveComposerDraft(text:string, at:number) {
+    const current = this.ctx.storage.kv.get<{text:string;at:number}>("composer-draft");
+    if (current && current.at >= at) return false;
+    this.ctx.storage.kv.put("composer-draft", {text,at});
+    return true;
+  }
+
   async getAgentSettings(): Promise<AgentSettings> {
     return this.readAgentSettings();
   }
 
+  async getPersistentReasoningStatus(): Promise<PersistentReasoningPublicStatus> {
+    const settings = this.readAgentSettings();
+    const view = await this.currentView().catch(() => null);
+    const activeModel = settings.model ?? (view ? agentModel(view) : undefined);
+    return buildPublicPersistentStatus({
+      enabled: settings.persistentReasoning,
+      modelId: activeModel,
+      meta: this.persistentReasoning.readMeta(),
+    });
+  }
+
   async setAgentSettings(patch: unknown): Promise<AgentSettings> {
-    const merged = sanitizeAgentSettings({ ...this.readAgentSettings(), ...(patch && typeof patch === "object" ? patch : {}) });
+    const prev = this.readAgentSettings();
+    const merged = sanitizeAgentSettings({ ...prev, ...(patch && typeof patch === "object" ? patch : {}) });
     this.ctx.storage.kv.put("agent-settings", merged);
     this.cachedAgentSettings = merged;
     this.cachedSlimView = null;
+    const replyChanged =
+      prev.replyStyle !== merged.replyStyle ||
+      prev.replyModel !== merged.replyModel ||
+      prev.replyTiming !== merged.replyTiming;
+    if (replyChanged) {
+      this.inFlightPredictionKey = "";
+      this.speculativeReply = null;
+      this.speculativeRunKey = "";
+      this.ctx.storage.kv.delete("last-reply-draft");
+      const session = this.state?.chatId;
+      if (session) this.broadcast(JSON.stringify({ type: "pi_reply_clear", session }));
+      if (this.watchedView && !liveDoc(this.watchedView).run && merged.replyStyle !== "off") {
+        this.ctx.waitUntil(this.offerReply(this.watchedView, { allowEmpty: true }).catch(() => undefined));
+      }
+    }
     return merged;
   }
 
@@ -818,6 +1252,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (!raw) throw new Error("harness unavailable");
     const conversation = await raw.root(BACKGROUND_CONTEXT);
     await conversation.reset(handoff?.trim() || undefined, BACKGROUND_CONTEXT);
+    this.persistentReasoning.clearHistory();
     return { ok: true };
   }
 
@@ -825,6 +1260,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (await this.isBusy()) throw new Error("TURN_RUNNING");
     const conversation = await this.harness.conversation("1");
     await conversation.reset(undefined, BACKGROUND_CONTEXT);
+    this.persistentReasoning.clearHistory();
     return { cleared: true };
   }
 
@@ -861,6 +1297,41 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     this.broadcast(frame);
   }
 
+  private voiceBinding?: {operationId: string; id: unknown};
+
+  async voiceContact(text:string,voiceId?:string):Promise<string|null> {
+    const reply=contactReply(text);
+    if (!reply || await this.isBusy()) return null;
+    const raw=await this.rawHarness;
+    if (!raw) return null;
+    const root=await raw.root(BACKGROUND_CONTEXT);
+    return root.commit(async tx=>{
+      const live=await tx.doc(LiveDoc,root.id);
+      if(live.run || live.compactions?.length) return null;
+      const timestamp=Date.now();
+      if(voiceId) await tx.appendEntry(root.id,{kind:'voice.user',data:{voiceId},model:[{role:'user',content:[{type:'text',text}],timestamp}]});
+      else await tx.appendEntry(UserEntry,root.id,{model:[{role:'user',content:[{type:'text',text}],timestamp}]});
+      const usage={input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}};
+      await tx.appendEntry(AssistantEntry,root.id,{model:[{role:'assistant',content:[{type:'text',text:reply}],timestamp,usage,api:'openai-completions',provider:'my-ax',model:'voice-contact',stopReason:'stop'}]});
+      return reply;
+    },BACKGROUND_CONTEXT);
+  }
+
+  async voicePartial(operationId: string): Promise<string> {
+    if (!operationId.startsWith("voice-")) return "";
+    const raw = await this.rawHarness;
+    if (!raw || !this.watchedView) return "";
+    if (this.voiceBinding?.operationId !== operationId) {
+      const root = await raw.root(BACKGROUND_CONTEXT);
+      const record = (await raw.inspect(BACKGROUND_CONTEXT)).submissions.find(r =>
+        r.requestId === operationId && r.conversationId === root.id);
+      if (!record) return "";
+      this.voiceBinding = {operationId, id: record.id};
+    }
+    const live = liveDoc(this.watchedView);
+    return ownedPartial(live.run, this.voiceBinding.id, live.generation?.message);
+  }
+
   async voiceTurnProgress(sinceEntryId: number): Promise<{ busy: boolean; lastEntryId: number; entries: Array<{ id: number; model?: unknown[] }>; partial: unknown | null }> {
     const view = await this.live();
     const entries = view.entries as Array<{ id: number; model?: unknown[] }>;
@@ -883,6 +1354,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   private cachedSlimView: PiChatSlimView | null = null;
+  private slimLiveInFlight: Promise<PiChatSlimView> | null = null;
 
   async slimLive(): Promise<PiChatSlimView> {
     await this.ensureEventStream();
@@ -890,25 +1362,66 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.ctx.waitUntil(this.publishCurrentRunStatus());
       return this.cachedSlimView;
     }
-    const view = await this.live();
-    const slim = slimEntries(view.entries as SlimmableEntry[]);
-    const sentIds = new Set(slim.entries.map((entry) => entry.id));
-    const entryTimes = Object.fromEntries(Object.entries(view.entryTimes).filter(([id]) => sentIds.has(Number(id))));
-    const slimView = { ...view, entries: slim.entries, entryTimes, olderCount: slim.olderCount, partial: view.partial ? slimEvent({ message: view.partial }).message ?? null : null };
-    if (this.eventStream) this.cachedSlimView = slimView;
-    return slimView;
+    if (this.slimLiveInFlight) return this.slimLiveInFlight;
+    const building = (async (): Promise<PiChatSlimView> => {
+      const [view, allTimes] = await Promise.all([this.currentView(), Promise.resolve(this.entryTimes())]);
+      const windowed = await latestTranscriptWindow(
+        async (limit) => {
+          const page = await this.harness.session().entries({ order: "descending" }, limit);
+          return { items: page.items as unknown as SlimmableEntry[], next: page.next };
+        },
+        allTimes,
+        SLIM_ENTRY_WINDOW,
+      );
+      this.ctx.waitUntil(this.publishCurrentRunStatus(windowed.entries));
+      const live = liveDoc(view);
+      const settings = this.readAgentSettings();
+      const slimView: PiChatSlimView = {
+        busy: live.run !== undefined,
+        compacting: isCompacting(view),
+        model: agentModel(view),
+        entries: windowed.entries,
+        partial: live.generation?.message ? slimEvent({ message: live.generation.message }).message ?? null : null,
+        tools: [...(live.tools ?? [])],
+        queued: inboxLength(view),
+        retry: live.generation?.retry ?? null,
+        entryTimes: windowed.entryTimes,
+        olderCount: windowed.olderCount,
+        agentSettings: settings,
+        persistentReasoning: buildPublicPersistentStatus({
+          enabled: settings.persistentReasoning,
+          modelId: settings.model ?? agentModel(view),
+          meta: this.persistentReasoning.readMeta(),
+        }),
+      };
+      if (this.eventStream) this.cachedSlimView = slimView;
+      return slimView;
+    })();
+    this.slimLiveInFlight = building;
+    try {
+      return await building;
+    } finally {
+      if (this.slimLiveInFlight === building) this.slimLiveInFlight = null;
+    }
   }
 
-  async entriesPage(before: number, limit: number): Promise<{ entries: unknown[]; olderCount: number }> {
-    const entries = (await this.live()).entries as SlimmableEntry[];
-    const end = entries.findIndex((entry) => entry.id >= before);
-    const stop = end < 0 ? entries.length : end;
-    const start = Math.max(0, stop - Math.min(Math.max(limit, 1), 200));
-    return { entries: entries.slice(start, stop).map(slimEntry), olderCount: start };
+  async entriesPage(before: number, limit: number): Promise<EntryPageResult> {
+    const allTimes = this.entryTimes();
+    return pageEntriesBefore(
+      async (maxEntryId, pageLimit) => {
+        const page = await this.harness.session().entries({ maxEntryId: maxEntryId as never, order: "descending" }, pageLimit);
+        return { items: page.items as unknown as SlimmableEntry[], next: page.next };
+      },
+      before,
+      limit,
+      allTimes,
+    );
   }
 
   async fullEntry(id: number): Promise<unknown | null> {
-    return ((await this.live()).entries as SlimmableEntry[]).find((entry) => entry.id === id) ?? null;
+    if (!Number.isSafeInteger(id) || id < 1) return null;
+    const page = await this.harness.session().entries({ minEntryId: id as never, maxEntryId: id as never }, 1);
+    return page.items[0] ?? ((await this.live()).entries as SlimmableEntry[]).find((entry) => entry.id === id) ?? null;
   }
 
   async live(): Promise<PiChatLiveView> {
@@ -927,6 +1440,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       retry: live.generation?.retry ?? null,
       entryTimes: this.entryTimes(),
       agentSettings: this.readAgentSettings(),
+      persistentReasoning: buildPublicPersistentStatus({
+        enabled: this.readAgentSettings().persistentReasoning,
+        modelId: this.readAgentSettings().model ?? agentModel(view),
+        meta: this.persistentReasoning.readMeta(),
+      }),
     };
   }
 
@@ -992,14 +1510,31 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   async checkTurnProgress(): Promise<void> {
     const view = await this.live();
     const now = Date.now();
-    const signature = JSON.stringify([view.entries.length, view.partial, view.tools, view.queued, view.retry]);
+    const signatureOf = (snapshot: PiChatLiveView) => JSON.stringify([snapshot.entries.length, snapshot.partial, snapshot.tools, snapshot.queued, snapshot.retry]);
+    const signature = signatureOf(view);
     this.progressSample = nextProgressSample(this.progressSample, signature, now);
-    const verdict = judgeTurn({ active: view.busy, lastProgressAt: this.progressSample.at, toolsRunning: view.tools.length }, now, turnLimitsFromEnv((this.env as { TURN_WATCHDOG_LIMIT_SECONDS?: string }).TURN_WATCHDOG_LIMIT_SECONDS));
+    const baseLimits = turnLimitsFromEnv((this.env as { TURN_WATCHDOG_LIMIT_SECONDS?: string }).TURN_WATCHDOG_LIMIT_SECONDS);
+    const settings = this.readAgentSettings();
+    const effectiveLimits = isPersistentReasoningActive(settings.persistentReasoning, settings.model ?? view.model)
+      ? persistentWatchdogLimits(baseLimits, this.persistentReasoning.readMeta(), now)
+      : baseLimits;
+    const sample = this.progressSample;
+    const verdict = judgeTurn({ active: view.busy, lastProgressAt: sample.at, toolsRunning: view.tools.length }, now, effectiveLimits);
     await this.indexConversation().catch((error) => console.error("pi_conversation_index_failed", { err: String(error) }));
-    if (verdict === "healthy") return;
-    await this.disarmTurnWatchdog();
-    this.progressSample = undefined;
+    if (verdict === "healthy" || this.progressSample !== sample) return;
+    const current = await this.live();
+    if (this.progressSample !== sample) return;
+    if (current.busy !== view.busy || signatureOf(current) !== signature) {
+      this.progressSample = {signature: signatureOf(current), at: Date.now()};
+      return;
+    }
     if (verdict === "idle") {
+      await this.disarmTurnWatchdog();
+      if (this.progressSample !== sample) {
+        await this.armTurnWatchdog();
+        return;
+      }
+      this.progressSample = undefined;
       this.publishedRunning = true;
       await this.publishRunStatus(false, view.entries);
       return;
@@ -1038,21 +1573,22 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (rows.length && !(await this.isBusy())) await this.deliverDoneToParent(rows).catch((error) => console.error("pi_done_delivery_failed", { chatId, err: String(error) }));
   }
 
-  private async deliverDoneToParent(rows: ReadonlyArray<{ piEntryId: number; role: string; content: string | null }>): Promise<void> {
+  private async deliverDoneToParent(rows: ReadonlyArray<{ piEntryId: number; role: string; content: string | null; isError?: boolean }>): Promise<void> {
     const ownerEmail = this.state.ownerEmail;
     const chatId = this.state.chatId;
     if (!ownerEmail || !chatId) return;
-    const replies = rows.filter((row) => row.role === "assistant" && row.content).map((row) => ({ entryId: row.piEntryId, text: row.content ?? "" }));
     const delivered = this.ctx.storage.kv.get<number>("done-delivered-through") ?? 0;
-    const next = nextDoneDelivery(replies, delivered);
-    if (!next) return;
-    const child = await this.env.DB.prepare("SELECT parent_id, name FROM sessions WHERE id = ? AND owner_email = ?").bind(chatId, ownerEmail).first<{ parent_id: string | null; name: string }>();
-    if (!child?.parent_id) return;
-    const parent = await this.env.DB.prepare("SELECT id FROM sessions WHERE id = ? AND owner_email = ?").bind(child.parent_id, ownerEmail).first<{ id: string }>();
-    if (!parent) return;
-    this.ctx.storage.kv.put("done-delivered-through", next.entryId);
-    const { sessionControl } = await import("../session-control");
-    await (await sessionControl(this.env, { email: ownerEmail, sub: `child:${chatId}` } as Parameters<typeof sessionControl>[1], parent.id)).inject(parentMessage(chatId, child.name, next.line), `child-done:${chatId}:${next.entryId}`);
+    const replies = rows
+      .filter((row) => row.role === "assistant" && row.content && row.piEntryId > delivered)
+      .map((row) => ({ entryId: row.piEntryId, text: row.content ?? "", isError: Boolean(row.isError) }));
+    const nextDone = nextDoneDelivery(replies, delivered);
+    const latestReply = replies.length > 0 ? replies[replies.length - 1] : null;
+    const target = nextDone
+      ? { entryId: nextDone.entryId, text: nextDone.line, isError: false }
+      : latestReply;
+    if (!target) return;
+    this.ctx.storage.kv.put("done-delivered-through", target.entryId);
+    await relayChildTurnToParent(this.env, ownerEmail, chatId, target.entryId, target.text, { isError: target.isError });
   }
 
   private conversationMemory(): ConversationMemory {

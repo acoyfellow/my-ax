@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import { databaseLayer } from "./effect/database";
 import { reusableToolApprovalMode } from "./reusable-tool-preferences-program";
 import { coerceToolArguments } from "./tool-arguments";
+import { preflightSummary, preflightWorkCode } from "./tsrs-preflight";
 import { CODEMODE_METHODS, FACTORY_PAGE_METHODS, PAGE_WORK_METHODS, WORK_CODE_DESCRIPTION, WORK_SEARCH_DESCRIPTION, WORKSPACE_METHODS } from "./work-tools-catalog";
 
 
@@ -28,8 +29,19 @@ type WorkCall = {
   error?: string;
 };
 
+function scriptMethods(ctx: ToolContext) {
+  return ctx.scriptRun && ctx.scriptInspect && !ctx.sandboxOnly && !ctx.allowedWorkCapabilities ? [
+    {name:'script_run',description:'Run a durable Amber script {source}. Use tool("ask_user",{question,options}) and tool("write",{path,content}) for approval-gated small .txt files. Returns script id.'},
+    {name:'script_inspect',description:'Inspect a durable Amber script {id} in this conversation.'},
+  ] : [];
+}
+
 function workspaceProvider(ctx: ToolContext) {
   return {
+    ...(scriptMethods(ctx).length ? {
+      script_run:(input:{source:string})=>ctx.scriptRun!(input.source),
+      script_inspect:(input:{id:string})=>ctx.scriptInspect!(input.id),
+    }:{}),
     read: async (input: any) => ({ path: input?.path, content: await ctx.readFile(String(input?.path ?? "")) }),
     write: async (input: any) => {
       const path = String(input?.path ?? "");
@@ -126,7 +138,7 @@ export const WORK_SEARCH_TOOL: ToolDef = {
     const snippets = ctx.listSavedRecipes ? await ctx.listSavedRecipes().catch(() => []) : [];
     const pageCatalog = sandboxOnly ? FACTORY_PAGE_METHODS : PAGE_WORK_METHODS;
     const catalog = [
-      ...WORKSPACE_METHODS.map((method) => catalogEntry("workspace", method.name, method.description)),
+      ...[...WORKSPACE_METHODS,...scriptMethods(ctx)].map((method) => catalogEntry("workspace", method.name, method.description)),
       ...(sandboxOnly ? [] : machine.catalog.map((method) => catalogEntry("machine", method.name, method.description, machine.connected, method.inputSchema))),
       ...pageCatalog.map((method) => catalogEntry("page", method.name, method.description, Boolean(ctx.callPage))),
       ...CODEMODE_METHODS.map((method) => catalogEntry("codemode", method.name, method.description, true)),
@@ -160,6 +172,12 @@ function buildSnippetHook(ctx: ToolContext): CodemodeSnippetHook | undefined {
 
 export async function executeWorkCode(code: string, ctx: ToolContext, machineName?: string) {
   if (!code || new TextEncoder().encode(code).byteLength > 32_000) return { ok: false, error: "code is required and must be <= 32000 bytes" };
+  // Gated tsrs type-check before anything executes (TSRS_PREFLIGHT, default off, fail-open).
+  const preflight = await preflightWorkCode(code, ctx.env);
+  const preflightReport = preflightSummary(preflight);
+  if (preflight.blocked) {
+    return { ok: false, error: `work_code was not executed: tsrs preflight found ${preflight.errorCount} TypeScript error(s). Fix them and retry.`, preflight: preflightReport };
+  }
   const executionState = resolveWorkCodeExecutionState(ctx.workCodeExecutionState);
   const sandboxOnly = ctx.sandboxOnly === true;
   const executionContext = {
@@ -189,7 +207,7 @@ export async function executeWorkCode(code: string, ctx: ToolContext, machineNam
   // keeps a single receipt/cost path for both call styles.
   const codemodeSources: CodemodeWorkSource[] = [
     {
-      connector: { name: "workspace", description: "My AX Workspace — canonical Sandbox-backed storage, shell, processes, and previews.", tools: WORKSPACE_METHODS.map((method) => ({ name: method.name, description: method.description, execute: workspaceFns[method.name] })) },
+      connector: { name: "workspace", description: "My AX Workspace — canonical Sandbox-backed storage, shell, processes, and previews.", tools: [...WORKSPACE_METHODS,...scriptMethods(executionContext)].map((method) => ({ name: method.name, description: method.description, execute: workspaceFns[method.name] })) },
       fns: workspaceFns,
     },
     ...(!sandboxOnly ? [{
@@ -327,6 +345,7 @@ export async function executeWorkCode(code: string, ctx: ToolContext, machineNam
     suggestedRecipe,
     reusableToolCandidate,
     reusableToolApprovalMode: reusableToolApprovalModeValue,
+    ...(preflightReport ? { preflight: preflightReport } : {}),
   };
 }
 

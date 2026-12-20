@@ -31,7 +31,7 @@ assertIncludes(settings, '>Approve &amp; enable</button>', "pending reusable too
 assertIncludes(settings, 'recipe.status !== "enabled"', "unapproved reusable tools stay unrunnable");
 assertIncludes(settings, 'class="job-action-button min-h-[44px]', "reusable-tool actions keep mobile-sized labeled controls");
 assertIncludes(appShell, 'if (title === sessionState.title) return cancelRename();', "unchanged conversation rename does not PATCH");
-assertIncludes(sessionSignal, 'type SessionSignal = "idle" | "running" | "error";', "session rows show only idle, running, or failed");
+assertIncludes(sessionSignal, 'type SessionSignal = "idle" | "running" | "error" | "delegated" | "mission";', "session rows use the bounded status signal union");
 assertIncludes(sessions, "<SessionSignalDot", "session rows use the shared status signal");
 assertIncludes(sessionSignal, 'if (normalized === "running" || normalized === "thinking") return "running";', "non-selected rows spin from the server run status, not the open socket");
 assertIncludes(sessions, "return sessionSignalOf(row.status);", "session rows read the server run status through the shared signal");
@@ -47,7 +47,7 @@ assertIncludes(chat, 'forgetActiveTurn();\n    writeTabSession(id);', "switchToS
 assertIncludes(chat, 'forgetActiveTurnFor(sessionId);', "fork clears the parent latch");
 assertIncludes(chat, 'writeTabSession(forkId);', "fork flips SESSION_KEY to the new fork id");
 // H4: pending-first-message is bound to its session.
-assertIncludes(chat, 'sessionStorage.setItem("my-ax-pending-first-session", currentSessionId());', "pending first-message records the session it was typed for");
+assertIncludes(chat, 'sessionStorage.setItem("my-ax-pending-first-session", createdSessionId);', "pending first-message records the session it was typed for");
 assertIncludes(chat, 'pendingFirstBelongsHere(pendingFirstSession, currentSessionId())', "pending first-message is only adopted by its bound session");
 // H1: foreground half-open sockets force a reconnect, not just a ping.
 assertIncludes(chat, 'setConn("reconnecting");\n          (ws as any)?.forceReconnect?.();', "stale foreground socket forces a reconnect instead of trusting a half-open pipe");

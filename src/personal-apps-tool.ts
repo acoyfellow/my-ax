@@ -7,6 +7,7 @@ import {
   readPersonalAppKv,
   upsertPersonalApp,
 } from "./personal-apps";
+import { preflightPersonalApp, preflightSummary } from "./tsrs-preflight";
 import type { ToolContext, ToolDef } from "./types";
 
 async function pinAppCardToCanvas(
@@ -161,6 +162,18 @@ export const PERSONAL_APP_TOOL: ToolDef = {
       if (typeof args.code === "string" && args.code.trim()) {
         files["worker.js"] = args.code;
       }
+      // Gated tsrs type-check before the worker module is saved/loaded
+      // (TSRS_PREFLIGHT, default off, fail-open).
+      const preflight = await preflightPersonalApp(files, ctx.env);
+      const preflightReport = preflightSummary(preflight);
+      if (preflight.blocked) {
+        return JSON.stringify({
+          ok: false,
+          slug,
+          error: `Personal app was not saved: tsrs preflight found ${preflight.errorCount} TypeScript error(s). Fix them and retry.`,
+          preflight: preflightReport,
+        });
+      }
       const title =
         typeof args.title === "string" && args.title.trim()
           ? args.title.trim()
@@ -199,6 +212,7 @@ export const PERSONAL_APP_TOOL: ToolDef = {
         fileCount: saved.fileCount,
         kvKeys: Object.keys(kv),
         pinnedToCanvas: pin,
+        ...(preflightReport ? { preflight: preflightReport } : {}),
       });
     }
 

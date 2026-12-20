@@ -51,6 +51,8 @@ declare global {
        * at the call site if this is missing; no silent UI degradation.
        */
       BROWSER_API_TOKEN?: string;
+      CLOUDFLARE_ALERTS_TOKEN?: string;
+      CLOUDFLARE_API_TOKEN?: string;
 
       MY_AX_BROWSER_ENGINE?: string;
       MY_AX_KITESURF_RECORDING?: string;
@@ -89,6 +91,13 @@ declare global {
        */
       MCP_CODE_MODE_POLICY_JSON?: string;
 
+      /**
+       * tsrs (TypeScript 7 Wasm) preflight for work_code and personal_app:
+       * "off" (default) | "warn" | "strict". Fail-open when Wasm is unavailable.
+       * See src/tsrs-preflight.ts.
+       */
+      TSRS_PREFLIGHT?: string;
+
       /** Optional model gateway for non-Workers-AI catalog rows. */
       LLM_GATEWAY_URL?: string;
       LLM_GATEWAY_TOKEN?: string;
@@ -115,12 +124,27 @@ declare global {
       RESEND_API_KEY?: string;
       EMAIL_FROM?: string;
       AMBER_ENABLED?: string;
+      AMBER_PROBE_SESSION?: string;
 
+      PREFER_FEDERATED_LLM?: string;
+      OIDC_TOKEN?: OidcTokenBinding;
+      ANTHROPIC?: FederatedCredentialBinding;
+      OPENAI?: FederatedCredentialBinding;
+      GOOGLE_CLOUD?: FederatedCredentialBinding;
+      AWS?: FederatedCredentialBinding;
     }
   }
 }
 
 // Re-export the wrangler-generated Env as the canonical app-level type.
+export interface OidcTokenBinding {
+  getToken(): Promise<string>;
+}
+
+export interface FederatedCredentialBinding {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
 export type Env = Cloudflare.Env;
 
 export interface RadarPaperBrief {
@@ -146,6 +170,7 @@ export interface RadarService {
 // agent's UI-message conversion code touch it.
 // ---------------------------------------------------------------------------
 export interface Attachment {
+  visionKey?: string;
   id: string;
   kind: 'image';
   mime: string;
@@ -165,6 +190,8 @@ export interface ToolDef {
 }
 
 export interface ToolContext {
+  scriptRun?: (source:string)=>Promise<unknown>;
+  scriptInspect?: (id:string)=>Promise<unknown>;
   workingDirectory: string;
   signal?: AbortSignal;
   /** Deliver a same-owner attention notification to subscribed installed apps. */

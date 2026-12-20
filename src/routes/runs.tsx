@@ -294,44 +294,44 @@ export function registerRunRoutes(app: Hono<AppEnv>) {
       <Layout title="Runs · My Agent Experience" identityEmail={identity.email} buildId={c.env.CF_VERSION_METADATA?.id ?? undefined} theme={readThemeCookie(c)}>
         <main class="min-h-dvh bg-bg text-fg" data-runs-page>
           <section class="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-6 sm:px-6 lg:px-8">
-            <header class="rounded-2xl border border-line bg-bg-alt p-5">
-              <a class="text-xs font-semibold text-fg-mut hover:text-fg" href="/">← Back to Check-in</a>
-              <h1 class="mt-3 text-3xl font-bold">Runs</h1>
-              <p class="mt-1 text-sm text-fg-mut">{runs.length} shown{status ? ` · status: ${status}` : ""}</p>
+            <header class="rounded-xl border border-line bg-bg-alt p-5">
+              <a class="inline-flex min-h-6 items-center text-sm font-medium text-fg-mut hover:text-fg" href="/">← Back to Check-in</a>
+              <h1 class="mt-3 text-2xl font-semibold">Runs</h1>
+              <p class="mt-1 text-sm text-fg-mut tabular-nums">{runs.length} shown{status ? ` · status: ${status}` : ""}</p>
               <div class="mt-4 flex flex-wrap gap-2" data-runs-status-summary>
-                {RUN_STATUSES.map((runStatus) => <a class="rounded-xl border border-line px-3 py-2 text-xs text-fg-mut hover:border-brand hover:text-brand" href={`/runs?status=${runStatus}`}><strong class="text-fg">{statusCounts[runStatus]}</strong> {runStatus}</a>)}
+                {RUN_STATUSES.map((runStatus) => <a class="rounded-lg border border-line bg-bg px-3 py-2 text-sm text-fg-mut hover:border-brand hover:text-brand tabular-nums" href={`/runs?status=${runStatus}`}><strong class="font-semibold text-fg">{statusCounts[runStatus]}</strong> {runStatus}</a>)}
               </div>
               <div class="mt-4 flex flex-wrap gap-2">
-                {RUN_STATUSES.map((runStatus) => <a class={`rounded-full border px-3 py-1 text-xs font-semibold ${status === runStatus ? "border-brand bg-brand/10 text-brand" : "border-line text-fg-mut hover:text-fg"}`} href={`/runs?status=${runStatus}`}>{runStatus}</a>)}
-                <a class="rounded-full border border-line px-3 py-1 text-xs font-semibold text-fg-mut hover:text-fg" href={apiReceiptHref} data-runs-api-receipt-href={apiReceiptHref}>API receipt</a>
+                {RUN_STATUSES.map((runStatus) => <a class={`rounded-lg border px-3 py-1.5 text-sm font-medium ${status === runStatus ? "border-brand bg-brand/10 text-brand" : "border-line text-fg-mut hover:text-fg"}`} href={`/runs?status=${runStatus}`}>{runStatus}</a>)}
+                <a class="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-fg-mut hover:text-fg" href={apiReceiptHref} data-runs-api-receipt-href={apiReceiptHref}>API receipt</a>
               </div>
               <nav class="mt-3 flex flex-wrap gap-2" data-runs-next-actions>
-                <a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href="/">Back to Check-in</a>
-                <a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href="/runs">View all runs</a>
-                <a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href={apiReceiptHref} data-runs-api-receipt-href={apiReceiptHref}>API receipt</a>
+                <a class="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-fg hover:border-brand hover:text-brand" href="/">Back to Check-in</a>
+                <a class="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-fg hover:border-brand hover:text-brand" href="/runs">View all runs</a>
+                <a class="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-fg hover:border-brand hover:text-brand" href={apiReceiptHref} data-runs-api-receipt-href={apiReceiptHref}>API receipt</a>
               </nav>
             </header>
             {runs.length ? <ol class="space-y-3">
-              {runs.map((run) => <li class="rounded-2xl border border-line bg-bg-alt p-4" data-run-list-item={run.id}>
+              {runs.map((run) => <li class="rounded-xl border border-line bg-bg-alt p-4" data-run-list-item={run.id}>
                 <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <h2 class="text-sm font-semibold text-fg">{run.title || run.id}</h2>
                     <p class="mt-1 text-sm leading-6 text-fg-mut">{run.task_summary}</p>
                   </div>
-                  <span class={`rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide ${statusClass(run.status)}`}>{run.status}</span>
+                  <span class={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${statusClass(run.status)}`}>{run.status}</span>
                 </div>
                 <div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-fg-mut">
-                  <a class="rounded-full bg-brand px-3 py-1.5 font-bold text-white hover:opacity-90" href={`/runs/${run.id}`} data-run-receipt-href={`/runs/${run.id}`}>Open receipt</a>
-                  <time>{run.updated_at}</time>
-                  <code class="font-mono text-[10px]">{run.id}</code>
+                  <a class="rounded-lg bg-fg px-3 py-1.5 text-sm font-medium text-bg hover:opacity-88" href={`/runs/${run.id}`} data-run-receipt-href={`/runs/${run.id}`}>Open receipt</a>
+                  <time class="tabular-nums">{run.updated_at}</time>
+                  <code class="font-mono text-[0.9em]">{run.id}</code>
                 </div>
               </li>)}
-            </ol> : <section class="rounded-2xl border border-line bg-bg-alt p-6 text-sm text-fg-mut" data-runs-empty>
+            </ol> : <section class="rounded-xl border border-line bg-bg-alt p-6 text-sm text-fg-mut" data-runs-empty>
               <p>No runs match this view.</p>
               <div class="mt-4 flex flex-wrap gap-2">
-                <a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href="/">Back to Check-in</a>
-                <a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href="/runs">View all runs</a>
-                <a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href={apiReceiptHref} data-runs-api-receipt-href={apiReceiptHref}>API receipt</a>
+                <a class="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-fg hover:border-brand hover:text-brand" href="/">Back to Check-in</a>
+                <a class="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-fg hover:border-brand hover:text-brand" href="/runs">View all runs</a>
+                <a class="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-fg hover:border-brand hover:text-brand" href={apiReceiptHref} data-runs-api-receipt-href={apiReceiptHref}>API receipt</a>
               </div>
             </section>}
           </section>
@@ -361,37 +361,37 @@ export function registerRunRoutes(app: Hono<AppEnv>) {
           <section class="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
             <header class="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <a class="text-xs uppercase tracking-[0.22em] text-fg-mut hover:text-brand" href="/">my · ax</a>
-                <h1 class="mt-3 text-2xl font-semibold tracking-tight sm:text-4xl">Run Receipt</h1>
+                <a class="text-sm font-medium text-fg-mut hover:text-brand" href="/">← My AX</a>
+                <h1 class="mt-2 text-2xl font-semibold sm:text-3xl">Run receipt</h1>
                 <p class="mt-2 max-w-3xl text-sm leading-6 text-fg-mut">{run.task_summary}</p>
               </div>
-              <div class={`rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] ${statusClass(run.status)}`}>{run.status}</div>
+              <div class={`rounded-full border px-3 py-1 text-xs font-medium ${statusClass(run.status)}`}>{run.status}</div>
             </header>
 
             <section class="grid gap-4 md:grid-cols-3">
-              <div class="rounded-2xl border border-line bg-bg-alt p-4">
-                <div class="text-xs uppercase tracking-[0.18em] text-fg-mut">Run id</div>
-                <code class="mt-2 block break-all text-sm text-brand">{run.id}</code>
+              <div class="rounded-xl border border-line bg-bg-alt p-4">
+                <div class="text-xs font-medium text-fg-mut">Run id</div>
+                <code class="mt-2 block break-all font-mono text-[0.9em] text-brand">{run.id}</code>
               </div>
-              <div class="rounded-2xl border border-line bg-bg-alt p-4">
-                <div class="text-xs uppercase tracking-[0.18em] text-fg-mut">Created</div>
-                <div class="mt-2 font-mono text-sm">{run.created_at}</div>
+              <div class="rounded-xl border border-line bg-bg-alt p-4">
+                <div class="text-xs font-medium text-fg-mut">Created</div>
+                <div class="mt-2 font-mono text-sm tabular-nums">{run.created_at}</div>
               </div>
-              <div class="rounded-2xl border border-line bg-bg-alt p-4">
-                <div class="text-xs uppercase tracking-[0.18em] text-fg-mut">Events</div>
-                <div class="mt-2 text-3xl font-semibold">{events.length}</div>
+              <div class="rounded-xl border border-line bg-bg-alt p-4">
+                <div class="text-xs font-medium text-fg-mut">Events</div>
+                <div class="mt-2 text-3xl font-semibold tabular-nums">{events.length}</div>
               </div>
             </section>
 
-            <section class="rounded-2xl border border-line bg-bg-alt p-4">
+            <section class="rounded-xl border border-line bg-bg-alt p-4">
               <h2 class="text-lg font-semibold">Claim gate</h2>
               <p class="mt-1 text-sm text-fg-mut">This board should only claim what the event trail supports.</p>
               <div class="mt-4 grid gap-3 md:grid-cols-3">
                 {claims.map((claim) => (
-                  <div class="rounded-xl border border-line bg-bg p-3">
+                  <div class="rounded-lg border border-line bg-bg p-3">
                     <div class="text-sm font-medium">{claim.label}</div>
-                    <div class={`mt-2 inline-flex rounded-full border px-2 py-0.5 text-xs uppercase tracking-wide ${claim.status === "live" ? "border-good/30 bg-good/10 text-good" : "border-line text-fg-mut"}`}>{claim.status}</div>
-                    <code class="mt-2 block break-all text-xs text-fg-mut">{claim.event}</code>
+                    <div class={`mt-2 inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium ${claim.status === "live" ? "border-good/30 bg-good/10 text-good" : "border-line text-fg-mut"}`}>{claim.status}</div>
+                    <code class="mt-2 block break-all font-mono text-xs text-fg-mut">{claim.event}</code>
                   </div>
                 ))}
               </div>
