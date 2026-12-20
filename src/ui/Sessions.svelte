@@ -1687,9 +1687,9 @@
   :global(.session-row:not(.session-tile)) { height: auto; min-height: 38px; padding: 8px 12px; gap: 9px; border-radius: 8px; }
   :global(.session-row:hover) { background: var(--color-surface-1); }
   :global(.session-row[data-active="1"]) { background: var(--s-card); border-color: var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
-  :global(.session-row__main) { flex: 1; align-self: stretch; width: 100%; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; outline: none; cursor: inherit; }
+  :global(.session-row__main) { flex: 1; align-self: center; width: 100%; min-width: 0; display: flex; align-items: center; gap: 8px; height: auto; outline: none; cursor: inherit; }
   :global(.session-row__title) { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  :global(.session-row__status) { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 12px; line-height: 0; cursor: inherit; }
+  :global(.session-row__status) { flex: none; align-self: center; display: inline-flex; align-items: center; gap: 4px; height: 12px; line-height: 0; cursor: inherit; }
   :global(.session-row__job) { display: inline-flex; flex: none; align-items: center; width: 11px; height: 11px; color: var(--accent, var(--fg-mut)); }
   :global(.session-row__job svg) { display: block; }
   :global(.session-row__meta) { font-size: 11.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1702,9 +1702,14 @@
   :global(.session-tile[data-custom-fg="1"]) { color: var(--tile-fg); --fg: var(--tile-fg); --fg-mut: color-mix(in srgb, var(--tile-fg) 72%, transparent); }
   :global(.session-tile[data-custom-fg="1"] .session-menu) { --fg: var(--color-fg, #f7f9fb); --fg-mut: var(--color-fg-mut, #b5b2ab); color: var(--fg); }
   :global(.session-tile[data-active="1"]) { border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 16%, transparent); }
-  :global(.session-tile .session-row__main) { flex-direction: column; align-items: stretch; justify-content: space-between; gap: 6px; min-height: 0; overflow: hidden; }
+  :global(.session-tile .session-row__main) { align-self: stretch; height: 100%; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 6px; min-height: 0; overflow: hidden; }
   :global(.session-tile .session-row__title) { flex: none; width: 100%; font-weight: 500; font-size: 13px; line-height: 1.25; padding-right: 20px; }
-  :global(.session-tile .session-row__status) { position: absolute; top: 11px; right: 11px; transition: right 120ms ease; pointer-events: none; }
+  :global(.session-tile .session-row__status) { position: absolute; top: 12px; right: 11px; transition: right 120ms ease; pointer-events: none; }
+  :global(.session-tile[data-bento-rows="2"] .session-row__status),
+  :global(.session-tile[data-bento-rows="3"] .session-row__status),
+  :global(.session-tile[data-bento-rows="4"] .session-row__status),
+  :global(.session-tile[data-bento-rows="5"] .session-row__status),
+  :global(.session-tile[data-bento-rows="6"] .session-row__status) { top: 15px; }
   :global(.session-tile:hover .session-row__status), :global(.session-tile:focus-within .session-row__status), :global(.session-tile[data-menu-open="1"] .session-row__status) { right: 32px; }
   :global(.session-tile:has(.session-row__status):hover .session-row__title), :global(.session-tile:has(.session-row__status):focus-within .session-row__title), :global(.session-tile:has(.session-row__status)[data-menu-open="1"] .session-row__title) { padding-right: 46px; }
   :global(.session-tile:has(.session-row__job) .session-row__title) { padding-right: 34px; }

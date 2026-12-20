@@ -1895,7 +1895,9 @@ body {
   touch-action: manipulation;
 }
 .session-row__main {
-  align-self: stretch;
   width: 100%;
+}
+.session-tile .session-row__main {
+  align-self: stretch;
   height: 100%;
 }

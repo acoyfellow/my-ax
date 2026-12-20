@@ -69,5 +69,7 @@ test("Sessions.svelte attaches click and prefetch on outer row/tile without doub
   assert.match(mainHeader, /onkeydown=/);
 
   assert.match(css, /\.session-row,\s*\.session-tile\s*\{[\s\S]*cursor:\s*pointer;/);
-  assert.match(css, /\.session-row__main\s*\{[\s\S]*align-self:\s*stretch;/);
+  assert.match(css, /\.session-tile \.session-row__main\s*\{[\s\S]*align-self:\s*stretch;/);
+  assert.match(sessions, /:global\(\.session-row__main\) \{[^}]*align-self:\s*center;[^}]*height:\s*auto;/);
+  assert.match(sessions, /:global\(\.session-tile \.session-row__status\) \{[^}]*top:\s*12px;/);
 });

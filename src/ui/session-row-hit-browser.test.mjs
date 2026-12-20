@@ -6,8 +6,8 @@ const baseUrl = process.env.MY_AX_URL || "http://127.0.0.1:8798";
 
 const NOW = new Date().toISOString();
 const MOCK_SESSIONS = [
-  { id: "11111111-1111-4111-8111-111111111111", name: "Pinned Alpha", engine: "pi", pinned: 1, pin_rank: 1, pin_size: "small", updated_at: NOW, status: "active" },
-  { id: "22222222-2222-4222-8222-222222222222", name: "Pinned Beta", engine: "pi", pinned: 1, pin_rank: 2, pin_size: "small", updated_at: NOW, status: "active" },
+  { id: "11111111-1111-4111-8111-111111111111", name: "Pinned Alpha", engine: "pi", pinned: 1, pin_rank: 1, pin_size: "1x1", updated_at: NOW, status: "active" },
+  { id: "22222222-2222-4222-8222-222222222222", name: "Pinned Beta", engine: "pi", pinned: 1, pin_rank: 2, pin_size: "2x2", updated_at: NOW, status: "active" },
   { id: "33333333-3333-4333-8333-333333333333", name: "Parent Row", engine: "pi", pinned: 0, updated_at: NOW, status: "active" },
   { id: "44444444-4444-4444-8444-444444444444", name: "Child Row", engine: "pi", pinned: 0, parent_session_id: "33333333-3333-4333-8333-333333333333", updated_at: NOW, status: "active" },
   { id: "55555555-5555-4555-8555-555555555555", name: "Solo Row", engine: "pi", pinned: 0, updated_at: NOW, status: "active" },
@@ -120,7 +120,41 @@ try {
   await page.keyboard.press(" ");
   assert.deepEqual(await getSwitches(), ["33333333-3333-4333-8333-333333333333"], "Space on main should switch once");
 
-  console.log("✓ session-row-hit-browser: all 8 hit-area, control-isolation, and keyboard checks passed");
+  const assertVerticalAlignment = async (label) => {
+    const deltas = await page.evaluate(() => {
+      return [...document.querySelectorAll(".session-row[data-session-id]")].map((row) => {
+        const st = row.querySelector(".session-row__status")?.getBoundingClientRect();
+        const title = row.querySelector(".session-row__title")?.getBoundingClientRect();
+        const stCenter = st ? st.y + st.height / 2 : 0;
+        const titleCenter = title ? title.y + title.height / 2 : 0;
+        return {
+          id: row.getAttribute("data-session-id"),
+          pinned: row.classList.contains("session-tile"),
+          bentoRows: row.getAttribute("data-bento-rows"),
+          deltaPx: +(stCenter - titleCenter).toFixed(2),
+        };
+      });
+    });
+    assert.ok(deltas.length >= 4, `${label}: expected rows to measure`);
+    for (const row of deltas) {
+      assert.ok(
+        Math.abs(row.deltaPx) <= 1,
+        `${label}: expected |statusCenterY - titleCenterY| <= 1px for ${JSON.stringify(row)}`,
+      );
+    }
+    return deltas;
+  };
+
+  const desktopDeltas = await assertVerticalAlignment("desktop");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => window.dispatchEvent(new Event("my-ax:sessions-open")));
+  await page.waitForTimeout(250);
+  const mobileDeltas = await assertVerticalAlignment("mobile");
+
+  console.log("✓ session-row-hit-browser: all hit-area, control-isolation, keyboard, and <=1px vertical alignment checks passed", {
+    desktopMaxDeltaPx: Math.max(...desktopDeltas.map((d) => Math.abs(d.deltaPx))),
+    mobileMaxDeltaPx: Math.max(...mobileDeltas.map((d) => Math.abs(d.deltaPx))),
+  });
 } finally {
   await browser.close();
 }
