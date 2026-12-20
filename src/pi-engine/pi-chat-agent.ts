@@ -475,33 +475,44 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
   }
 
+  private eventStreamInFlight: Promise<void> | null = null;
+
   private async ensureEventStream(): Promise<void> {
     if (this.eventStream) return;
-    const stream = await this.harness.session().watch();
-    this.eventStream = stream;
-    this.watchedView = stream.value as unknown as WatchedView;
-    stream.start(async (call) => {
-      if (call.kind !== "value") return;
-      const next = call.value as unknown as WatchedView;
-      const events = viewEvents(this.watchedView, next, call.ops);
-      this.watchedView = next;
-      if (!events.length) return;
-      this.cachedSlimView = null;
-      this.ctx.waitUntil(this.publishCurrentRunStatus());
-      const entryTimes = this.recordEntryTimes(events);
-      this.broadcast(JSON.stringify({ type: "pi_events", events: events.map(slimEvent), entryTimes }));
-      if (this.activeLayerTurn?.onViewEvents(events, this.emitLayerFrame)) this.activeLayerTurn = null;
-      if (events.some((event) => (event as { entry?: unknown }).entry)) this.ctx.waitUntil(this.indexConversation().catch((error) => console.error("pi_conversation_index_failed", { err: String(error) })));
-      if (events.some((event) => event.type === "text_delta" || event.type === "message_update")) {
-        this.ctx.waitUntil(this.maybeSpeculateReply(next).catch(() => undefined));
-      }
-      if (events.some(event => event.type === "run_end")) this.ctx.waitUntil(this.offerReply(next).catch(() => undefined));
-      if (compactionFinished(events)) this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("compaction")));
-    });
-    void stream.closed.finally(() => {
-      this.cachedSlimView = null;
-      if (this.eventStream === stream) { this.eventStream = null; this.watchedView = null; }
-    });
+    if (this.eventStreamInFlight) return this.eventStreamInFlight;
+    const starting = (async () => {
+      const stream = await this.harness.session().watch();
+      this.eventStream = stream;
+      this.watchedView = stream.value as unknown as WatchedView;
+      stream.start(async (call) => {
+        if (call.kind !== "value") return;
+        const next = call.value as unknown as WatchedView;
+        const events = viewEvents(this.watchedView, next, call.ops);
+        this.watchedView = next;
+        if (!events.length) return;
+        this.cachedSlimView = null;
+        this.ctx.waitUntil(this.publishCurrentRunStatus());
+        const entryTimes = this.recordEntryTimes(events);
+        this.broadcast(JSON.stringify({ type: "pi_events", events: events.map(slimEvent), entryTimes }));
+        if (this.activeLayerTurn?.onViewEvents(events, this.emitLayerFrame)) this.activeLayerTurn = null;
+        if (events.some((event) => (event as { entry?: unknown }).entry)) this.ctx.waitUntil(this.indexConversation().catch((error) => console.error("pi_conversation_index_failed", { err: String(error) })));
+        if (events.some((event) => event.type === "text_delta" || event.type === "message_update")) {
+          this.ctx.waitUntil(this.maybeSpeculateReply(next).catch(() => undefined));
+        }
+        if (events.some(event => event.type === "run_end")) this.ctx.waitUntil(this.offerReply(next).catch(() => undefined));
+        if (compactionFinished(events)) this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("compaction")));
+      });
+      void stream.closed.finally(() => {
+        this.cachedSlimView = null;
+        if (this.eventStream === stream) { this.eventStream = null; this.watchedView = null; }
+      });
+    })();
+    this.eventStreamInFlight = starting;
+    try {
+      await starting;
+    } finally {
+      if (this.eventStreamInFlight === starting) this.eventStreamInFlight = null;
+    }
   }
 
   private notifyUserAgentSocket(connected: boolean): void {
@@ -1342,6 +1353,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   private cachedSlimView: PiChatSlimView | null = null;
+  private slimLiveInFlight: Promise<PiChatSlimView> | null = null;
 
   async slimLive(): Promise<PiChatSlimView> {
     await this.ensureEventStream();
@@ -1349,38 +1361,47 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.ctx.waitUntil(this.publishCurrentRunStatus());
       return this.cachedSlimView;
     }
-    const [view, allTimes] = await Promise.all([this.currentView(), Promise.resolve(this.entryTimes())]);
-    const windowed = await latestTranscriptWindow(
-      async (limit) => {
-        const page = await this.harness.session().entries({ order: "descending" }, limit);
-        return { items: page.items as unknown as SlimmableEntry[], next: page.next };
-      },
-      allTimes,
-      SLIM_ENTRY_WINDOW,
-    );
-    this.ctx.waitUntil(this.publishCurrentRunStatus(windowed.entries));
-    const live = liveDoc(view);
-    const settings = this.readAgentSettings();
-    const slimView: PiChatSlimView = {
-      busy: live.run !== undefined,
-      compacting: isCompacting(view),
-      model: agentModel(view),
-      entries: windowed.entries,
-      partial: live.generation?.message ? slimEvent({ message: live.generation.message }).message ?? null : null,
-      tools: [...(live.tools ?? [])],
-      queued: inboxLength(view),
-      retry: live.generation?.retry ?? null,
-      entryTimes: windowed.entryTimes,
-      olderCount: windowed.olderCount,
-      agentSettings: settings,
-      persistentReasoning: buildPublicPersistentStatus({
-        enabled: settings.persistentReasoning,
-        modelId: settings.model ?? agentModel(view),
-        meta: this.persistentReasoning.readMeta(),
-      }),
-    };
-    if (this.eventStream) this.cachedSlimView = slimView;
-    return slimView;
+    if (this.slimLiveInFlight) return this.slimLiveInFlight;
+    const building = (async (): Promise<PiChatSlimView> => {
+      const [view, allTimes] = await Promise.all([this.currentView(), Promise.resolve(this.entryTimes())]);
+      const windowed = await latestTranscriptWindow(
+        async (limit) => {
+          const page = await this.harness.session().entries({ order: "descending" }, limit);
+          return { items: page.items as unknown as SlimmableEntry[], next: page.next };
+        },
+        allTimes,
+        SLIM_ENTRY_WINDOW,
+      );
+      this.ctx.waitUntil(this.publishCurrentRunStatus(windowed.entries));
+      const live = liveDoc(view);
+      const settings = this.readAgentSettings();
+      const slimView: PiChatSlimView = {
+        busy: live.run !== undefined,
+        compacting: isCompacting(view),
+        model: agentModel(view),
+        entries: windowed.entries,
+        partial: live.generation?.message ? slimEvent({ message: live.generation.message }).message ?? null : null,
+        tools: [...(live.tools ?? [])],
+        queued: inboxLength(view),
+        retry: live.generation?.retry ?? null,
+        entryTimes: windowed.entryTimes,
+        olderCount: windowed.olderCount,
+        agentSettings: settings,
+        persistentReasoning: buildPublicPersistentStatus({
+          enabled: settings.persistentReasoning,
+          modelId: settings.model ?? agentModel(view),
+          meta: this.persistentReasoning.readMeta(),
+        }),
+      };
+      if (this.eventStream) this.cachedSlimView = slimView;
+      return slimView;
+    })();
+    this.slimLiveInFlight = building;
+    try {
+      return await building;
+    } finally {
+      if (this.slimLiveInFlight === building) this.slimLiveInFlight = null;
+    }
   }
 
   async entriesPage(before: number, limit: number): Promise<EntryPageResult> {

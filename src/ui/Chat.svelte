@@ -36,7 +36,8 @@
   const setConn = (state: typeof wsState.conn) => { if (binding.followsTab) setPageConn(state); else embeddedWsState.conn = state; };
   const setStatus = (status: typeof wsState.status) => { if (binding.followsTab) setPageStatus(status); else embeddedWsState.status = status; onStatus?.(status); };
   import { isFileDrag, planDroppedFiles, withAttachedFilesNote } from "../dropped-files";
-  import { PiSnapshotStore } from "./snapshot-store";
+  import { piSnapshotFingerprint, PiSnapshotStore } from "./snapshot-store";
+  import { PREFETCH_CONCURRENCY, runWithConcurrency, selectPrefetchTargets } from "./convo-switch-perf";
   import { marked } from "marked";
   import { hardenLinks, sanitizeRenderedMarkdown } from "./safe-markdown";
   import { renderUserMarkdown } from "./user-message-markdown";
@@ -463,13 +464,19 @@
     inFlightPiLive.set(sessionId, req);
     return req;
   }
+  let lastRenderedSnapshot: { sessionId: string; fingerprint: string } | null = null;
+  let switchInFlight = false;
+  let deferredDraftTimer: ReturnType<typeof setTimeout> | null = null;
   function applyEarlySnapshot(sessionId: string, pending: Promise<PiSnapshot | null>) {
     const transcript = piTranscript;
     void pending.then((view) => {
       if (!view || !transcript || piTranscript !== transcript || savingSnapshots || readTabSession() !== sessionId) return;
+      const fp = piSnapshotFingerprint(view);
+      if (lastRenderedSnapshot?.sessionId === sessionId && lastRenderedSnapshot.fingerprint === fp) return;
       transcript.applySnapshot(view);
+      lastRenderedSnapshot = { sessionId, fingerprint: fp };
       renderPiTranscript();
-      savedSnapshots.write(sessionId, transcript.toSnapshot());
+      savedSnapshots.writeDeferred(sessionId, transcript.toSnapshot());
     });
   }
   function fetchLiveSnapshot(sessionId: string) {
@@ -479,6 +486,7 @@
     const saved = savedSnapshots.read(sessionId);
     if (!saved || !piTranscript) return false;
     piTranscript.applySnapshot(saved);
+    lastRenderedSnapshot = { sessionId, fingerprint: piSnapshotFingerprint(saved) };
     renderPiTranscript(false, { forcePinBottom: true });
     return true;
   }
@@ -494,12 +502,12 @@
     }, 1_500);
   }
   async function prefetchSessionSnapshot(id: string) {
-    if (!id || id === readTabSession() || savedSnapshots.read(id) || inFlightPrefetches.has(id)) return;
+    if (!id || id === readTabSession() || savedSnapshots.has(id) || inFlightPrefetches.has(id)) return;
     inFlightPrefetches.add(id);
     try {
       rememberSessionEngine(id, "pi");
       const live = await fetchPiLive(id);
-      if (live?.entries) savedSnapshots.write(id, { ...live, busy: false, partial: null, tools: [] });
+      if (live?.entries) savedSnapshots.writeDeferred(id, { ...live, busy: false, partial: null, tools: [] });
     } catch {
     } finally {
       inFlightPrefetches.delete(id);
@@ -508,13 +516,16 @@
   async function prefetchRecentChats() {
     if (prefetchStarted) return;
     prefetchStarted = true;
-    const body = await fetchSessionsShared(PREFETCH_CHAT_LIMIT);
+    const body = await fetchSessionsShared(50);
     const rows = body?.result?.sessions ?? [];
-    const targets = rows
-      .slice(0, PREFETCH_CHAT_LIMIT)
-      .filter((row) => row.engine === "pi" && row.id !== readTabSession() && !savedSnapshots.read(row.id));
+    const targets = selectPrefetchTargets(rows, readTabSession(), (id) => savedSnapshots.has(id), PREFETCH_CHAT_LIMIT);
     if (!targets.length || document.visibilityState !== "visible") return;
-    await Promise.allSettled(targets.map((row) => prefetchSessionSnapshot(row.id)));
+    await runWithConcurrency(
+      targets,
+      PREFETCH_CONCURRENCY,
+      (row) => prefetchSessionSnapshot(row.id),
+      () => document.visibilityState === "visible" && !switchInFlight,
+    );
   }
   let savingSnapshots = false;
   let piOlderCount = $state(0);
@@ -735,11 +746,19 @@
     } catch {} finally {
       draftRestored = true;
       const initial = composerText;
-      drafts.open(id,initial,at,text=>{
-        if (id !== readTabSession() || initial !== composerText) return;
-        composerText = text;
-        void tick().then(() => autoGrow());
-      });
+      if (deferredDraftTimer !== null) {
+        clearTimeout(deferredDraftTimer);
+        deferredDraftTimer = null;
+      }
+      deferredDraftTimer = setTimeout(() => {
+        deferredDraftTimer = null;
+        if (id !== readTabSession()) return;
+        drafts.open(id, initial, at, (text) => {
+          if (id !== readTabSession() || initial !== composerText) return;
+          composerText = text;
+          void tick().then(() => autoGrow());
+        });
+      }, 250);
     }
   }
   let deployRefreshPending = $state(false);
@@ -2378,7 +2397,7 @@
   function flushSnapshotWrite(sessionId: string) {
     cancelScheduledSnapshotWrite();
     if (!sessionId || !savingSnapshots || !piTranscript) return;
-    savedSnapshots.write(sessionId, piTranscript.toSnapshot());
+    savedSnapshots.writeDeferred(sessionId, piTranscript.toSnapshot());
   }
   function scheduleSnapshotWrite(sessionId: string) {
     if (!sessionId || !savingSnapshots || !piTranscript) return;
@@ -2387,7 +2406,7 @@
       snapshotWriteTimer = null;
       whenIdle(() => {
         if (currentSessionId() === sessionId && savingSnapshots && piTranscript) {
-          savedSnapshots.write(sessionId, piTranscript.toSnapshot());
+          savedSnapshots.writeDeferred(sessionId, piTranscript.toSnapshot());
         }
       });
     }, 1500);
@@ -2780,9 +2799,21 @@
     }
     if (frame.type === "pi_snapshot") {
       savingSnapshots = true;
+      switchInFlight = false;
       whenIdle(() => void prefetchRecentChats());
-      piTranscript.applySnapshot(frame.view as PiSnapshot);
+      const view = frame.view as PiSnapshot;
       applyAgentSettings(frame.view?.agentSettings);
+      const sessionId = currentSessionId();
+      const fp = piSnapshotFingerprint(view);
+      if (lastRenderedSnapshot?.sessionId === sessionId && lastRenderedSnapshot.fingerprint === fp) {
+        bootstrapPending = false;
+        resumingExistingSession = false;
+        sessionResumeVisible = false;
+        savedSnapshots.writeDeferred(sessionId, view);
+        return true;
+      }
+      piTranscript.applySnapshot(view);
+      lastRenderedSnapshot = { sessionId, fingerprint: fp };
       renderPiTranscript(true);
       return true;
     }
@@ -3070,6 +3101,10 @@
       clearTimeout(deferredSwitchMetaTimer);
       deferredSwitchMetaTimer = null;
     }
+    if (deferredDraftTimer !== null) {
+      clearTimeout(deferredDraftTimer);
+      deferredDraftTimer = null;
+    }
     void stopVoiceMode();
     sessionGeneration.activate(id);
     pendingSends.clear();
@@ -3083,15 +3118,18 @@
     responseRecoveryPending = false;
     dispatchTurn({ type: "session-switch" });
     stopConfirmController.onTurnEnded();
+    switchInFlight = true;
+    lastRenderedSnapshot = null;
     pendingLoadPin = true;
     scrollFollower?.pin({ settleMs: 600 });
-    messages = [];
+    const hasSaved = isPiSession(id) && savedSnapshots.has(id);
+    if (!hasSaved) messages = [];
     thinkMessages = [];
     if (binding.followsTab) toastBus.pending = [];
     applyStatus("idle");
     onboardingHidden = true;
     resumingExistingSession = true;
-    sessionResumeVisible = true;
+    sessionResumeVisible = !hasSaved;
     forgetActiveTurn();
     writeTabSession(id);
     const cleanTitle = typeof knownTitle === "string" && knownTitle.trim() ? knownTitle.trim() : undefined;
@@ -3103,14 +3141,21 @@
     void proto;
     setConn("reconnecting");
     ws = makeReconnectingSocket(chatSocketUrl(id));
-    if (showSavedSnapshot(id)) sessionResumeVisible = false;
-    else if (piTranscript) fetchLiveSnapshot(id);
+    if (showSavedSnapshot(id)) {
+      sessionResumeVisible = false;
+      switchInFlight = false;
+    } else if (piTranscript) {
+      fetchLiveSnapshot(id);
+    }
+    const targetIsPi = isPiSession(id);
     deferredSwitchMetaTimer = setTimeout(() => {
       deferredSwitchMetaTimer = null;
       if (readTabSession() !== id) return;
       void refreshPendingDecision(id);
-      void refreshAgentSettings(id);
-      void refreshRemoteTurn(id);
+      if (!targetIsPi) {
+        void refreshAgentSettings(id);
+        void refreshRemoteTurn(id);
+      }
       if (!cleanTitle) void refreshActiveSessionTitle(id);
     }, 150);
   }
@@ -4952,11 +4997,19 @@
       window.addEventListener("my-ax:decision-answered", onDecisionAnswered);
       navigator.serviceWorker?.addEventListener("message", onServiceWorkerMessage);
     }
+    const onPageHideFlush = () => savedSnapshots.flushPending();
+    window.addEventListener("pagehide", onPageHideFlush);
     window.addEventListener("message", onArtifactMessage);
     return () => {
+      window.removeEventListener("pagehide", onPageHideFlush);
+      savedSnapshots.flushPending();
       if (deferredSwitchMetaTimer !== null) {
         clearTimeout(deferredSwitchMetaTimer);
         deferredSwitchMetaTimer = null;
+      }
+      if (deferredDraftTimer !== null) {
+        clearTimeout(deferredDraftTimer);
+        deferredDraftTimer = null;
       }
       removeLocationBridge();
       window.removeEventListener("my-ax:deploy-update", onDeployUpdate);
