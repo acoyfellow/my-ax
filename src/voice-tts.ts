@@ -1,6 +1,12 @@
 import type { TTSProvider } from "@cloudflare/voice";
 
-export type VoiceTtsProvider = "deepgram" | "melotts" | "openai-gateway" | "openai-realtime" | "google-live";
+export type VoiceTtsProvider =
+  | "deepgram"
+  | "melotts"
+  | "openai-gateway"
+  | "openai-realtime"
+  | "google-live"
+  | "sanotts-local";
 
 export type VoiceTtsModelOption = {
   readonly id: string;
@@ -216,12 +222,24 @@ export const VOICE_TTS_MODELS: readonly VoiceTtsModelOption[] = [
       "zeus",
     ],
   },
+  {
+    id: "sanotts/en-hfc-26k",
+    label: "sanoTTS Tiny English (53 KB offline fallback)",
+    provider: "sanotts-local",
+    defaultSpeaker: "hfc",
+    speakers: ["hfc"],
+  },
 ];
 
 export const DEFAULT_VOICE_TTS_MODEL = VOICE_TTS_MODELS[0].id;
 export const DEFAULT_VOICE_TTS_SPEAKER = VOICE_TTS_MODELS[0].defaultSpeaker;
 export const FALLBACK_VOICE_TTS_MODEL = "@cf/deepgram/aura-1";
+export const SANOTTS_LOCAL_TTS_MODEL = "sanotts/en-hfc-26k";
 export const VOICE_TTS_STORAGE_KEY = "my-ax-voice-tts";
+
+export interface LocalTtsFallback {
+  synthesize(text: string, signal?: AbortSignal): Promise<ArrayBuffer | null>;
+}
 
 export type VoiceTtsConfig = {
   readonly model: string;
@@ -241,6 +259,10 @@ export function findVoiceTtsModel(id: string | undefined): VoiceTtsModelOption |
 
 export function isRealtimeVoiceModel(id: string | undefined): boolean {
   return findVoiceTtsModel(id)?.provider === "openai-realtime";
+}
+
+export function isLocalFallbackVoiceModel(id: string | undefined): boolean {
+  return findVoiceTtsModel(id)?.provider === "sanotts-local";
 }
 
 export function defaultVoiceTtsConfig(): VoiceTtsConfig {
@@ -562,6 +584,7 @@ export class SwappableWorkersAITTS implements TTSProvider {
     private readonly readGateway?: () => VoiceTtsGatewayConfig | null,
     private readonly fetchFn: typeof fetch = fetch,
     private readonly pinnedSpeaker = false,
+    private readonly localFallback?: LocalTtsFallback,
   ) {}
 
   private prepared=new Map<string,Promise<ArrayBuffer|null>>();
@@ -596,6 +619,8 @@ export class SwappableWorkersAITTS implements TTSProvider {
       let primary: ArrayBuffer | null = null;
       if (option.provider === "openai-realtime") {
         primary = null;
+      } else if (option.provider === "sanotts-local") {
+        primary = this.localFallback ? await this.localFallback.synthesize(text, signal) : null;
       } else if (option.provider === "melotts") {
         primary = await synthesizeWithMeloTts(this.ai, option.id, config.speaker, text, signal);
       } else if (option.provider === "openai-gateway") {
@@ -640,10 +665,18 @@ export class SwappableWorkersAITTS implements TTSProvider {
         if (signal?.aborted) return null;
       }
     }
-    if (config.model === FALLBACK_VOICE_TTS_MODEL || signal?.aborted) return null;
+    if (config.model !== FALLBACK_VOICE_TTS_MODEL && !signal?.aborted) {
+      try {
+        const fallback = await synthesizeWithDeepgram(this.ai, FALLBACK_VOICE_TTS_MODEL, DEFAULT_VOICE_TTS_SPEAKER, text, signal);
+        if (!signal?.aborted && fallback && fallback.byteLength > 0) return fallback;
+      } catch {
+        if (signal?.aborted) return null;
+      }
+    }
+    if (signal?.aborted || option.provider === "sanotts-local" || !this.localFallback) return null;
     try {
-      const fallback = await synthesizeWithDeepgram(this.ai, FALLBACK_VOICE_TTS_MODEL, DEFAULT_VOICE_TTS_SPEAKER, text, signal);
-      return signal?.aborted ? null : fallback;
+      const local = await this.localFallback.synthesize(text, signal);
+      return signal?.aborted ? null : local;
     } catch {
       return null;
     }
