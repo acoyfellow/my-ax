@@ -43,8 +43,8 @@ test("opening a chat warms only a few recent chats, when the phone is idle and v
   assert.match(sessions, /animate:flipRow=\{\{ duration: 160 \}\}/);
   assert.match(sessions, /easing: cubicOut/);
   assert.match(sessions, /prefers-reduced-motion: reduce/);
-  assert.match(sessions, /onpointerdown=\{\(\) => prefetchRow\(row\)\}/);
-  assert.match(sessions, /ontouchstart=\{\(\) => prefetchRow\(row\)\}/);
+  assert.match(sessions, /onpointerdown=\{\(e\) => onRowPointerPrefetch\(e, row\)\}/);
+  assert.match(sessions, /ontouchstart=\{\(e\) => onRowPointerPrefetch\(e, row\)\}/);
   assert.match(sessions, /detail: \{ id, title: knownTitle \}/);
 });
 

@@ -7,6 +7,7 @@
   import { recurringJobCount, recurringJobText } from "./session-job-indicator";
   import { emptyListView } from "./session-list-empty";
   import { fetchSessionsShared, invalidateSessionsCache } from "./session-list-cache";
+  import { shouldIgnoreRowSwitchTarget } from "./session-row-hit";
   // 1:1 port of src/views/SessionsSidebar.tsx + the conversations-sidebar
   // block of chat.js (~250 lines: refreshSessions, loadMoreSessions,
   // buildSessionRow, renameSession, deleteSession, switchToSession,
@@ -637,6 +638,16 @@
   function prefetchRow(row: SessionRow) {
     if (!row?.id || row.id === currentId || row.engine !== "pi") return;
     window.dispatchEvent(new CustomEvent("my-ax:prefetch-session", { detail: { id: row.id, engine: row.engine } }));
+  }
+
+  function onRowPointerPrefetch(event: Event, row: SessionRow) {
+    if (shouldIgnoreRowSwitchTarget(event.target)) return;
+    prefetchRow(row);
+  }
+
+  function onRowClick(event: MouseEvent, row: SessionRow) {
+    if (shouldIgnoreRowSwitchTarget(event.target)) return;
+    switchTo(row.id);
   }
 
   function switchTo(id: string) {
@@ -1285,6 +1296,9 @@
           data-drag-over={pinnedGroup && dragOverId === row.id ? "1" : "0"}
           data-dragging={pinnedGroup && dragId === row.id ? "1" : "0"}
           draggable={pinnedGroup && tileResize.phase !== "dragging" ? true : undefined}
+          onpointerdown={(e) => onRowPointerPrefetch(e, row)}
+          ontouchstart={(e) => onRowPointerPrefetch(e, row)}
+          onclick={(e) => onRowClick(e, row)}
           oncontextmenu={(e) => openRowContextMenu(e, row)}
           ondragstart={pinnedGroup ? (e) => { if (tileResize.phase === "dragging") { e.preventDefault(); return; } onPinDragStart(e, row); } : undefined}
           ondragover={pinnedGroup ? (e) => onPinDragOver(e, row) : undefined}
@@ -1306,9 +1320,6 @@
             role="button"
             aria-label={`Switch to ${title}`}
             title={`${title} · ${fullTime}`}
-            onpointerdown={() => prefetchRow(row)}
-            ontouchstart={() => prefetchRow(row)}
-            onclick={() => switchTo(row.id)}
             onkeydown={(e) => {
               if (e.key === "Enter" || e.key === " ") { e.preventDefault(); switchTo(row.id); }
             }}
@@ -1672,19 +1683,19 @@
   .session-sep { height: 1px; background: var(--line); margin: 2px 8px 2px; }
 
   .session-group-list { gap: 3px; }
-  :global(.session-row) { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; color: var(--fg); cursor: pointer; }
+  :global(.session-row) { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; color: var(--fg); cursor: pointer; touch-action: manipulation; }
   :global(.session-row:not(.session-tile)) { height: auto; min-height: 38px; padding: 8px 12px; gap: 9px; border-radius: 8px; }
   :global(.session-row:hover) { background: var(--color-surface-1); }
   :global(.session-row[data-active="1"]) { background: var(--s-card); border-color: var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
-  :global(.session-row__main) { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; outline: none; }
+  :global(.session-row__main) { flex: 1; align-self: stretch; width: 100%; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; outline: none; cursor: inherit; }
   :global(.session-row__title) { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  :global(.session-row__status) { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 12px; line-height: 0; }
+  :global(.session-row__status) { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 12px; line-height: 0; cursor: inherit; }
   :global(.session-row__job) { display: inline-flex; flex: none; align-items: center; width: 11px; height: 11px; color: var(--accent, var(--fg-mut)); }
   :global(.session-row__job svg) { display: block; }
   :global(.session-row__meta) { font-size: 11.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
   :global(.session-row__main:focus-visible) { box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 45%, transparent); border-radius: 6px; }
 
-  :global(.session-tile) { min-width: 0; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 0; height: 100%; padding: 10px 12px; border-radius: 12px; background: var(--bg-alt); border: 1px solid var(--line); box-shadow: none; }
+  :global(.session-tile) { min-width: 0; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 0; height: 100%; padding: 10px 12px; border-radius: 12px; background: var(--bg-alt); border: 1px solid var(--line); box-shadow: none; cursor: pointer; touch-action: manipulation; }
   :global(.session-tile:hover) { background: var(--bg); border-color: color-mix(in srgb, var(--fg) 20%, transparent); }
   :global(.session-tile[data-custom-bg="1"]),
   :global(.session-tile[data-custom-bg="1"]:hover) { background: var(--tile-bg); border-color: color-mix(in srgb, var(--tile-fg, var(--fg)) 22%, transparent); }
