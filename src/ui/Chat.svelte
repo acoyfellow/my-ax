@@ -67,6 +67,7 @@
   import { ownerVisibleTranscript } from "../compaction-summary";
   import { createReconnectingSocket } from "./reconnecting-socket";
   import { createScrollFollower, type ScrollFollower } from "./scroll-follow";
+  import { createStopConfirmController } from "./stop-confirm-controller";
   import { stepFlip } from "./step-motion";
   import { isTransientClientError } from "../transient-client-errors";
   import { createPendingSendQueue, RECONNECTING_SEND_ERROR } from "./pending-send";
@@ -3072,6 +3073,7 @@
     streamingMsgId = null;
     responseRecoveryPending = false;
     dispatchTurn({ type: "session-switch" });
+    stopConfirmController.onTurnEnded();
     pendingLoadPin = true;
     scrollFollower?.pin({ settleMs: 600 });
     messages = [];
@@ -4400,22 +4402,78 @@
     onSendClick(e);
   }
 
+  let stopConfirmOpen = $state(false);
+  let stopInFlight = $state(false);
+  let stopPopoverEl: HTMLDivElement | null = $state(null);
+  let stopButtonWrapEl: HTMLDivElement | null = $state(null);
+
+  function turnIsCancellable(): boolean {
+    return piBusy || turnIsLive || (wsState.status !== "idle" && wsState.status !== "done");
+  }
+
+  const stopConfirmController = createStopConfirmController({
+    onStateChange: (next) => {
+      stopConfirmOpen = next.confirmOpen;
+      stopInFlight = next.stopping;
+    },
+    onExecuteStop: () => executeStopTurn(),
+  });
+  onDestroy(() => stopConfirmController.dispose());
+
+  $effect(() => {
+    const active = turnIsCancellable();
+    if (!active) stopConfirmController.onTurnEnded();
+  });
+
+  $effect(() => {
+    if (!stopConfirmOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      stopConfirmController.cancel();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (stopPopoverEl?.contains(target) || stopButtonWrapEl?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-stop-turn]")) return;
+      stopConfirmController.cancel();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  });
+
+  function requestStopTurn() {
+    if (!turnIsCancellable()) {
+      stopConfirmController.onTurnEnded();
+      return;
+    }
+    stopConfirmController.handleStopClick();
+  }
+
   function onSendClick(e: MouseEvent) {
     if (sendStatus === "idle") return;
-    const cancellable = piBusy || turnIsLive || (wsState.status !== "idle" && wsState.status !== "done");
-    if (!cancellable) return;
+    if (!turnIsCancellable()) return;
     e.preventDefault();
     e.stopPropagation();
-    confirmStopTurn();
+    requestStopTurn();
   }
   async function stopTurnOnServer() {
     const sessionId = currentSessionId();
     if (!sessionId || sessionId === "unknown") return;
     await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, { method: "POST", credentials: "include" }).catch(() => undefined);
   }
-  function confirmStopTurn() {
+  function executeStopTurn() {
     cancelAgent();
-    void stopTurnOnServer();
+    return stopTurnOnServer();
+  }
+  function confirmStopTurn() {
+    executeStopTurn();
   }
   function cancelAgent() {
     const active = piBusy || turnIsLive || (wsState.status !== "idle" && wsState.status !== "done");
@@ -5431,7 +5489,7 @@
                 <span class="layer-voice-ticker" data-layer-voice="1">{liveFrontVoice}</span>
               {/key}
             {/if}
-            {#if turnIsLive && sendStatus !== "running" && sendStatus !== "thinking"}<button type="button" class="msg-duration__stop" data-stop-turn onclick={confirmStopTurn}>Stop</button>{/if}
+            {#if turnIsLive && sendStatus !== "running" && sendStatus !== "thinking"}<button type="button" class="msg-duration__stop" data-stop-turn onclick={requestStopTurn}>Stop</button>{/if}
           </div>
         {/if}
         {#if terminalOpen}
@@ -5669,18 +5727,47 @@
               {/if}
             </div>
 
-            <div class="grok-composer__right">
+            <div class="grok-composer__right" bind:this={stopButtonWrapEl}>
+              {#if stopConfirmOpen}
+                <div
+                  bind:this={stopPopoverEl}
+                  class="stop-confirm-popover"
+                  role="dialog"
+                  aria-label="Confirm stop"
+                  data-stop-confirm-popover="1"
+                >
+                  <p class="stop-confirm-popover__title">Stop current turn?</p>
+                  <p class="stop-confirm-popover__hint">Double-click Stop next time to cancel right away.</p>
+                  <div class="stop-confirm-popover__actions">
+                    <button
+                      type="button"
+                      class="stop-confirm-popover__btn stop-confirm-popover__btn--cancel"
+                      data-stop-cancel="1"
+                      onclick={() => stopConfirmController.cancel()}
+                    >Cancel</button>
+                    <button
+                      type="button"
+                      class="stop-confirm-popover__btn stop-confirm-popover__btn--stop"
+                      data-stop-confirm="1"
+                      disabled={stopInFlight}
+                      onclick={() => stopConfirmController.confirm()}
+                    >Stop</button>
+                  </div>
+                </div>
+              {/if}
               <button
                 type={primaryAction === "send" ? "submit" : "button"}
                 onclick={onPrimaryButtonClick}
                 data-status={sendStatus}
                 data-primary-action={primaryAction}
+                data-stop-confirm-open={primaryAction === "stop" && stopConfirmOpen ? "1" : "0"}
                 data-voice-active={voiceEnabled || voiceStarting ? "1" : "0"}
                 style={voiceEnabled ? `--voice-level: ${Math.max(0.16, Math.min(1, voiceOutputLevel * 8))}` : undefined}
                 disabled={primaryAction === "disabled" || primaryAction === "error-disabled"}
                 class="grok-composer__primary"
+                aria-expanded={primaryAction === "stop" ? stopConfirmOpen : undefined}
                 aria-label={primaryAction === "retry" ? (voiceError ? "Voice error — tap to reconnect" : "Offline — tap to retry") : primaryAction === "error-disabled" ? "Voice unavailable" : primaryAction === "disabled" ? "Connecting…" : primaryAction === "stop" ? "Cancel message" : primaryAction === "voice" ? (voiceEnabled ? "End voice conversation" : "Start voice conversation") : "Send message"}
-                title={primaryAction === "retry" ? (voiceError ? "Voice error — tap to reconnect" : "Offline — tap to retry") : primaryAction === "error-disabled" ? (voiceError || "Unavailable") : primaryAction === "disabled" ? "Reconnecting…" : primaryAction === "stop" ? "Cancel message (Esc)" : primaryAction === "voice" ? (voiceEnabled ? "End voice mode" : "Start voice mode") : "Send (Enter)"}
+                title={primaryAction === "retry" ? (voiceError ? "Voice error — tap to reconnect" : "Offline — tap to retry") : primaryAction === "error-disabled" ? (voiceError || "Unavailable") : primaryAction === "disabled" ? "Reconnecting…" : primaryAction === "stop" ? "Stop turn (double-click to stop immediately)" : primaryAction === "voice" ? (voiceEnabled ? "End voice mode" : "Start voice mode") : "Send (Enter)"}
               >
                 {#if primaryAction === "stop"}
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -6040,11 +6127,85 @@
     overflow: hidden;
   }
   .grok-composer__right {
+    position: relative;
     grid-area: right;
     display: flex;
     align-items: center;
     gap: 6px;
     padding-left: 4px;
+  }
+  .stop-confirm-popover {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 10px);
+    z-index: 40;
+    width: min(244px, calc(100vw - 32px));
+    padding: 12px 13px 11px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: var(--shadow-raise, 0 10px 28px rgba(0, 0, 0, 0.16));
+    animation: stop-popover-in 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .stop-confirm-popover__title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--fg);
+  }
+  .stop-confirm-popover__hint {
+    margin: 4px 0 0;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--fg-mut);
+  }
+  .stop-confirm-popover__actions {
+    margin-top: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .stop-confirm-popover__btn {
+    border-radius: 8px;
+    padding: 5px 11px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.3;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .stop-confirm-popover__btn--cancel {
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--fg-mut);
+  }
+  .stop-confirm-popover__btn--cancel:hover {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 5%, transparent);
+  }
+  .stop-confirm-popover__btn--stop {
+    border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
+    background: var(--bad);
+    color: #ffffff;
+  }
+  .stop-confirm-popover__btn--stop:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bad) 88%, #000);
+  }
+  .stop-confirm-popover__btn--stop:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  @keyframes stop-popover-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .stop-confirm-popover {
+      animation: none;
+    }
   }
   .grok-composer__textarea {
     width: 100%;
