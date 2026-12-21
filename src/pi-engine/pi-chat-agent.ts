@@ -1501,7 +1501,18 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
     this.activeLayerTurn?.stop();
     this.activeLayerTurn = null;
-    await this.harness.abort();
+    const abortResult = await Promise.race([
+      this.harness.abort().then(() => "aborted" as const),
+      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 5_000)),
+    ]);
+    if (abortResult === "timeout") {
+      console.warn("pi_abort_timeout_forcing_do_reset", { chatId: this.state.chatId });
+      await this.disarmTurnWatchdog().catch(() => undefined);
+      this.progressSample = undefined;
+      this.broadcast(JSON.stringify({ type: "pi_aborted", stoppedAt }));
+      this.ctx.abort("abortAll timed out waiting for hung tool");
+      return;
+    }
     await this.disarmTurnWatchdog().catch(() => undefined);
     this.progressSample = undefined;
     if (shouldAppendStopped) {
