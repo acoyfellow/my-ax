@@ -164,6 +164,8 @@
     type TurnLayerMetrics,
   } from "../model-layers";
   import { LocalMessageQueue, shouldRecallQueue, type QueuedMessage } from "./local-queue";
+  import { resolvePiSubmitModel } from "../agent-tree";
+  import { PI_ENGINE_MODEL_CHOICES } from "../pi-engine/pi-model-choices";
   import SlashMenu from "./SlashMenu.svelte";
   import { COMMAND_EVENT, runCommand, type CommandEventDetail } from "./command-runner";
   import { MENTION_PATTERN, parseSlashInput, type Command } from "../commands/registry";
@@ -2268,6 +2270,7 @@
     missingSessionId = sessionId;
     piTranscript = null;
     piTranscriptSessionId = null;
+    piSessionModel = null;
     messages = [];
     writeTabSession(null);
     setActiveSession(null);
@@ -2302,6 +2305,7 @@
     remoteTurnEpoch += 1;
     piTranscript = new PiTranscript();
     piTranscriptSessionId = sessionId;
+    piSessionModel = null;
     return `${proto}//${location.host}/agents/pi-chat/${encodeURIComponent(sessionId)}`;
   }
   const LAYER_BEATS_STORAGE_PREFIX = "my-ax-layer-beats:";
@@ -2887,6 +2891,7 @@
       switchInFlight = false;
       whenIdle(() => void prefetchRecentChats());
       const view = frame.view as PiSnapshot;
+      piSessionModel = typeof view?.model === "string" && view.model ? view.model : null;
       applyAgentSettings(frame.view?.agentSettings);
       const fp = piSnapshotFingerprint(view);
       if (lastRenderedSnapshot?.sessionId === sessionId && lastRenderedSnapshot.fingerprint === fp) {
@@ -2905,6 +2910,7 @@
       const evs = frame.events ?? [];
       piTranscript.recordEntryTimes(frame.entryTimes);
       piTranscript.applyEvents(evs);
+      if (piTranscript.model) piSessionModel = piTranscript.model;
       schedulePiTranscriptRender(eventsNeedImmediateRender(evs));
       noteTurnEventsForMetrics(evs);
       return true;
@@ -2981,7 +2987,8 @@
     layerBeatSeq = 0;
     activeTurnMetric = { startedAt: Date.now(), layers: [...layers], firstResponseMs: null, firstReasoningMs: null, approvalMs: null, finishMs: null };
     scheduleInitialReaction(text, attachments.length > 0);
-    ws!.send(JSON.stringify({ type: "pi_submit", text, attachments, operationId: clientMsgId, ...(layers.length ? { layers } : {}), reasoning: modelState.reasoning, model: modelState.current }));
+    const submitModel = resolvePiSubmitModel({ isChild: Boolean(sessionState.parentId), pinnedModel: agentSettings?.model, liveModel: piSessionModel, globalModel: modelState.current });
+    ws!.send(JSON.stringify({ type: "pi_submit", text, attachments, operationId: clientMsgId, ...(layers.length ? { layers } : {}), reasoning: modelState.reasoning, ...(submitModel ? { model: submitModel } : {}) }));
   }
   let activeRequestId: string | null = null;
   let thinkMessages: any[] = [];
@@ -3015,6 +3022,13 @@
 
   type AgentSettingsView = { model: string | null; reasoning: string | null; layers: string[] | null; instructions: string | null; showMetrics: boolean; replyStyle?: "short" | "off" | "semantic" };
   let agentSettings = $state<AgentSettingsView | null>(null);
+  let piSessionModel = $state<string | null>(null);
+  const childEffectiveModelId = $derived(agentSettings?.model || piSessionModel || null);
+  const childEffectiveModelLabel = $derived(
+    childEffectiveModelId
+      ? PI_ENGINE_MODEL_CHOICES.find((choice) => choice.id === childEffectiveModelId)?.label ?? childEffectiveModelId
+      : null,
+  );
 
   const agentSettingsGuard = createSessionAsyncGuard();
   const pendingDecisionGuard = createSessionAsyncGuard();
@@ -5252,6 +5266,9 @@
           location.assign(`/?session=${encodeURIComponent(pid)}`);
         }}>{sessionState.parentTitle || sessionState.parentId.slice(0, 8)}</button>
       </span>
+      {#if childEffectiveModelLabel}
+        <span class="flex-none rounded-full border border-line bg-bg px-2 py-0.5 text-[11px] font-mono text-fg" data-child-model={childEffectiveModelId} title={childEffectiveModelId ?? undefined}>{childEffectiveModelLabel}</span>
+      {/if}
       <button type="button" class="flex-none inline-flex min-h-6 items-center text-fg-mut hover:text-fg font-medium" onclick={() => {
         const pid = sessionState.parentId;
         if (!pid) return;

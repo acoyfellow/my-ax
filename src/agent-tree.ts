@@ -57,3 +57,25 @@ export function waitOutcome(childName: string, running: boolean, lastAnswer: str
   if (!running) return { done: true, answer: `${childName} finished with no answer` };
   return { done: false, answer: `${childName} is still working after ${seconds}s; call wait_child again later.` };
 }
+
+export function childAgentSettingsPatch(
+  choice: { id: string } | null | undefined,
+  reasoning: string | null | undefined,
+): { model?: string; reasoning?: string } | null {
+  const patch: { model?: string; reasoning?: string } = {};
+  if (choice?.id) patch.model = choice.id;
+  if (reasoning) patch.reasoning = reasoning;
+  return Object.keys(patch).length > 0 ? patch : null;
+}
+
+export function resolvePiSubmitModel(input: {
+  isChild: boolean;
+  pinnedModel: string | null | undefined;
+  liveModel: string | null | undefined;
+  globalModel: string | null | undefined;
+}): string | undefined {
+  if (input.pinnedModel) return input.pinnedModel;
+  // Preserve legacy unpinned child threads' live harness model instead of overwriting with the global default.
+  if (input.isChild && input.liveModel) return undefined;
+  return input.globalModel || undefined;
+}

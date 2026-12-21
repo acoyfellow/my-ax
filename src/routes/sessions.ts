@@ -356,8 +356,9 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     const { openPiChat } = await import("../pi-engine/routes");
     const chat = await openPiChat(c.env, identity.email, id);
     const settings = await rpc.query("PiChat.getAgentSettings", async () => chat.getAgentSettings());
+    const activeModel = await rpc.query("PiChat.getActiveModel", async () => chat.getActiveModel());
     const persistentReasoningStatus = await rpc.query("PiChat.getPersistentReasoningStatus", async () => chat.getPersistentReasoningStatus());
-    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { settings, persistentReasoningStatus }, next_actions: [] });
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { settings, activeModel, persistentReasoningStatus }, next_actions: [] });
   });
 
   app.get("/api/sessions/:id/context", async (c) => {

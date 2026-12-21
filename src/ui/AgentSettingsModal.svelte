@@ -99,7 +99,8 @@
     lastIncompleteReason: string | null;
   };
   let persistentStatus = $state<PersistentReasoningStatusView | null>(null);
-  const effectiveModelId = $derived(model || modelState.selected || "");
+  let activeModel = $state<string | null>(null);
+  const effectiveModelId = $derived(model || activeModel || modelState.current || "");
   const astraPersistentAvailable = $derived(effectiveModelId === "gpt-6.3-astra");
   let layerMode = $state<LayerMode>("default");
   let layerIds = $state<string[]>([...DEFAULT_LAYER_IDS]);
@@ -177,6 +178,11 @@
 
   const globalModelLabel = $derived(
     PI_ENGINE_MODEL_CHOICES.find((choice) => choice.id === modelState.current)?.label ?? modelState.current ?? "none",
+  );
+  const activeModelLabel = $derived(
+    activeModel
+      ? PI_ENGINE_MODEL_CHOICES.find((choice) => choice.id === activeModel)?.label ?? activeModel
+      : null,
   );
   const sessionUrl = $derived(`/api/sessions/${encodeURIComponent(sessionId)}`);
 
@@ -409,6 +415,7 @@
     title = nextTitle || sessionState.title || "Untitled";
     error = "";
     savedFlash = false;
+    activeModel = null;
     snapshot = null;
     contextNotice = "";
     confirmingReset = false;
@@ -428,6 +435,7 @@
       if (epoch !== modalLoadEpoch || sessionId !== id) return;
       if (!response.ok || !body?.ok) throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
       applySettings(body.result.settings);
+      activeModel = typeof body.result.activeModel === "string" && body.result.activeModel ? body.result.activeModel : null;
       persistentStatus = body.result.persistentReasoningStatus ?? null;
     } catch (err) {
       if (epoch === modalLoadEpoch && sessionId === id) error = err instanceof Error ? err.message : String(err);
@@ -667,13 +675,16 @@
     <div class="agent-settings__content">
     <div class="agent-settings__panel" hidden={tab !== "general"}>
     <label class="agent-settings__field">
-      <span>Model</span>
+      <span>Model{#if !model && activeModelLabel && activeModel !== modelState.current} · Live: {activeModelLabel}{/if}</span>
       <select bind:value={model}>
         <option value="">Use global default ({globalModelLabel})</option>
         {#each PI_ENGINE_MODEL_CHOICES as choice (choice.id)}
           <option value={choice.id}>{choice.label}</option>
         {/each}
       </select>
+      {#if !model && activeModelLabel && activeModel !== modelState.current}
+        <small>Running live on {activeModelLabel} (unpinned). Pick it above and save to lock.</small>
+      {/if}
     </label>
 
     <div class="agent-settings__field">

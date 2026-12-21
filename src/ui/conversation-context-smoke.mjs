@@ -13,7 +13,7 @@ function assertNotIncludes(haystack, needle, label) {
   if (haystack.includes(needle)) throw new Error(`${label}: unexpected ${JSON.stringify(needle)}`);
 }
 
-assertIncludes(chat, 'model: modelState.current }', "chat sends the chosen model with each pi message");
+assertIncludes(chat, "resolvePiSubmitModel(", "chat resolves the submit model without clobbering pinned or legacy child models");
 assertIncludes(sessionsRoute, 'app.post("/api/sessions/:id/model"', "backend has a session model persistence route");
 assertIncludes(sessionsRoute, '(await openPiChat(c.env, identity.email, id)).setModel(choice.provider, choice.id)', "session model route forwards to the pi chat");
 assertIncludes(settings, 'Each run goes to a new thread, this thread, or one you pick.', "recurring jobs state the three destinations in UI");

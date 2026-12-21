@@ -1,6 +1,6 @@
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import type { ToolContext, ToolDef } from "./types";
-import { childTaskMessage, parseSpawnArgs, waitOutcome, waitSeconds } from "./agent-tree";
+import { childAgentSettingsPatch, childTaskMessage, parseSpawnArgs, waitOutcome, waitSeconds } from "./agent-tree";
 import { inheritChildPolicyOnSpawn, parseChatToolMode, resolveInheritedChildModel } from "./chat-policy";
 import { formatKilledByOwner } from "./killable-shell";
 
@@ -71,6 +71,8 @@ export const SPAWN_CHILD_TOOL: ToolDef = {
       const chat = await openPiChat(ctx.env, ctx.identity.email, childId);
       if (choice) await chat.setModel(choice.provider, choice.id);
       if (reasoning) await chat.applyThinkingLevel(reasoning);
+      const settingsPatch = childAgentSettingsPatch(choice, reasoning);
+      if (settingsPatch) await chat.setAgentSettings(settingsPatch);
     }
     const { sessionControl } = await import("./session-control");
     await (await sessionControl(ctx.env, ctx.identity, childId)).inject(childTaskMessage(ctx.sessionId, request.task), `child:${childId}:task`);

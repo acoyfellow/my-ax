@@ -71,7 +71,8 @@ test("modal is wired into Sessions and Chat", () => {
   const chat = read("./ui/Chat.svelte");
   assert.match(chat, /<AgentSettingsModal \{compareReplies\} \/>/);
   assert.ok(modal.includes("compareReplies?.(sessionId)"));
-  assert.match(chat, /model: modelState\.current \}\)\);/);
+  assert.match(chat, /resolvePiSubmitModel\(/);
+  assert.match(chat, /\.\.\.\(submitModel \? \{ model: submitModel \} : \{\}\) \}\)\);/);
 });
 
 test("showMetrics sanitizes to a boolean defaulting to false", () => {

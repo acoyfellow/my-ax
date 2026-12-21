@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { childTaskMessage, doneLine, nextDoneDelivery, parentMessage, parseSpawnArgs, waitOutcome, waitSeconds } from "./agent-tree";
+import { childAgentSettingsPatch, childTaskMessage, doneLine, nextDoneDelivery, parentMessage, parseSpawnArgs, resolvePiSubmitModel, waitOutcome, waitSeconds } from "./agent-tree";
 
 test("spawn needs a task and names the child from it", () => {
   assert.throws(() => parseSpawnArgs({}), /task is required/);
@@ -59,4 +59,46 @@ test("wait reports done, empty, or still working", () => {
   const pending = waitOutcome("kid", true, "", 30);
   assert.equal(pending.done, false);
   assert.match(pending.answer, /still working after 30s/);
+});
+
+test("childAgentSettingsPatch persists model and reasoning overrides", () => {
+  assert.deepEqual(childAgentSettingsPatch({ id: "claude-opus-5-6" }, "high"), {
+    model: "claude-opus-5-6",
+    reasoning: "high",
+  });
+  assert.deepEqual(childAgentSettingsPatch({ id: "claude-opus-5-6" }, null), {
+    model: "claude-opus-5-6",
+  });
+  assert.deepEqual(childAgentSettingsPatch(undefined, "low"), { reasoning: "low" });
+  assert.equal(childAgentSettingsPatch(null, null), null);
+});
+
+test("resolvePiSubmitModel preserves pinned and legacy unpinned child models", () => {
+  assert.equal(
+    resolvePiSubmitModel({
+      isChild: true,
+      pinnedModel: "claude-opus-5-6",
+      liveModel: "claude-opus-5-6",
+      globalModel: "gemini-4-neon",
+    }),
+    "claude-opus-5-6",
+  );
+  assert.equal(
+    resolvePiSubmitModel({
+      isChild: true,
+      pinnedModel: null,
+      liveModel: "claude-opus-5-6",
+      globalModel: "gemini-4-neon",
+    }),
+    undefined,
+  );
+  assert.equal(
+    resolvePiSubmitModel({
+      isChild: false,
+      pinnedModel: null,
+      liveModel: "claude-opus-5-6",
+      globalModel: "gemini-4-neon",
+    }),
+    "gemini-4-neon",
+  );
 });

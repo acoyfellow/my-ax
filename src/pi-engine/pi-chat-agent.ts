@@ -1018,6 +1018,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return this.readAgentSettings();
   }
 
+  async getActiveModel(): Promise<string | null> {
+    const view = await this.currentView().catch(() => null);
+    return (view ? agentModel(view) : "") || this.readAgentSettings().model || null;
+  }
+
   async getPersistentReasoningStatus(): Promise<PersistentReasoningPublicStatus> {
     const settings = this.readAgentSettings();
     const view = await this.currentView().catch(() => null);
