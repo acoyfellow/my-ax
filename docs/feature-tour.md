@@ -172,6 +172,19 @@ A sweep closes same-fingerprint duplicates. If `bot/issue-<n>` exists, the
 Worker opens a ready PR. Review and audit never approve or merge. You merge.
 Hunt-only ticks file one issue and stop. See [docs/hunt.md](./hunt.md).
 
+## Query Your Own Speed, Cost & Errors
+
+Every Pi turn writes privacy-safe spans (`pi_spans`, 90-day retention) with IDs, durations, token counts, costs, and errors — never message content.
+
+Ask in chat:
+
+- *"What were my slowest tool calls this week?"* → `brain_query({ question: "slowest_steps", hours: 168 })`
+- *"How much did each model and chat cost today?"* → `brain_query({ question: "model_cost", hours: 24 })`
+- *"Which tools are failing most often?"* → `brain_query({ question: "errors", hours: 168 })`
+- *"Show the recent timeline for this chat."* → `brain_query({ question: "chat_timeline", chat: "<id>" })`
+
+Run `my-ax sync-pi` locally to include terminal Pi sessions under `source: "pi-local"`. See [Turn Traces](./architecture.md#turn-traces).
+
 ## What This Tour Does Not Prove
 
 Every receipt above is one run of one task. It shows the mechanism works on that

@@ -13,5 +13,5 @@
 - [Deployment Proof](../proof/README.md) — exact checks performed against a deployed Worker.
 - [Security Policy](../SECURITY.md) — reporting and deployment-owner responsibilities.
 - [Contributing](../CONTRIBUTING.md) — local checks, issue-then-PR flow, and repository invariants.
-- [Factory](./factory.md) — a recurring job that opens one conversation per issue. Not a Settings tab.
-- [Factory](./factory.md) — recurring My AX job that works the issue queue. Hunt ticks: [hunt.md](./hunt.md).
+- [Turn Traces & `brain_query`](./architecture.md#turn-traces) — query 90 days of speed, cost, tool use, and errors across `my-ax` and synced local Pi sessions.
+- [Factory](./factory.md) — recurring My AX job that opens one conversation per issue. Hunt ticks: [hunt.md](./hunt.md).

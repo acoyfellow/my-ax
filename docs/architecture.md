@@ -169,6 +169,17 @@ Local Pi sessions can add rows with `my-ax sync-pi`, which posts to `POST /api/s
 
 The `brain_query` chat tool reads `pi_spans` for the asking owner only. It cannot read another owner's rows and needs no API token.
 
+| Parameter | Values / Default | Notes |
+|---|---|---|
+| `question` (required) | `slowest_steps`, `tool_usage`, `model_cost`, `errors`, `chat_timeline` | Fixed parameterized SQL aggregations; no arbitrary SQL. |
+| `hours` | `1`–`2160` (default `24`) | Lookback window up to 90 days. |
+| `chat` | optional chat ID | Scopes results to one conversation. |
+| `tool` | optional tool name | e.g. `mcp__radar__top`. |
+| `source` | `my-ax` \| `pi-local` | Filter to hosted chats or synced local terminal Pi sessions. |
+| `limit` | `1`–`50` (default `15`) | Max rows returned. |
+
+Spans store IDs, timestamps, durations, token counts, costs, tool/model names, and error strings — never message content, tool arguments, or tool results. Use `search_conversations` for transcript content.
+
 ## Browser and MCP Surfaces
 
 - **Trusted inline widget registry** — `src/ui/tool-result-widgets.ts` classifies tool output into an explicit allowlisted Svelte renderer. It never accepts arbitrary component names, HTML, or iframe URLs from model-adjacent output. Unknown payloads fall back to inert raw text. For Svelte artifacts it accepts only same-origin `/api/artifacts/:uuid/preview` URLs and mounts them in an `allow-scripts` sandboxed iframe.
