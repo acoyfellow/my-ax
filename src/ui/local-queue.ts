@@ -43,6 +43,10 @@ export class LocalMessageQueue {
     this.items = this.items.filter((item) => item.id !== id);
   }
 
+  clear(): void {
+    this.items = [];
+  }
+
   takeForEditing(): string {
     const combined = this.combined();
     this.items = [];

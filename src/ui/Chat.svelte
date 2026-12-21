@@ -2650,8 +2650,13 @@
       inputEl?.focus();
     });
   }
+  const mergedQueuedText = $derived(queuedMessages.map((item) => item.text).join("\n\n"));
   function removeQueued(id: string) {
     localQueue.remove(id);
+    syncQueuedMessages();
+  }
+  function clearQueued() {
+    localQueue.clear();
     syncQueuedMessages();
   }
   function sendQueueIfIdle() {
@@ -5717,17 +5722,23 @@
       <!-- Composer -->
       <div bind:this={composerEl} class="flex-none bg-bg" class:hidden={composerHidden} inert={bootstrapPending || sessionResumeVisible} data-composer-target={binding.followsTab ? composerRoute.target : "embedded"}>
         {#if queuedMessages.length > 0}
-          <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2 flex flex-col gap-1" aria-label="Queued messages">
+          <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2" aria-label="Queued message">
             <div class="queued-messages-list" data-queued-list="1">
-              {#each queuedMessages as queued (queued.id)}
-                <div class="queued-message-row flex items-start gap-2 rounded-xl ring ring-line bg-bg-alt px-3 py-1.5 text-sm">
-                  <span class="flex-none text-xs font-medium text-fg-mut pt-0.5">Queued</span>
-                  <span class="queued-message-row__text flex-1 min-w-0 whitespace-pre-wrap break-words text-fg">{queued.text}</span>
-                  <button type="button" class="flex-none text-fg-mut hover:text-fg min-w-6 min-h-6 inline-flex items-center justify-center" aria-label="Remove queued message" onclick={() => removeQueued(queued.id)}>×</button>
-                </div>
-              {/each}
+              <div class="queued-message-row flex items-start gap-2.5 rounded-2xl ring ring-line bg-bg-alt px-3.5 py-2.5 text-sm">
+                <button
+                  type="button"
+                  class="queued-message-row__text flex-1 min-w-0 text-left whitespace-pre-wrap break-words text-fg leading-relaxed"
+                  title="Click or press ↑ to edit"
+                  onclick={recallQueueForEditing}
+                >{mergedQueuedText}</button>
+                <button
+                  type="button"
+                  class="flex-none text-fg-mut hover:text-fg min-w-6 min-h-6 inline-flex items-center justify-center rounded-full"
+                  aria-label="Clear queued message"
+                  onclick={clearQueued}
+                >×</button>
+              </div>
             </div>
-            <div class="text-[11px] text-fg-mut">Sends as one message when the agent finishes. ↑ to edit.</div>
           </div>
         {/if}
         <form
@@ -6365,20 +6376,17 @@
     50% { opacity: 0.4; transform: scale(0.82); }
   }
   .queued-messages-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    max-height: 5.5rem;
+    max-height: 11rem;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
     padding: 1px;
   }
   .queued-message-row__text {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
   }
   .grok-composer__right {
     position: relative;
@@ -6558,6 +6566,17 @@
   }
   .grok-composer__primary:active:not(:disabled) {
     transform: scale(0.94);
+  }
+  .grok-composer__primary[data-primary-action="stop"] {
+    background: color-mix(in srgb, var(--bad) 14%, var(--s-card));
+    color: var(--bad);
+    border: 1.5px solid color-mix(in srgb, var(--bad) 58%, transparent);
+  }
+  .grok-composer__primary[data-primary-action="stop"]:hover:not(:disabled),
+  .grok-composer__primary[data-primary-action="stop"][data-stop-confirm-open="1"] {
+    background: var(--bad);
+    color: #ffffff;
+    border-color: var(--bad);
   }
   .grok-composer__primary[data-primary-action="offline"] {
     background: color-mix(in srgb, var(--fg) 12%, transparent);
