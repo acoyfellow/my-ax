@@ -14,3 +14,11 @@ test("scroll progress css is gated by @supports", () => {
   const css = read("../styles/app.css");
   assert.match(css, /@supports \(animation-timeline: scroll\(\)\)[\s\S]*animation-timeline: scroll\(nearest block\)/);
 });
+
+test("keyboard inset module re-syncs on focusin and orientationchange and cancels blur timers on focusin", () => {
+  const source = read("./keyboard-inset.svelte.ts");
+  assert.match(source, /document\.addEventListener\("focusin",\s*onFocusIn,\s*true\)/);
+  assert.match(source, /window\.addEventListener\("orientationchange",\s*handler\)/);
+  assert.match(source, /clearBlurTimers\(\);\s*clearFocusTimers\(\);/);
+  assert.match(source, /resolveAppliedKeyboardInset\(/);
+});

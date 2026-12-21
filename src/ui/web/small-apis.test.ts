@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { wantsWakeLock } from "../wake-lock";
 import { HEARTBEAT_STALE_MS, initialLeader, mirrorIsStale, runsSharedStream, stepLeader } from "./tab-leader";
 import { coarsen, decideLocation, locationToast } from "./location";
-import { keyboardInset } from "./keyboard-inset";
+import { keyboardInset, resolveAppliedKeyboardInset } from "./keyboard-inset";
 
 const on = { supported: true, enabled: true, visible: true, busy: false, manual: false };
 
@@ -92,4 +92,12 @@ test("keyboard inset: never negative, ignores tiny gaps, rounds to whole pixels"
   assert.equal(keyboardInset({ virtualKeyboardHeight: null, layoutViewportHeight: 800, visualViewportHeight: 790, visualViewportOffsetTop: 0 }), 0);
   assert.equal(keyboardInset({ virtualKeyboardHeight: null, layoutViewportHeight: 800, visualViewportHeight: null, visualViewportOffsetTop: null }), 0);
   assert.equal(keyboardInset({ virtualKeyboardHeight: 301.6, layoutViewportHeight: 800, visualViewportHeight: null, visualViewportOffsetTop: null }), 302);
+});
+
+test("resolveAppliedKeyboardInset: keeps inset while focused or within focus grace window, clears after blur", () => {
+  assert.equal(resolveAppliedKeyboardInset({ rawInset: 336, editableFocused: true, msSinceFocusIn: null }), 336);
+  assert.equal(resolveAppliedKeyboardInset({ rawInset: 336, editableFocused: false, msSinceFocusIn: 100 }), 336);
+  assert.equal(resolveAppliedKeyboardInset({ rawInset: 336, editableFocused: false, msSinceFocusIn: 650 }), 0);
+  assert.equal(resolveAppliedKeyboardInset({ rawInset: 336, editableFocused: false, msSinceFocusIn: null }), 0);
+  assert.equal(resolveAppliedKeyboardInset({ rawInset: 0, editableFocused: true, msSinceFocusIn: 50 }), 0);
 });
