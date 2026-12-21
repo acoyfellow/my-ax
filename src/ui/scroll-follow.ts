@@ -1,5 +1,5 @@
-export const FOLLOW_THRESHOLD_PX = 80;
-export const REPIN_THRESHOLD_PX = 24;
+export const FOLLOW_THRESHOLD_PX = 220;
+export const REPIN_THRESHOLD_PX = 48;
 export const TOUCH_UPWARD_DRAG_PX = 6;
 export const MOMENTUM_COOLDOWN_MS = 450;
 export const PROGRAMMATIC_SETTLE_MS = 48;
@@ -345,7 +345,7 @@ export function createScrollFollower(
       if (currentTop < prevTop - 2) {
         release();
       } else if (jumpRaf === null && !isNearBottom(element) && !pointerHoldTarget) {
-        release();
+        jump();
       }
       return;
     }
