@@ -223,18 +223,19 @@ test("federated_credentials bindings enable Anthropic and OpenAI models without 
   } as unknown as Env;
 
   const avail = availableModels(env);
+  assert.ok(avail.some((m) => m.id === "claude-opus-5-6"));
   assert.ok(avail.some((m) => m.id === "claude-opus-5-5"));
   assert.ok(avail.some((m) => m.id === "gpt-6.3-astra"));
-  assert.equal(defaultModelId(env), "claude-opus-5-5");
+  assert.equal(defaultModelId(env), "claude-opus-5-6");
 
-  const resolvedClaude = resolveMyAxModel(env, "claude-opus-5-5");
-  assert.equal(resolvedClaude.modelId, "claude-opus-5-5");
+  const resolvedClaude = resolveMyAxModel(env, "claude-opus-5-6");
+  assert.equal(resolvedClaude.modelId, "claude-opus-5-6");
   const resolvedOpenAI = resolveMyAxModel(env, "gpt-6.3-astra");
   assert.equal(resolvedOpenAI.modelId, "gpt-6.3-astra");
 
   const models = createModels();
   assert.equal(installGatewayModels(models, env), true);
-  const claude = models.getModel(PI_GATEWAY_PROVIDER_ID, "claude-opus-5-5");
+  const claude = models.getModel(PI_GATEWAY_PROVIDER_ID, "claude-opus-5-6");
   const astra = models.getModel(PI_OPENAI_GATEWAY_PROVIDER_ID, "gpt-6.3-astra");
   assert.equal(claude?.baseUrl, "https://api.anthropic.com");
   assert.equal(astra?.baseUrl, "https://api.openai.com/v1");

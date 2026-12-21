@@ -5,6 +5,8 @@ export const PI_GOOGLE_GATEWAY_PROVIDER_ID = "myax-gateway-google";
 export type PiModelChoice = { provider: string; id: string; label: string };
 
 export const PI_ENGINE_MODEL_CHOICES: readonly PiModelChoice[] = [
+  { provider: PI_GATEWAY_PROVIDER_ID, id: "claude-opus-5-6", label: "Opus 5.6" },
+  { provider: PI_GATEWAY_PROVIDER_ID, id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
   { provider: PI_GATEWAY_PROVIDER_ID, id: "claude-opus-5-5", label: "Opus 5.5" },
   { provider: PI_GATEWAY_PROVIDER_ID, id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
   { provider: PI_GATEWAY_PROVIDER_ID, id: "claude-haiku-5-5", label: "Haiku 5.5" },

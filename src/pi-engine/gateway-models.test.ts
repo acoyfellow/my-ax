@@ -12,8 +12,9 @@ test("an access-token gateway also gets an authorization header so the Anthropic
   assert.deepEqual(gatewayRequestHeaders({ authorization: "Bearer x" }), { authorization: "Bearer x" });
 });
 
-test("Opus 5.5 is the first model choice", () => {
-  assert.equal(PI_ENGINE_MODEL_CHOICES[0].id, "claude-opus-5-5");
+test("Opus 5.6 is the first model choice", () => {
+  assert.equal(PI_ENGINE_MODEL_CHOICES[0].id, "claude-opus-5-6");
+  assert.equal(PI_ENGINE_MODEL_CHOICES[1].id, "claude-sonnet-5-6");
 });
 
 test("a refused Opus 5.5 reply is retried on the next model in the chain", async () => {

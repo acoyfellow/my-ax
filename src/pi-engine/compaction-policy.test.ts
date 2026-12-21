@@ -23,8 +23,10 @@ test("every 1M gateway model compacts at 250K tokens, like local Pi, with a summ
     "myax-gateway/claude-haiku-5-5",
     "myax-gateway/claude-opus-5",
     "myax-gateway/claude-opus-5-5",
+    "myax-gateway/claude-opus-5-6",
     "myax-gateway/claude-sonnet-5",
     "myax-gateway/claude-sonnet-5-5",
+    "myax-gateway/claude-sonnet-5-6",
   ]);
   const windows = new Map(gatewayModelWindows().map((model) => [`${model.provider}/${model.id}`, model.contextWindow]));
   for (const key of keys) {

@@ -9,6 +9,7 @@ export const FALLBACK_LAYER_OPENER = "On it.";
 export const MODEL_LAYERS_STORAGE_KEY = "my-ax-model-layers";
 export const FAST_ROUTED_MODEL_ID = "gemini-4-hydrogen";
 export const SLOW_FLAGSHIP_MODEL_IDS: ReadonlySet<string> = new Set([
+  "claude-opus-5-6",
   "claude-opus-5-5",
   "claude-opus-5",
   "gemini-4-neon",

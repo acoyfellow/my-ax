@@ -127,6 +127,26 @@ export const MODELS: ModelEntry[] = [
     label: "GPT-6 Sol",
   },
   {
+    id: "claude-opus-5-6",
+    route: "gateway-anthropic",
+    owned_by: "anthropic",
+    context: 1_000_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Opus 5.6",
+  },
+  {
+    id: "claude-sonnet-5-6",
+    route: "gateway-anthropic",
+    owned_by: "anthropic",
+    context: 1_000_000,
+    reasoning: true,
+    tools: true,
+    vision: true,
+    label: "Sonnet 5.6",
+  },
+  {
     id: "claude-sonnet-5-5",
     route: "gateway-anthropic",
     owned_by: "anthropic",
@@ -410,7 +430,7 @@ export const DEFAULT_MODEL_ID = "@cf/moonshotai/kimi-k2.7-code";
 // Workers-AI binding path lacks — the Workers-AI default was failing ~half its
 // turns on gateway rate limits with no self-healing. gpt-5.6-terra is the
 // low-cost/fast gateway model.
-export const DEFAULT_GATEWAY_MODEL_ID = "claude-opus-5-5";
+export const DEFAULT_GATEWAY_MODEL_ID = "claude-opus-5-6";
 
 export function hasModelGateway(env: Env): boolean {
   const hasBearer = Boolean(env.LLM_GATEWAY_TOKEN?.trim());

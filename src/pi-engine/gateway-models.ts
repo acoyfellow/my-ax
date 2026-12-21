@@ -33,6 +33,8 @@ import {
 
 export const PI_GATEWAY_PROVIDER_ID = "myax-gateway";
 export const PI_GATEWAY_MODEL_IDS = [
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
   "claude-opus-5-5",
   "claude-sonnet-5-5",
   "claude-haiku-5-5",
@@ -41,7 +43,7 @@ export const PI_GATEWAY_MODEL_IDS = [
   "claude-fable-5-2",
   "claude-fable-5-1",
 ] as const;
-export const PI_ENGINE_GATEWAY_DEFAULT_MODEL = "claude-opus-5-5";
+export const PI_ENGINE_GATEWAY_DEFAULT_MODEL = "claude-opus-5-6";
 export { PI_OPENAI_GATEWAY_PROVIDER_ID };
 export const PI_OPENAI_GATEWAY_MODEL_IDS = [
   "gpt-6.3-astra",
@@ -135,9 +137,36 @@ export type GatewayInstallOptions = {
   persistentReasoning?: PersistentReasoningRuntime;
 };
 
+function buildAnthropicGatewayCatalog(baseUrl: string): Model<Api>[] {
+  const upstream = anthropicProvider().getModels();
+  const byId = new Map(upstream.map((model) => [model.id, model]));
+  const opusTemplate = byId.get("claude-opus-5-5") ?? byId.get("claude-opus-5") ?? upstream[0];
+  const sonnetTemplate = byId.get("claude-sonnet-5-5") ?? byId.get("claude-sonnet-5") ?? opusTemplate;
+  const out: Model<Api>[] = [];
+  for (const id of PI_GATEWAY_MODEL_IDS) {
+    const found = byId.get(id);
+    if (found) {
+      out.push({ ...found, provider: PI_GATEWAY_PROVIDER_ID, baseUrl });
+    } else {
+      const template = id.includes("sonnet") ? sonnetTemplate : opusTemplate;
+      if (template) {
+        const label = PI_ENGINE_MODEL_CHOICES.find((choice) => choice.id === id)?.label ?? id;
+        out.push({
+          ...template,
+          id,
+          name: label,
+          contextWindow: Math.max(template.contextWindow ?? 0, 1_000_000),
+          provider: PI_GATEWAY_PROVIDER_ID,
+          baseUrl,
+        });
+      }
+    }
+  }
+  return out;
+}
+
 export function installFederatedAnthropicModels(models: MutableModels, binding: FederatedCredentialBinding): boolean {
-  const wanted = new Set<string>(PI_GATEWAY_MODEL_IDS);
-  const catalog = anthropicProvider().getModels().filter((model) => wanted.has(model.id));
+  const catalog = buildAnthropicGatewayCatalog(ANTHROPIC_DIRECT_BASE_URL);
   if (!catalog.length) return false;
   const federatedFetch = createFederatedFetch(binding);
   const baseProvider: Provider = createProvider({
@@ -150,7 +179,7 @@ export function installFederatedAnthropicModels(models: MutableModels, binding: 
         resolve: async () => ({ auth: { apiKey: OIDC_MANAGED_API_KEY }, source: "oidc-federated" }),
       },
     },
-    models: catalog.map((model) => ({ ...model, provider: PI_GATEWAY_PROVIDER_ID, baseUrl: ANTHROPIC_DIRECT_BASE_URL })),
+    models: catalog,
     api: anthropicMessagesApi(),
   });
   models.setProvider(withRefusalFallback({
@@ -256,15 +285,14 @@ export function installGatewayModels(models: MutableModels, env: Env, options?: 
   } else if (config) {
     const baseUrl = anthropicGatewayBaseUrl(config.baseURL);
     const headers = gatewayRequestHeaders(config.headers);
-    const wanted = new Set<string>(PI_GATEWAY_MODEL_IDS);
-    const catalog = anthropicProvider().getModels().filter((model) => wanted.has(model.id));
+    const catalog = buildAnthropicGatewayCatalog(baseUrl);
     if (catalog.length) {
       models.setProvider(withRefusalFallback(createProvider({
         id: PI_GATEWAY_PROVIDER_ID,
         name: "My AX gateway",
         baseUrl,
         auth: { apiKey: { name: "My AX gateway", resolve: async () => ({ auth: { headers }, source: "gateway" }) } },
-        models: catalog.map((model) => ({ ...model, provider: PI_GATEWAY_PROVIDER_ID, baseUrl })),
+        models: catalog,
         api: anthropicMessagesApi(),
       })));
       installedAny = true;
@@ -422,7 +450,6 @@ export function installGoogleGatewayModels(models: MutableModels, config: { base
 }
 
 export function gatewayModelWindows(): Array<{ provider: string; id: string; contextWindow: number }> {
-  const wanted = new Set<string>(PI_GATEWAY_MODEL_IDS);
   return [
     { provider: "cloudflare", id: "@cf/moonshotai/kimi-k3.1-pro", contextWindow: 1_048_576 },
     { provider: "cloudflare", id: "@cf/deepseek-ai/deepseek-v4.1-flash-1214", contextWindow: 1_048_576 },
@@ -430,7 +457,7 @@ export function gatewayModelWindows(): Array<{ provider: string; id: string; con
     { provider: "cloudflare", id: "@cf/qwen/qwen3.8-27b", contextWindow: 262_144 },
     { provider: "cloudflare", id: "@cf/thinkingmachines/inkling-2-small", contextWindow: 1_048_576 },
     { provider: "cloudflare", id: "@cf/google/gemma-4-26b-a4b-it", contextWindow: 131_072 },
-    ...anthropicProvider().getModels().filter((model) => wanted.has(model.id)).map((model) => ({ provider: PI_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
+    ...buildAnthropicGatewayCatalog("https://gateway.invalid/anthropic").map((model) => ({ provider: PI_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
     ...buildOpenAIGatewayCatalog("https://gateway.invalid/openai").map((model) => ({ provider: PI_OPENAI_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
     ...buildGoogleGatewayCatalog("https://gateway.invalid/google-ai-studio/v1beta").map((model) => ({ provider: PI_GOOGLE_GATEWAY_PROVIDER_ID, id: model.id, contextWindow: model.contextWindow })),
   ];
@@ -439,6 +466,7 @@ export function gatewayModelWindows(): Array<{ provider: string; id: string; con
 export { PI_ENGINE_MODEL_CHOICES, type PiModelChoice };
 
 export const PI_REFUSAL_FALLBACK_CHAIN: Readonly<Record<string, string>> = {
+  "claude-opus-5-6": "claude-opus-5-5",
   "claude-opus-5-5": "claude-opus-5",
   "claude-opus-5": "claude-sonnet-5-5",
 };

@@ -156,9 +156,9 @@ interface ModelEntry {
 // (resolveAvailableModelId), so this stays functional there too. We moved off
 // the raw Workers-AI default because that binding path had no transient 3021
 // rate-limit retry and was failing ~half its turns.
-const DEFAULT_MODEL = "claude-opus-5-5";
-const PREVIOUS_DEFAULT_MODEL = "gpt-5.6-terra";
-const DEFAULT_MODEL_MIGRATION_KEY = "model-default-opus-5-5";
+const DEFAULT_MODEL = "claude-opus-5-6";
+const PREVIOUS_DEFAULT_MODEL = "claude-opus-5-5";
+const DEFAULT_MODEL_MIGRATION_KEY = "model-default-opus-5-6";
 export function storedModelAfterDefaultChange(stored: string | null, migrated: boolean): string {
   if (!stored) return DEFAULT_MODEL;
   if (!migrated && stored === PREVIOUS_DEFAULT_MODEL) return DEFAULT_MODEL;

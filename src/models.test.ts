@@ -29,6 +29,8 @@ describe("model catalog", () => {
     assert.equal(findModel("gpt-5.6-luna")?.route, "gateway-openai");
     assert.equal(findModel("gpt-5.6-sol")?.route, "gateway-openai");
     assert.equal(findModel("gpt-5.6-terra")?.route, "gateway-openai");
+    assert.equal(findModel("claude-opus-5-6")?.route, "gateway-anthropic");
+    assert.equal(findModel("claude-sonnet-5-6")?.route, "gateway-anthropic");
     assert.equal(findModel("claude-opus-5-5")?.route, "gateway-anthropic");
     assert.equal(findModel("claude-opus-5")?.route, "gateway-anthropic");
     assert.equal(findModel("claude-opus-4-8")?.route, "gateway-anthropic");
@@ -54,6 +56,8 @@ describe("model catalog", () => {
       "gpt-6-astra",
       "gpt-6-luna",
       "gpt-6-sol",
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
       "claude-sonnet-5-5",
       "claude-haiku-5-5",
       "claude-sonnet-5",
@@ -115,6 +119,7 @@ describe("model catalog", () => {
     assert.equal(resolveAvailableModelId(minimalEnv, "gpt-5.5"), DEFAULT_MODEL_ID);
     assert.equal(resolveAvailableModelId(minimalEnv, "claude-opus-5"), DEFAULT_MODEL_ID);
     assert.equal(resolveAvailableModelId(minimalEnv, "claude-opus-4-8"), DEFAULT_MODEL_ID);
+    assert.equal(resolveAvailableModelId(gatewayEnv, "claude-opus-5-6"), "claude-opus-5-6");
     assert.equal(resolveAvailableModelId(gatewayEnv, "claude-opus-5-5"), "claude-opus-5-5");
     assert.equal(resolveAvailableModelId(gatewayEnv, "claude-opus-5"), "claude-opus-5");
     assert.equal(resolveAvailableModelId(gatewayEnv, "gpt-5.5"), DEFAULT_GATEWAY_MODEL_ID);
@@ -126,15 +131,15 @@ describe("model catalog", () => {
   it("prefers the resilient gateway model as the default on gateway installs", () => {
     // The gateway default routes through the AI gateway (createRetryFetch 3021
     // backoff); the Workers-AI binding default had no rate-limit self-healing.
-    assert.equal(DEFAULT_GATEWAY_MODEL_ID, "claude-opus-5-5");
+    assert.equal(DEFAULT_GATEWAY_MODEL_ID, "claude-opus-5-6");
     assert.equal(findModel(DEFAULT_GATEWAY_MODEL_ID)?.route, "gateway-anthropic");
     // Gateway present -> default is the gateway model.
-    assert.equal(defaultModelId(gatewayEnv), "claude-opus-5-5");
+    assert.equal(defaultModelId(gatewayEnv), "claude-opus-5-6");
     // Gateway absent -> default heals back to the Workers-AI fallback (the
     // gateway model is not runnable / not in the available catalog).
     assert.equal(defaultModelId(minimalEnv), DEFAULT_MODEL_ID);
     // A fresh turn (no requested model) starts on the env-appropriate default.
-    assert.equal(resolveAvailableModelId(gatewayEnv, undefined), "claude-opus-5-5");
+    assert.equal(resolveAvailableModelId(gatewayEnv, undefined), "claude-opus-5-6");
     assert.equal(resolveAvailableModelId(minimalEnv, undefined), DEFAULT_MODEL_ID);
   });
 });
