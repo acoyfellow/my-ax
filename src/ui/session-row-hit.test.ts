@@ -65,7 +65,7 @@ test("Sessions.svelte attaches click and prefetch on outer row/tile without doub
   assert.doesNotMatch(mainHeader, /ontouchstart=/);
   assert.match(mainHeader, /tabindex="0"/);
   assert.match(mainHeader, /role="button"/);
-  assert.match(mainHeader, /aria-label=\{`Switch to \$\{title\}`\}/);
+  assert.match(mainHeader, /aria-label=\{unread \? `Switch to \$\{title\}, unread` : `Switch to \$\{title\}`\}/);
   assert.match(mainHeader, /onkeydown=/);
 
   assert.match(css, /\.session-row,\s*\.session-tile\s*\{[\s\S]*cursor:\s*pointer;/);

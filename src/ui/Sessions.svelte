@@ -3,7 +3,7 @@
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
   import { activeAppDocument, activeAppWindow, PIP_HOST_CHANGE_EVENT } from "./portal";
   import SessionSignalDot from "./SessionSignal.svelte";
-  import { runningAncestors, sessionSignalOf, type SessionSignal } from "./session-signal";
+  import { isSessionUnread, resolveRowSignal, runningAncestors, sessionSignalOf, type SessionSignal } from "./session-signal";
   import { recurringJobCount, recurringJobText } from "./session-job-indicator";
   import { emptyListView } from "./session-list-empty";
   import { fetchSessionsShared, invalidateSessionsCache } from "./session-list-cache";
@@ -64,6 +64,8 @@
     id: string;
     name?: string | null;
     updated_at: string;
+    last_read_at?: string | null;
+    last_unread_at?: string | null;
     status?: string | null;
     pinned?: number | null;
     pin_rank?: string | null;
@@ -650,6 +652,32 @@
     switchTo(row.id);
   }
 
+  const markedReadVersions = new Map<string, string>();
+
+  function markRowRead(id: string, unreadVersion?: string | null) {
+    if (!id) return;
+    if (unreadVersion && markedReadVersions.get(id) === unreadVersion) return;
+    if (unreadVersion) markedReadVersions.set(id, unreadVersion);
+    const nowIso = new Date().toISOString();
+    sessions = sessions.map((item) => (item.id === id ? { ...item, last_read_at: nowIso } : item));
+    invalidateSessionsCache();
+    void fetch(`/api/sessions/${encodeURIComponent(id)}/read`, {
+      method: "POST",
+      credentials: "include",
+      keepalive: true,
+    }).catch(() => undefined);
+  }
+
+  $effect(() => {
+    const id = currentId;
+    if (!id || typeof document === "undefined" || document.visibilityState !== "visible") return;
+    const row = sessions.find((item) => item.id === id);
+    if (!row) return;
+    if (isSessionUnread(row, false)) {
+      markRowRead(id, row.last_unread_at ?? null);
+    }
+  });
+
   function switchTo(id: string) {
     if (Date.now() < suppressTileClickUntil) return;
     if (id === readTabSession()) {
@@ -657,6 +685,7 @@
       return;
     }
     const target = sessions.find((row) => row.id === id);
+    if (target && isSessionUnread(target, false)) markRowRead(id, target.last_unread_at ?? null);
     const engine = target?.engine === "pi" ? "pi" : "think";
     const knownTitle = typeof target?.name === "string" && target.name.trim() ? target.name.trim() : undefined;
     rememberSessionEngine(id, engine);
@@ -1266,6 +1295,7 @@
         {@const title = row.name || "Untitled"}
         {@const active = row.id === currentId}
         {@const signal = sessionSignal(row, active)}
+        {@const unread = isSessionUnread(row, active)}
         {@const effectiveTime = pinnedGroup ? parseServerTime(row.updated_at) : effectiveUpdatedDateOf(row.id, unpinnedTree.effectiveUpdatedMs, parseServerTime(row.updated_at))}
         {@const displayUpdatedAt = effectiveTime ? effectiveTime.toISOString() : row.updated_at}
         {@const fullTime = effectiveTime?.toLocaleString() || ""}
@@ -1293,6 +1323,7 @@
           data-custom-panel={pinnedGroup && row.tile_artifact_id ? "1" : "0"}
           data-session-id={row.id}
           data-active={active ? "1" : "0"}
+          data-unread={unread ? "1" : undefined}
           data-pinned={row.pinned === 1 ? "1" : "0"}
           data-menu-open={menuFor === row.id || (contextMenu.open && contextMenu.row?.id === row.id) ? "1" : "0"}
           data-drag-over={pinnedGroup && dragOverId === row.id ? "1" : "0"}
@@ -1308,7 +1339,7 @@
           ondragend={pinnedGroup ? onPinDragEnd : undefined}
         >
           <span class="session-row__status" data-testid="session-row-status">
-            <SessionSignalDot signal={signal === "idle" && delegated.has(row.id) ? "delegated" : signal} />
+            <SessionSignalDot signal={resolveRowSignal(signal, delegated.has(row.id), unread)} />
             {#if hasRecurringJob(row)}
               <span class="session-row__job" data-testid="session-job-indicator" role="img" aria-label={recurringJobLabel(row)} title={recurringJobLabel(row)}>
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/><path d="M12 7v5l3 2"/></svg>
@@ -1320,8 +1351,8 @@
             data-run-state={runStateOf(signal)}
             tabindex="0"
             role="button"
-            aria-label={`Switch to ${title}`}
-            title={`${title} · ${fullTime}`}
+            aria-label={unread ? `Switch to ${title}, unread` : `Switch to ${title}`}
+            title={unread ? `${title} · Unread · ${fullTime}` : `${title} · ${fullTime}`}
             onkeydown={(e) => {
               if (e.key === "Enter" || e.key === " ") { e.preventDefault(); switchTo(row.id); }
             }}
@@ -1689,6 +1720,8 @@
   :global(.session-row:not(.session-tile)) { height: auto; min-height: 38px; padding: 8px 12px; gap: 9px; border-radius: 8px; }
   :global(.session-row:hover) { background: var(--color-surface-1); }
   :global(.session-row[data-active="1"]) { background: var(--s-card); border-color: var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
+  :global(.session-row[data-unread="1"] .session-row__title) { font-weight: 600; color: var(--fg); }
+  :global(.session-row[data-unread="1"] .session-row__meta) { color: var(--fg); }
   :global(.session-row__main) { flex: 1; align-self: center; width: 100%; min-width: 0; display: flex; align-items: center; gap: 8px; height: auto; outline: none; cursor: inherit; }
   :global(.session-row__title) { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   :global(.session-row__status) { flex: none; align-self: center; display: inline-flex; align-items: center; gap: 4px; height: 12px; line-height: 0; cursor: inherit; }

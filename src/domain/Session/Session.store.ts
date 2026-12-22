@@ -23,6 +23,20 @@ const TOUCH_ANCESTORS_BY_OWNER_SQL =
 const TOUCH_ANCESTORS_BY_ID_SQL =
   "WITH RECURSIVE ancestors(id, depth) AS (SELECT parent_id, 1 FROM sessions WHERE id = ? AND parent_id IS NOT NULL UNION ALL SELECT s.parent_id, a.depth + 1 FROM sessions s JOIN ancestors a ON s.id = a.id WHERE s.parent_id IS NOT NULL AND a.depth < 32) UPDATE sessions SET updated_at = datetime('now') WHERE id IN (SELECT id FROM ancestors) AND id != ?";
 
+const UNREAD_SETTLED_EVENTS = new Set(["turn_completed", "turn_failed", "pi_run_settled", "pi_run_settled_failed"]);
+
+async function markSessionUnreadSafe(db: SessionStoreDb, id: string, ownerEmail: string | null): Promise<void> {
+  try {
+    if (ownerEmail) {
+      await db.prepare("UPDATE sessions SET last_unread_at = datetime('now') WHERE id = ? AND owner_email = ?").bind(id, ownerEmail).run();
+    } else {
+      await db.prepare("UPDATE sessions SET last_unread_at = datetime('now') WHERE id = ?").bind(id).run();
+    }
+  } catch {
+    /* ignore minimal pre-0060 test schemas */
+  }
+}
+
 async function touchSessionAncestors(db: SessionStoreDb, sessionId: string, ownerEmail: string | null): Promise<void> {
   try {
     if (ownerEmail) {
@@ -57,6 +71,7 @@ export const SESSION_SQL = {
   S18_TILE_STATE: { sql: "UPDATE sessions SET tile_state_json = ?, updated_at = datetime('now') WHERE id = ? AND owner_email = ?", kind: "pin", id: 1, owner: 2, name: null },
   S19_CANVAS: { sql: "UPDATE sessions SET canvas_json = ?, updated_at = datetime('now') WHERE id = ? AND owner_email = ?", kind: "pin", id: 1, owner: 2, name: null },
   S20_IMPORT_OPEN: { sql: "INSERT INTO sessions (id, name, status, owner_email, engine, pinned, created_at, updated_at) VALUES (?, ?, 'active', ?, 'pi', ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))", kind: "open", id: 0, owner: 2, name: 1 },
+  S22_MARK_READ: { sql: "UPDATE sessions SET last_read_at = datetime('now') WHERE id = ? AND owner_email = ?", kind: "pin", id: 0, owner: 1, name: null },
 } as const satisfies Record<string, SessionSqlEntry>;
 
 const stageOf = (status: string): SessionStage => (status.charAt(0).toUpperCase() + status.slice(1)) as SessionStage;
@@ -107,6 +122,9 @@ export async function sessionWrite(db: SessionStoreDb, entry: SessionSqlEntry, b
     const owner = entry.owner === null ? (row?.owner_email ?? null) : String(binds[entry.owner] ?? "");
     const openedWithParent = entry === SESSION_SQL.S05_OPEN && typeof binds[3] === "string" && binds[3].trim() !== "";
     const touchedChild = (entry.kind === "touch" || entry.kind === "name") && Boolean(row?.parent_id);
+    if (id && (entry === SESSION_SQL.S04_TOUCH || entry === SESSION_SQL.S09_TOUCH)) {
+      await markSessionUnreadSafe(db, id, owner);
+    }
     if (id && (openedWithParent || touchedChild)) {
       await touchSessionAncestors(db, id, owner);
     }
@@ -151,6 +169,9 @@ export async function transitionSessionRecord(db: SessionStoreDb, session: { id:
   const result = await db.prepare(transition.sql).bind(transition.to, session.id, session.ownerEmail, ...transition.from).run();
   const changes = (result as { meta?: { changes?: unknown } } | null)?.meta?.changes;
   const applied = typeof changes === "number" && changes > 0;
+  if (applied && UNREAD_SETTLED_EVENTS.has(event)) {
+    await markSessionUnreadSafe(db, session.id, session.ownerEmail);
+  }
   if (applied && row?.parent_id && transition.sql.includes("datetime('now')")) {
     await touchSessionAncestors(db, session.id, session.ownerEmail);
   }

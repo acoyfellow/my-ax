@@ -115,11 +115,11 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
       const pinned = before
         ? []
         : ((await c.env.DB.prepare(
-            `SELECT id, name, status, created_at, updated_at, pinned, pin_rank, pin_size, engine, amber, parent_id AS parent_session_id, tile_artifact_id, tile_state_json, (SELECT COUNT(*) FROM jobs WHERE jobs.session_id = sessions.id AND jobs.owner_email = sessions.owner_email AND jobs.status = 'active') AS active_jobs FROM sessions WHERE owner_email = ? AND pinned = 1 AND ${archiveFilter} ORDER BY pin_rank ASC, updated_at DESC LIMIT 100`,
+            `SELECT id, name, status, created_at, updated_at, last_read_at, last_unread_at, pinned, pin_rank, pin_size, engine, amber, parent_id AS parent_session_id, tile_artifact_id, tile_state_json, (SELECT COUNT(*) FROM jobs WHERE jobs.session_id = sessions.id AND jobs.owner_email = sessions.owner_email AND jobs.status = 'active') AS active_jobs FROM sessions WHERE owner_email = ? AND pinned = 1 AND ${archiveFilter} ORDER BY pin_rank ASC, updated_at DESC LIMIT 100`,
           ).bind(email).all()).results ?? []) as Array<Record<string, unknown>>;
       const query = before
-        ? `SELECT id, name, status, created_at, updated_at, pinned, pin_rank, pin_size, engine, amber, parent_id AS parent_session_id, tile_artifact_id, tile_state_json, (SELECT COUNT(*) FROM jobs WHERE jobs.session_id = sessions.id AND jobs.owner_email = sessions.owner_email AND jobs.status = 'active') AS active_jobs FROM sessions WHERE owner_email = ? AND pinned = 0 AND ${archiveFilter} AND updated_at < ? ORDER BY updated_at DESC LIMIT ?`
-        : `SELECT id, name, status, created_at, updated_at, pinned, pin_rank, pin_size, engine, amber, parent_id AS parent_session_id, tile_artifact_id, tile_state_json, (SELECT COUNT(*) FROM jobs WHERE jobs.session_id = sessions.id AND jobs.owner_email = sessions.owner_email AND jobs.status = 'active') AS active_jobs FROM sessions WHERE owner_email = ? AND pinned = 0 AND ${archiveFilter} ORDER BY updated_at DESC LIMIT ?`;
+        ? `SELECT id, name, status, created_at, updated_at, last_read_at, last_unread_at, pinned, pin_rank, pin_size, engine, amber, parent_id AS parent_session_id, tile_artifact_id, tile_state_json, (SELECT COUNT(*) FROM jobs WHERE jobs.session_id = sessions.id AND jobs.owner_email = sessions.owner_email AND jobs.status = 'active') AS active_jobs FROM sessions WHERE owner_email = ? AND pinned = 0 AND ${archiveFilter} AND updated_at < ? ORDER BY updated_at DESC LIMIT ?`
+        : `SELECT id, name, status, created_at, updated_at, last_read_at, last_unread_at, pinned, pin_rank, pin_size, engine, amber, parent_id AS parent_session_id, tile_artifact_id, tile_state_json, (SELECT COUNT(*) FROM jobs WHERE jobs.session_id = sessions.id AND jobs.owner_email = sessions.owner_email AND jobs.status = 'active') AS active_jobs FROM sessions WHERE owner_email = ? AND pinned = 0 AND ${archiveFilter} ORDER BY updated_at DESC LIMIT ?`;
       const stmt = before
         ? c.env.DB.prepare(query).bind(email, before, limit)
         : c.env.DB.prepare(query).bind(email, limit);
@@ -633,6 +633,17 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     const result = await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S11_PIN, [size, id, c.get("identity").email]);
     if (!result.meta.changes) return c.json<ApiResponse>({ ok: false, command, error: { code: "NotFound", message: "pinned session not found or not owned" }, next_actions: [] }, 404);
     return c.json<ApiResponse>({ ok: true, command, result: { id, size }, next_actions: [] });
+  });
+
+  app.post("/api/sessions/:id/read", async (c) => {
+    const id = c.req.param("id");
+    const command = `POST /api/sessions/${id}/read`;
+    const email = c.get("identity").email;
+    const result = await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S22_MARK_READ, [id, email]);
+    if (!(result?.meta?.changes ?? 0)) {
+      return c.json<ApiResponse>({ ok: false, command, error: { code: "NotFound", message: "session not found or not owned" }, next_actions: [] }, 404);
+    }
+    return c.json<ApiResponse>({ ok: true, command, result: { id, read: true }, next_actions: [] });
   });
 
   app.post("/api/sessions/:id/archive", async (c) => {
