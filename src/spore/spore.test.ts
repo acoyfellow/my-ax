@@ -103,4 +103,34 @@ describe("spore integration in my-ax", () => {
     assert.equal(validateBrowserUrl("http://127.0.0.1:8787/secret").ok, false);
     assert.equal(validateBrowserUrl("http://169.254.169.254/latest/meta-data").ok, false);
   });
+
+  it("returns 502 error JSON when worker-js throws during preview smoke GET /", async () => {
+    const fileMap = new Map([["worker.js", "export default { fetch() { throw new Error('no egress'); } };"]]);
+    const res = await serveBoxLivePreview({
+      env: {
+        LOADER: {
+          get() {
+            return {
+              getEntrypoint() {
+                return {
+                  async fetch() {
+                    throw new Error("This worker is not permitted to access the internet via global functions like fetch().");
+                  },
+                };
+              },
+            };
+          },
+        },
+      },
+      boxName: "smoke-test",
+      fileMap,
+      request: new Request("https://preview.local/"),
+      subpath: "/",
+    });
+    assert.equal(res.status, 502);
+    assert.equal(res.ok, false);
+    const body = (await res.json()) as { ok: boolean; error: string };
+    assert.equal(body.ok, false);
+    assert.match(body.error, /not permitted to access the internet/);
+  });
 });

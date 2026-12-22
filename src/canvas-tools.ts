@@ -6,6 +6,7 @@ import {
   addCanvasCard,
   closeAllCanvasCards,
   defaultCanvasCardSize,
+  isSafeEmbedUrl,
   isSafeMcpAppRenderUrl,
   nextTerminalCardId,
   parseCanvasBoard,
@@ -102,8 +103,8 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
       },
       kind: {
         type: "string",
-        enum: ["terminal", "computer", "browser", "widget", "mcp_app"],
-        description: "Panel type when action is add.",
+        enum: ["terminal", "computer", "browser", "embed", "widget", "mcp_app"],
+        description: "Panel type when action is add. Use 'embed' for lightweight HTTPS iframe previews (no computer container needed); use 'browser' for full interactive computer Chromium.",
       },
       title: {
         type: "string",
@@ -201,8 +202,8 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
 
     if (action === "add") {
       const kind = args.kind as CanvasCardKind;
-      if (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget" && kind !== "app" && kind !== "mcp_app") {
-        return JSON.stringify({ ok: false, error: "kind must be terminal, computer, browser, widget, app, or mcp_app" });
+      if (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget" && kind !== "app" && kind !== "mcp_app" && kind !== "embed") {
+        return JSON.stringify({ ok: false, error: "kind must be terminal, computer, browser, embed, widget, app, or mcp_app" });
       }
       const parsedSize = typeof args.size === "string" ? parseBentoSpec(args.size) : null;
       const size = parsedSize ?? defaultCanvasCardSize(kind);
@@ -263,6 +264,13 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
           url: liveUrl,
           size,
         };
+      } else if (kind === "embed") {
+        const rawUrl = typeof args.url === "string" ? args.url.trim() : "";
+        if (!isSafeEmbedUrl(rawUrl)) {
+          return JSON.stringify({ ok: false, error: "embed requires an https:// URL or same-origin /path" });
+        }
+        const rawId = typeof args.id === "string" && args.id.trim() ? args.id.trim() : `embed:${rawUrl.replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 48)}`;
+        card = { id: rawId, kind: "embed", title: explicitTitle ?? rawUrl, url: rawUrl, size };
       } else if (kind === "mcp_app") {
         const url = typeof args.url === "string" ? args.url.trim() : "";
         if (!isSafeMcpAppRenderUrl(url)) {

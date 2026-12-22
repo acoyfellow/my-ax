@@ -10,7 +10,20 @@ export const SESSION_CANVAS_FRAME = "session.canvas";
 export const MAX_CANVAS_CARDS = 24;
 export const MAX_CANVAS_JSON_BYTES = 64 * 1024;
 
-export type CanvasCardKind = "terminal" | "computer" | "browser" | "widget" | "app" | "mcp_app";
+export type CanvasCardKind = "terminal" | "computer" | "browser" | "widget" | "app" | "mcp_app" | "embed";
+
+export function isSafeEmbedUrl(url: string | undefined): url is string {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  try {
+    const u = new URL(trimmed);
+    return u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 export function isSafeMcpAppRenderUrl(url: string | undefined): url is string {
   return typeof url === "string" && /^\/api\/mcp-apps\/render\?/.test(url.trim());
@@ -69,7 +82,7 @@ export function sanitizeCanvasCard(raw: unknown): CanvasCard | null {
   const o = raw as Record<string, unknown>;
   const id = cleanString(o.id, 128);
   const kind = o.kind;
-  if (!id || (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget" && kind !== "app" && kind !== "mcp_app")) {
+  if (!id || (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget" && kind !== "app" && kind !== "mcp_app" && kind !== "embed")) {
     return null;
   }
   const fallback = defaultCanvasCardSize(kind);
@@ -78,7 +91,7 @@ export function sanitizeCanvasCard(raw: unknown): CanvasCard | null {
   const computerId = cleanString(o.computerId, 80);
   const recordingId = cleanString(o.recordingId, 128);
   const rawUrl = cleanString(o.url, 2000);
-  const url = kind === "mcp_app" ? (isSafeMcpAppRenderUrl(rawUrl) ? rawUrl : undefined) : rawUrl;
+  const url = kind === "mcp_app" ? (isSafeMcpAppRenderUrl(rawUrl) ? rawUrl : undefined) : kind === "embed" ? (isSafeEmbedUrl(rawUrl) ? rawUrl : undefined) : rawUrl;
   const screenshotSrc = cleanString(o.screenshotSrc, 2000);
   const heightPx = typeof o.heightPx === "number" && Number.isFinite(o.heightPx)
     ? Math.max(120, Math.round(o.heightPx))

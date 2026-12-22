@@ -179,6 +179,31 @@
   let browserBusy = $state<Record<string, boolean>>({});
   let browserErrors = $state<Record<string, string | null>>({});
   let browserPendingBoot = $state<Record<string, boolean>>({});
+  let frameState = $state<Record<string, "loading" | "loaded" | "slow">>({});
+  let frameNonce = $state<Record<string, number>>({});
+  const frameTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  function trackFrameStart(cardId: string) {
+    if (frameState[cardId] === "loaded") return;
+    frameState = { ...frameState, [cardId]: "loading" };
+    const existing = frameTimers.get(cardId);
+    if (existing) clearTimeout(existing);
+    frameTimers.set(cardId, setTimeout(() => {
+      if (frameState[cardId] !== "loaded") {
+        frameState = { ...frameState, [cardId]: "slow" };
+      }
+    }, 10_000));
+  }
+  function trackFrameLoaded(cardId: string) {
+    const existing = frameTimers.get(cardId);
+    if (existing) { clearTimeout(existing); frameTimers.delete(cardId); }
+    frameState = { ...frameState, [cardId]: "loaded" };
+  }
+  function reloadFrame(cardId: string) {
+    frameNonce = { ...frameNonce, [cardId]: (frameNonce[cardId] ?? 0) + 1 };
+    frameState = { ...frameState, [cardId]: "loading" };
+    trackFrameStart(cardId);
+  }
   let pickerError = $state<string | null>(null);
 
   let fullscreenCardId = $state<string | null>(null);
@@ -894,7 +919,7 @@
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
   {:else if kind === "computer"}
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-  {:else if kind === "browser"}
+  {:else if kind === "browser" || kind === "embed"}
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
   {:else if kind === "app" || kind === "mcp_app"}
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
@@ -989,14 +1014,27 @@
         {#if browserPendingBoot[card.id]}
           <div class="artifact-card__fallback">Starting browser…</div>
         {:else}
-          <iframe
-            class="artifact-card__frame"
-            data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-            src={`/api/computers/${encodeURIComponent(card.computerId)}/screen/?mode=browser`}
-            title={card.title}
-            loading="lazy"
-            allow="clipboard-read; clipboard-write"
-          ></iframe>
+          {#if frameState[card.id] === "slow"}
+            <div class="artifact-browser__err" role="status">
+              Browser frame is still loading — container may be booting.
+              {#if card.url}
+                <a href={card.url} target="_blank" rel="noopener noreferrer" class="underline ml-1">Open URL</a>
+              {/if}
+              <button type="button" class="underline ml-2" onclick={() => reloadFrame(card.id)}>Retry</button>
+            </div>
+          {/if}
+          {#key frameNonce[card.id] ?? 0}
+            <iframe
+              class="artifact-card__frame"
+              data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+              src={`/api/computers/${encodeURIComponent(card.computerId)}/screen/?mode=browser`}
+              title={card.title}
+              loading="lazy"
+              allow="clipboard-read; clipboard-write"
+              onload={() => trackFrameLoaded(card.id)}
+              onerror={() => { frameState = { ...frameState, [card.id]: "slow" }; }}
+            ></iframe>
+          {/key}
         {/if}
       </div>
     {:else if card.recordingId}
@@ -1016,6 +1054,35 @@
     {:else}
       <div class="artifact-card__fallback">{card.url || "Browser"}</div>
     {/if}
+  {:else if card.kind === "embed" && card.url}
+    <div class="artifact-browser" data-embed-card={card.id}>
+      <div class="artifact-browser__bar">
+        <button type="button" class="artifact-browser__btn" title="Reload" aria-label="Reload" onclick={() => reloadFrame(card.id)}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
+        <div class="artifact-browser__url truncate flex items-center">{card.url}</div>
+        <a href={card.url} target="_blank" rel="noopener noreferrer" class="artifact-browser__btn" title="Open in new tab" aria-label="Open in new tab">↗</a>
+      </div>
+      {#if frameState[card.id] === "slow"}
+        <div class="artifact-browser__err" role="status">
+          Still loading — this site may block framing (X-Frame-Options/CSP).
+          <a href={card.url} target="_blank" rel="noopener noreferrer" class="underline ml-1">Open directly</a>
+        </div>
+      {/if}
+      {#key frameNonce[card.id] ?? 0}
+        <iframe
+          class="artifact-card__frame"
+          data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+          src={card.url}
+          title={card.title}
+          loading="lazy"
+          sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
+          referrerpolicy="no-referrer"
+          onload={() => trackFrameLoaded(card.id)}
+          onerror={() => { frameState = { ...frameState, [card.id]: "slow" }; }}
+        ></iframe>
+      {/key}
+    </div>
   {:else if card.kind === "app" && card.url}
     <iframe
       class="artifact-card__frame"

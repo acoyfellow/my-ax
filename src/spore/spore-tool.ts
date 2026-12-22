@@ -13,13 +13,13 @@ import {
 } from "./cell";
 import { vfsDelete, vfsList, vfsRead, vfsWrite } from "./vfs";
 import { IFC_LABELS } from "./vendor/ifc-lattice.mjs";
-import { detectPreviewEntrypoint } from "./vendor/box-preview.mjs";
+import { detectPreviewEntrypoint, serveBoxLivePreview } from "./vendor/box-preview.mjs";
 import { runCdpBrowserAction, validateBrowserAction } from "./vendor/browser-engine.mjs";
 
 export const SPORE_TOOL: ToolDef = {
   name: "spore",
   description:
-    "Zero-container per-conversation Spore cell (~5ms, no Linux container needed). Supports Plan 9 /mnt/* VFS (/mnt/workspace/*, /mnt/canvas/board.json, /mnt/scout/findings.json, /mnt/receipts/chain.json, /mnt/ifc/state.json, /mnt/checkpoints/list.json), atomic checkpoints & rewind, live full-stack Cloudflare Worker previews via env.LOADER (pinned straight to the right-hand canvas), zero-container Chromium CDP via env.BROWSER (taint-tracked via IFC), and SHA-256 verifiable tool receipts. Actions: ls, read, write, delete, grep, checkpoint, checkpoints, rewind, preview, browser, receipts, ifc.",
+    "Zero-container per-conversation Spore cell (~5ms, no Linux container needed). Supports Plan 9 /mnt/* VFS (/mnt/workspace/*, /mnt/canvas/board.json, /mnt/scout/findings.json, /mnt/receipts/chain.json, /mnt/ifc/state.json, /mnt/checkpoints/list.json), atomic checkpoints & rewind, live full-stack Cloudflare Worker previews via env.LOADER (pinned straight to the right-hand canvas; zero-egress: globalOutbound is null, so no outbound fetch()), zero-container Chromium CDP via env.BROWSER (taint-tracked via IFC), and SHA-256 verifiable tool receipts. Actions: ls, read, write, delete, grep, checkpoint, checkpoints, rewind, preview, browser, receipts, ifc.",
   parameters: {
     type: "object",
     properties: {
@@ -115,7 +115,38 @@ export const SPORE_TOOL: ToolDef = {
       const detected = detectPreviewEntrypoint(fileMap);
       const liveUrl = `/api/sessions/${encodeURIComponent(sessionId)}/live/`;
       const gitUrl = `/api/sessions/${encodeURIComponent(sessionId)}/git`;
-      const pin = args.pinToCanvas !== false;
+      let smokeStatus: number | null = null;
+      let smokeOk = true;
+      let smokeContentType: string | null = null;
+      let smokeError: string | null = null;
+      if (detected.mode === "worker-js") {
+        try {
+          const smokeResp = await serveBoxLivePreview({
+            env,
+            boxName: sessionId,
+            fileMap,
+            request: new Request("https://preview.local/", { method: "GET" }),
+            subpath: "/",
+          });
+          smokeStatus = smokeResp.status;
+          smokeContentType = smokeResp.headers.get("content-type");
+          smokeOk = smokeResp.ok;
+          if (!smokeResp.ok) {
+            const raw = (await smokeResp.text().catch(() => "")).slice(0, 800);
+            try {
+              const parsed = JSON.parse(raw) as { error?: unknown };
+              smokeError = typeof parsed?.error === "string" ? parsed.error : raw || `HTTP ${smokeResp.status}`;
+            } catch {
+              smokeError = raw || `HTTP ${smokeResp.status}`;
+            }
+          }
+        } catch (err) {
+          smokeOk = false;
+          smokeStatus = 502;
+          smokeError = err instanceof Error ? err.message : String(err);
+        }
+      }
+      const pin = smokeOk && args.pinToCanvas !== false;
       if (pin) {
         const current = await readSessionCanvas(env, identity, sessionId);
         const title = typeof args.label === "string" && args.label.trim() ? args.label.trim() : "Live App";
@@ -134,16 +165,21 @@ export const SPORE_TOOL: ToolDef = {
       await appendSporeReceipt(env.DB, identity.email, sessionId, {
         action: "spore.preview",
         target: liveUrl,
-        outcome: "ok",
-        detail: `mode=${detected.mode} entry=${detected.entryPath ?? "directory"} pinned=${pin}`,
+        outcome: smokeOk ? "ok" : "error",
+        detail: `mode=${detected.mode} entry=${detected.entryPath ?? "directory"} status=${smokeStatus ?? "n/a"} pinned=${pin}${smokeError ? ` error=${smokeError.slice(0, 120)}` : ""}`,
       });
       return JSON.stringify({
-        ok: true,
+        ok: smokeOk,
         mode: detected.mode,
         entryPath: detected.entryPath,
         liveUrl,
         gitUrl,
         zeroContainers: true,
+        globalOutbound: null,
+        smokeStatus,
+        smokeOk,
+        smokeContentType,
+        ...(smokeError ? { smokeError, error: smokeError } : {}),
         pinnedToCanvas: pin,
       });
     }

@@ -64,3 +64,15 @@ test("sanitizeCanvasCard accepts same-origin mcp_app render URLs and drops unsaf
   });
   assert.equal(bad?.url, undefined);
 });
+
+test("sanitizeCanvasCard accepts https and same-origin embed URLs and drops unsafe schemes", () => {
+  const okHttps = sanitizeCanvasCard({ id: "embed:1", kind: "embed", title: "Lab", url: "https://example.com/lab" });
+  assert.equal(okHttps?.kind, "embed");
+  assert.equal(okHttps?.url, "https://example.com/lab");
+  const okRel = sanitizeCanvasCard({ id: "embed:2", kind: "embed", title: "Local", url: "/brand/lab/" });
+  assert.equal(okRel?.url, "/brand/lab/");
+  const badHttp = sanitizeCanvasCard({ id: "embed:3", kind: "embed", title: "Bad", url: "http://example.com" });
+  assert.equal(badHttp?.url, undefined);
+  const badJs = sanitizeCanvasCard({ id: "embed:4", kind: "embed", title: "XSS", url: "javascript:alert(1)" });
+  assert.equal(badJs?.url, undefined);
+});
