@@ -204,6 +204,11 @@
     frameState = { ...frameState, [cardId]: "loading" };
     trackFrameStart(cardId);
   }
+  function withReloadNonce(rawUrl: string, nonce: number): string {
+    if (!nonce) return rawUrl;
+    const sep = rawUrl.includes("?") ? "&" : "?";
+    return `${rawUrl}${sep}_r=${nonce}`;
+  }
   let pickerError = $state<string | null>(null);
 
   let fullscreenCardId = $state<string | null>(null);
@@ -1069,11 +1074,11 @@
           <a href={card.url} target="_blank" rel="noopener noreferrer" class="underline ml-1">Open directly</a>
         </div>
       {/if}
-      {#key frameNonce[card.id] ?? 0}
+      {#key `${card.url}:${frameNonce[card.id] ?? 0}`}
         <iframe
           class="artifact-card__frame"
           data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-          src={card.url}
+          src={withReloadNonce(card.url, frameNonce[card.id] ?? 0)}
           title={card.title}
           loading="lazy"
           sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
@@ -1084,39 +1089,45 @@
       {/key}
     </div>
   {:else if card.kind === "app" && card.url}
-    <iframe
-      class="artifact-card__frame"
-      data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-      src={card.url}
-      title={card.title}
-      loading="lazy"
-      sandbox="allow-scripts allow-forms allow-same-origin"
-      referrerpolicy="no-referrer"
-    ></iframe>
+    {#key `${card.url}:${frameNonce[card.id] ?? 0}`}
+      <iframe
+        class="artifact-card__frame"
+        data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+        src={withReloadNonce(card.url, frameNonce[card.id] ?? 0)}
+        title={card.title}
+        loading="lazy"
+        sandbox="allow-scripts allow-forms allow-same-origin"
+        referrerpolicy="no-referrer"
+      ></iframe>
+    {/key}
   {:else if card.kind === "mcp_app" && card.url}
-    <iframe
-      class="artifact-card__frame"
-      data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-      src={card.url}
-      data-surface-frame="mcp-app"
-      title={card.title}
-      loading="lazy"
-      sandbox="allow-scripts allow-forms allow-pointer-lock"
-      referrerpolicy="no-referrer"
-      use:hostContextAction={{ getExtra: () => ({ displayMode: isFullscreen ? "fullscreen" : "inline" }) }}
-    ></iframe>
+    {#key `${card.url}:${frameNonce[card.id] ?? 0}`}
+      <iframe
+        class="artifact-card__frame"
+        data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+        src={withReloadNonce(card.url, frameNonce[card.id] ?? 0)}
+        data-surface-frame="mcp-app"
+        title={card.title}
+        loading="lazy"
+        sandbox="allow-scripts allow-forms allow-pointer-lock"
+        referrerpolicy="no-referrer"
+        use:hostContextAction={{ getExtra: () => ({ displayMode: isFullscreen ? "fullscreen" : "inline" }) }}
+      ></iframe>
+    {/key}
   {:else if card.kind === "widget" && card.artifactId}
-    <iframe
-      class="artifact-card__frame"
-      data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-      src={widgetCardPreviewSrc(card.artifactId)}
-      data-surface-frame="widget"
-      data-artifact-id={card.artifactId}
-      title={card.title}
-      loading="lazy"
-      sandbox="allow-scripts"
-      referrerpolicy="no-referrer"
-    ></iframe>
+    {#key `${card.artifactId}:${frameNonce[card.id] ?? 0}`}
+      <iframe
+        class="artifact-card__frame"
+        data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+        src={withReloadNonce(widgetCardPreviewSrc(card.artifactId), frameNonce[card.id] ?? 0)}
+        data-surface-frame="widget"
+        data-artifact-id={card.artifactId}
+        title={card.title}
+        loading="lazy"
+        sandbox="allow-scripts"
+        referrerpolicy="no-referrer"
+      ></iframe>
+    {/key}
   {:else}
     <div class="artifact-card__fallback">Panel unavailable</div>
   {/if}
@@ -1439,6 +1450,18 @@
                 <span class="artifact-card__kind">{card.kind}</span>
               {/if}
               <div class="artifact-card__actions">
+                {#if card.kind === "app" || card.kind === "browser" || card.kind === "embed" || card.kind === "mcp_app" || card.kind === "widget"}
+                  <button
+                    type="button"
+                    class="artifact-card__action"
+                    title="Reload panel"
+                    aria-label="Reload {card.title}"
+                    data-card-reload={card.id}
+                    onclick={(e) => { e.stopPropagation(); reloadFrame(card.id); }}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                  </button>
+                {/if}
                 {#if card.kind === "widget" && card.artifactId}
                   <button
                     type="button"

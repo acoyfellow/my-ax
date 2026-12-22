@@ -114,6 +114,8 @@ export const SPORE_TOOL: ToolDef = {
       const fileMap = await loadSporeFileMap(env.DB, identity.email, sessionId);
       const detected = detectPreviewEntrypoint(fileMap);
       const liveUrl = `/api/sessions/${encodeURIComponent(sessionId)}/live/`;
+      const rev = Date.now().toString(36);
+      const pinnedUrl = `${liveUrl}?rev=${rev}`;
       const gitUrl = `/api/sessions/${encodeURIComponent(sessionId)}/git`;
       let smokeStatus: number | null = null;
       let smokeOk = true;
@@ -156,7 +158,7 @@ export const SPORE_TOOL: ToolDef = {
             id: `app:${sessionId.slice(0, 8)}`,
             kind: "app",
             title,
-            url: liveUrl,
+            url: pinnedUrl,
             size: defaultCanvasCardSize("app"),
           },
         );
@@ -173,6 +175,8 @@ export const SPORE_TOOL: ToolDef = {
         mode: detected.mode,
         entryPath: detected.entryPath,
         liveUrl,
+        pinnedUrl,
+        rev,
         gitUrl,
         zeroContainers: true,
         globalOutbound: null,
