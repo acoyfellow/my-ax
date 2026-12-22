@@ -19,6 +19,7 @@ import {
   streamingPredictionInput,
   type CachedReplyDraft,
 } from "../predictive-reply";
+import { parseReplyPrompt, replyPromptInput, type ReplyPromptSpec } from "../reply-prompt";
 import { exchangeInput, intentDraft } from "../reply-intent";
 import { CLEF_MODEL, runClefModel } from "../clef-model";
 import { agentModel, inboxLength, isCompacting, liveDoc, viewEvents, type ViewEvent, type WatchedView } from "./view-events";
@@ -338,6 +339,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   private inFlightPredictionKey = "";
+  private inFlightPromptKey = "";
   private speculativeRunKey = "";
   private speculativeReply: { runKey: string; text: string; sourceChars: number; model: string; style: string } | null = null;
 
@@ -462,6 +464,43 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
   }
 
+  private async generateReplyPrompt(view: WatchedView) {
+    const session = this.state?.chatId;
+    const settings = this.readAgentSettings();
+    const style = settings.replyStyle ?? "default";
+    if (!session || style === "off" || ![...this.getConnections()].length) return;
+    if (liveDoc(view).runFailure || inboxLength(view)) return;
+    const modelId = resolveReplyModel(settings.replyModel);
+    const anchorId = latestEntryAnchor(view.entries);
+    const cached = this.ctx.storage.kv.get<{ entry: number; model: string; spec: ReplyPromptSpec | null }>("last-reply-prompt");
+    if (cached && cached.entry === anchorId && cached.model === modelId) {
+      this.broadcast(JSON.stringify({ type: "pi_reply_prompt", session, entry: cached.entry, spec: cached.spec }));
+      return;
+    }
+    const input = replyPromptInput(view.entries);
+    if (!input) return;
+    const flightKey = `${input.id}:${modelId}`;
+    if (this.inFlightPromptKey === flightKey) return;
+    this.inFlightPromptKey = flightKey;
+    const started = Date.now();
+    try {
+      let spec: ReplyPromptSpec | null = null;
+      try {
+        const raw = await this.runReplyPredictionModel(modelId, input.messages);
+        spec = parseReplyPrompt(raw);
+      } catch {
+        return;
+      }
+      if (Date.now() - started > 8000 || (this.readAgentSettings().replyStyle ?? "default") === "off") return;
+      const currentView = this.watchedView ?? view;
+      if (latestEntryAnchor(currentView.entries) !== input.id || liveDoc(currentView).run) return;
+      this.ctx.storage.kv.put("last-reply-prompt", { entry: input.id, model: modelId, spec });
+      this.broadcast(JSON.stringify({ type: "pi_reply_prompt", session, entry: input.id, spec }));
+    } finally {
+      if (this.inFlightPromptKey === flightKey) this.inFlightPromptKey = "";
+    }
+  }
+
   private lastIntentAt = 0;
 
   private async offerReply(view: WatchedView, options: { allowEmpty?: boolean } = {}) {
@@ -510,7 +549,10 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         if (events.some((event) => event.type === "text_delta" || event.type === "message_update")) {
           this.ctx.waitUntil(this.maybeSpeculateReply(next).catch(() => undefined));
         }
-        if (events.some(event => event.type === "run_end")) this.ctx.waitUntil(this.offerReply(next).catch(() => undefined));
+        if (events.some(event => event.type === "run_end")) {
+          this.ctx.waitUntil(this.offerReply(next).catch(() => undefined));
+          this.ctx.waitUntil(this.generateReplyPrompt(next).catch(() => undefined));
+        }
         if (compactionFinished(events)) this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("compaction")));
       });
       void stream.closed.finally(() => {
@@ -562,6 +604,13 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         const replyView = this.watchedView ?? ({ entries: view.entries as unknown as Record<string, unknown>[], live: { run: null, runFailure: null, inbox: [] } } as unknown as WatchedView);
         this.ctx.waitUntil(this.offerReply(replyView, { allowEmpty: true }).catch(() => undefined));
       }
+      const cachedPrompt = this.ctx.storage.kv.get<{ entry: number; model: string; spec: ReplyPromptSpec | null }>("last-reply-prompt");
+      if (session && style !== "off" && cachedPrompt && cachedPrompt.entry === anchorId && cachedPrompt.model === modelId) {
+        connection.send(JSON.stringify({ type: "pi_reply_prompt", session, entry: cachedPrompt.entry, spec: cachedPrompt.spec }));
+      } else if (style !== "off") {
+        const promptView = this.watchedView ?? ({ entries: view.entries as unknown as Record<string, unknown>[], live: { run: null, runFailure: null, inbox: [] } } as unknown as WatchedView);
+        this.ctx.waitUntil(this.generateReplyPrompt(promptView).catch(() => undefined));
+      }
     }
   }
 
@@ -608,6 +657,13 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         } else if (style !== "off") {
           const replyView = this.watchedView ?? ({ entries: view.entries as unknown as Record<string, unknown>[], live: { run: null, runFailure: null, inbox: [] } } as unknown as WatchedView);
           this.ctx.waitUntil(this.offerReply(replyView, { allowEmpty: true }).catch(() => undefined));
+        }
+        const cachedPrompt = this.ctx.storage.kv.get<{ entry: number; model: string; spec: ReplyPromptSpec | null }>("last-reply-prompt");
+        if (session && style !== "off" && cachedPrompt && cachedPrompt.entry === anchorId && cachedPrompt.model === modelId) {
+          connection.send(JSON.stringify({ type: "pi_reply_prompt", session, entry: cachedPrompt.entry, spec: cachedPrompt.spec }));
+        } else if (style !== "off") {
+          const promptView = this.watchedView ?? ({ entries: view.entries as unknown as Record<string, unknown>[], live: { run: null, runFailure: null, inbox: [] } } as unknown as WatchedView);
+          this.ctx.waitUntil(this.generateReplyPrompt(promptView).catch(() => undefined));
         }
       }
       return;

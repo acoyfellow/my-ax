@@ -1198,6 +1198,10 @@ html {
     min-width: 7rem;
   }
   .msg-assistant .prose pre { max-width: 100%; overscroll-behavior-x: contain; }
+  /* remove literal backticks around inline code */
+  .msg-assistant .prose :where(code):not(:where(pre code))::before,
+  .msg-assistant .prose :where(code):not(:where(pre code))::after { content: none; }
+  .msg-assistant .prose :where(code):not(:where(pre code)) { overflow-wrap: anywhere; }
   .msg-assistant .msg-body[data-empty="1"] { display: none; }
   .prose, .prose-invert {
     --tw-prose-body: var(--color-fg);

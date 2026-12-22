@@ -1,6 +1,7 @@
 <script lang="ts">
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
   import DecisionWidget from "./DecisionWidget.svelte";
+  import ReplyPromptStrip from "./ReplyPromptStrip.svelte";
   import { activeAppDocument } from "./portal";
   import { postSessionWithRetry, sessionCreateErrorMessage } from "./session-create";
   // Canonical conversation UI and browser runtime: transport recovery,
@@ -1580,8 +1581,11 @@
   );
   import { replyAction, suggestReply } from "../reply-suggestion";
   import { cleanPrediction } from "../predictive-reply";
+  import { classifyReplyPromptFallback, type ReplyPromptSpec } from "../reply-prompt";
   import { intentDraft } from "../reply-intent";
   let semanticReply = $state<{session: string; entry: number; text: string} | null>(null);
+  let serverReplyPrompt = $state<{ session: string; entry: number; spec: ReplyPromptSpec | null } | null>(null);
+  let dismissedPrompt = $state("");
   let dismissedReply = $state("");
   function rememberSuggestion(session: string, entry: number, text: string) {
     if (!text || !Number.isSafeInteger(entry) || session === "unknown" || dismissedReply === replyKey) return;
@@ -1605,6 +1609,47 @@
     try { sessionStorage.removeItem("ax-reply:" + currentSessionId()); } catch {}
   }
   const replyKey = $derived(JSON.stringify([currentSessionId(), messages.at(-1)?.id]));
+  const lastAssistantPromptText = $derived.by(() => {
+    const last = messages.at(-1);
+    if (!last || last.role !== "assistant" || last.streaming || last.id === "pi-partial") return "";
+    return last.parts.length
+      ? last.parts.map((part) => (part.kind === "text" ? part.text : "")).join("\n")
+      : last.content || "";
+  });
+  const activeReplyPrompt = $derived.by<ReplyPromptSpec | null>(() => {
+    if (
+      !composerEmptyIdle ||
+      composerText ||
+      pendingDecision ||
+      voiceEnabled ||
+      voiceStarting ||
+      agentIsBusy() ||
+      queuedMessages.length ||
+      dismissedPrompt === replyKey ||
+      agentSettings?.replyStyle === "off"
+    ) {
+      return null;
+    }
+    const sid = currentSessionId();
+    const entryId = piTranscript?.latestEntryId();
+    if (serverReplyPrompt && serverReplyPrompt.session === sid && serverReplyPrompt.entry === entryId) {
+      return serverReplyPrompt.spec;
+    }
+    return lastAssistantPromptText ? classifyReplyPromptFallback(lastAssistantPromptText) : null;
+  });
+  async function sendPromptChoice(value: string) {
+    const text = value.trim();
+    if (!text) return;
+    dismissedPrompt = replyKey;
+    composerText = text;
+    await tick();
+    autoGrow();
+    formEl?.requestSubmit();
+  }
+  function modifyPromptChoice() {
+    dismissedPrompt = replyKey;
+    inputEl?.focus();
+  }
   import { replayReplies } from "../reply-replay";
   function replyTurns(limit: number) {
     return messages.slice(-limit).map(message => ({
@@ -2867,6 +2912,16 @@
       if (frame.session === currentSessionId()) {
         semanticReply = null;
         try { sessionStorage.removeItem("ax-reply:" + frame.session); } catch {}
+      }
+      return true;
+    }
+    if (frame.type === "pi_reply_prompt") {
+      if (frame.session === currentSessionId() && frame.entry === piTranscript.latestEntryId()) {
+        serverReplyPrompt = {
+          session: frame.session,
+          entry: frame.entry,
+          spec: frame.spec && typeof frame.spec === "object" ? (frame.spec as ReplyPromptSpec) : null,
+        };
       }
       return true;
     }
@@ -5756,6 +5811,16 @@
                 >×</button>
               </div>
             </div>
+          </div>
+        {/if}
+        {#if activeReplyPrompt}
+          <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2">
+            <ReplyPromptStrip
+              spec={activeReplyPrompt}
+              onSend={sendPromptChoice}
+              onModify={modifyPromptChoice}
+              onDismiss={() => { dismissedPrompt = replyKey; }}
+            />
           </div>
         {/if}
         <form
