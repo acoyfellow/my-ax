@@ -23,6 +23,16 @@
     sliderValue = spec.slider?.value ?? spec.slider?.min ?? 0;
   });
 
+  const hasAllOption = $derived(
+    (spec.options ?? []).some((opt) => /\b(do all|yes to all|all of them|both)\b/i.test(opt.label)),
+  );
+  const showAllOption = $derived(
+    (spec.kind === "choice" || spec.kind === "checklist") &&
+      (spec.options?.length ?? 0) >= 2 &&
+      !hasAllOption,
+  );
+  const allLabel = $derived(spec.kind === "checklist" ? "Yes to all" : "Do all");
+
   function toggleItem(value: string) {
     selected = selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value];
   }
@@ -30,6 +40,13 @@
   function submitChecklist() {
     if (!selected.length) return;
     onSend(`Please do: ${selected.join(", ")}`);
+  }
+
+  function submitAll() {
+    const items = (spec.options ?? []).map((opt) => opt.label).filter(Boolean);
+    if (!items.length) return;
+    const prefix = spec.kind === "checklist" ? "Yes to all" : "Do all of them";
+    onSend(`${prefix}: ${items.join(", ")}`);
   }
 
   function submitSlider() {
@@ -83,6 +100,17 @@
           {selected.includes(opt.value) ? `✓ ${opt.label}` : opt.label}
         </button>
       {/each}
+      {#if showAllOption}
+        <button
+          type="button"
+          class="reply-prompt-strip__btn"
+          data-tone="all"
+          data-reply-all
+          onclick={submitAll}
+        >
+          {allLabel}
+        </button>
+      {/if}
       <button
         type="button"
         class="reply-prompt-strip__btn"
@@ -108,6 +136,17 @@
           {opt.label}
         </button>
       {/each}
+      {#if showAllOption}
+        <button
+          type="button"
+          class="reply-prompt-strip__btn"
+          data-tone="all"
+          data-reply-all
+          onclick={submitAll}
+        >
+          {allLabel}
+        </button>
+      {/if}
       <button type="button" class="reply-prompt-strip__btn" data-tone="ghost" onclick={onModify}>
         Modify…
       </button>
@@ -188,10 +227,10 @@
     background: transparent;
     color: var(--fg);
     cursor: pointer;
-    transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
     white-space: nowrap;
   }
-  .reply-prompt-strip__btn:hover:not(:disabled) {
+  .reply-prompt-strip__btn[data-tone="ghost"]:hover:not(:disabled) {
     background: color-mix(in srgb, var(--fg) 7%, transparent);
   }
   .reply-prompt-strip__btn[data-tone="primary"] {
@@ -201,7 +240,20 @@
     font-weight: 600;
   }
   .reply-prompt-strip__btn[data-tone="primary"]:hover:not(:disabled) {
-    filter: brightness(1.06);
+    background: color-mix(in srgb, var(--brand) 86%, #000);
+    border-color: color-mix(in srgb, var(--brand) 86%, #000);
+    color: #fff;
+  }
+  .reply-prompt-strip__btn[data-tone="all"] {
+    border-color: color-mix(in srgb, var(--brand) 48%, var(--line));
+    background: color-mix(in srgb, var(--brand) 10%, transparent);
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .reply-prompt-strip__btn[data-tone="all"]:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--brand) 18%, transparent);
+    border-color: var(--brand);
+    color: var(--fg);
   }
   .reply-prompt-strip__btn[data-tone="danger"] {
     border-color: color-mix(in srgb, var(--bad) 45%, transparent);
@@ -214,6 +266,15 @@
     border-color: var(--brand);
     background: color-mix(in srgb, var(--brand) 14%, transparent);
     color: var(--fg);
+  }
+  .reply-prompt-strip__btn[data-tone="selected"]:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--brand) 22%, transparent);
+    border-color: var(--brand);
+    color: var(--fg);
+  }
+  .reply-prompt-strip__btn:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
   }
   .reply-prompt-strip__btn:disabled {
     opacity: 0.45;
