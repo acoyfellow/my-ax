@@ -2,6 +2,7 @@ import type { ReplyPromptSpec } from "../reply-prompt";
 import { replyPromptStripCosm } from "../cosm-surfaces";
 import { htmlStringVocab, renderCosmHtml } from "../cosm-effect-ui";
 import { parseCosmTile } from "../cosm-tile";
+import { composerAuraAction } from "./composer-lock-aura";
 
 export interface ReplyPromptMountOptions {
   spec: ReplyPromptSpec;
@@ -102,8 +103,25 @@ export function mountReplyPromptCosm(host: HTMLElement, opts: ReplyPromptMountOp
   let selected: string[] = [];
   let sliderValue = opts.spec.slider?.value ?? opts.spec.slider?.min ?? 0;
 
+  let auraCleanup: (() => void) | null = null;
   const paint = () => {
+    auraCleanup?.();
+    auraCleanup = null;
     host.innerHTML = renderReplyPromptCosmHtml(opts.spec, opts.tone ?? "default", selected, sliderValue);
+    const strip = host.querySelector<HTMLElement>(".reply-prompt-strip");
+    if (strip) {
+      const canvas = document.createElement("canvas");
+      canvas.className = "lock-aura-overlay";
+      canvas.setAttribute("aria-hidden", "true");
+      strip.style.position = "relative";
+      strip.insertBefore(canvas, strip.firstChild);
+      const act = composerAuraAction(canvas, {
+        target: strip,
+        surface: "hitl",
+        mood: (opts.tone ?? "default") === "danger" ? "error" : "approval",
+      });
+      auraCleanup = () => act.destroy();
+    }
   };
   paint();
 
@@ -154,6 +172,8 @@ export function mountReplyPromptCosm(host: HTMLElement, opts: ReplyPromptMountOp
   host.addEventListener("click", onClick);
   host.addEventListener("input", onInput);
   return () => {
+    auraCleanup?.();
+    auraCleanup = null;
     host.removeEventListener("click", onClick);
     host.removeEventListener("input", onInput);
   };

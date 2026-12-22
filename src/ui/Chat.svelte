@@ -3,6 +3,12 @@
   import DecisionWidget from "./DecisionWidget.svelte";
   import { mountReplyPromptCosm, type ReplyPromptMountOptions } from "./reply-prompt-cosm";
   import { composerAuraAction, deriveComposerAuraMood } from "./composer-lock-aura";
+  import { readAuraSettings, subscribeAuraSettings, writeAuraSettings, sampleClefAuraMood, type AuraSettings } from "./aura-settings";
+  import { mountAuraPanelCosm, type AuraPanelMountOptions } from "./aura-panel-cosm";
+  function auraPanelCosmAction(node: HTMLElement, opts: AuraPanelMountOptions) {
+    const destroy = mountAuraPanelCosm(node, opts);
+    return { destroy };
+  }
   function replyPromptCosmAction(node: HTMLElement, opts: ReplyPromptMountOptions) {
     let cleanup = mountReplyPromptCosm(node, opts);
     return {
@@ -1622,6 +1628,41 @@
     return "idle";
   });
   let composerAuraTargetEl = $state<HTMLDivElement | null>(null);
+  let decisionAuraTargetEl = $state<HTMLAnchorElement | null>(null);
+  let auraPanelOpen = $state(false);
+  let auraSettings = $state<AuraSettings>(readAuraSettings());
+  onDestroy(subscribeAuraSettings((next) => { auraSettings = next; }));
+  let lastClefSampleKey = "";
+  $effect(() => {
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== "assistant" || last.streaming || last.id === "pi-partial") return;
+    if (auraSettings.mode !== "auto" || !auraSettings.clefEnabled) return;
+    const key = `${readTabSession() || "none"}:${last.id}:${(last.content || "").length}`;
+    if (!last.content || key === lastClefSampleKey) return;
+    lastClefSampleKey = key;
+    void sampleClefAuraMood(last.content, {
+      hasPendingHitl: Boolean(pendingDecision || activeReplyPrompt),
+      hasError: Boolean(activeBaroLoop),
+    });
+  });
+  const auraTriggerColor = $derived.by(() => {
+    const m = auraSettings.mode === "pin" ? auraSettings.pinnedMood : (composerAuraMood !== "idle" ? composerAuraMood : (auraSettings.clefEnabled && auraSettings.lastRead ? auraSettings.lastRead.mood : "idle"));
+    if (m === "error") return "#B3261E";
+    if (m === "approval" || m === "thinking" || m === "fireworks") return "#D49A29";
+    if (m === "streaming" || m === "dvd") return "#F6821F";
+    if (m === "tool") return "#555A3A";
+    if (m === "synced") return "#6E7F47";
+    if (m === "voice") return "#E65100";
+    if (m === "sleep") return "#8A847C";
+    return "#C85A17";
+  });
+  const auraTriggerLabel = $derived.by(() => {
+    if (auraSettings.mode === "off") return "aura off";
+    if (auraSettings.mode === "pin") return auraSettings.pinnedMood;
+    if (composerAuraMood !== "idle") return composerAuraMood;
+    if (auraSettings.clefEnabled && auraSettings.lastRead) return auraSettings.lastRead.label;
+    return "aura";
+  });
   const composerAuraMood = $derived.by(() => {
     const last = messages[messages.length - 1];
     const isStreaming = Boolean(last && last.role === "assistant" && (last.streaming || last.id === "pi-partial"));
@@ -4177,6 +4218,14 @@
     MENTION_PATTERN.lastIndex = 0;
     const slash = parseSlashInput(raw);
     if (!hasMention && !slash) return { text: raw, files: [] };
+    if (slash && slash.trigger === "aura") {
+      const arg = (slash.rest ?? "").trim().toLowerCase();
+      if (!arg || arg === "panel" || arg === "open") { auraPanelOpen = true; return null; }
+      if (arg === "auto") { writeAuraSettings({ mode: "auto" }); return null; }
+      if (arg === "off" || arg === "static") { writeAuraSettings({ mode: "off" }); return null; }
+      writeAuraSettings({ mode: "pin", pinnedMood: arg as AuraSettings["pinnedMood"] });
+      return null;
+    }
     if (slash && (slash.trigger === "rewind" || slash.trigger === "undo")) {
       const target = [...messages].reverse().find((m) => !m.pending && !m.streaming);
       if (!target) { pushError("Nothing to rewind yet."); return null; }
@@ -5467,7 +5516,7 @@
   {#if pendingDecision && dismissedDecisionId !== pendingDecision.id}
     <div class="decision-banner relative" data-decision-banner>
     <button type="button" class="decision-banner__close" aria-label="Dismiss question" data-decision-banner-close onclick={() => { if (!pendingDecision) return; const id = pendingDecision.id; dismissedDecisionId = id; pendingDecision = null; void dismissDecisionOnServer(id, fetch); }}>×</button>
-    <a href={pendingDecision.href} onclick={(event) => { if (!pendingDecision) return; const href = pendingDecision.href; event.preventDefault(); dismissedDecisionId = pendingDecision.id; void focusDecision(pendingDecision.id, decisionFocusEnv()).then((found) => { if (!found && href.startsWith("/")) location.assign(href); }); }} class="mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-3 rounded-lg border border-brand/35 bg-brand/10 px-3 py-2 text-sm text-fg hover:bg-brand/15" aria-label="Reopen pending decision">
+    <a bind:this={decisionAuraTargetEl} href={pendingDecision.href} onclick={(event) => { if (!pendingDecision) return; const href = pendingDecision.href; event.preventDefault(); dismissedDecisionId = pendingDecision.id; void focusDecision(pendingDecision.id, decisionFocusEnv()).then((found) => { if (!found && href.startsWith("/")) location.assign(href); }); }} class="decision-aura-card relative mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-3 rounded-lg border border-brand/35 bg-brand/10 px-3 py-2 text-sm text-fg hover:bg-brand/15" aria-label="Reopen pending decision"><canvas class="lock-aura-overlay" aria-hidden="true" use:composerAuraAction={{ target: decisionAuraTargetEl, mood: "approval", surface: "hitl" }}></canvas>
       <span class="min-w-0"><strong class="text-brand">Needs your input</strong><span class="ml-2 text-fg-mut">{pendingDecision.question}</span></span>
       <span class="flex-none text-brand font-semibold pr-6">Go to decision</span>
     </a>
@@ -6030,6 +6079,15 @@
               aria-hidden="true"
               use:composerAuraAction={{ target: composerAuraTargetEl, mood: composerAuraMood }}
             ></canvas>
+            <button
+              type="button"
+              class="aura-trigger"
+              style={`--aura-c:${auraTriggerColor}`}
+              data-aura-panel-trigger="1"
+              aria-expanded={auraPanelOpen}
+              aria-label="Open Cosmic Lock Layer controls"
+              onclick={() => { auraPanelOpen = !auraPanelOpen; }}
+            ><span class="aura-trigger__dot" aria-hidden="true"></span><span class="aura-trigger__label">{auraTriggerLabel}</span></button>
             <div class="grok-composer__left">
               {#if cameraOn}
                 <button
@@ -6311,6 +6369,20 @@
           </div>
           <p id={composerShortcutId} class="sr-only">{isMobileComposer() ? "Return for new line, tap Send to send" : "Enter to send, Shift + Enter for new line"}</p>
         </form>
+        {#if auraPanelOpen}
+          <div
+            class="aura-panel-host"
+            use:auraPanelCosmAction={{
+              getLatestText: () => {
+                const last = [...messages].reverse().find((m) => m.role === "assistant" && m.content);
+                return last?.content ?? "";
+              },
+              hasPendingHitl: () => Boolean(pendingDecision || activeReplyPrompt),
+              hasError: () => Boolean(activeBaroLoop),
+              onClose: () => { auraPanelOpen = false; },
+            }}
+          ></div>
+        {/if}
       </div>
     </div>
 
@@ -6478,9 +6550,8 @@
   }
   .grok-composer__aura {
     position: absolute;
-    inset: -6px;
-    width: calc(100% + 12px);
-    height: calc(100% + 12px);
+    top: -7px;
+    left: -7px;
     pointer-events: none;
     z-index: 2;
   }

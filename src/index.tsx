@@ -65,6 +65,7 @@ import { registerRigRoutes } from "./routes/rig";
 import { registerDeskRoutes } from "./routes/desk";
 import { sanitizeLayerIds } from "./model-layers";
 import { registerCosmicRoutes } from "./routes/cosmic";
+import { registerAuraMoodRoutes } from "./routes/aura-mood";
 import { registerVoiceRoutes } from "./routes/voice";
 import { registerTerminalRoutes } from "./routes/terminal";
 import { registerWorkspaceDirectoryRoutes } from "./routes/workspaces";
@@ -263,6 +264,7 @@ app.use("/capabilities", accessMiddleware());
 // /cosmic — alternate Canvas2D spatial shell (cosmic OS). registerCosmicRoutes installs the
 // same accessMiddleware() on "/cosmic" before its handler, so it is owner-gated exactly like "/".
 registerCosmicRoutes(app);
+registerAuraMoodRoutes(app);
 
 app.get("/api", async (c) => {
   try {
