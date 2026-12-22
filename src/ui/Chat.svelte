@@ -6555,7 +6555,7 @@
     pointer-events: none;
     z-index: 2;
   }
-  .grok-composer > :not(.grok-composer__aura) {
+  .grok-composer > :not(.grok-composer__aura):not(.aura-trigger) {
     position: relative;
     z-index: 1;
   }
