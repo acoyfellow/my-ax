@@ -1997,8 +1997,7 @@ body {
 .reply-prompt-strip__range { flex: 1; min-width: 120px; accent-color: var(--brand); }
 .reply-prompt-strip__slider-val { font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--fg); min-width: 34px; text-align: right; }
 
-
-/* Responsive Cosmic Lock Layer overlay + GenUI Mood-Ring Panel */
+/* Cosmic Lock Layer overlay for HITL / nudger cards */
 .reply-prompt-strip > :not(.lock-aura-overlay),
 .decision-aura-card > :not(.lock-aura-overlay) {
   position: relative;
@@ -2011,95 +2010,3 @@ body {
   pointer-events: none;
   z-index: 2;
 }
-.aura-trigger {
-  position: absolute;
-  top: -11px;
-  right: 18px;
-  z-index: 4;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--s-card, var(--bg-alt));
-  color: var(--fg-mut);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 10px;
-  line-height: 1;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  width: max-content;
-  cursor: pointer;
-  max-width: calc(100% - 28px);
-}
-.aura-trigger:hover { color: var(--fg); border-color: var(--brand); }
-.aura-trigger__dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--aura-c, var(--brand)); }
-.aura-trigger__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 479px) {
-  .aura-trigger { right: 12px; min-height: 26px; padding: 0 9px; }
-}
-.aura-panel-host {
-  position: fixed;
-  z-index: 60;
-  right: 16px;
-  bottom: 92px;
-  width: min(372px, calc(100vw - 24px));
-  max-height: min(72dvh, 560px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-@media (max-width: 639px) {
-  .aura-panel-host {
-    left: 10px;
-    right: 10px;
-    bottom: max(12px, env(safe-area-inset-bottom));
-    width: auto;
-    max-height: 76dvh;
-  }
-}
-.aura-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  border-radius: 16px;
-  background: var(--s-card, var(--bg-alt));
-  border: 1px solid var(--line);
-  color: var(--fg);
-  box-shadow: 0 14px 40px rgb(0 0 0 / 0.34);
-  font-size: 13px;
-}
-.aura-panel__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.aura-panel__title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
-.aura-panel__tag { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--brand); }
-.aura-panel__badge { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; padding: 2px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--brand) 45%, var(--line)); color: var(--fg); text-transform: uppercase; white-space: nowrap; }
-.aura-panel__close { flex: none; width: 32px; height: 32px; border-radius: 999px; border: 0; background: transparent; color: var(--fg-mut); font-size: 20px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
-.aura-panel__close:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
-.aura-panel__seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); }
-.aura-panel__seg-btn { min-height: 34px; border: 0; border-radius: 999px; background: transparent; color: var(--fg-mut); font-size: 12px; font-weight: 600; cursor: pointer; }
-.aura-panel__seg-btn[data-active="1"] { background: var(--brand); color: #fff; }
-.aura-panel__toggles { display: flex; flex-direction: column; gap: 6px; }
-.aura-panel__toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font-size: 13px; cursor: pointer; text-align: left; }
-.aura-panel__pill { width: 32px; height: 18px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 20%, transparent); position: relative; flex: none; }
-.aura-panel__pill::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 999px; background: var(--fg); transition: transform 140ms ease; }
-.aura-panel__pill[data-on="1"] { background: var(--brand); }
-.aura-panel__pill[data-on="1"]::after { background: #fff; transform: translateX(14px); }
-.aura-panel__slider { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--fg-mut); }
-.aura-panel__slider span { display: flex; justify-content: space-between; align-items: center; }
-.aura-panel__slider strong { color: var(--fg); font-variant-numeric: tabular-nums; }
-.aura-panel__slider input { width: 100%; accent-color: var(--brand); min-height: 24px; }
-.aura-panel__tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.aura-panel__tab { min-height: 34px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg-mut); font-size: 12px; font-weight: 500; cursor: pointer; }
-.aura-panel__tab[aria-selected="true"] { border-color: var(--brand); color: var(--fg); background: color-mix(in srgb, var(--brand) 12%, transparent); }
-.aura-panel__grid { display: flex; flex-wrap: wrap; gap: 6px; }
-.aura-panel__mood { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font-size: 12px; cursor: pointer; }
-.aura-panel__mood[data-selected="1"] { border-color: var(--aura-c); background: color-mix(in srgb, var(--aura-c) 18%, transparent); font-weight: 600; }
-.aura-panel__dot { width: 7px; height: 7px; border-radius: 999px; background: var(--aura-c); flex: none; }
-.aura-panel__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--line); }
-.aura-panel__read { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; color: var(--fg-mut); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.aura-panel__sample { min-height: 34px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--brand); background: transparent; color: var(--brand); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.aura-panel__sample:hover:not(:disabled) { background: color-mix(in srgb, var(--brand) 14%, transparent); }
-.aura-panel__sample:disabled { opacity: 0.5; cursor: default; }

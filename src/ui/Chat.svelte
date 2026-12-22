@@ -4,11 +4,6 @@
   import { mountReplyPromptCosm, type ReplyPromptMountOptions } from "./reply-prompt-cosm";
   import { composerAuraAction, deriveComposerAuraMood } from "./composer-lock-aura";
   import { readAuraSettings, subscribeAuraSettings, writeAuraSettings, sampleClefAuraMood, type AuraSettings } from "./aura-settings";
-  import { mountAuraPanelCosm, type AuraPanelMountOptions } from "./aura-panel-cosm";
-  function auraPanelCosmAction(node: HTMLElement, opts: AuraPanelMountOptions) {
-    const destroy = mountAuraPanelCosm(node, opts);
-    return { destroy };
-  }
   function replyPromptCosmAction(node: HTMLElement, opts: ReplyPromptMountOptions) {
     let cleanup = mountReplyPromptCosm(node, opts);
     return {
@@ -1629,7 +1624,6 @@
   });
   let composerAuraTargetEl = $state<HTMLDivElement | null>(null);
   let decisionAuraTargetEl = $state<HTMLAnchorElement | null>(null);
-  let auraPanelOpen = $state(false);
   let auraSettings = $state<AuraSettings>(readAuraSettings());
   onDestroy(subscribeAuraSettings((next) => { auraSettings = next; }));
   let lastClefSampleKey = "";
@@ -1644,24 +1638,6 @@
       hasPendingHitl: Boolean(pendingDecision || activeReplyPrompt),
       hasError: Boolean(activeBaroLoop),
     });
-  });
-  const auraTriggerColor = $derived.by(() => {
-    const m = auraSettings.mode === "pin" ? auraSettings.pinnedMood : (composerAuraMood !== "idle" ? composerAuraMood : (auraSettings.clefEnabled && auraSettings.lastRead ? auraSettings.lastRead.mood : "idle"));
-    if (m === "error") return "#B3261E";
-    if (m === "approval" || m === "thinking" || m === "fireworks") return "#D49A29";
-    if (m === "streaming" || m === "dvd") return "#F6821F";
-    if (m === "tool") return "#555A3A";
-    if (m === "synced") return "#6E7F47";
-    if (m === "voice") return "#E65100";
-    if (m === "sleep") return "#8A847C";
-    return "#C85A17";
-  });
-  const auraTriggerLabel = $derived.by(() => {
-    if (auraSettings.mode === "off") return "aura off";
-    if (auraSettings.mode === "pin") return auraSettings.pinnedMood;
-    if (composerAuraMood !== "idle") return composerAuraMood;
-    if (auraSettings.clefEnabled && auraSettings.lastRead) return auraSettings.lastRead.label;
-    return "aura";
   });
   const composerAuraMood = $derived.by(() => {
     const last = messages[messages.length - 1];
@@ -4220,8 +4196,7 @@
     if (!hasMention && !slash) return { text: raw, files: [] };
     if (slash && slash.trigger === "aura") {
       const arg = (slash.rest ?? "").trim().toLowerCase();
-      if (!arg || arg === "panel" || arg === "open") { auraPanelOpen = true; return null; }
-      if (arg === "auto") { writeAuraSettings({ mode: "auto" }); return null; }
+      if (!arg || arg === "auto") { writeAuraSettings({ mode: "auto" }); return null; }
       if (arg === "off" || arg === "static") { writeAuraSettings({ mode: "off" }); return null; }
       writeAuraSettings({ mode: "pin", pinnedMood: arg as AuraSettings["pinnedMood"] });
       return null;
@@ -6079,15 +6054,6 @@
               aria-hidden="true"
               use:composerAuraAction={{ target: composerAuraTargetEl, mood: composerAuraMood }}
             ></canvas>
-            <button
-              type="button"
-              class="aura-trigger"
-              style={`--aura-c:${auraTriggerColor}`}
-              data-aura-panel-trigger="1"
-              aria-expanded={auraPanelOpen}
-              aria-label="Open Cosmic Lock Layer controls"
-              onclick={() => { auraPanelOpen = !auraPanelOpen; }}
-            ><span class="aura-trigger__dot" aria-hidden="true"></span><span class="aura-trigger__label">{auraTriggerLabel}</span></button>
             <div class="grok-composer__left">
               {#if cameraOn}
                 <button
@@ -6369,20 +6335,6 @@
           </div>
           <p id={composerShortcutId} class="sr-only">{isMobileComposer() ? "Return for new line, tap Send to send" : "Enter to send, Shift + Enter for new line"}</p>
         </form>
-        {#if auraPanelOpen}
-          <div
-            class="aura-panel-host"
-            use:auraPanelCosmAction={{
-              getLatestText: () => {
-                const last = [...messages].reverse().find((m) => m.role === "assistant" && m.content);
-                return last?.content ?? "";
-              },
-              hasPendingHitl: () => Boolean(pendingDecision || activeReplyPrompt),
-              hasError: () => Boolean(activeBaroLoop),
-              onClose: () => { auraPanelOpen = false; },
-            }}
-          ></div>
-        {/if}
       </div>
     </div>
 
@@ -6555,7 +6507,7 @@
     pointer-events: none;
     z-index: 2;
   }
-  .grok-composer > :not(.grok-composer__aura):not(.aura-trigger) {
+  .grok-composer > :not(.grok-composer__aura) {
     position: relative;
     z-index: 1;
   }
