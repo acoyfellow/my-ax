@@ -300,6 +300,19 @@
   const sublayerOpen = $state<Record<string, boolean>>({});
   let liveSublayerOpen = $state(false);
   const thinkingOpen = $state<Record<string, boolean>>({});
+  let traceSafetyCfg = $state<TraceSafetyConfig>(readTraceSafetyConfig());
+  function traceVerdictFor(text: string) {
+    return scoreTraceChunk(text, { engine: traceSafetyCfg.engine }, traceSafetyCfg);
+  }
+  $effect(() => {
+    if (typeof window === "undefined") return;
+    const onTraceSafety = (ev: Event) => {
+      const detail = (ev as CustomEvent<TraceSafetyConfig>).detail;
+      traceSafetyCfg = detail ?? readTraceSafetyConfig();
+    };
+    window.addEventListener(TRACE_SAFETY_EVENT, onTraceSafety);
+    return () => window.removeEventListener(TRACE_SAFETY_EVENT, onTraceSafety);
+  });
   const stepGroupOpen = $state<Record<string, boolean>>({});
   function stepGroupKey(msgId: string, runKey: string): string {
     return `${msgId}:${runKey}`;
