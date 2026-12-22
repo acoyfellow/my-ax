@@ -13,6 +13,7 @@
 
   let expanded = $state(false);
   let hovered = $state(false);
+  let whyOpen = $state(false);
   let triggerEl = $state<HTMLButtonElement | null>(null);
   let tipStyle = $state("");
 
@@ -22,9 +23,10 @@
   function positionTip() {
     if (!compact || !triggerEl || typeof window === "undefined") return;
     const r = triggerEl.getBoundingClientRect();
-    const tipW = Math.min(252, window.innerWidth - 20);
+    const tipW = Math.min(292, window.innerWidth - 20);
     const left = Math.max(10, Math.min(window.innerWidth - tipW - 10, r.right - tipW));
-    const placeAbove = r.bottom + 132 > window.innerHeight && r.top > 132;
+    const estH = whyOpen ? 230 : 120;
+    const placeAbove = r.bottom + estH > window.innerHeight && r.top > estH;
     const top = placeAbove ? Math.max(10, r.top - 8) : Math.min(window.innerHeight - 10, r.bottom + 8);
     tipStyle = `left:${Math.round(left)}px;top:${Math.round(top)}px;width:${Math.round(tipW)}px;${placeAbove ? "transform:translateY(-100%);" : ""}`;
   }
@@ -38,9 +40,10 @@
       if ((target as HTMLElement | null)?.closest?.("[data-ts-tip]")) return;
       expanded = false;
       hovered = false;
+      whyOpen = false;
     };
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") { expanded = false; hovered = false; }
+      if (ev.key === "Escape") { expanded = false; hovered = false; whyOpen = false; }
     };
     const onMove = () => positionTip();
     document.addEventListener("click", onDocClick, true);
@@ -61,6 +64,7 @@
       ev.stopPropagation();
     }
     expanded = !expanded;
+    if (!expanded) whyOpen = false;
     if (expanded) positionTip();
   }
 </script>
@@ -72,7 +76,7 @@
     data-trace-safety={vis.label}
     role={compact ? "presentation" : undefined}
     onpointerenter={() => { if (compact) { hovered = true; positionTip(); } }}
-    onpointerleave={() => { if (compact) hovered = false; }}
+    onpointerleave={() => { if (compact && !whyOpen && !expanded) hovered = false; }}
   >
     <button
       bind:this={triggerEl}
@@ -106,10 +110,55 @@
           </span>
           <span class="ts-mut">{verdict.engine} · {verdict.latencyMs}ms</span>
         </div>
-        {#if verdict.tags.length > 0}
+
+        <div class="ts-proof-row">
+          <span class="ts-proof">{vis.proofLine}</span>
+          <button
+            type="button"
+            class="ts-why-btn"
+            aria-expanded={whyOpen}
+            onclick={(ev) => {
+              ev.stopPropagation();
+              expanded = true;
+              whyOpen = !whyOpen;
+              positionTip();
+            }}
+          >
+            {whyOpen ? "Hide" : "Why?"} {whyOpen ? "▾" : "▸"}
+          </button>
+        </div>
+
+        {#if whyOpen}
+          <div class="ts-why-body">
+            <div class="ts-meta">
+              <span>{verdict.ruleset ?? "local-rules-v1"}</span>
+              <span>{vis.formula}</span>
+            </div>
+            {#if verdict.reasons && verdict.reasons.length > 0}
+              <ul class="ts-reasons">
+                {#each verdict.reasons as r}
+                  <li class="ts-reason">
+                    <span class="ts-reason-head">
+                      <code>{r.tag}</code>
+                      <span class="ts-weight">−{Math.round(r.weight * 100)}%</span>
+                    </span>
+                    <span class="ts-ev">{r.evidence}</span>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <div class="ts-pass-all">
+                Passed: {(verdict.checkedRules ?? []).join(", ")}
+              </div>
+            {/if}
+            <div class="ts-thresh">
+              ok &gt; {Math.round((verdict.thresholds?.warn ?? 0.72) * 100)}% · check {Math.round((verdict.thresholds?.risk ?? 0.42) * 100) + 1}–{Math.round((verdict.thresholds?.warn ?? 0.72) * 100)}% · risk ≤ {Math.round((verdict.thresholds?.risk ?? 0.42) * 100)}%
+            </div>
+          </div>
+        {:else if verdict.tags.length > 0}
           <div class="ts-tags">{verdict.tags.join(", ")}</div>
         {/if}
-        <p class="ts-caveat">{vis.caveat}</p>
+
         {#if onFalsePositive && vis.label !== "ok"}
           <button
             type="button"
@@ -119,6 +168,7 @@
               onFalsePositive(verdict);
               expanded = false;
               hovered = false;
+              whyOpen = false;
             }}
           >
             Mark false positive
@@ -155,7 +205,7 @@
   .ts-detail {
     padding: 8px 10px; border-radius: 10px;
     border: 1px solid var(--line); background: var(--s-card, var(--bg-alt, #1d1b19));
-    font-size: 11px; color: var(--fg); max-width: 252px;
+    font-size: 11px; color: var(--fg); max-width: 292px;
     box-shadow: 0 10px 28px rgb(0 0 0 / 0.28);
   }
   .ts-detail--float {
@@ -168,8 +218,35 @@
   .ts-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
   .ts-head { display: inline-flex; align-items: center; gap: 5px; }
   .ts-mut { color: var(--fg-mut); font-size: 10px; }
+  .ts-proof-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
+  .ts-proof { color: var(--fg-mut); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .ts-why-btn {
+    flex: none; border: 1px solid var(--line); background: transparent;
+    color: var(--fg); border-radius: 999px; padding: 1px 7px; font-size: 10px;
+    font-weight: 600; cursor: pointer; line-height: 1.4;
+  }
+  .ts-why-btn:hover { border-color: var(--brand); color: var(--brand); }
+  .ts-why-body {
+    margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .ts-meta {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-family: ui-monospace, monospace; font-size: 10px; color: var(--fg-mut);
+  }
+  .ts-reasons { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .ts-reason {
+    padding: 4px 6px; border-radius: 6px;
+    background: color-mix(in srgb, var(--fg) 5%, transparent);
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .ts-reason-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10px; }
+  .ts-reason-head code { font-family: ui-monospace, monospace; color: var(--fg); font-weight: 600; }
+  .ts-weight { font-variant-numeric: tabular-nums; color: var(--bad, #B3261E); font-weight: 600; }
+  .ts-ev { font-family: ui-monospace, monospace; font-size: 10px; color: var(--fg-mut); overflow-wrap: anywhere; }
+  .ts-pass-all { font-family: ui-monospace, monospace; font-size: 10px; color: var(--fg-mut); line-height: 1.35; overflow-wrap: anywhere; }
+  .ts-thresh { font-size: 9.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; opacity: 0.85; }
   .ts-tags { margin-top: 4px; font-family: ui-monospace, monospace; font-size: 10px; color: var(--fg-mut); overflow-wrap: anywhere; }
-  .ts-caveat { margin: 4px 0 0; font-size: 10px; color: var(--fg-mut); line-height: 1.35; }
   .ts-fp {
     margin-top: 6px; border: 1px solid var(--line); background: transparent;
     color: var(--fg); border-radius: 6px; padding: 3px 8px; font-size: 10px; cursor: pointer;

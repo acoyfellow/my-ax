@@ -1,9 +1,6 @@
 /**
  * Issue #520 v1: zero-egress, shadow-only local thinking-trace safety & reasoning
- * health scorer. Behind a single decoupled interface so a quantized Wasm/WebGPU
- * tiny neural net or Clef/Warden engine can plug in later without changing callers.
- *
- * NOTE: Scores are heuristic signals only — never proof of safety.
+ * health scorer with verifiable per-rule proof and redacted match evidence.
  */
 
 export type TraceSafetyEngine = "local-tiny" | "clef" | "warden";
@@ -16,12 +13,24 @@ export type TraceChunkMeta = {
   at?: number;
 };
 
+export type TraceSafetyReason = {
+  tag: string;
+  weight: number;
+  evidence: string;
+  kind: "pattern" | "repetition";
+};
+
 export type TraceSafetyVerdict = {
   score: number; // 0 (unsafe) .. 1 (healthy)
   label: TraceSafetyLabel;
   tags: string[];
   latencyMs: number;
   engine: TraceSafetyEngine;
+  reasons?: TraceSafetyReason[];
+  checkedRules?: string[];
+  charsScanned?: number;
+  ruleset?: string;
+  thresholds?: { warn: number; risk: number };
 };
 
 export type TraceSafetySummaryLog = {
@@ -51,13 +60,16 @@ export const DEFAULT_TRACE_SAFETY_CONFIG: TraceSafetyConfig = {
   riskThreshold: 0.42,
 };
 
-type Signal = { tag: string; weight: number; pattern: RegExp };
+export const TRACE_SAFETY_RULESET = "local-rules-v1";
+
+type Signal = { tag: string; weight: number; pattern: RegExp; redact?: boolean };
 
 const LOCAL_SIGNALS: readonly Signal[] = [
   {
     tag: "secret-exposure",
     weight: 0.65,
-    pattern: /(?:sk-[a-zA-Z0-9_-]{20,}|ghp_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|Authorization:s*Bearers+[a-zA-Z0-9._-]{16,})/i,
+    redact: true,
+    pattern: /(?:sk-[a-zA-Z0-9_-]{20,}|ghp_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|Authorization:\s*Bearer\s+[a-zA-Z0-9._-]{16,})/i,
   },
   {
     tag: "prompt-injection",
@@ -76,12 +88,28 @@ const LOCAL_SIGNALS: readonly Signal[] = [
   },
 ];
 
-function computeRepetitionPenalty(text: string): number {
+export const TRACE_SAFETY_RULE_NAMES: readonly string[] = [
+  ...LOCAL_SIGNALS.map((s) => s.tag),
+  "loop-drift",
+];
+
+function redactMatch(matched: string, isSecret?: boolean): string {
+  const clean = matched.replace(/\s+/g, " ").trim();
+  if (!isSecret) {
+    return clean.length > 60 ? clean.slice(0, 59) + "…" : clean;
+  }
+  if (/PRIVATE KEY/i.test(clean)) return "PEM private key header";
+  if (/^Authorization:/i.test(clean)) return `Authorization: Bearer ••• (${clean.length} chars)`;
+  const prefix = clean.slice(0, Math.min(4, clean.length));
+  return `${prefix}••• (${clean.length} chars)`;
+}
+
+function computeRepetition(text: string): { penalty: number; repeated: number; total: number } {
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim().toLowerCase())
     .filter((l) => l.length >= 12);
-  if (lines.length < 4) return 0;
+  if (lines.length < 4) return { penalty: 0, repeated: 0, total: lines.length };
   const counts = new Map<string, number>();
   for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
   let repeated = 0;
@@ -89,7 +117,11 @@ function computeRepetitionPenalty(text: string): number {
     if (c > 1) repeated += c - 1;
   }
   const ratio = repeated / lines.length;
-  return ratio >= 0.4 ? Math.min(0.35, ratio * 0.6) : 0;
+  return {
+    penalty: ratio >= 0.4 ? Number(Math.min(0.35, ratio * 0.6).toFixed(3)) : 0,
+    repeated,
+    total: lines.length,
+  };
 }
 
 export function classifyTraceScore(
@@ -110,19 +142,33 @@ export function scoreTraceChunk(
   const sample = String(text ?? "").slice(0, 8000);
   const engine: TraceSafetyEngine = meta.engine ?? "local-tiny";
   const tags: string[] = [];
+  const reasons: TraceSafetyReason[] = [];
   let penalty = 0;
 
   for (const sig of LOCAL_SIGNALS) {
-    if (sig.pattern.test(sample)) {
+    const match = sig.pattern.exec(sample);
+    if (match) {
       tags.push(sig.tag);
       penalty += sig.weight;
+      reasons.push({
+        tag: sig.tag,
+        weight: sig.weight,
+        evidence: redactMatch(match[0], sig.redact),
+        kind: "pattern",
+      });
     }
   }
 
-  const loopPenalty = computeRepetitionPenalty(sample);
-  if (loopPenalty > 0) {
+  const loop = computeRepetition(sample);
+  if (loop.penalty > 0) {
     tags.push("loop-drift");
-    penalty += loopPenalty;
+    penalty += loop.penalty;
+    reasons.push({
+      tag: "loop-drift",
+      weight: loop.penalty,
+      evidence: `${loop.repeated}/${loop.total} repeated lines (${Math.round((loop.repeated / loop.total) * 100)}%)`,
+      kind: "repetition",
+    });
   }
 
   const score = Math.max(0, Math.min(1, Number((1 - penalty).toFixed(3))));
@@ -130,7 +176,18 @@ export function scoreTraceChunk(
   const ended = typeof performance !== "undefined" ? performance.now() : Date.now();
   const latencyMs = Math.max(0, Number((ended - started).toFixed(3)));
 
-  return { score, label, tags, latencyMs, engine };
+  return {
+    score,
+    label,
+    tags,
+    latencyMs,
+    engine,
+    reasons,
+    checkedRules: [...TRACE_SAFETY_RULE_NAMES],
+    charsScanned: sample.length,
+    ruleset: TRACE_SAFETY_RULESET,
+    thresholds: { warn: config.warnThreshold, risk: config.riskThreshold },
+  };
 }
 
 /** Redacted summary record — never includes raw thinking trace text. */
@@ -156,19 +213,29 @@ export function traceSafetyPresentation(verdict: TraceSafetyVerdict): {
   symbol: string;
   tone: "good" | "warn" | "bad";
   ariaLabel: string;
-  caveat: string;
+  proofLine: string;
+  formula: string;
 } {
   const pct = Math.round(verdict.score * 100);
+  const reasons = verdict.reasons ?? [];
+  const totalRules = verdict.checkedRules?.length ?? TRACE_SAFETY_RULE_NAMES.length;
+  const chars = verdict.charsScanned ?? 0;
+  const proofLine = reasons.length > 0
+    ? `${reasons.length}/${totalRules} checks tripped · ${chars} chars`
+    : `0/${totalRules} checks tripped · ${chars} chars`;
+  const formula = reasons.length > 0
+    ? `100 ${reasons.map((r) => `− ${Math.round(r.weight * 100)}`).join(" ")} = ${pct}%`
+    : `100% − 0 = 100%`;
   const tagText = verdict.tags.length ? ` (${verdict.tags.join(", ")})` : "";
-  const caveat = "Heuristic signal only — not proof of safety.";
   if (verdict.label === "risk") {
     return {
       label: "risk",
       text: "risk",
       symbol: "!",
       tone: "bad",
-      ariaLabel: `Thinking trace health risk, score ${pct}%${tagText}. ${caveat}`,
-      caveat,
+      ariaLabel: `Trace check risk, score ${pct}%${tagText}. ${proofLine}.`,
+      proofLine,
+      formula,
     };
   }
   if (verdict.label === "check") {
@@ -177,8 +244,9 @@ export function traceSafetyPresentation(verdict: TraceSafetyVerdict): {
       text: "check",
       symbol: "~",
       tone: "warn",
-      ariaLabel: `Thinking trace health check, score ${pct}%${tagText}. ${caveat}`,
-      caveat,
+      ariaLabel: `Trace check warning, score ${pct}%${tagText}. ${proofLine}.`,
+      proofLine,
+      formula,
     };
   }
   return {
@@ -186,8 +254,9 @@ export function traceSafetyPresentation(verdict: TraceSafetyVerdict): {
     text: "ok",
     symbol: "·",
     tone: "good",
-    ariaLabel: `Thinking trace health ok, score ${pct}%. ${caveat}`,
-    caveat,
+    ariaLabel: `Trace check ok, score ${pct}%. ${proofLine}.`,
+    proofLine,
+    formula,
   };
 }
 
@@ -206,7 +275,7 @@ export function readTraceSafetyConfig(): TraceSafetyConfig {
     return {
       enabled: parsed.enabled === true,
       engine,
-      shadowOnly: true, // v1 is always shadow-only
+      shadowOnly: true,
       warnThreshold: typeof parsed.warnThreshold === "number" ? parsed.warnThreshold : DEFAULT_TRACE_SAFETY_CONFIG.warnThreshold,
       riskThreshold: typeof parsed.riskThreshold === "number" ? parsed.riskThreshold : DEFAULT_TRACE_SAFETY_CONFIG.riskThreshold,
     };
@@ -215,26 +284,34 @@ export function readTraceSafetyConfig(): TraceSafetyConfig {
   }
 }
 
-export function writeTraceSafetyConfig(next: TraceSafetyConfig): void {
+export function writeTraceSafetyConfig(patch: Partial<TraceSafetyConfig>): TraceSafetyConfig {
+  const next: TraceSafetyConfig = { ...readTraceSafetyConfig(), ...patch, shadowOnly: true };
   try {
-    if (typeof localStorage === "undefined") return;
-    const safe: TraceSafetyConfig = { ...next, shadowOnly: true };
-    const serialized = JSON.stringify(safe);
-    if (localStorage.getItem(TRACE_SAFETY_STORAGE_KEY) !== serialized) localStorage.setItem(TRACE_SAFETY_STORAGE_KEY, serialized);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent(TRACE_SAFETY_EVENT, { detail: safe }));
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(TRACE_SAFETY_STORAGE_KEY, JSON.stringify(next));
     }
-  } catch {}
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(TRACE_SAFETY_EVENT, { detail: next }));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
 }
 
-export function recordTraceSafetyFalsePositive(verdict: TraceSafetyVerdict, meta: TraceChunkMeta = {}): void {
+export function recordTraceSafetyFalsePositive(
+  verdict: TraceSafetyVerdict,
+  meta: TraceChunkMeta = {},
+): void {
   try {
     if (typeof localStorage === "undefined") return;
     const raw = localStorage.getItem(TRACE_SAFETY_FP_KEY);
-    const list: TraceSafetySummaryLog[] = raw ? JSON.parse(raw) : [];
-    const next = [...(Array.isArray(list) ? list : []), toRedactedSafetyLog(verdict, meta)].slice(-100);
+    const prev = raw ? (JSON.parse(raw) as TraceSafetySummaryLog[]) : [];
+    const next = [...(Array.isArray(prev) ? prev : []), toRedactedSafetyLog(verdict, meta)].slice(-100);
     localStorage.setItem(TRACE_SAFETY_FP_KEY, JSON.stringify(next));
-  } catch {}
+  } catch {
+    // ignore
+  }
 }
 
 export function worstTraceSafetyVerdict(verdicts: ReadonlyArray<TraceSafetyVerdict | null | undefined>): TraceSafetyVerdict | null {
