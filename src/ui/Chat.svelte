@@ -6062,7 +6062,7 @@
               aria-hidden="true"
               use:composerAuraAction={{ target: composerAuraTargetEl, mood: composerAuraMood, surface: "composer", sessionId: readTabSession() || null }}
             ></canvas>
-            <div class="grok-composer__left">
+            <div class="grok-composer__left" data-menu-open={plusMenuOpen ? "1" : "0"}>
               {#if cameraOn}
                 <button
                   type="button"
@@ -6079,9 +6079,9 @@
               {:else}
                 <div class="relative flex-none">
                   {#if plusMenuOpen}
-                    <button type="button" class="fixed inset-0 z-10 cursor-default" aria-label="Close menu" onclick={closePlusMenu}></button>
+                    <button type="button" class="fixed inset-0 z-40 cursor-default" aria-label="Close menu" onclick={closePlusMenu}></button>
                     <div
-                      class="absolute bottom-full left-0 z-20 mb-2.5 min-w-[10.5rem] overflow-hidden rounded-xl ring ring-line bg-bg shadow-lg"
+                      class="absolute bottom-full left-0 z-50 mb-2.5 min-w-[10.5rem] overflow-hidden rounded-xl ring ring-line bg-bg shadow-lg"
                       role="menu"
                       aria-label="Add to message"
                     >
@@ -6265,7 +6265,7 @@
               {/if}
             </div>
 
-            <div class="grok-composer__right" bind:this={stopButtonWrapEl}>
+            <div class="grok-composer__right" data-popover-open={stopConfirmOpen ? "1" : "0"} bind:this={stopButtonWrapEl}>
               {#if stopConfirmOpen}
                 <div
                   bind:this={stopPopoverEl}
@@ -6514,11 +6514,14 @@
     top: -7px;
     left: -7px;
     pointer-events: none;
-    z-index: 2;
+    z-index: 0;
   }
   .grok-composer > :not(.grok-composer__aura) {
     position: relative;
-    z-index: 1;
+  }
+  .grok-composer__left[data-menu-open="1"],
+  .grok-composer__right[data-popover-open="1"] {
+    z-index: 40;
   }
   .grok-composer:focus-within {
     border-color: color-mix(in srgb, var(--brand) 52%, var(--line));
