@@ -6060,7 +6060,7 @@
             <canvas
               class="grok-composer__aura"
               aria-hidden="true"
-              use:composerAuraAction={{ target: composerAuraTargetEl, mood: composerAuraMood }}
+              use:composerAuraAction={{ target: composerAuraTargetEl, mood: composerAuraMood, surface: "composer", sessionId: readTabSession() || null }}
             ></canvas>
             <div class="grok-composer__left">
               {#if cameraOn}
@@ -6500,9 +6500,9 @@
     align-items: center;
     column-gap: 8px;
     row-gap: 0;
-    min-height: 56px;
-    padding: 7px 8px;
-    border-radius: 28px;
+    min-height: 48px;
+    padding: 3px 6px;
+    border-radius: 24px;
     border: 1px solid var(--line);
     background: var(--s-card);
     transition:
