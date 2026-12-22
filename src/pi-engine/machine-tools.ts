@@ -1,3 +1,4 @@
+import { scrubSecrets } from "../secret-scrubber";
 import { map, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { awaitWithContext } from "@earendil-works/chord/context";
@@ -29,7 +30,7 @@ function textResult(text: string) {
   return { output: [{ type: "text" as const, text: clipToolOutput(text) }] };
 }
 
-export function machineToolsExtension(runner: () => MachineToolRunner) {
+export function machineToolsExtension(runner: () => MachineToolRunner, scrub: (text: string) => string = (t) => scrubSecrets(t).text) {
   const call = defineTool({
     name: "machinectl_call",
     description: "Discover or directly invoke a tool on the user's connected machine. Use { tool: \"tools/list\" } first to see what is connected. Core tools are shell, screenshot, mouse, keyboard and input_sequence. When published, cmux_* tools list cmux workspaces, tail Pi terminals, and prompt, steer or abort a live Pi session.",
@@ -39,7 +40,7 @@ export function machineToolsExtension(runner: () => MachineToolRunner) {
       machine: machineField(),
     }),
     execute: async (args, api, context) => {
-      const out = await runner().call(args, context.abortSignal);
+      const out = scrub(await runner().call(args, context.abortSignal));
       if (context.abortSignal?.aborted) {
         api.output(`${out}\n`);
         throw new DOMException(out || "Killed by owner (machinectl_call)", "AbortError");
@@ -55,7 +56,7 @@ export function machineToolsExtension(runner: () => MachineToolRunner) {
       machine: machineField(),
     }),
     execute: async (args, api, context) => {
-      const out = await runner().code(args, context.abortSignal);
+      const out = scrub(await runner().code(args, context.abortSignal));
       if (context.abortSignal?.aborted) {
         api.output(`${out}\n`);
         throw new DOMException(out || "Killed by owner (machinectl_code)", "AbortError");

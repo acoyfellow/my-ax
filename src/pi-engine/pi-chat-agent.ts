@@ -1,3 +1,4 @@
+import { collectRuntimeSecrets, scrubSecrets } from "../secret-scrubber";
 import { UserEntry, AssistantEntry, LiveDoc } from '@earendil-works/pi-durable';
 import { contactReply } from '../voice-contact';
 import { ownedPartial } from "../voice-prefix";
@@ -240,12 +241,13 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       const getModels = () => [...cloudflare.getModels().filter((model) => !extraIds.has(model.id)), ...extraCloudflareModels];
       models.setProvider(wrapCloudflareProvider(cloudflare, getModels));
       installGatewayModels(models, this.env, { persistentReasoning: this.persistentReasoning });
-      this.registry.install(chatWorkspaceExtension(() => this.chatWorkspace(), PI_ENGINE_INSTRUCTIONS));
+      const scrub = (t: string) => scrubSecrets(t, collectRuntimeSecrets(this.env)).text;
+      this.registry.install(chatWorkspaceExtension(() => this.chatWorkspace(), PI_ENGINE_INSTRUCTIONS, scrub));
       this.registry.install(siblingWorkspaceExtension(() => createWorkspaceDirectory(this.env, this.identity().email, { openChat: openPiChat, forkChat: forkPiChat, workspace: workspaceFor, publish: (change) => publishWorkspaceChange(this.env, this.identity().email, change) }), () => this.chatId()));
-      this.registry.install(machineToolsExtension(() => this.machineRunner()));
+      this.registry.install(machineToolsExtension(() => this.machineRunner(), scrub));
       this.registry.install(memoryToolsExtension(() => this.conversationMemory()));
       this.registry.install(imageExtension(this.env,()=>this.identity(),bytesToBase64));
-      this.registry.install(sharedToolsExtension({ context: (signal) => this.sharedToolContext(signal), instructions: widgetWording(PUBLIC_SYSTEM) }));
+      this.registry.install(sharedToolsExtension({ context: (signal) => this.sharedToolContext(signal), instructions: widgetWording(PUBLIC_SYSTEM), scrub }));
       this.registry.install(ownerInstructionsExtension(() => this.ownerInstructions()));
       this.registry.install(
         chatPolicyExtension({

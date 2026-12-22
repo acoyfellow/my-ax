@@ -1,3 +1,4 @@
+import { scrubSecrets } from "../secret-scrubber";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "../domain/Session/Session.store";
 import { deleteSessionJobs, type JobStoreDb } from "../domain/Job/Job.store";
 import * as rpc from "../rpc/contract";
@@ -955,6 +956,43 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     const result = { cleared };
     await c.env.DB.prepare("DELETE FROM conversation_entries WHERE session_id = ? AND owner_email = ?").bind(id, identity.email).run().catch(() => undefined);
     return c.json<ApiResponse>({ ok: true, command, result: { id, cleared: result.cleared }, next_actions: [] });
+  });
+
+  // Owner-authenticated retroactive D1 transcript secret scrubber (never echoes secrets).
+  app.post("/api/sessions/:id/redact", async (c) => {
+    const id = c.req.param("id");
+    const identity = c.get("identity");
+    const body = (await c.req.json().catch(() => ({}))) as { literal?: unknown; dryRun?: unknown };
+    const literal = typeof body.literal === "string" && body.literal.trim().length >= 6 ? body.literal.trim() : "";
+    const dryRun = body.dryRun === true;
+    const rows = await c.env.DB.prepare(
+      "SELECT id, content FROM conversation_entries WHERE session_id = ? AND owner_email = ? ORDER BY id ASC",
+    ).bind(id, identity.email).all<{ id: number; content: string }>();
+    const list = rows.results ?? [];
+    let updated = 0;
+    let redactions = 0;
+    const tags = new Set<string>();
+    const extras = literal ? [literal] : [];
+    for (const row of list) {
+      if (typeof row.content !== "string" || !row.content) continue;
+      const res = scrubSecrets(row.content, [], extras);
+      if (res.redactedCount > 0 && res.text !== row.content) {
+        updated += 1;
+        redactions += res.redactedCount;
+        for (const t of res.tags) tags.add(t);
+        if (!dryRun) {
+          await c.env.DB.prepare(
+            "UPDATE conversation_entries SET content = ? WHERE id = ? AND session_id = ? AND owner_email = ?",
+          ).bind(res.text, row.id, id, identity.email).run();
+        }
+      }
+    }
+    return c.json<ApiResponse>({
+      ok: true,
+      command: `POST /api/sessions/${id}/redact`,
+      result: { sessionId: id, scanned: list.length, updated, redactions, tags: [...tags], dryRun },
+      next_actions: [],
+    });
   });
 
   app.delete("/api/sessions/:id", async (c) => {

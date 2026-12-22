@@ -1,3 +1,4 @@
+import { scrubSecrets } from "../secret-scrubber";
 export type IndexableEntry = { id: number; kind: string; model?: readonly unknown[] };
 export type IndexRow = { piEntryId: number; role: "user" | "assistant" | "tool"; tool: string | null; isError: boolean; content: string };
 
@@ -21,14 +22,14 @@ export function indexRowsFor(entries: readonly IndexableEntry[], afterEntryId: n
     for (const raw of entry.model ?? []) {
       const message = raw as ModelMessage;
       if ((entry.kind === "pi.user" || entry.kind === "voice.user") && message.role === "user") {
-        const content = textOf(message.content).trim();
+        const content = scrubSecrets(textOf(message.content)).text.trim();
         if (content) rows.push({ piEntryId: entry.id, role: "user", tool: null, isError: false, content });
       } else if (entry.kind === "pi.assistant" && message.role === "assistant") {
-        const content = textOf(message.content).trim();
+        const content = scrubSecrets(textOf(message.content)).text.trim();
         const calls = toolCallsOf(message.content);
         if (content || calls.length) rows.push({ piEntryId: entry.id, role: "assistant", tool: null, isError: false, content: content || `[called ${calls.join(", ")}]` });
       } else if (entry.kind === "pi.tool-result" && message.role === "toolResult") {
-        rows.push({ piEntryId: entry.id, role: "tool", tool: message.toolName ?? null, isError: Boolean(message.isError), content: textOf(message.content).slice(0, 8000) });
+        rows.push({ piEntryId: entry.id, role: "tool", tool: message.toolName ?? null, isError: Boolean(message.isError), content: scrubSecrets(textOf(message.content)).text.slice(0, 8000) });
       }
     }
   }

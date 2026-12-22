@@ -1,3 +1,4 @@
+import { checkCredentialDumpCommand, scrubSecrets } from "../secret-scrubber";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { awaitWithContext } from "@earendil-works/chord/context";
@@ -27,7 +28,11 @@ function textResult(text: string) {
   return { output: [{ type: "text" as const, text: clipToolOutput(text) }] };
 }
 
-export function chatWorkspaceExtension(workspace: () => Promise<ChatWorkspace>, instructions: string) {
+export function chatWorkspaceExtension(
+  workspace: () => Promise<ChatWorkspace>,
+  instructions: string,
+  scrub: (text: string) => string = (t) => scrubSecrets(t).text,
+) {
   const exec = defineTool({
     name: "exec",
     description: "Run a shell command in this chat's own Linux workspace (home /home/user). Returns stdout, stderr and the exit code.",
@@ -36,13 +41,17 @@ export function chatWorkspaceExtension(workspace: () => Promise<ChatWorkspace>, 
       timeoutMs: opt(num()),
     }),
     execute: async (args, api, context) => {
+      const guard = checkCredentialDumpCommand(args.command);
+      if (guard.blocked) {
+        return textResult(`exit 126\n--- stdout ---\n\n--- stderr ---\n${guard.reason ?? "Blocked by credential guard."} [rule: ${guard.rule}]`);
+      }
       const result = await (await workspace()).exec(args.command, boundedExecTimeout(args.timeoutMs), context.abortSignal);
       if (result.killedByOwner || context.abortSignal?.aborted) {
         const note = result.killMessage ?? "Killed by owner (exec). Underlying process terminated. Do not automatically retry unless the owner asks.";
         api.output(`${note}\n`);
         throw new DOMException(note, "AbortError");
       }
-      return textResult(`exit ${result.exitCode}\n--- stdout ---\n${result.stdout}\n--- stderr ---\n${result.stderr}`);
+      return textResult(scrub(`exit ${result.exitCode}\n--- stdout ---\n${result.stdout}\n--- stderr ---\n${result.stderr}`));
     },
   });
   const read = defineTool({
@@ -50,7 +59,7 @@ export function chatWorkspaceExtension(workspace: () => Promise<ChatWorkspace>, 
     description: "Read a text file from this chat's workspace.",
     parameters: obj({ path: str() }),
     replay: "safe",
-    execute: async (args) => textResult(await (await workspace()).readFile(args.path)),
+    execute: async (args) => textResult(scrub(await (await workspace()).readFile(args.path))),
   });
   const write = defineTool({
     name: "write_file",
