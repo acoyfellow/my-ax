@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { displayCheckInHref } from "./check-in-display-href";
+  import { buildCheckInCosm } from "./check-in-cosm";
 
   type Steer = { label: string; href: string };
   type Bucket = { key: string; label: string; total: number; sampleCount: number; sampleIds?: string[]; steer: Steer | null };
@@ -75,7 +76,7 @@
   });
 </script>
 
-<section class="check-in-card @container/checkin bg-bg px-4 py-4 text-fg" aria-label="Owner Check-in" data-check-in-root>
+<section class="check-in-card @container/checkin bg-bg px-4 py-4 text-fg" aria-label="Owner Check-in" data-check-in-root data-cosm-engine="effect-ui" data-cosm-spec-bytes={checkIn ? buildCheckInCosm({ summary: checkIn.summary, checkedAt: checkIn.checkedAt ?? "", version: shortVersion(checkIn.deployment?.versionId) ?? "", bucketLabel: "open", bucketTotal: primaryBucket(checkIn.buckets)?.total ?? 0, tone: error ? "bad" : (primaryBucket(checkIn.buckets)?.total ?? 0) > 0 ? "warn" : "good" }).length : 0}>
   <div class="flex items-start justify-between gap-3">
     <div class="min-w-0">
       <p class="text-xs font-medium text-fg-mut">Owner status</p>

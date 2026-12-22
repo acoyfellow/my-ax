@@ -1,7 +1,14 @@
 <script lang="ts">
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
   import DecisionWidget from "./DecisionWidget.svelte";
-  import ReplyPromptStrip from "./ReplyPromptStrip.svelte";
+  import { mountReplyPromptCosm, type ReplyPromptMountOptions } from "./reply-prompt-cosm";
+  function replyPromptCosmAction(node: HTMLElement, opts: ReplyPromptMountOptions) {
+    let cleanup = mountReplyPromptCosm(node, opts);
+    return {
+      update(next: ReplyPromptMountOptions) { cleanup(); cleanup = mountReplyPromptCosm(node, next); },
+      destroy() { cleanup(); },
+    };
+  }
   import { activeAppDocument } from "./portal";
   import { postSessionWithRetry, sessionCreateErrorMessage } from "./session-create";
   // Canonical conversation UI and browser runtime: transport recovery,
@@ -5956,28 +5963,31 @@
           </div>
         {/if}
         {#if activeBaroLoop}
-          <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2" data-baro-loop={activeBaroLoop.id}>
-            <ReplyPromptStrip
-              spec={activeBaroLoop.spec}
-              tone="danger"
-              onSend={(val) => {
+          <div
+            class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2"
+            data-baro-loop={activeBaroLoop.id}
+            use:replyPromptCosmAction={{
+              spec: activeBaroLoop.spec,
+              tone: "danger",
+              onSend: (val) => {
                 dismissedBaroId = activeBaroLoop.id;
                 if (val === "__baro_stop__") { requestStopTurn(); return; }
                 void sendPromptChoice(val);
-              }}
-              onModify={() => { dismissedBaroId = activeBaroLoop.id; inputEl?.focus(); }}
-              onDismiss={() => { dismissedBaroId = activeBaroLoop.id; }}
-            />
-          </div>
+              },
+              onModify: () => { dismissedBaroId = activeBaroLoop.id; inputEl?.focus(); },
+              onDismiss: () => { dismissedBaroId = activeBaroLoop.id; },
+            }}
+          ></div>
         {:else if activeReplyPrompt}
-          <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2">
-            <ReplyPromptStrip
-              spec={activeReplyPrompt}
-              onSend={sendPromptChoice}
-              onModify={modifyPromptChoice}
-              onDismiss={() => { dismissedPrompt = replyKey; }}
-            />
-          </div>
+          <div
+            class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2"
+            use:replyPromptCosmAction={{
+              spec: activeReplyPrompt,
+              onSend: sendPromptChoice,
+              onModify: modifyPromptChoice,
+              onDismiss: () => { dismissedPrompt = replyKey; },
+            }}
+          ></div>
         {/if}
         <form
           bind:this={formEl}
