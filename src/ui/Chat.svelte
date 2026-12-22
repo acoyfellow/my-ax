@@ -2,6 +2,7 @@
   import { confirmDialog, promptDialog } from "./alert-store.svelte";
   import DecisionWidget from "./DecisionWidget.svelte";
   import { mountReplyPromptCosm, type ReplyPromptMountOptions } from "./reply-prompt-cosm";
+  import { composerAuraAction, deriveComposerAuraMood } from "./composer-lock-aura";
   function replyPromptCosmAction(node: HTMLElement, opts: ReplyPromptMountOptions) {
     let cleanup = mountReplyPromptCosm(node, opts);
     return {
@@ -1619,6 +1620,20 @@
     if (composerLocked && wsState.status !== "done" && composerText.trim()) return "idle";
     if (composerLocked && wsState.status !== "done") return wsState.status;
     return "idle";
+  });
+  let composerAuraTargetEl = $state<HTMLDivElement | null>(null);
+  const composerAuraMood = $derived.by(() => {
+    const last = messages[messages.length - 1];
+    const isStreaming = Boolean(last && last.role === "assistant" && (last.streaming || last.id === "pi-partial"));
+    return deriveComposerAuraMood({
+      hasBaroLoop: Boolean(activeBaroLoop),
+      hasError: sendStatus === "error" || wsState.conn === "offline",
+      hasApproval: Boolean(pendingDecision || activeReplyPrompt),
+      voiceLive: Boolean(voiceBarLive),
+      toolActive: Boolean(wsState.status === "tool" || wsState.status === "running"),
+      streaming: isStreaming,
+      busy: Boolean(composerLocked || piBusy),
+    });
   });
   let composerWrapped = $state(false);
   let composerSingleLineWidthPx = $state<number | null>(null);
@@ -6003,11 +6018,18 @@
             onchange={onImageInputChange}
           />
           <div
+            bind:this={composerAuraTargetEl}
             class="grok-composer"
             data-composer-state={composerVisualState}
+            data-lock-aura-mood={composerAuraMood}
             data-voice-live={voiceBarLive ? "1" : "0"}
             data-voice-tone={voiceBarLive ? voiceBarPresentation.tone : undefined}
           >
+            <canvas
+              class="grok-composer__aura"
+              aria-hidden="true"
+              use:composerAuraAction={{ target: composerAuraTargetEl, mood: composerAuraMood }}
+            ></canvas>
             <div class="grok-composer__left">
               {#if cameraOn}
                 <button
@@ -6438,6 +6460,7 @@
     .ctx-chat-note, .ctx-chat-banner { padding: 7px 9px; font-size: 12px; }
   }
   .grok-composer {
+    position: relative;
     display: grid;
     grid-template-columns: 40px minmax(0, 1fr) auto;
     grid-template-areas: "left input right";
@@ -6453,9 +6476,20 @@
       border-radius 180ms cubic-bezier(0.22, 1, 0.36, 1),
       padding 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
+  .grok-composer__aura {
+    position: absolute;
+    inset: -6px;
+    width: calc(100% + 12px);
+    height: calc(100% + 12px);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .grok-composer > :not(.grok-composer__aura) {
+    position: relative;
+    z-index: 1;
+  }
   .grok-composer:focus-within {
-    border-color: color-mix(in srgb, var(--brand) 65%, var(--line));
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent);
+    border-color: color-mix(in srgb, var(--brand) 52%, var(--line));
   }
   .grok-composer[data-voice-live="1"] {
     grid-template-columns: auto minmax(0, 1fr) auto;

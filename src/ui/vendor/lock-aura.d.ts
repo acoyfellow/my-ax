@@ -1,0 +1,54 @@
+export type LockAuraMood =
+  | "idle"
+  | "thinking"
+  | "streaming"
+  | "tool"
+  | "voice"
+  | "approval"
+  | "error"
+  | "synced"
+  | "dvd"
+  | "sleep"
+  | "fireworks"
+  | "warp"
+  | "coffee";
+
+export interface LockAuraState {
+  mood?: LockAuraMood;
+  intensity?: number;
+  accent?: string;
+  theme?: "dark" | "light";
+  reducedMotion?: boolean;
+  radius?: number;
+  bleed?: number;
+}
+
+export interface LockAuraHandle {
+  setState(next: Partial<LockAuraState>): void;
+  getState(): Required<Pick<LockAuraState, "mood" | "intensity" | "theme" | "reducedMotion" | "bleed">> & {
+    accent?: string;
+    radius?: number;
+    cornerHits: number;
+  };
+  destroy(): void;
+}
+
+export const LOCK_AURA_MOODS: readonly LockAuraMood[];
+export const LOCK_AURA_PALETTE: Record<string, string>;
+export function normalizeLockAuraState(input?: LockAuraState): Required<Pick<LockAuraState, "mood" | "intensity" | "theme" | "reducedMotion" | "bleed">> & {
+  accent?: string;
+  radius?: number;
+};
+export function perimSample(
+  u: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): { x: number; y: number; nx: number; ny: number };
+export function mountLockAura(
+  canvas: HTMLCanvasElement,
+  initialState?: LockAuraState,
+  opts?: { target?: Element | null; onCornerHit?: (hits: number) => void },
+): LockAuraHandle;
