@@ -1,3 +1,4 @@
+import { cloneSporeStateAtTurn } from "../spore/cell";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "../domain/Session/Session.store";
 import type { Hono } from "hono";
 import { readTransfer, TRANSFER_MAX_BYTES, type ChatTransfer, type TransferEntry } from "./chat-transfer";
@@ -73,8 +74,14 @@ export async function forkPiChat(env: AppEnv["Bindings"], email: string, sourceI
       await target.bind({ email: owner }, forkId);
       return target.seedFromFork(entries);
     });
-    await copyWorkspaceDisk(env, { email: owner } as AccessIdentity, { kind: "chat", chatId: sourceId }, { kind: "chat", chatId: forkId }).catch((error: unknown) => console.error("pi_fork_disk_copy_failed", { err: String(error) }));
-    return { sessionId: forkId, name, messageCount };
+    const [spore] = await Promise.all([
+      cloneSporeStateAtTurn(env.DB, owner, sourceId, forkId, entryId).catch((error: unknown) => {
+        console.error("pi_fork_spore_clone_failed", { err: String(error) });
+        return null;
+      }),
+      copyWorkspaceDisk(env, { email: owner } as AccessIdentity, { kind: "chat", chatId: sourceId }, { kind: "chat", chatId: forkId }).catch((error: unknown) => console.error("pi_fork_disk_copy_failed", { err: String(error) })),
+    ]);
+    return { sessionId: forkId, name, messageCount, ...(spore ? { spore } : {}) };
   } catch (error) {
     await sessionWrite(env.DB as unknown as SessionStoreDb, SESSION_SQL.S02_DELETE, [forkId, owner]).catch(() => undefined);
     throw error;

@@ -22,6 +22,7 @@ import {
 import { parseReplyPrompt, replyPromptInput, type ReplyPromptSpec } from "../reply-prompt";
 import { runReplyPromptCoi } from "../reply-prompt-coi";
 import { detectBaroLoop, extractBaroToolSamples } from "../baro-loop";
+import { createSporeCheckpoint, loadSporeFileMap } from "../spore/cell";
 import { exchangeInput, intentDraft } from "../reply-intent";
 import { CLEF_MODEL, runClefModel } from "../clef-model";
 import { agentModel, inboxLength, isCompacting, liveDoc, viewEvents, type ViewEvent, type WatchedView } from "./view-events";
@@ -343,6 +344,16 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   private inFlightPredictionKey = "";
   private inFlightPromptKey = "";
   private lastBaroLoopId = "";
+  private async checkpointSporeTurn(view: WatchedView) {
+    const session = this.state?.chatId;
+    const owner = this.identity().email?.toLowerCase();
+    const anchor = latestEntryAnchor(view.entries);
+    if (!session || !owner || anchor === null) return;
+    const files = await loadSporeFileMap(this.env.DB, owner, session);
+    const row = await this.env.DB.prepare("SELECT canvas_json FROM sessions WHERE id = ? AND owner_email = ?").bind(session, owner).first<{ canvas_json: string | null }>();
+    if (!Object.keys(files).length && !row?.canvas_json) return;
+    await createSporeCheckpoint(this.env.DB, owner, session, `turn:${anchor}`);
+  }
   private speculativeRunKey = "";
   private speculativeReply: { runKey: string; text: string; sourceChars: number; model: string; style: string } | null = null;
 
@@ -574,6 +585,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
             if (sid) this.broadcast(JSON.stringify({ type: "pi_baro_loop", session: sid, alert: null }));
           }
           this.ctx.waitUntil(this.offerReply(next).catch(() => undefined));
+          this.ctx.waitUntil(this.checkpointSporeTurn(next).catch(() => undefined));
           this.ctx.waitUntil(this.generateReplyPrompt(next).catch(() => undefined));
         }
         if (compactionFinished(events)) this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("compaction")));

@@ -884,6 +884,21 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     }
   });
 
+  app.get("/api/sessions/:id/diff", async (c) => {
+    const leftId = c.req.param("id");
+    const rightId = (c.req.query("other") ?? "").trim();
+    const identity = c.get("identity");
+    if (!rightId) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "other session id query param is required" }, next_actions: [] }, 400);
+    const [left, right] = await Promise.all([
+      c.env.DB.prepare("SELECT id, name FROM sessions WHERE id = ? AND owner_email = ?").bind(leftId, identity.email).first<{ id: string; name: string }>(),
+      c.env.DB.prepare("SELECT id, name FROM sessions WHERE id = ? AND owner_email = ?").bind(rightId, identity.email).first<{ id: string; name: string }>(),
+    ]);
+    if (!left || !right) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "one or both sessions not found" }, next_actions: [] }, 404);
+    const { diffSporeSessions } = await import("../spore/cell");
+    const diff = await diffSporeSessions(c.env.DB, identity.email, leftId, rightId);
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { left, right, diff }, next_actions: [] });
+  });
+
   app.post("/api/sessions/:id/fork", async (c) => {
     const sourceId = c.req.param("id");
     const identity = c.get("identity");

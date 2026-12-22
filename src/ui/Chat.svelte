@@ -4086,6 +4086,23 @@
     MENTION_PATTERN.lastIndex = 0;
     const slash = parseSlashInput(raw);
     if (!hasMention && !slash) return { text: raw, files: [] };
+    if (slash && (slash.trigger === "rewind" || slash.trigger === "undo")) {
+      const target = [...messages].reverse().find((m) => !m.pending && !m.streaming);
+      if (!target) { pushError("Nothing to rewind yet."); return null; }
+      void forkFromMessage(target);
+      return null;
+    }
+    if (slash && slash.trigger === "diff") {
+      const otherId = (slash.rest ?? "").trim();
+      const sessionId = readTabSession();
+      if (!sessionId || !otherId) { pushError("Usage: /diff <other-session-id>"); return null; }
+      const res = await composerFetchJson(`/api/sessions/${encodeURIComponent(sessionId)}/diff?other=${encodeURIComponent(otherId)}`).catch(() => null);
+      if (!res?.ok || !res.result?.diff) { pushError(res?.error?.message || "Diff failed"); return null; }
+      const d = res.result.diff as { added: string[]; removed: string[]; modified: Array<{ path: string; deltaLines: number }>; unchanged: number };
+      const summary = `Branch diff vs ${res.result.right?.name ?? otherId}: +${d.added.length} added, -${d.removed.length} removed, ~${d.modified.length} modified, ${d.unchanged} unchanged`;
+      window.dispatchEvent(new CustomEvent("my-ax:toast", { detail: { text: summary, kind: "info" } }));
+      return null;
+    }
     const body = await composerFetchJson("/api/commands/expand", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: raw, sessionId: readTabSession() || null }) }).catch(() => null);
     if (!body?.ok) return { text: raw, files: [] };
     const result = body.result as { text: string; files: string[]; skill: { name: string } | null; unresolved: unknown[] };
@@ -5507,7 +5524,7 @@
                     </button>
                   {/if}
                   {#if sessionState.engine === "pi"}
-                    <button type="button" onclick={() => forkFromMessage(m)} disabled={forkingMessageId !== null} class="inline-flex h-6 w-6 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg disabled:cursor-wait disabled:opacity-70" aria-label={forkingMessageId === m.id ? "Forking conversation" : "Branch off: fork conversation from this message"} title={forkingMessageId === m.id ? "Forking…" : "Branch off from here"} aria-busy={forkingMessageId === m.id}>
+                    <button type="button" onclick={() => forkFromMessage(m)} disabled={forkingMessageId !== null} class="inline-flex h-6 w-6 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg disabled:cursor-wait disabled:opacity-70" aria-label={forkingMessageId === m.id ? "Forking conversation" : "Branch off: fork conversation from this message"} title={forkingMessageId === m.id ? "Rewinding…" : "Rewind / branch from here (chat + files)"} aria-busy={forkingMessageId === m.id}>
                       {#if forkingMessageId === m.id}
                         <svg class="animate-spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>
                       {:else}

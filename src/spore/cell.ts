@@ -514,3 +514,118 @@ export async function rewindSporeCheckpoint(
     ifcMask: Number(row.ifc_mask ?? 0),
   };
 }
+
+export type SporeBranchDiff = {
+  added: string[];
+  removed: string[];
+  modified: Array<{ path: string; leftLines: number; rightLines: number; deltaLines: number }>;
+  unchanged: number;
+};
+
+export function diffSporeFileMaps(
+  left: Readonly<Record<string, string>>,
+  right: Readonly<Record<string, string>>,
+): SporeBranchDiff {
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  const added: string[] = [];
+  const removed: string[] = [];
+  const modified: SporeBranchDiff["modified"] = [];
+  let unchanged = 0;
+  for (const key of [...keys].sort()) {
+    const l = left[key];
+    const r = right[key];
+    if (l === undefined && r !== undefined) {
+      added.push(key);
+    } else if (l !== undefined && r === undefined) {
+      removed.push(key);
+    } else if (l !== r) {
+      const leftLines = l ? l.split("\n").length : 0;
+      const rightLines = r ? r.split("\n").length : 0;
+      modified.push({ path: key, leftLines, rightLines, deltaLines: rightLines - leftLines });
+    } else {
+      unchanged += 1;
+    }
+  }
+  return { added, removed, modified, unchanged };
+}
+
+export async function diffSporeSessions(
+  db: Env["DB"],
+  ownerEmail: string,
+  leftSessionId: string,
+  rightSessionId: string,
+): Promise<SporeBranchDiff> {
+  const email = ownerEmail.toLowerCase();
+  const [left, right] = await Promise.all([
+    loadSporeFileMap(db, email, leftSessionId),
+    loadSporeFileMap(db, email, rightSessionId),
+  ]);
+  return diffSporeFileMaps(left, right);
+}
+
+export async function cloneSporeStateAtTurn(
+  db: Env["DB"],
+  ownerEmail: string,
+  sourceSessionId: string,
+  targetSessionId: string,
+  entryId: number,
+): Promise<{ mode: "checkpoint" | "live" | "empty"; checkpointId: string | null; restoredFiles: number }> {
+  const email = ownerEmail.toLowerCase();
+  const label = `turn:${entryId}`;
+  const cp = await db
+    .prepare(
+      `SELECT id, files_json, canvas_json, ifc_mask
+       FROM session_spore_checkpoints
+       WHERE owner_email = ? AND session_id = ? AND label = ?
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .bind(email, sourceSessionId, label)
+    .first<{ id: string; files_json: string; canvas_json: string | null; ifc_mask: number }>();
+
+  let files: Record<string, string> = {};
+  let canvasJson: string | null = null;
+  let ifcMask = 0;
+  let mode: "checkpoint" | "live" | "empty" = "empty";
+  let checkpointId: string | null = null;
+
+  if (cp) {
+    mode = "checkpoint";
+    checkpointId = cp.id;
+    canvasJson = cp.canvas_json;
+    ifcMask = Number(cp.ifc_mask ?? 0);
+    try {
+      const parsed = JSON.parse(cp.files_json) as Record<string, unknown>;
+      if (parsed && typeof parsed === "object") {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === "string") files[k] = v;
+        }
+      }
+    } catch {}
+  } else {
+    files = await loadSporeFileMap(db, email, sourceSessionId);
+    const sRow = await db
+      .prepare("SELECT canvas_json FROM sessions WHERE id = ? AND owner_email = ?")
+      .bind(sourceSessionId, email)
+      .first<{ canvas_json: string | null }>();
+    canvasJson = sRow?.canvas_json ?? null;
+    if (Object.keys(files).length > 0 || canvasJson) mode = "live";
+  }
+
+  if (mode === "empty") return { mode, checkpointId: null, restoredFiles: 0 };
+
+  const restoredFiles = await replaceSporeFileMap(db, email, targetSessionId, files);
+  if (canvasJson !== null) {
+    await db
+      .prepare("UPDATE sessions SET canvas_json = ? WHERE id = ? AND owner_email = ?")
+      .bind(canvasJson, targetSessionId, email)
+      .run();
+  }
+  await appendSporeReceipt(db, email, targetSessionId, {
+    action: "checkpoint.rewind",
+    target: checkpointId ?? `fork:${sourceSessionId}:${entryId}`,
+    overrideMask: ifcMask,
+    outcome: "ok",
+    detail: `cloned ${mode} state from ${sourceSessionId}@${entryId} (${restoredFiles} files)`,
+  });
+  return { mode, checkpointId, restoredFiles };
+}
