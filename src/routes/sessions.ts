@@ -981,9 +981,19 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
         redactions += res.redactedCount;
         for (const t of res.tags) tags.add(t);
         if (!dryRun) {
-          await c.env.DB.prepare(
-            "UPDATE conversation_entries SET content = ? WHERE id = ? AND session_id = ? AND owner_email = ?",
-          ).bind(res.text, row.id, id, identity.email).run();
+          // conversation_entries has AFTER INSERT/DELETE triggers only (no AFTER UPDATE),
+          // so explicitly remove the old FTS5 entry and re-insert the scrubbed content.
+          await c.env.DB.batch([
+            c.env.DB.prepare(
+              "INSERT INTO conversation_entries_fts(conversation_entries_fts, rowid, content) VALUES ('delete', ?, ?)",
+            ).bind(row.id, row.content),
+            c.env.DB.prepare(
+              "UPDATE conversation_entries SET content = ? WHERE id = ? AND session_id = ? AND owner_email = ?",
+            ).bind(res.text, row.id, id, identity.email),
+            c.env.DB.prepare(
+              "INSERT INTO conversation_entries_fts(rowid, content) VALUES (?, ?)",
+            ).bind(row.id, res.text),
+          ]);
         }
       }
     }
