@@ -3,8 +3,8 @@ import type { ToolContext, ToolDef } from "./types";
 
 const VIDEO_PATH_MAX = 1024;
 const VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov)$/i;
-// 1.5 MiB raw -> ~2 MiB base64 per chunk, well below RPC JSON limits and 60s timeouts.
-export const VIDEO_READ_CHUNK_BYTES = 1_572_864;
+// 384 KiB raw -> 512 KiB base64 per chunk, leaving 2x headroom under machinectl's 1 MiB stdout cap.
+export const VIDEO_READ_CHUNK_BYTES = 393_216;
 
 export type AttachVideoSource = "workspace" | "machine";
 
@@ -97,15 +97,16 @@ export async function readVideoBytesChunked(
   let offset = 0;
   let chunkIndex = 0;
   while (offset < totalSize) {
-    const cmd = `dd if=${quoted} bs=${chunkBytes} skip=${chunkIndex} count=1 status=none | base64`;
+    const expectedLen = Math.min(chunkBytes, totalSize - offset);
+    const cmd = `dd if=${quoted} bs=${chunkBytes} skip=${chunkIndex} count=1 status=none | base64 | tr -d '\n'`;
     const res = await exec(cmd);
     if (res.exitCode !== 0) {
       throw new Error(`Failed reading video chunk ${chunkIndex} of ${path}`);
     }
     const chunk = decodeBase64(res.stdout);
     if (chunk.length === 0) break;
-    if (offset + chunk.length > totalSize) {
-      throw new Error(`Video file changed while reading: ${path}`);
+    if (chunk.length !== expectedLen) {
+      throw new Error(`Video chunk ${chunkIndex} truncated: expected ${expectedLen} bytes, got ${chunk.length}`);
     }
     out.set(chunk, offset);
     offset += chunk.length;

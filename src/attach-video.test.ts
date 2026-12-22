@@ -61,3 +61,15 @@ test("readVideoBytesChunked reassembles multiple chunks cleanly", async () => {
   assert.equal(seen.length, 4); // wc + 3 chunks
   assert.match(seen[0], /'\/tmp\/my clip\.mp4'/);
 });
+
+test("readVideoBytesChunked fails fast when a chunk is truncated by stdout cap", async () => {
+  const exec = async (cmd: string) => {
+    if (cmd.startsWith("wc -c")) return { exitCode: 0, stdout: "10\n" };
+    // Simulate stdout cap returning only 2 bytes for a 4-byte chunk
+    return { exitCode: 0, stdout: btoa(String.fromCharCode(1, 2)) };
+  };
+  await assert.rejects(
+    () => readVideoBytesChunked(exec, "/tmp/big.mp4", { chunkBytes: 4, maxBytes: 100 }),
+    /Video chunk 0 truncated: expected 4 bytes, got 2/,
+  );
+});
