@@ -84,7 +84,7 @@
   import { stepFlip } from "./step-motion";
   import { isTransientClientError } from "../transient-client-errors";
   import TraceSafetyDot from "./TraceSafetyDot.svelte";
-  import { TRACE_SAFETY_EVENT, readTraceSafetyConfig, recordTraceSafetyFalsePositive, scoreTraceChunk, type TraceSafetyConfig } from "../trace-safety";
+  import { TRACE_SAFETY_EVENT, readTraceSafetyConfig, recordTraceSafetyFalsePositive, scoreTraceChunk, worstTraceSafetyVerdict, type TraceSafetyConfig, type TraceSafetyVerdict } from "../trace-safety";
   import { createPendingSendQueue, RECONNECTING_SEND_ERROR } from "./pending-send";
   import { accessReauthenticationHref, responseRequiresAuthentication } from "./auth-recovery";
   import { handlePageCall, installPageDiagnosticsListener, recordPageDiagnosticError, setArtifactBridge, type PageCallFrame } from "./page-registry";
@@ -311,7 +311,11 @@
   const thinkingOpen = $state<Record<string, boolean>>({});
   let traceSafetyCfg = $state<TraceSafetyConfig>(readTraceSafetyConfig());
   function traceVerdictFor(text: string) {
-    return scoreTraceChunk(text, { engine: traceSafetyCfg.engine }, traceSafetyCfg);
+    return traceSafetyCfg.enabled ? scoreTraceChunk(text, { engine: traceSafetyCfg.engine }, traceSafetyCfg) : null;
+  }
+  function traceVerdictForBlocks(blocks: ReadonlyArray<StepGroupBlock>): TraceSafetyVerdict | null {
+    if (!traceSafetyCfg.enabled) return null;
+    return worstTraceSafetyVerdict(blocks.map((b) => (b.kind === "thinking" ? traceVerdictFor(b.text) : null)));
   }
   $effect(() => {
     if (typeof window === "undefined") return;
@@ -5654,8 +5658,8 @@
               </header>
               {#if m.role === "assistant" && m.reasoning && !m.parts.some((part) => part.kind === "thinking") && !(layerBeatsByMsg[m.id]?.length || (m.streaming && liveLayerBeats.length > 0))}
                 <details class="step-row" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => setThinkingOpen(m.id, "reasoning", next), onOpen: () => void loadFullMessageEntries(m.id) }}>
-                  {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
-                  <div class="step-row__body">{#if traceSafetyCfg.enabled}<TraceSafetyDot verdict={traceVerdictFor(m.reasoning)} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}<pre class="step-row__text">{m.reasoning}</pre></div>
+                  {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "", traceVerdictFor(m.reasoning), m.id)}
+                  <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
                 </details>
               {/if}
               <!-- Body: user messages render their content directly;
@@ -5732,8 +5736,8 @@
                   {#if m.reasoning && !m.parts.some((part) => part.kind === "thinking")}
                     <div class="step-group" data-steps="1">
                       <details class="step-row" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => setThinkingOpen(m.id, "reasoning", next), onOpen: () => void loadFullMessageEntries(m.id) }}>
-                        {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
-                        <div class="step-row__body">{#if traceSafetyCfg.enabled}<TraceSafetyDot verdict={traceVerdictFor(m.reasoning)} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}<pre class="step-row__text">{m.reasoning}</pre></div>
+                        {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "", traceVerdictFor(m.reasoning), m.id)}
+                        <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
                       </details>
                     </div>
                   {/if}
@@ -5761,14 +5765,14 @@
                           onOpen: () => void loadFullMessageEntries(m.id),
                         }}
                       >
-                        {@render stepRow("tool", groupSummary.state, groupSummary.label, groupSummary.summary, groupSummary.elapsed)}
+                        {@render stepRow("tool", groupSummary.state, groupSummary.label, groupSummary.summary, groupSummary.elapsed, traceVerdictForBlocks(run.blocks as StepGroupBlock[]), m.id)}
                         <div class="step-group__items">
                           {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
                           {@const blockIdx = run.start + offset}
                           {#if block.kind === "thinking"}
                             <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => setThinkingOpen(m.id, blockIdx, next), onOpen: () => void loadFullMessageEntries(m.id) }}>
-                              {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
-                              <div class="step-row__body">{#if traceSafetyCfg.enabled}<TraceSafetyDot verdict={traceVerdictFor(block.text)} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}<pre class="step-row__text">{block.text}</pre></div>
+                              {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "", traceVerdictFor(block.text), m.id)}
+                              <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
                             </details>
                           {:else if block.kind === "tools"}
                             <div class="msg-tools" data-count={block.tools.length}>
@@ -5801,8 +5805,8 @@
                       {@const blockIdx = run.start + offset}
                       {#if block.kind === "thinking"}
                         <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => setThinkingOpen(m.id, blockIdx, next), onOpen: () => void loadFullMessageEntries(m.id) }}>
-                          {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
-                          <div class="step-row__body">{#if traceSafetyCfg.enabled}<TraceSafetyDot verdict={traceVerdictFor(block.text)} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}<pre class="step-row__text">{block.text}</pre></div>
+                          {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "", traceVerdictFor(block.text), m.id)}
+                          <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
                         </details>
                       {/if}
                       {/each}
@@ -6392,7 +6396,7 @@
   {/if}
 {/snippet}
 
-{#snippet stepRow(step: "thinking" | "tool", state: ToolRowState, label: string, summary: string, elapsed: string)}
+{#snippet stepRow(step: "thinking" | "tool", state: ToolRowState, label: string, summary: string, elapsed: string, safety?: TraceSafetyVerdict | null, turnId?: string)}
   <summary class="step-row__summary">
     <span class="step-row__status" data-status={state} role="img" aria-label={step === "thinking" ? "Thinking" : TOOL_ROW_STATUS_LABEL[state]} title={step === "thinking" ? "Thinking" : TOOL_ROW_STATUS_LABEL[state]}>
       {#if step === "thinking"}
@@ -6408,6 +6412,7 @@
     <span class="step-row__name tool-call__name">{label}</span>
     <span class="step-row__summary-text">{summary}</span>
     <span class="step-row__elapsed" aria-label="elapsed">{elapsed}</span>
+    {#if safety}<TraceSafetyDot verdict={safety} compact={true} onFalsePositive={turnId ? (v) => recordTraceSafetyFalsePositive(v, { turnId }) : undefined} />{/if}
     <svg class="step-row__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
   </summary>
 {/snippet}

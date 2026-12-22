@@ -51,3 +51,12 @@ test("redacted safety log excludes raw trace text and presentation includes non-
   assert.equal(vis.symbol, "!");
   assert.match(vis.caveat, /not proof of safety/i);
 });
+
+test("worstTraceSafetyVerdict picks risk > check > ok and highest score on ties", async () => {
+  const { worstTraceSafetyVerdict } = await import("./trace-safety");
+  const mk = (label: "ok" | "check" | "risk", score: number) => ({ label, score, tags: [], engine: "local-tiny" as const, latencyMs: 1 });
+  assert.equal(worstTraceSafetyVerdict([]), null);
+  assert.equal(worstTraceSafetyVerdict([null, mk("ok", 0.2), mk("check", 0.5)])?.label, "check");
+  assert.equal(worstTraceSafetyVerdict([mk("ok", 0.9), mk("check", 0.8), mk("risk", 0.72)])?.label, "risk");
+  assert.equal(worstTraceSafetyVerdict([mk("check", 0.5), mk("check", 0.8)])?.score, 0.8);
+});

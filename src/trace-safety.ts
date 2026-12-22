@@ -236,3 +236,16 @@ export function recordTraceSafetyFalsePositive(verdict: TraceSafetyVerdict, meta
     localStorage.setItem(TRACE_SAFETY_FP_KEY, JSON.stringify(next));
   } catch {}
 }
+
+export function worstTraceSafetyVerdict(verdicts: ReadonlyArray<TraceSafetyVerdict | null | undefined>): TraceSafetyVerdict | null {
+  const rank: Record<TraceSafetyLabel, number> = { ok: 0, check: 1, risk: 2 };
+  let best: TraceSafetyVerdict | null = null;
+  for (const v of verdicts) {
+    if (!v) continue;
+    if (!best) { best = v; continue; }
+    if (rank[v.label] > rank[best.label] || (rank[v.label] === rank[best.label] && v.score > best.score)) {
+      best = v;
+    }
+  }
+  return best;
+}
