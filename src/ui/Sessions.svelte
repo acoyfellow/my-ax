@@ -637,14 +637,34 @@
     };
   }
 
-  function prefetchRow(row: SessionRow) {
+  let hoverPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
+  function cancelHoverPrefetch() {
+    if (hoverPrefetchTimer) {
+      clearTimeout(hoverPrefetchTimer);
+      hoverPrefetchTimer = null;
+    }
+  }
+
+  function prefetchRow(row: SessionRow, force = true) {
     if (!row?.id || row.id === currentId || row.engine !== "pi") return;
-    window.dispatchEvent(new CustomEvent("my-ax:prefetch-session", { detail: { id: row.id, engine: row.engine } }));
+    window.dispatchEvent(new CustomEvent("my-ax:prefetch-session", { detail: { id: row.id, engine: row.engine, force } }));
   }
 
   function onRowPointerPrefetch(event: Event, row: SessionRow) {
     if (shouldIgnoreRowSwitchTarget(event.target)) return;
-    prefetchRow(row);
+    cancelHoverPrefetch();
+    prefetchRow(row, true);
+  }
+
+  function onRowHoverPrefetch(event: PointerEvent, row: SessionRow) {
+    if (event.pointerType === "touch") return;
+    if (shouldIgnoreRowSwitchTarget(event.target)) return;
+    if (!row?.id || row.id === currentId || row.engine !== "pi") return;
+    cancelHoverPrefetch();
+    hoverPrefetchTimer = setTimeout(() => {
+      hoverPrefetchTimer = null;
+      prefetchRow(row, true);
+    }, 60);
   }
 
   function onRowClick(event: MouseEvent, row: SessionRow) {
@@ -1329,6 +1349,9 @@
           data-drag-over={pinnedGroup && dragOverId === row.id ? "1" : "0"}
           data-dragging={pinnedGroup && dragId === row.id ? "1" : "0"}
           draggable={pinnedGroup && tileResize.phase !== "dragging" ? true : undefined}
+          onpointerenter={(e) => onRowHoverPrefetch(e, row)}
+          onpointerleave={cancelHoverPrefetch}
+          onfocusin={(e) => onRowPointerPrefetch(e, row)}
           onpointerdown={(e) => onRowPointerPrefetch(e, row)}
           ontouchstart={(e) => onRowPointerPrefetch(e, row)}
           onclick={(e) => onRowClick(e, row)}

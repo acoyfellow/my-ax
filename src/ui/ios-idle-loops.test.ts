@@ -53,3 +53,15 @@ test("the viewport debug probe only runs while debug is on", () => {
   assert.match(app, /if \(!on\) return;\n\s*measure\(\);\n\s*id = setInterval\(measure, 500\);/);
   assert.match(app, /sync\(startOn\);/);
 });
+
+test("hovering a session row preloads and revalidates stale caches with a subtle syncing bar", () => {
+  const chat = read("./Chat.svelte");
+  const sessions = read("./Sessions.svelte");
+  assert.match(sessions, /onpointerenter=\{\(e\) => onRowHoverPrefetch\(e, row\)\}/);
+  assert.match(sessions, /onfocusin=\{\(e\) => onRowPointerPrefetch\(e, row\)\}/);
+  assert.match(sessions, /event\.pointerType === "touch"/);
+  assert.match(chat, /const PREFETCH_STALE_MS = 10_000;/);
+  assert.match(chat, /if \(piTranscript\) \{ setThreadSyncing\(true\); fetchLiveSnapshot\(id\); \}/);
+  assert.match(chat, /data-thread-syncing="1"/);
+  assert.match(chat, /@media \(prefers-reduced-motion: reduce\)/);
+});

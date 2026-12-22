@@ -74,6 +74,8 @@
   import { deriveVoiceBarPresentation, shortVoiceModelLabel } from "./voice-composer-bar";
   import { stepFlip } from "./step-motion";
   import { isTransientClientError } from "../transient-client-errors";
+  import TraceSafetyDot from "./TraceSafetyDot.svelte";
+  import { TRACE_SAFETY_EVENT, readTraceSafetyConfig, recordTraceSafetyFalsePositive, scoreTraceChunk, type TraceSafetyConfig } from "../trace-safety";
   import { createPendingSendQueue, RECONNECTING_SEND_ERROR } from "./pending-send";
   import { accessReauthenticationHref, responseRequiresAuthentication } from "./auth-recovery";
   import { handlePageCall, installPageDiagnosticsListener, recordPageDiagnosticError, setArtifactBridge, type PageCallFrame } from "./page-registry";
@@ -476,6 +478,18 @@
   }
   let lastRenderedSnapshot: { sessionId: string; fingerprint: string } | null = null;
   let switchInFlight = false;
+  let threadSyncing = $state(false);
+  let threadSyncTimer: ReturnType<typeof setTimeout> | null = null;
+  function setThreadSyncing(next: boolean) {
+    if (threadSyncTimer) { clearTimeout(threadSyncTimer); threadSyncTimer = null; }
+    threadSyncing = next;
+    if (next) {
+      threadSyncTimer = setTimeout(() => {
+        threadSyncTimer = null;
+        threadSyncing = false;
+      }, 8_000);
+    }
+  }
   let deferredDraftTimer: ReturnType<typeof setTimeout> | null = null;
   function applyEarlySnapshot(sessionId: string, pending: Promise<PiSnapshot | null>) {
     const transcript = piTranscript;
@@ -489,11 +503,15 @@
         || readTabSession() !== sessionId
       ) return;
       const fp = piSnapshotFingerprint(view);
-      if (lastRenderedSnapshot?.sessionId === sessionId && lastRenderedSnapshot.fingerprint === fp) return;
+      if (lastRenderedSnapshot?.sessionId === sessionId && lastRenderedSnapshot.fingerprint === fp) { setThreadSyncing(false); return; }
       transcript.applySnapshot(view);
       lastRenderedSnapshot = { sessionId, fingerprint: fp };
       renderPiTranscript();
       savedSnapshots.writeDeferred(sessionId, transcript.toSnapshot());
+    }).finally(() => {
+      if (readTabSession() === sessionId && piTranscriptSessionId === sessionId) {
+        setThreadSyncing(false);
+      }
     });
   }
   function fetchLiveSnapshot(sessionId: string) {
@@ -508,8 +526,10 @@
     return true;
   }
   const PREFETCH_CHAT_LIMIT = 8;
+  const PREFETCH_STALE_MS = 10_000;
   let prefetchStarted = false;
   const inFlightPrefetches = new Set<string>();
+  const lastPrefetchedAt = new Map<string, number>();
   let deferredSwitchMetaTimer: ReturnType<typeof setTimeout> | null = null;
   function whenIdle(task: () => void) {
     setTimeout(() => {
@@ -518,13 +538,21 @@
       else task();
     }, 1_500);
   }
-  async function prefetchSessionSnapshot(id: string) {
-    if (!id || id === readTabSession() || savedSnapshots.has(id) || inFlightPrefetches.has(id)) return;
+  async function prefetchSessionSnapshot(id: string, force = false) {
+    if (!id || id === readTabSession() || inFlightPrefetches.has(id)) return;
+    if (!force && savedSnapshots.has(id)) return;
+    if (force) {
+      const prev = lastPrefetchedAt.get(id) ?? 0;
+      if (savedSnapshots.has(id) && Date.now() - prev < PREFETCH_STALE_MS) return;
+    }
     inFlightPrefetches.add(id);
     try {
       rememberSessionEngine(id, "pi");
       const live = await fetchPiLive(id);
-      if (live?.entries) savedSnapshots.writeDeferred(id, { ...live, busy: false, partial: null, tools: [] });
+      if (live?.entries) {
+        savedSnapshots.writeDeferred(id, { ...live, busy: false, partial: null, tools: [] });
+        lastPrefetchedAt.set(id, Date.now());
+      }
     } catch {
     } finally {
       inFlightPrefetches.delete(id);
@@ -2965,6 +2993,7 @@
       if (!sessionId || piTranscriptSessionId !== sessionId) return true;
       savingSnapshots = true;
       switchInFlight = false;
+      setThreadSyncing(false);
       whenIdle(() => void prefetchRecentChats());
       const view = frame.view as PiSnapshot;
       piSessionModel = typeof view?.model === "string" && view.model ? view.model : null;
@@ -3257,8 +3286,14 @@
       else if ((await learnSessionEngine(sessionId)) === "missing") return showMissingSession(sessionId);
     }
     ws = makeReconnectingSocket(chatSocketUrl(sessionId), sessionId);
-    if (showSavedSnapshot(sessionId)) { bootstrapPending = false; sessionResumeVisible = false; }
-    else if (piTranscript && early) applyEarlySnapshot(sessionId, early);
+    if (showSavedSnapshot(sessionId)) {
+      bootstrapPending = false;
+      sessionResumeVisible = false;
+      if (piTranscript && early) { setThreadSyncing(true); applyEarlySnapshot(sessionId, early); }
+      else if (piTranscript) { setThreadSyncing(true); fetchLiveSnapshot(sessionId); }
+    } else if (piTranscript && early) {
+      applyEarlySnapshot(sessionId, early);
+    }
     void refreshPendingDecision(sessionId);
   }
 
@@ -3330,7 +3365,9 @@
     if (showSavedSnapshot(id)) {
       sessionResumeVisible = false;
       switchInFlight = false;
+      if (piTranscript) { setThreadSyncing(true); fetchLiveSnapshot(id); }
     } else {
+      setThreadSyncing(false);
       messages = [];
       if (piTranscript) fetchLiveSnapshot(id);
     }
@@ -5071,9 +5108,9 @@
       }
     };
     const onPrefetch = (e: Event) => {
-      const detail = (e as CustomEvent<{ id?: string; engine?: string }>).detail;
+      const detail = (e as CustomEvent<{ id?: string; engine?: string; force?: boolean }>).detail;
       if (detail?.id && (!detail.engine || detail.engine === "pi")) {
-        void prefetchSessionSnapshot(detail.id);
+        void prefetchSessionSnapshot(detail.id, Boolean(detail.force));
       }
     };
     const followDeepLink = (target: MyAxDeepLink) => {
@@ -5419,6 +5456,9 @@
           <span class="session-resume-spinner" aria-hidden="true"></span>
         </div>
       {/if}
+      {#if threadSyncing && !bootstrapPending && !sessionResumeVisible}
+        <div class="thread-sync-bar" data-thread-syncing="1" role="status" aria-live="polite" aria-label="Syncing conversation"></div>
+      {/if}
       <main
         bind:this={logEl}
         use:stepFlip
@@ -5542,7 +5582,7 @@
               {#if m.role === "assistant" && m.reasoning && !m.parts.some((part) => part.kind === "thinking") && !(layerBeatsByMsg[m.id]?.length || (m.streaming && liveLayerBeats.length > 0))}
                 <details class="step-row" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, "reasoning", next); if (next) void loadFullMessageEntries(m.id); } }}>
                   {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
-                  <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
+                  <div class="step-row__body">{#if traceSafetyCfg.enabled}<TraceSafetyDot verdict={traceVerdictFor(m.reasoning)} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}<pre class="step-row__text">{m.reasoning}</pre></div>
                 </details>
               {/if}
               <!-- Body: user messages render their content directly;
@@ -5620,7 +5660,7 @@
                     <div class="step-group" data-steps="1">
                       <details class="step-row" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, "reasoning", next); if (next) void loadFullMessageEntries(m.id); } }}>
                         {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
-                        <div class="step-row__body"><pre class="step-row__text">{m.reasoning}</pre></div>
+                        <div class="step-row__body">{#if traceSafetyCfg.enabled}<TraceSafetyDot verdict={traceVerdictFor(m.reasoning)} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}<pre class="step-row__text">{m.reasoning}</pre></div>
                       </details>
                     </div>
                   {/if}
@@ -5654,7 +5694,7 @@
                           {#if block.kind === "thinking"}
                             <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
                               {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
-                              <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
+                              <div class="step-row__body">{#if traceSafetyCfg.enabled}<TraceSafetyDot verdict={traceVerdictFor(block.text)} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}<pre class="step-row__text">{block.text}</pre></div>
                             </details>
                           {:else if block.kind === "tools"}
                             <div class="msg-tools" data-count={block.tools.length}>
@@ -6890,4 +6930,37 @@
   }
   .artifact-tray__btn:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
   .artifact-tray__preview { padding: 8px 10px 10px; border-top: 1px solid color-mix(in srgb, var(--fg) 7%, transparent); }
+
+  .thread-sync-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    z-index: 9;
+    pointer-events: none;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--brand, #f6821f) 18%, transparent);
+  }
+  .thread-sync-bar::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 38%;
+    background: var(--brand, #f6821f);
+    animation: thread-sync-slide 1.1s ease-in-out infinite;
+  }
+  @keyframes thread-sync-slide {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(370%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .thread-sync-bar::after {
+      width: 100%;
+      opacity: 0.55;
+      animation: none;
+    }
+  }
 </style>

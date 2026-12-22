@@ -18,6 +18,7 @@
     type ClassifierVerdict,
     type CustomClassifierConfig,
   } from "../custom-classifier";
+  import { readTraceSafetyConfig, writeTraceSafetyConfig, type TraceSafetyConfig, type TraceSafetyEngine } from "../trace-safety";
 
   type Tab = "general" | "context" | "experiments" | "hooks";
   const TABS: readonly { id: Tab; label: string }[] = [
@@ -76,6 +77,11 @@
   let open = $state(false);
   let voiceTts = $state<VoiceTtsConfig>(defaultVoiceTtsConfig());
   let classifier = $state<CustomClassifierConfig>(defaultCustomClassifierConfig());
+  let traceSafety = $state<TraceSafetyConfig>(readTraceSafetyConfig());
+  function updateTraceSafety(patch: Partial<TraceSafetyConfig>) {
+    traceSafety = { ...traceSafety, ...patch, shadowOnly: true };
+    writeTraceSafetyConfig(traceSafety);
+  }
   let classifierStatus = $state<ClassifierStatus | null>(null);
   let classifierTestInput = $state("");
   let classifierTestBusy = $state(false);
@@ -994,6 +1000,22 @@
         <input type="checkbox" bind:checked={showMetrics} />
         <span>Show 4 turn metrics (first response, reasoning, approval, finish)</span>
       </label>
+
+      <div class="clf-box" data-trace-safety-settings>
+        <div class="clf-head">
+          <span>Thinking-trace health (shadow)</span>
+          <label class="clf-toggle">
+            <input type="checkbox" checked={traceSafety.enabled} onchange={(e) => updateTraceSafety({ enabled: e.currentTarget.checked })} />
+            <span>{traceSafety.enabled ? "On" : "Off"}</span>
+          </label>
+        </div>
+        <div class="clf-presets">
+          {#each (["local-tiny", "clef", "warden"] as TraceSafetyEngine[]) as eng (eng)}
+            <button type="button" class="clf-chip" aria-pressed={traceSafety.engine === eng} onclick={() => updateTraceSafety({ engine: eng })}>{eng}</button>
+          {/each}
+        </div>
+        <p style="margin:4px 0 0;font-size:11px;color:var(--fg-mut)">Shadow-only local signal (green/amber/red). No raw trace egress. Heuristic only — not proof of safety.</p>
+      </div>
 
       <div class="clf-box" data-agent-classifier>
         <div class="clf-head">
