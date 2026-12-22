@@ -1726,7 +1726,7 @@
   }
   const replyGuess = $derived.by(() => {
     const last = messages.at(-1);
-    if (!composerEmptyIdle || composerText || pendingDecision || voiceEnabled || voiceStarting || agentIsBusy() || queuedMessages.length || dismissedReply === replyKey || last?.streaming || last?.id === "pi-partial") return "";
+    if (!composerEmptyIdle || composerText || pendingDecision || activeReplyPrompt || activeBaroLoop || voiceEnabled || voiceStarting || agentIsBusy() || queuedMessages.length || dismissedReply === replyKey || last?.streaming || last?.id === "pi-partial") return "";
     const style = agentSettings?.replyStyle;
     if (style === "off") return "";
     const hint = semanticReply;
@@ -5652,7 +5652,7 @@
                         <dl class="step-row__args layer-trace__list">
                           {#each messageBeats as beat (beat.id)}
                             <div class="layer-beat" data-beat-id={beat.id}>
-                              <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>{beat.badge}</dt>
+                              <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"} data-fell-back={beat.fellBack ? "1" : "0"}>{beat.badge}{#if beat.fellBack}<span class="layer-beat__fb" title="Fell back after timeout" aria-label="fell back">*</span>{/if}</dt>
                               <dd class="layer-beat__val">
                                 <span>{#if beat.slots}{beat.slots.action} {beat.slots.thing} now.{:else}{beat.text}{/if}</span>
                                 <span class="layer-beat__ms">{beat.ms}ms</span>
@@ -5847,7 +5847,7 @@
                   <dl class="step-row__args layer-trace__list">
                     {#each liveLayerBeats as beat (beat.id)}
                       <div class="layer-beat" data-beat-id={beat.id}>
-                        <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"}>{beat.badge}</dt>
+                        <dt class="layer-beat__key" data-layer-kind={beat.layerKind ?? beat.kind} data-route={beat.route ?? ""} data-approval={beat.approval ? "1" : "0"} data-fell-back={beat.fellBack ? "1" : "0"}>{beat.badge}{#if beat.fellBack}<span class="layer-beat__fb" title="Fell back after timeout" aria-label="fell back">*</span>{/if}</dt>
                         <dd class="layer-beat__val">
                           <span>{#if beat.slots}{beat.slots.action} {beat.slots.thing} now.{:else}{beat.text}{/if}</span>
                           <span class="layer-beat__ms">{beat.ms}ms</span>
@@ -5952,6 +5952,7 @@
           <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2" data-baro-loop={activeBaroLoop.id}>
             <ReplyPromptStrip
               spec={activeBaroLoop.spec}
+              tone="danger"
               onSend={(val) => {
                 dismissedBaroId = activeBaroLoop.id;
                 if (val === "__baro_stop__") { requestStopTurn(); return; }
@@ -6391,14 +6392,15 @@
   .msg-reaction-icon[data-msg-reaction-icon="hand-stop"] { color: color-mix(in srgb, #ea580c 84%, var(--fg)); }
   @keyframes reaction-pop { from { opacity: 0; transform: scale(0.55) translateY(3px); } to { opacity: 1; transform: scale(1) translateY(0); } }
   :global(.msg:not([data-streaming]):not(.msg-duration--running)) { content-visibility: auto; contain-intrinsic-size: auto 96px; }
-  .layer-trace__list { margin: 0; display: flex; flex-direction: column; gap: 4px; }
-  .layer-beat { display: grid; grid-template-columns: minmax(4.5rem, auto) 1fr; gap: 10px; align-items: baseline; }
-  .layer-beat__key { font-family: var(--font-mono); font-size: 11px; color: var(--fg-mut); margin: 0; }
-  .layer-beat__val { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fg); margin: 0; }
+  .layer-trace__list { margin: 0 0 0 4px; padding-left: 10px; border-left: 1px solid var(--fork-line, var(--line)); display: flex; flex-direction: column; gap: 4px; }
+  .layer-beat { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; min-width: 0; }
+  .layer-beat__key { flex: none; font-family: var(--font-mono); font-size: 11px; text-transform: lowercase; color: var(--fg-mut); margin: 0; white-space: nowrap; }
+  .layer-beat__fb { margin-left: 2px; color: var(--warn, var(--fg-mut)); }
+  .layer-beat__val { flex: 1 1 12rem; min-width: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fg-mut); margin: 0; }
   .layer-beat__ms { flex: none; font-family: var(--font-mono); font-size: 11px; color: var(--fg-mut); font-variant-numeric: tabular-nums; }
   .sublayer-drawer__body { display: flex; flex-direction: column; gap: 8px; }
   .sublayer-drawer__group, .sublayer-drawer__item { margin: 0; }
-  .layer-front-voice { color: var(--fg); }
+  .layer-front-voice { color: var(--fg-mut); font-size: 0.96em; }
   .layer-voice-sep { opacity: 0.45; }
   .layer-voice-ticker,
   .layer-voice-swap {

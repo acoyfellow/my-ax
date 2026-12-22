@@ -3,11 +3,13 @@
 
   let {
     spec,
+    tone = "default",
     onSend,
     onModify,
     onDismiss,
   }: {
     spec: ReplyPromptSpec;
+    tone?: "default" | "danger";
     onSend: (value: string) => void;
     onModify: () => void;
     onDismiss: () => void;
@@ -58,7 +60,8 @@
 <section
   class="reply-prompt-strip"
   data-reply-prompt={spec.kind}
-  aria-label="Suggested reply actions"
+  data-strip-tone={tone}
+  aria-label={tone === "danger" ? "Loop alert actions" : "Suggested reply actions"}
 >
   <div class="reply-prompt-strip__head">
     <span class="reply-prompt-strip__dot" data-kind={spec.kind} aria-hidden="true"></span>
@@ -165,6 +168,12 @@
     border: 1px solid var(--line);
     box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
   }
+  .reply-prompt-strip[data-strip-tone="danger"] {
+    border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
+  }
+  .reply-prompt-strip[data-strip-tone="danger"] .reply-prompt-strip__dot {
+    background: var(--bad);
+  }
   .reply-prompt-strip__head {
     display: flex;
     align-items: center;
@@ -227,7 +236,7 @@
     background: transparent;
     color: var(--fg);
     cursor: pointer;
-    transition: background 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
+    transition: opacity 120ms ease;
     white-space: nowrap;
   }
   .reply-prompt-strip__btn[data-tone="ghost"]:hover:not(:disabled) {
