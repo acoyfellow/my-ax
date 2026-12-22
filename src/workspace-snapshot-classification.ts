@@ -2,6 +2,7 @@ const READ_ONLY_TOOL_NAMES = new Set<string>([
   "read_file",
   "work_search",
   "show_diff",
+  "attach_video",
   "search_files",
   "list_directory",
   "process_status",

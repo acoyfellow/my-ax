@@ -60,6 +60,7 @@
   import { decisionIdFromLocation, dismissDecisionOnServer } from "./decision-widget";
   import ImageLightbox from "./ImageLightbox.svelte";
   import { resolveToolResultWidget, selectVisibleReusableToolCandidates, type CandidateReceipt } from "./tool-result-widgets";
+  import { collectTurnArtifacts } from "./turn-artifacts";
   import { myAxDeepLinkIntent, parseMyAxDeepLink, type MyAxDeepLink } from "./deep-links";
   import { formatByteSize, isLargePasteText, parsePromptLink, stripPromptLinkParams } from "./prompt-links";
   import { SessionGenerationGuard, type SessionGeneration } from "./session-generation";
@@ -624,6 +625,10 @@
   // occurrences keep their receipt row but downgrade to the ordinary inert
   // raw-text preview so a second card never appears. Historical results
   // without the metadata continue to render whatever they resolve to.
+  let openTrayItems = $state<Record<string, boolean>>({});
+  function toggleTrayItem(key: string) {
+    openTrayItems = { ...openTrayItems, [key]: !openTrayItems[key] };
+  }
   const toolWidgetCache = new Map<string, ReturnType<typeof resolveToolResultWidget>>();
   function cachedToolWidget(toolId: string, result: unknown, name: string) {
     const key = `${toolId}:${name}:${typeof result === "string" ? result.length + ":" + result.slice(0, 64) + ":" + result.slice(-32) : ""}`;
@@ -5705,6 +5710,42 @@
                 <div class="step-row__body"><ToolResultWidget result={m.content} {toolName} /></div>
               </details>
             {/if}
+            {#if m.role === "assistant" && m.parts.length > 0 && !m.streaming}
+              {@const turnArtifacts = collectTurnArtifacts(m.parts, cachedToolWidget)}
+              {#if turnArtifacts.show}
+                <details class="artifact-tray" data-turn-artifacts={turnArtifacts.count}>
+                  <summary class="artifact-tray__summary">
+                    <span class="artifact-tray__count">{turnArtifacts.count} {turnArtifacts.count === 1 ? "artifact" : "artifacts"} generated</span>
+                    {#if turnArtifacts.summary}
+                      <span class="artifact-tray__kinds">{turnArtifacts.summary}</span>
+                    {/if}
+                  </summary>
+                  <div class="artifact-tray__list">
+                    {#each turnArtifacts.items as art (art.key)}
+                      {@const rowKey = `${m.id}:${art.key}`}
+                      {@const rowExpanded = openTrayItems[rowKey] === true}
+                      <div class="artifact-tray__item" data-artifact-kind={art.widget.kind}>
+                        <div class="artifact-tray__row">
+                          <span class="artifact-tray__kind">{art.kindLabel}</span>
+                          <span class="artifact-tray__title">{art.title}</span>
+                          {#if art.updates > 1}
+                            <span class="artifact-tray__meta">updated {art.updates}x</span>
+                          {/if}
+                          <button type="button" class="artifact-tray__btn" onclick={() => toggleTrayItem(rowKey)}>
+                            {rowExpanded ? "Hide" : "Show"}
+                          </button>
+                        </div>
+                        {#if rowExpanded}
+                          <div class="artifact-tray__preview">
+                            <ToolResultWidget result={art.result} toolName={art.toolName} />
+                          </div>
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+                </details>
+              {/if}
+            {/if}
             {#if showsTurnDuration(m, mIdx) || showsWaitingDuration(m, mIdx)}
               {@const showRan = showsTurnDuration(m, mIdx)}
               {@const showWait = showsWaitingDuration(m, mIdx)}
@@ -6764,4 +6805,89 @@
     .grok-composer__circle, .grok-composer__primary { width: 30px !important; height: 30px !important; }
     :global(.msg-head__ts) { display: none; }
   }
+  .artifact-tray {
+    display: inline-flex;
+    flex-direction: column;
+    align-self: flex-start;
+    max-width: 100%;
+    margin-top: 8px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--card, var(--bg-alt));
+    overflow: hidden;
+  }
+  .artifact-tray[open] {
+    display: flex;
+    width: 100%;
+  }
+  .artifact-tray__summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    min-height: 28px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: var(--fg-mut);
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+  }
+  .artifact-tray__summary::-webkit-details-marker { display: none; }
+  .artifact-tray__summary::before {
+    content: "▸";
+    font-size: 10px;
+    width: 9px;
+    flex: none;
+  }
+  .artifact-tray[open] > .artifact-tray__summary::before { content: "▾"; }
+  .artifact-tray__summary:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+  .artifact-tray__count { font-weight: 600; color: var(--fg); white-space: nowrap; }
+  .artifact-tray__kinds { opacity: 0.78; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .artifact-tray__list { border-top: 1px solid var(--line); display: flex; flex-direction: column; }
+  .artifact-tray__item { border-bottom: 1px solid color-mix(in srgb, var(--fg) 7%, transparent); }
+  .artifact-tray__item:last-child { border-bottom: 0; }
+  .artifact-tray__row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .artifact-tray__kind {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: var(--fg-mut);
+    min-width: 48px;
+    flex: none;
+  }
+  .artifact-tray__title {
+    font-weight: 500;
+    color: var(--fg);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .artifact-tray__meta {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: var(--fg-mut);
+    opacity: 0.72;
+    flex: none;
+  }
+  .artifact-tray__btn {
+    margin-left: auto;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    padding: 2px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+    flex: none;
+  }
+  .artifact-tray__btn:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+  .artifact-tray__preview { padding: 8px 10px 10px; border-top: 1px solid color-mix(in srgb, var(--fg) 7%, transparent); }
 </style>

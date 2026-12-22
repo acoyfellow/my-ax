@@ -1,9 +1,11 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import type { ApiResponse } from "../types";
-import { getRasterArtifact, getUploadObject, storeImageUpload } from "../uploads";
+import { parseByteRange } from "../byte-range";
+import { getRasterArtifactByKey, getUploadObject, headRasterArtifact, storeImageUpload } from "../uploads";
 import { getAudioMessageObject } from "../audio-messages";
 import { runGenerateImage, type GenerateImageArgs } from "../image-gen";
+
 
 export function registerUploadRoutes(app: Hono<AppEnv>) {
   app.post("/api/uploads", async (c) => {
@@ -26,12 +28,31 @@ export function registerUploadRoutes(app: Hono<AppEnv>) {
 
   app.get("/api/artifacts/:id", async (c) => {
     try {
-      const obj = await getRasterArtifact(c.env, c.get("identity"), c.req.param("id"));
-      if (!obj) throw new Error("artifact not found");
+      const found = await headRasterArtifact(c.env, c.get("identity"), c.req.param("id"));
+      if (!found) throw new Error("artifact not found");
+      const totalSize = found.head.size;
+      const parsed = parseByteRange(c.req.header("range") ?? null, totalSize);
       const headers = new Headers();
-      obj.writeHttpMetadata(headers);
+      found.head.writeHttpMetadata(headers);
+      headers.set("Accept-Ranges", "bytes");
       headers.set("Cache-Control", "private, max-age=31536000, immutable");
-      return new Response(obj.body, { headers });
+      if (parsed?.kind === "invalid") {
+        headers.set("Content-Range", `bytes */${totalSize}`);
+        return new Response(null, { status: 416, headers });
+      }
+      if (parsed?.kind === "ok") {
+        const obj = await getRasterArtifactByKey(c.env, found.key, {
+          range: { offset: parsed.start, length: parsed.length },
+        });
+        if (!obj) throw new Error("artifact not found");
+        headers.set("Content-Range", `bytes ${parsed.start}-${parsed.end}/${totalSize}`);
+        headers.set("Content-Length", String(parsed.length));
+        return new Response(obj.body, { status: 206, headers });
+      }
+      const obj = await getRasterArtifactByKey(c.env, found.key);
+      if (!obj) throw new Error("artifact not found");
+      headers.set("Content-Length", String(totalSize));
+      return new Response(obj.body, { status: 200, headers });
     } catch {
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "Artifact not found" }, next_actions: [] }, 404);
     }

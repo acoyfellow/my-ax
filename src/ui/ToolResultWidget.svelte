@@ -343,9 +343,17 @@
   </div>
 {:else if widget.kind === "inline-video"}
   {#if mediaError[widget.src]}
-    <a class="tool-call__media-fallback" href={widget.src} target="_blank" rel="noreferrer" data-tool-widget="inline-video-fallback">Video couldn’t play here — download the recording</a>
+    <a class="tool-call__media-fallback" href={widget.src} target="_blank" rel="noreferrer" data-tool-widget="inline-video-fallback">Video couldn’t play here — open or download it</a>
   {:else}
-    <video class="tool-call__inline-video" src={widget.src} controls preload="metadata" playsinline aria-label={widget.label} data-tool-widget="inline-video" onerror={() => (mediaError[widget.src] = true)}></video>
+    <figure class="tool-call__image-card">
+      <video class="tool-call__inline-video" src={widget.src} controls preload="metadata" playsinline aria-label={widget.label} data-tool-widget="inline-video" onerror={() => (mediaError[widget.src] = true)}></video>
+      {#if widget.title || widget.bytes}
+        <figcaption class="tool-call__image-meta">
+          <span>{widget.title ?? widget.label}{widget.bytes ? ` · ${(widget.bytes / (1024 * 1024)).toFixed(1)} MB` : ""}</span>
+          <a href={widget.src} download target="_blank" rel="noreferrer">Open</a>
+        </figcaption>
+      {/if}
+    </figure>
   {/if}
 {:else if widget.kind === "reusable-tool-candidate"}
   <section

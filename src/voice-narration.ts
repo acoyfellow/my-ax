@@ -18,6 +18,7 @@ export function toolNarrationPhrase(toolName: string): string {
     create_svelte_artifact: "building a small interactive view",
     create_widget: "building a small interactive view",
     send_voice_message: "preparing an audio clip",
+    attach_video: "attaching a video",
     search_conversations: "checking our past conversations",
     manage_jobs: "updating your scheduled jobs",
     notify_owner: "sending you a notification",

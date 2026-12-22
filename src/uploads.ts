@@ -2,7 +2,7 @@ import type { Attachment, Env } from "./types";
 import type { AccessIdentity } from "./auth";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 64 * 1024 * 1024;
+export const MAX_VIDEO_BYTES = 64 * 1024 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const INLINE_RASTER_RE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\r\n]+)$/;
 const INLINE_MEDIA_RE = /^data:((?:image\/(?:png|jpeg|webp|gif))|(?:video\/(?:quicktime|mp4|webm)));base64,([A-Za-z0-9+/=\r\n]+)$/;
@@ -14,6 +14,20 @@ const WEBP_RIFF_SIGNATURE = [0x52, 0x49, 0x46, 0x46];
 const WEBP_SIGNATURE = [0x57, 0x45, 0x42, 0x50];
 const GIF87A_SIGNATURE = [0x47, 0x49, 0x46, 0x38, 0x37, 0x61];
 const GIF89A_SIGNATURE = [0x47, 0x49, 0x46, 0x38, 0x39, 0x61];
+const FTYP_SIGNATURE = [0x66, 0x74, 0x79, 0x70]; // "ftyp"
+const QT_BRAND = [0x71, 0x74, 0x20, 0x20]; // "qt  "
+const WEBM_EBML_SIGNATURE = [0x1a, 0x45, 0xdf, 0xa3];
+
+export type SupportedVideoMime = "video/mp4" | "video/webm" | "video/quicktime";
+
+export function detectVideoMime(bytes: Uint8Array): SupportedVideoMime | null {
+  if (matchesSignature(bytes, WEBM_EBML_SIGNATURE, 0)) return "video/webm";
+  if (matchesSignature(bytes, FTYP_SIGNATURE, 4)) {
+    if (matchesSignature(bytes, QT_BRAND, 8)) return "video/quicktime";
+    return "video/mp4";
+  }
+  return null;
+}
 
 function matchesSignature(bytes: Uint8Array, signature: number[], offset = 0): boolean {
   return bytes.length >= offset + signature.length && signature.every((byte, index) => bytes[offset + index] === byte);
@@ -114,11 +128,73 @@ export async function storeInlineMediaArtifact(env: Env, identity: AccessIdentit
   };
 }
 
-export async function getRasterArtifact(env: Env, identity: AccessIdentity, id: string): Promise<R2ObjectBody | null> {
+const ARTIFACT_EXTS = ["png", "jpeg", "jpg", "webp", "gif", "mov", "mp4", "webm"] as const;
+
+export type VideoArtifactReceipt = {
+  kind: "video-artifact";
+  artifactId: string;
+  src: string;
+  mime: SupportedVideoMime;
+  bytes: number;
+  title?: string;
+};
+
+export async function storeVideoArtifactBytes(
+  env: Env,
+  identity: AccessIdentity,
+  bytes: Uint8Array,
+  opts?: { title?: string },
+): Promise<VideoArtifactReceipt> {
+  if (bytes.length <= 0 || bytes.length > MAX_VIDEO_BYTES) {
+    throw new Error(`Video must be between 1 byte and ${MAX_VIDEO_BYTES / (1024 * 1024)} MB`);
+  }
+  const mime = detectVideoMime(bytes);
+  if (!mime) {
+    throw new Error("Unsupported or invalid video contents (expected MP4, WebM, or QuickTime MOV)");
+  }
+  const id = crypto.randomUUID();
+  const ext = extForType(mime);
+  const owner = identity.email.toLowerCase();
+  const key = `artifacts/${owner}/${id}.${ext}`;
+  const cleanTitle = opts?.title?.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 120);
+  await uploadsBucket(env).put(key, bytes, {
+    httpMetadata: { contentType: mime },
+    customMetadata: {
+      owner,
+      kind: "tool-video",
+      ...(cleanTitle ? { title: cleanTitle } : {}),
+    },
+  });
+  return {
+    kind: "video-artifact",
+    artifactId: id,
+    src: `/api/artifacts/${id}`,
+    mime,
+    bytes: bytes.length,
+    ...(cleanTitle ? { title: cleanTitle } : {}),
+  };
+}
+
+export async function headRasterArtifact(env: Env, identity: AccessIdentity, id: string): Promise<{ key: string; head: R2Object } | null> {
   if (!ARTIFACT_ID_RE.test(id)) throw new Error("artifact not found");
   const prefix = `artifacts/${identity.email.toLowerCase()}/${id}.`;
-  for (const ext of ["png", "jpeg", "jpg", "webp", "gif", "mov", "mp4", "webm"]) {
-    const obj = await uploadsBucket(env).get(prefix + ext);
+  for (const ext of ARTIFACT_EXTS) {
+    const key = prefix + ext;
+    const head = await uploadsBucket(env).head(key);
+    if (head) return { key, head };
+  }
+  return null;
+}
+
+export async function getRasterArtifactByKey(env: Env, key: string, options?: R2GetOptions): Promise<R2ObjectBody | null> {
+  return uploadsBucket(env).get(key, options);
+}
+
+export async function getRasterArtifact(env: Env, identity: AccessIdentity, id: string, options?: R2GetOptions): Promise<R2ObjectBody | null> {
+  if (!ARTIFACT_ID_RE.test(id)) throw new Error("artifact not found");
+  const prefix = `artifacts/${identity.email.toLowerCase()}/${id}.`;
+  for (const ext of ARTIFACT_EXTS) {
+    const obj = await uploadsBucket(env).get(prefix + ext, options);
     if (obj) return obj;
   }
   return null;

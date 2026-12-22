@@ -79,7 +79,7 @@ export type ToolResultWidget =
       prompt?: string;
       images: Array<{ src?: string; alt: string; model: string; caption?: string; error?: string }>;
     }
-  | { kind: "inline-video"; src: string; label: string }
+  | { kind: "inline-video"; src: string; label: string; title?: string; bytes?: number; mime?: string }
   | { kind: "svelte-artifact"; src: string; title: string; artifactId: string }
   | {
       kind: "mcp-app";
@@ -235,7 +235,17 @@ function videoArtifactWidget(value: unknown, toolName: string): ToolResultWidget
   // storeInlineMediaArtifact emits { kind: "video-artifact", src: "/api/artifacts/<uuid>" }.
   // Only same-origin owner-scoped artifact routes may become a <video> src.
   if (result.kind !== "video-artifact" || typeof result.src !== "string" || !INTERNAL_RASTER_ARTIFACT_RE.test(result.src)) return null;
-  return { kind: "inline-video", src: result.src, label: `${toolName} screen recording` };
+  const title = boundedText(result.title, 120);
+  const bytes = typeof result.bytes === "number" && Number.isFinite(result.bytes) && result.bytes > 0 ? Math.round(result.bytes) : undefined;
+  const mime = typeof result.mime === "string" && result.mime.startsWith("video/") ? result.mime : undefined;
+  return {
+    kind: "inline-video",
+    src: result.src,
+    label: title ?? `${toolName} video`,
+    ...(title ? { title } : {}),
+    ...(bytes !== undefined ? { bytes } : {}),
+    ...(mime ? { mime } : {}),
+  };
 }
 
 function namedComputerWidget(value: unknown): ToolResultWidget | null {
