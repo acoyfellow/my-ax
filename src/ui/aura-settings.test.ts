@@ -5,6 +5,7 @@ import {
   buildAuraMoodSnippet,
   DEFAULT_AURA_SETTINGS,
   effectiveAuraBleed,
+  nextWeirdAuraFrame,
   normalizeAuraSettings,
   resolveAuraState,
 } from "./aura-settings";
@@ -49,4 +50,21 @@ test("resolveAuraState scopes Clef-2 mood readings per session without bleed-ove
   // Off and pin modes win everywhere
   assert.equal(resolveAuraState({ ...base, mode: "off" }, "approval", "s-a").intensity, 0);
   assert.equal(resolveAuraState({ ...base, mode: "pin", pinnedMood: "voice" }, "idle", "s-a").mood, "voice");
+});
+
+test("weird mode persists and nextWeirdAuraFrame never repeats back-to-back moods", () => {
+  const norm = normalizeAuraSettings({ mode: "weird" });
+  assert.equal(norm.mode, "weird");
+  const seq = [0.0, 0.25, 0.5, 0.75, 0.1, 0.9, 0.3, 0.6];
+  let i = 0;
+  const rng = () => seq[i++ % seq.length];
+  let prev: ReturnType<typeof nextWeirdAuraFrame>["mood"] | undefined;
+  for (let k = 0; k < 10; k++) {
+    const f = nextWeirdAuraFrame(prev, rng);
+    if (prev) assert.notEqual(f.mood, prev);
+    assert.ok(f.intensity >= 0.55 && f.intensity <= 1);
+    assert.ok(f.bleed >= 5 && f.bleed <= 14);
+    assert.ok(f.delayMs >= 1400 && f.delayMs <= 4200);
+    prev = f.mood;
+  }
 });

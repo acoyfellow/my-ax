@@ -1,6 +1,6 @@
 import { LOCK_AURA_MOODS, type LockAuraMood } from "./vendor/lock-aura.js";
 
-export type AuraMode = "auto" | "pin" | "off";
+export type AuraMode = "auto" | "pin" | "weird" | "off";
 
 export interface AuraLastRead {
   mood: LockAuraMood;
@@ -72,7 +72,7 @@ function pruneSessionReads(map: Record<string, AuraLastRead>): Record<string, Au
 export function normalizeAuraSettings(raw: unknown): AuraSettings {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_AURA_SETTINGS, lastReadBySession: {} };
   const r = raw as Record<string, unknown>;
-  const mode: AuraMode = r.mode === "pin" || r.mode === "off" ? r.mode : "auto";
+  const mode: AuraMode = r.mode === "pin" || r.mode === "weird" || r.mode === "off" ? r.mode : "auto";
   const lastReadBySession: Record<string, AuraLastRead> = {};
   if (r.lastReadBySession && typeof r.lastReadBySession === "object") {
     for (const [k, v] of Object.entries(r.lastReadBySession as Record<string, unknown>)) {
@@ -284,4 +284,55 @@ export async function sampleClefAuraMood(
   } finally {
     if (inFlightAbort === ac) inFlightAbort = null;
   }
+}
+
+export const WEIRD_AURA_MOODS: readonly LockAuraMood[] = [
+  "warp",
+  "fireworks",
+  "dvd",
+  "coffee",
+  "sleep",
+  "streaming",
+  "tool",
+  "voice",
+  "approval",
+  "error",
+  "synced",
+];
+
+export const WEIRD_AURA_ACCENTS: readonly string[] = [
+  "#B7FF2A",
+  "#00E5FF",
+  "#FF1E8A",
+  "#9B4DFF",
+  "#2CE6B5",
+  "#FF6A00",
+  "#E8C52E",
+  "#FF2A3C",
+  "#C8D6FF",
+  "#7BFF6B",
+  "#14B8A6",
+  "#C85A17",
+];
+
+export interface WeirdAuraFrame {
+  mood: LockAuraMood;
+  accent?: string;
+  intensity: number;
+  bleed: number;
+  delayMs: number;
+}
+
+/** Generate an erratic, non-repeating random aura mutation for mode: "weird". */
+export function nextWeirdAuraFrame(
+  prevMood?: LockAuraMood,
+  rng: () => number = Math.random,
+): WeirdAuraFrame {
+  const pool = prevMood ? WEIRD_AURA_MOODS.filter((m) => m !== prevMood) : WEIRD_AURA_MOODS;
+  const mood = pool[Math.floor(rng() * pool.length) % pool.length];
+  const accent = rng() < 0.2 ? undefined : WEIRD_AURA_ACCENTS[Math.floor(rng() * WEIRD_AURA_ACCENTS.length) % WEIRD_AURA_ACCENTS.length];
+  const intensity = Number((0.55 + rng() * 0.45).toFixed(2));
+  const bleed = Math.round(5 + rng() * 9);
+  const delayMs = Math.round(1400 + rng() * 2800);
+  return { mood, accent, intensity, bleed, delayMs };
 }

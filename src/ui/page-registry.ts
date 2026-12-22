@@ -514,11 +514,11 @@ export const PAGE_VERBS: PageVerb[] = [
   },
   {
     name: "setAura",
-    description: "Change the Cosmic Lock Layer border aura ({mode?: 'auto'|'pin'|'off', mood?: LockAuraMood, clefEnabled?, wrapHitl?, intensity?, bleed?}).",
+    description: "Change the Cosmic Lock Layer border aura ({mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, clefEnabled?, wrapHitl?, intensity?, bleed?}).",
     resolution: "receipt",
     run: async (args) => {
       const patch: Record<string, unknown> = {};
-      if (args.mode === "auto" || args.mode === "pin" || args.mode === "off") {
+      if (args.mode === "auto" || args.mode === "pin" || args.mode === "weird" || args.mode === "off") {
         patch.mode = args.mode as AuraMode;
       }
       if (typeof args.mood === "string" && (LOCK_AURA_MOODS as readonly string[]).includes(args.mood.trim().toLowerCase())) {

@@ -1,6 +1,7 @@
 import { mountLockAura, type LockAuraHandle, type LockAuraMood } from "./vendor/lock-aura.js";
 import {
   effectiveAuraBleed,
+  nextWeirdAuraFrame,
   readAuraSettings,
   resolveAuraState,
   subscribeAuraSettings,
@@ -64,6 +65,43 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let handle: LockAuraHandle | null = null;
   let currentTarget: HTMLElement | null = null;
   let latest = initial;
+  let weirdTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastWeirdMood: LockAuraMood | undefined;
+
+  const stopWeird = () => {
+    if (weirdTimer !== null) {
+      clearTimeout(weirdTimer);
+      weirdTimer = null;
+    }
+  };
+
+  const stepWeird = () => {
+    const cfg = readAuraSettings();
+    if (cfg.mode !== "weird" || !handle) {
+      stopWeird();
+      return;
+    }
+    const isHitl = latest.surface === "hitl";
+    if (isHitl && !cfg.wrapHitl) {
+      stopWeird();
+      return;
+    }
+    const frame = nextWeirdAuraFrame(lastWeirdMood);
+    lastWeirdMood = frame.mood;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+    const bleed = effectiveAuraBleed(frame.bleed, vw);
+    applyBleedInsets(canvas, bleed, latest.target);
+    canvas.style.opacity = "1";
+    handle.setState({
+      mood: frame.mood,
+      accent: frame.accent,
+      intensity: latest.intensity ?? frame.intensity,
+      reducedMotion: false,
+      theme: detectTheme(),
+      bleed,
+    });
+    weirdTimer = setTimeout(stepWeird, frame.delayMs);
+  };
 
   const pushState = (cfg: AuraSettings) => {
     const isHitl = latest.surface === "hitl";
@@ -80,9 +118,15 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         ? { mood: latest.mood, reducedMotion: false, intensity: Math.max(0.55, cfg.intensity) }
         : resolveAuraState(cfg, latest.mood);
 
+    if (cfg.mode === "weird" && !hiddenForHitl) {
+      if (weirdTimer === null) stepWeird();
+      return;
+    }
+    stopWeird();
     if (handle) {
       handle.setState({
         mood: resolved.mood,
+        accent: undefined,
         intensity: latest.intensity ?? resolved.intensity,
         reducedMotion: resolved.reducedMotion,
         theme: detectTheme(),
@@ -135,6 +179,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       ensureMounted(next);
     },
     destroy() {
+      stopWeird();
       unsub();
       themeObserver?.disconnect();
       if (typeof window !== "undefined") window.removeEventListener("resize", onResize);
