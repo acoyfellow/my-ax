@@ -90,8 +90,8 @@ export function mergeTileState(previous: TileStateObject, patch: unknown): { sta
 }
 
 export const TILE_BASE_CSS = `
-:root,.dark{color-scheme:dark;--bg:#17120e;--bg-alt:#211a15;--line:rgb(226 215 195 / 0.11);--fg:#f8f3ec;--fg-mut:#bfae9e;--brand:#f6821f;--good:#4ade80;--warn:#d49a29;--bad:#f87171;--seismo-empty:rgb(226 215 195 / 0.16);--seismo-llm:#d49a29;--seismo-box:#8a847c;--seismo-mac:#f6821f;--seismo-web:#a9b184;--seismo-alert:#f87171}
-.light{color-scheme:light;--bg:#f3ede3;--bg-alt:#fffcf7;--line:rgb(74 43 24 / 0.14);--fg:#2a1d14;--fg-mut:#5a483a;--brand:#9a4310;--good:#136a34;--warn:#7a5206;--bad:#b3261e;--seismo-empty:rgb(74 43 24 / 0.16);--seismo-llm:#a87414;--seismo-box:#8a847c;--seismo-mac:#c85a17;--seismo-web:#555a3a;--seismo-alert:#b3261e}
+:root,.dark{color-scheme:dark;--bg:#151413;--bg-alt:#1d1c1a;--line:rgb(226 215 195 / 0.11);--fg:#f7f5f2;--fg-mut:#b7b1a9;--brand:#f6821f;--good:#4ade80;--warn:#d49a29;--bad:#f87171;--seismo-empty:rgb(226 215 195 / 0.16);--seismo-llm:#d49a29;--seismo-box:#8a847c;--seismo-mac:#f6821f;--seismo-web:#a9b184;--seismo-alert:#f87171}
+.light{color-scheme:light;--bg:#f3f1ed;--bg-alt:#fefefd;--line:rgb(74 43 24 / 0.14);--fg:#1f1a17;--fg-mut:#4d463f;--brand:#9a4310;--good:#136a34;--warn:#7a5206;--bad:#b3261e;--seismo-empty:rgb(74 43 24 / 0.16);--seismo-llm:#a87414;--seismo-box:#8a847c;--seismo-mac:#c85a17;--seismo-web:#555a3a;--seismo-alert:#b3261e}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;width:100%;height:100%;background:var(--bg);color:var(--fg);font-family:"Inter",system-ui,-apple-system,sans-serif;overflow:hidden;font-size:12px;line-height:1.35}
 #app{width:100%;height:100%;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}

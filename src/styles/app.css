@@ -80,11 +80,11 @@
  * class is present (worst-case fallback during hydration).
  */
 @theme {
-  --color-bg: #17120e;
-  --color-bg-alt: #211a15;
+  --color-bg: #151413;
+  --color-bg-alt: #1d1c1a;
   --color-line: rgb(226 215 195 / 0.11);
-  --color-fg: #f8f3ec;
-  --color-fg-mut: #bfae9e;
+  --color-fg: #f7f5f2;
+  --color-fg-mut: #b7b1a9;
   --color-brand: #f6821f;
   --color-good: #4ade80;
   --color-warn: #d49a29;
@@ -115,12 +115,12 @@
 .dark {
   color-scheme: dark;
   --appbar-height: 57px;
-  --s-canvas: #17120e;
-  --s-sidebar: #100c09;
-  --s-card: #211a15;
-  --s-track: #120e0a;
-  --s-selected: #352a21;
-  --s-muted: #bfae9e;
+  --s-canvas: #151413;
+  --s-sidebar: #0e0e0d;
+  --s-card: #1d1c1a;
+  --s-track: #111110;
+  --s-selected: #2d2a26;
+  --s-muted: #b7b1a9;
   --s-border: rgb(226 215 195 / 0.11);
   --s-border-strong: rgb(226 215 195 / 0.24);
   --s-brand: #f6821f;
@@ -128,7 +128,7 @@
   --color-bg: var(--s-canvas);
   --color-bg-alt: var(--s-card);
   --color-line: var(--s-border);
-  --color-fg: #f8f3ec;
+  --color-fg: #f7f5f2;
   --color-fg-mut: var(--s-muted);
   --color-brand: #f6821f;
   --color-good: #4ade80;
@@ -157,17 +157,17 @@
   --fork-line: color-mix(in srgb, var(--concrete-grey) 55%, transparent);
   --fork-active: var(--burnt-amber);
   --edge-light: inset 0 1px 0 rgb(226 215 195 / 0.06);
-  --grain-opacity: 0.035;
+  --grain-opacity: 0.025;
 }
 
 .light {
   color-scheme: light;
-  --s-canvas: #f3ede3;
-  --s-sidebar: #e8dfd2;
-  --s-card: #fffcf7;
-  --s-track: #e5dbcd;
-  --s-selected: #fffcf7;
-  --s-muted: #5a483a;
+  --s-canvas: #f3f1ed;
+  --s-sidebar: #eae8e3;
+  --s-card: #fefefd;
+  --s-track: #e6e4df;
+  --s-selected: #fefefd;
+  --s-muted: #4d463f;
   --s-border: rgb(74 43 24 / 0.14);
   --s-border-strong: rgb(74 43 24 / 0.28);
   --s-brand: #f6821f;
@@ -175,7 +175,7 @@
   --color-bg: var(--s-canvas);
   --color-bg-alt: var(--s-card);
   --color-line: var(--s-border);
-  --color-fg: #2a1d14;
+  --color-fg: #1f1a17;
   --color-fg-mut: var(--s-muted);
   --color-brand: #9a4310;
   --color-good: #136a34;
@@ -204,18 +204,18 @@
   --fork-line: color-mix(in srgb, var(--concrete-grey) 60%, transparent);
   --fork-active: var(--burnt-amber);
   --edge-light: inset 0 1px 0 rgb(255 252 247 / 0.7);
-  --grain-opacity: 0.03;
+  --grain-opacity: 0.02;
 }
 
 @media (prefers-color-scheme: light) {
   :root:not(.dark):not(.light) {
     color-scheme: light;
-    --s-canvas: #f3ede3;
-    --s-sidebar: #e8dfd2;
-    --s-card: #fffcf7;
-    --s-track: #e5dbcd;
-    --s-selected: #fffcf7;
-    --s-muted: #5a483a;
+    --s-canvas: #f3f1ed;
+    --s-sidebar: #eae8e3;
+    --s-card: #fefefd;
+    --s-track: #e6e4df;
+    --s-selected: #fefefd;
+    --s-muted: #4d463f;
     --s-border: rgb(74 43 24 / 0.14);
     --s-border-strong: rgb(74 43 24 / 0.28);
     --s-brand: #f6821f;
@@ -223,7 +223,7 @@
     --color-bg: var(--s-canvas);
     --color-bg-alt: var(--s-card);
     --color-line: var(--s-border);
-    --color-fg: #2a1d14;
+    --color-fg: #1f1a17;
     --color-fg-mut: var(--s-muted);
     --color-brand: #9a4310;
     --color-good: #136a34;
@@ -251,7 +251,7 @@
     --fork-line: color-mix(in srgb, var(--concrete-grey) 60%, transparent);
     --fork-active: var(--burnt-amber);
     --edge-light: inset 0 1px 0 rgb(255 252 247 / 0.7);
-    --grain-opacity: 0.03;
+    --grain-opacity: 0.02;
   }
 }
 
@@ -498,7 +498,7 @@
   border: 0;
   border-radius: 9px;
   background: rgb(21 21 20 / 0.88);
-  color: #f8f3ec;
+  color: #f7f5f2;
   box-shadow: 0 0 0 1px rgb(226 215 195 / 0.14), 0 4px 16px rgb(0 0 0 / 0.28);
 }
 .svelte-artifact-fullscreen:hover {
@@ -1011,7 +1011,7 @@ dialog.settings-command::after {
   z-index: 2147483646;
   border-radius: inherit;
   pointer-events: none;
-  opacity: var(--grain-opacity, 0.03);
+  opacity: var(--grain-opacity, 0.02);
   background-image: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%22220%22%20height=%22220%22%3E%3Cfilter%20id=%22g%22%3E%3CfeTurbulence%20type=%22fractalNoise%22%20baseFrequency=%220.8%22%20numOctaves=%223%22%20stitchTiles=%22stitch%22/%3E%3CfeColorMatrix%20values=%220%200%200%200%200.45%200%200%200%200%200.3%200%200%200%200%200.18%204%200%200%200%20-1.5%22/%3E%3C/filter%3E%3Crect%20width=%22220%22%20height=%22220%22%20filter=%22url%28%23g%29%22/%3E%3C/svg%3E");
 }
 dialog.settings-command::after {
@@ -1267,8 +1267,8 @@ html {
     --tw-prose-quote-borders: var(--color-line);
     --tw-prose-captions: var(--color-fg-mut);
     --tw-prose-code: var(--color-fg);
-    --tw-prose-pre-code: #f8f3ec;
-    --tw-prose-pre-bg: #100c09;
+    --tw-prose-pre-code: #f7f5f2;
+    --tw-prose-pre-bg: #0e0e0d;
     --tw-prose-th-borders: var(--color-line);
     --tw-prose-td-borders: var(--color-line);
   }

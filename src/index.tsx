@@ -665,15 +665,15 @@ app.get("/pwa-reset", (c) => {
       <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-        <meta name="theme-color" content="#17120e" />
+        <meta name="theme-color" content="#151413" />
         <title>Resetting · My Agent Experience</title>
         <style dangerouslySetInnerHTML={{ __html: `
           :root { color-scheme: dark; }
           * { box-sizing: border-box; }
-          body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #17120e; color: #f8f3ec; font-family: "Inter", ui-sans-serif, system-ui, sans-serif; font-size: 14px; }
-          main { width: min(32rem, 100%); padding: 28px; border: 1px solid rgb(226 215 195 / 0.11); border-radius: 12px; background: #211a15; }
-          p { color: #bfae9e; line-height: 1.55; }
-          button { border: 0; padding: 10px 14px; border-radius: 8px; background: #f8f3ec; color: #17120e; font: inherit; font-weight: 500; cursor: pointer; }
+          body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #151413; color: #f7f5f2; font-family: "Inter", ui-sans-serif, system-ui, sans-serif; font-size: 14px; }
+          main { width: min(32rem, 100%); padding: 28px; border: 1px solid rgb(226 215 195 / 0.11); border-radius: 12px; background: #1d1c1a; }
+          p { color: #b7b1a9; line-height: 1.55; }
+          button { border: 0; padding: 10px 14px; border-radius: 8px; background: #f7f5f2; color: #151413; font: inherit; font-weight: 500; cursor: pointer; }
         ` }} />
       </head>
       <body>
@@ -717,15 +717,15 @@ app.get("/offline", (c) => c.html(
     <head>
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-      <meta name="theme-color" content="#17120e" />
+      <meta name="theme-color" content="#151413" />
       <title>Offline · My Agent Experience</title>
       <style dangerouslySetInnerHTML={{ __html: `
         :root { color-scheme: dark; }
         * { box-sizing: border-box; }
-        body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #17120e; color: #f8f3ec; font-family: "Inter", ui-sans-serif, system-ui, sans-serif; font-size: 14px; }
-        main { width: min(32rem, 100%); padding: 28px; border: 1px solid rgb(226 215 195 / 0.11); border-radius: 12px; background: #211a15; }
-        p { color: #bfae9e; line-height: 1.55; }
-        a { display: inline-block; margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: #f8f3ec; color: #17120e; font-weight: 500; text-decoration: none; }
+        body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #151413; color: #f7f5f2; font-family: "Inter", ui-sans-serif, system-ui, sans-serif; font-size: 14px; }
+        main { width: min(32rem, 100%); padding: 28px; border: 1px solid rgb(226 215 195 / 0.11); border-radius: 12px; background: #1d1c1a; }
+        p { color: #b7b1a9; line-height: 1.55; }
+        a { display: inline-block; margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: #f7f5f2; color: #151413; font-weight: 500; text-decoration: none; }
       ` }} />
     </head>
     <body>

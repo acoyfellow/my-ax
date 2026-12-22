@@ -114,8 +114,8 @@
     margin: 0.5rem 0;
     border: 1px solid var(--color-line, rgb(255 255 255 / 0.11));
     border-radius: 12px;
-    background: #100c09;
-    color: #f8f3ec;
+    background: #0e0e0d;
+    color: #f7f5f2;
     min-width: 40ch;
     max-width: 100%;
     overflow: hidden;
@@ -143,7 +143,7 @@
     padding: 0.2rem 0.5rem;
     border-radius: 0.35rem;
     border: 1px solid #4a2b18;
-    background: #211a15;
+    background: #1d1c1a;
     color: inherit;
     cursor: pointer;
   }

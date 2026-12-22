@@ -22,7 +22,7 @@ Software for one person can do things general-purpose AI products won't:
 - **Zero-container fast path first, full compute when needed.** Lightweight **Spores** (~5 ms Durable Object cells with Plan 9 `/mnt/*` VFS, atomic checkpoints/rewind, `env.LOADER` previews, and `env.BROWSER` CDP), permanent **Personal Apps** (`/p/<slug>`), persistent Linux sandboxes (`/home/user` snapshotted to R2), and outbound-paired personal machines ([`machinectl`](https://github.com/acoyfellow/machinectl)) with CMUX observation.
 - **Voice-first or async — never babysitting a spinner.** Talk full-duplex over WebRTC (`GPT Live 1.2`, `GPT Realtime 2.1`, `Gemini 4 Live`, or Workers AI Flux + Aura-2) with live tool delegation into the active session, or kick off a 24/7 **Autonomous Mission** and return to **Check-in**, **Attention** + Web Push, **Desk**, **Runs**, and **Jobs**.
 - **Every action is inspectable, metered, and actually killable.** Stop means `SIGKILL` on the container process group, cancel on the paired machine, abort on MCP/browser/child runs — every run leaves a receipt, and **`brain_query`** lets you query 90 days of speed, cost, tool use, and errors across hosted and local Pi sessions.
-- **Design system as an agent skill.** Warm Linen (`#f3ede3`) & Obsidian (`#17120e`), self-hosted Inter + Obel Mono, live `/brand` reference, and `/brand/skill.md` so the agent ships new UI in the same visual language.
+- **Design system as an agent skill.** Warm Linen (`#f3f1ed`) & Obsidian (`#151413`), self-hosted Inter + Obel Mono, live `/brand` reference, and `/brand/skill.md` so the agent ships new UI in the same visual language.
 
 ---
 

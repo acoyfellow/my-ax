@@ -8,8 +8,8 @@ describe("GET /brand page", () => {
   it("renders Settings modal light/dark warm-stone tokens, rules, skill, and brand marks", () => {
     const html = renderBrandPageHtml("testnonce123", "light");
     assert.ok(html.includes('<html lang="en" class="light">'));
-    assert.ok(html.includes("--s-canvas: #f3ede3"));
-    assert.ok(html.includes("--s-canvas: #17120e"));
+    assert.ok(html.includes("--s-canvas: #f3f1ed"));
+    assert.ok(html.includes("--s-canvas: #151413"));
     assert.ok(html.includes("/static/brand/wordmark.svg"));
     assert.ok(html.includes("/static/brand/wordmark-dark.svg"));
     assert.ok(html.includes('nonce="testnonce123"'));

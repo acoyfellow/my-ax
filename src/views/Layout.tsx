@@ -80,8 +80,8 @@ function pwaManifest(origin: string) { return {
   display: "standalone",
   display_override: ["window-controls-overlay", "standalone", "minimal-ui"],
   orientation: "any",
-  background_color: "#17120e",
-  theme_color: "#17120e",
+  background_color: "#151413",
+  theme_color: "#151413",
   categories: ["productivity", "utilities"],
   launch_handler: { client_mode: "focus-existing" },
   protocol_handlers: [
@@ -116,7 +116,7 @@ function inlineManifest(origin: string) {
  *  This is the ONE place we accept synchronous JS in <head>: ~280 bytes
  *  minified, blocks paint for ~0.5ms, eliminates theme flicker on system
  *  mode reloads. Worth the trade. */
-const ANTI_FLASH_SCRIPT = `(function(){try{var h=document.documentElement;if(!h.classList.contains('dark')&&!h.classList.contains('light')){var d=window.matchMedia('(prefers-color-scheme: dark)').matches;h.classList.add(d?'dark':'light');}var m=document.querySelector('meta[name=theme-color]');if(m){m.content=h.classList.contains('light')?'#f3ede3':'#17120e';}}catch(e){}})();`;
+const ANTI_FLASH_SCRIPT = `(function(){try{var h=document.documentElement;if(!h.classList.contains('dark')&&!h.classList.contains('light')){var d=window.matchMedia('(prefers-color-scheme: dark)').matches;h.classList.add(d?'dark':'light');}var m=document.querySelector('meta[name=theme-color]');if(m){m.content=h.classList.contains('light')?'#f3f1ed':'#151413';}}catch(e){}})();`;
 
 /** Register the root-scope service worker and wire installed-app launch
  *  affordances. All of this is progressive enhancement: unsupported browsers
@@ -145,8 +145,8 @@ function htmlClassFor(theme: ThemePref): string {
  *  will rewrite it after class resolution, but we ship a sensible initial
  *  value so the OS status-bar tint is right on first paint. */
 function initialThemeColor(theme: ThemePref): string {
-  if (theme === "light") return "#f3ede3";
-  return "#17120e";
+  if (theme === "light") return "#f3f1ed";
+  return "#151413";
 }
 
 export const Layout: FC<PropsWithChildren<LayoutProps>> = (props) => {

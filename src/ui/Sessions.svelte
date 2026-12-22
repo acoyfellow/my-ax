@@ -148,11 +148,11 @@
   });
 
   const TILE_COLOR_PRESETS: Array<{ label: string; bg: string; fg: string }> = [
-    { label: "Obsidian", bg: "#17120e", fg: "#f8f3ec" },
+    { label: "Obsidian", bg: "#151413", fg: "#f7f5f2" },
     { label: "Slate", bg: "#1e293b", fg: "#f8fafc" },
-    { label: "Paper", bg: "#ffffff", fg: "#2a1d14" },
-    { label: "Linen", bg: "#f3ede3", fg: "#2a1d14" },
-    { label: "Ember", bg: "#f6821f", fg: "#2a1d14" },
+    { label: "Paper", bg: "#ffffff", fg: "#1f1a17" },
+    { label: "Linen", bg: "#f3f1ed", fg: "#1f1a17" },
+    { label: "Ember", bg: "#f6821f", fg: "#1f1a17" },
     { label: "Forest", bg: "#064e3b", fg: "#ecfdf5" },
     { label: "Cobalt", bg: "#1d4ed8", fg: "#eff6ff" },
     { label: "Crimson", bg: "#991b1b", fg: "#fef2f2" },
@@ -1605,7 +1605,7 @@
           <input
             type="color"
             aria-label="Background color picker"
-            value={hexForColorInput(colorDialog.bg, "#17120e")}
+            value={hexForColorInput(colorDialog.bg, "#151413")}
             oninput={(e) => { colorDialog = { ...colorDialog, bg: (e.currentTarget as HTMLInputElement).value }; }}
           />
           <input
@@ -1622,12 +1622,12 @@
           <input
             type="color"
             aria-label="Font color picker"
-            value={hexForColorInput(colorDialog.fg, "#f8f3ec")}
+            value={hexForColorInput(colorDialog.fg, "#f7f5f2")}
             oninput={(e) => { colorDialog = { ...colorDialog, fg: (e.currentTarget as HTMLInputElement).value }; }}
           />
           <input
             type="text"
-            placeholder="e.g. #ffffff or #2a1d14"
+            placeholder="e.g. #ffffff or #1f1a17"
             value={colorDialog.fg}
             oninput={(e) => { colorDialog = { ...colorDialog, fg: (e.currentTarget as HTMLInputElement).value }; }}
           />
@@ -1758,7 +1758,7 @@
   :global(.session-tile[data-custom-bg="1"]),
   :global(.session-tile[data-custom-bg="1"]:hover) { background: var(--tile-bg); border-color: color-mix(in srgb, var(--tile-fg, var(--fg)) 22%, transparent); }
   :global(.session-tile[data-custom-fg="1"]) { color: var(--tile-fg); --fg: var(--tile-fg); --fg-mut: color-mix(in srgb, var(--tile-fg) 72%, transparent); }
-  :global(.session-tile[data-custom-fg="1"] .session-menu) { --fg: var(--color-fg, #f8f3ec); --fg-mut: var(--color-fg-mut, #bfae9e); color: var(--fg); }
+  :global(.session-tile[data-custom-fg="1"] .session-menu) { --fg: var(--color-fg, #f7f5f2); --fg-mut: var(--color-fg-mut, #b7b1a9); color: var(--fg); }
   :global(.session-tile[data-active="1"]) { border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 16%, transparent); }
   :global(.session-tile .session-row__main) { align-self: stretch; height: 100%; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 6px; min-height: 0; overflow: hidden; }
   :global(.session-tile .session-row__title) { flex: none; width: 100%; font-weight: 500; font-size: 13px; line-height: 1.25; padding-right: 20px; }

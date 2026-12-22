@@ -50,9 +50,9 @@ fs.mkdirSync(BRAND, { recursive: true });
 // ─── Tokens ─────────────────────────────────────────────────────────────
 // Keep these in sync with src/styles/app.css @theme. If we ever bump the
 // brand orange or the bg color, edit it in both places.
-const BG = "#17120e";
-const FG = "#f8f3ec";
-const FG_MUT = "#bfae9e";
+const BG = "#151413";
+const FG = "#f7f5f2";
+const FG_MUT = "#b7b1a9";
 const BRAND_ORANGE = "#f6821f";
 
 const fontData = fs.readFileSync(

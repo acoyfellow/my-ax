@@ -2039,9 +2039,9 @@ export function renderMissionBoardHtml(
 <style>
   @font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/inter-latin-wght.woff2") format("woff2"); }
   @font-face { font-family: "Obel Mono"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/obel-mono-vf.woff2") format("woff2"); }
-  :root { color-scheme: light dark; --bg:#f3ede3; --bg2:#fffcf7; --fg:#2a1d14; --mut:#5a483a; --line:rgb(74 43 24 / 0.14); --accent:#f6821f; --good:#136a34; --bad:#b3261e; --warn:#7a5206; --warn-bg:rgb(212 154 41 / 0.12); }
+  :root { color-scheme: light dark; --bg:#f3f1ed; --bg2:#fefefd; --fg:#1f1a17; --mut:#4d463f; --line:rgb(74 43 24 / 0.14); --accent:#f6821f; --good:#136a34; --bad:#b3261e; --warn:#7a5206; --warn-bg:rgb(212 154 41 / 0.12); }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#17120e; --bg2:#211a15; --fg:#f8f3ec; --mut:#bfae9e; --line:rgb(226 215 195 / 0.11); --accent:#f6821f; --good:#4ade80; --bad:#f87171; --warn:#d49a29; --warn-bg:rgb(212 154 41 / 0.12); }
+    :root { --bg:#151413; --bg2:#1d1c1a; --fg:#f7f5f2; --mut:#b7b1a9; --line:rgb(226 215 195 / 0.11); --accent:#f6821f; --good:#4ade80; --bad:#f87171; --warn:#d49a29; --warn-bg:rgb(212 154 41 / 0.12); }
   }
   * { box-sizing: border-box; }
   html { height: 100%; }

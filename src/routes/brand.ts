@@ -2,13 +2,13 @@ import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 
 const BRAND_CSS_TOKENS = `:root {
-  --s-canvas: #f3ede3;
-  --s-sidebar: #e8dfd2;
-  --s-card: #fffcf7;
-  --s-track: #e5dbcd;
-  --s-selected: #fffcf7;
-  --s-fg: #2a1d14;
-  --s-muted: #5a483a;
+  --s-canvas: #f3f1ed;
+  --s-sidebar: #eae8e3;
+  --s-card: #fefefd;
+  --s-track: #e6e4df;
+  --s-selected: #fefefd;
+  --s-fg: #1f1a17;
+  --s-muted: #4d463f;
   --s-border: rgb(74 43 24 / 0.14);
   --s-border-strong: rgb(74 43 24 / 0.28);
   --s-brand: #f6821f;
@@ -26,13 +26,13 @@ const BRAND_CSS_TOKENS = `:root {
 }
 
 .dark {
-  --s-canvas: #17120e;
-  --s-sidebar: #100c09;
-  --s-card: #211a15;
-  --s-track: #120e0a;
-  --s-selected: #352a21;
-  --s-fg: #f8f3ec;
-  --s-muted: #bfae9e;
+  --s-canvas: #151413;
+  --s-sidebar: #0e0e0d;
+  --s-card: #1d1c1a;
+  --s-track: #111110;
+  --s-selected: #2d2a26;
+  --s-fg: #f7f5f2;
+  --s-muted: #b7b1a9;
   --s-border: rgb(226 215 195 / 0.11);
   --s-border-strong: rgb(226 215 195 / 0.24);
   --s-brand: #f6821f;
@@ -83,8 +83,8 @@ Typography rules:
 
 Design primarily in neutral stone tones. Spend color only to signal focus, active state, or real operational status, paired with a non-color cue:
 
-- **Warm Linen (light):** sidebar \`#e8dfd2\`, canvas \`#f3ede3\`, card and selected \`#fffcf7\`, track \`#e5dbcd\`, primary ink \`#2a1d14\`, muted ink \`#5a483a\`, hairline \`rgb(74 43 24 / 0.14)\`.
-- **Obsidian (dark):** sidebar \`#100c09\`, canvas \`#17120e\`, card \`#211a15\`, track \`#120e0a\`, selected \`#352a21\`, primary ink \`#f8f3ec\`, muted ink \`#bfae9e\`, hairline \`rgb(226 215 195 / 0.11)\`.
+- **Warm Linen (light):** sidebar \`#eae8e3\`, canvas \`#f3f1ed\`, card and selected \`#fefefd\`, track \`#e6e4df\`, primary ink \`#1f1a17\`, muted ink \`#4d463f\`, hairline \`rgb(74 43 24 / 0.14)\`.
+- **Obsidian (dark):** sidebar \`#0e0e0d\`, canvas \`#151413\`, card \`#1d1c1a\`, track \`#111110\`, selected \`#2d2a26\`, primary ink \`#f7f5f2\`, muted ink \`#b7b1a9\`, hairline \`rgb(226 215 195 / 0.11)\`.
 - **Semantic accents:** brand focus and active dot \`#f6821f\`, good \`#136a34\` (light) / \`#4ade80\` (dark), warn \`#7a5206\` (light) / \`#d49a29\` (dark), danger \`#b3261e\` (light) / \`#f87171\` (dark).
 
 - **Archive pigments:** burnt amber \`#C85A17\`, ochre mustard \`#D49A29\`, concrete grey \`#8A847C\`, walnut wood \`#4A2B18\`, avocado olive \`#555A3A\`, aged parchment \`#E2D7C3\`, safety orange \`#E65100\`. Use them for hairlines, activity bars, and fills. On light surfaces, amber, ochre, concrete, and safety orange fail text contrast, so set text in \`#9a4310\` or \`#7a5206\`.
@@ -281,13 +281,13 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
 
     :root, html.light {
       color-scheme: light;
-      --s-canvas: #f3ede3;
-      --s-sidebar: #e8dfd2;
-      --s-card: #fffcf7;
-      --s-track: #e5dbcd;
-      --s-selected: #fffcf7;
-      --s-fg: #2a1d14;
-      --s-muted: #5a483a;
+      --s-canvas: #f3f1ed;
+      --s-sidebar: #eae8e3;
+      --s-card: #fefefd;
+      --s-track: #e6e4df;
+      --s-selected: #fefefd;
+      --s-fg: #1f1a17;
+      --s-muted: #4d463f;
       --s-border: rgb(74 43 24 / 0.14);
       --s-border-strong: rgb(74 43 24 / 0.28);
       --s-surface-2: rgb(74 43 24 / 0.06);
@@ -307,26 +307,26 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
 
     html.dark {
       color-scheme: dark;
-      --s-canvas: #17120e;
-      --s-sidebar: #100c09;
-      --s-card: #211a15;
-      --s-track: #120e0a;
-      --s-selected: #352a21;
-      --s-fg: #f8f3ec;
-      --s-muted: #bfae9e;
+      --s-canvas: #151413;
+      --s-sidebar: #0e0e0d;
+      --s-card: #1d1c1a;
+      --s-track: #111110;
+      --s-selected: #2d2a26;
+      --s-fg: #f7f5f2;
+      --s-muted: #b7b1a9;
       --s-border: rgb(226 215 195 / 0.11);
       --s-border-strong: rgb(226 215 195 / 0.24);
       --s-surface-2: rgb(226 215 195 / 0.07);
       --s-brand: #f6821f;
       --s-brand-ink: #f6821f;
       --s-good: #4ade80;
-      --s-good-bg: color-mix(in srgb, #4ade80 10%, #120e0a);
+      --s-good-bg: color-mix(in srgb, #4ade80 10%, #111110);
       --s-good-border: color-mix(in srgb, #4ade80 32%, transparent);
       --s-warn: #d49a29;
-      --s-warn-bg: color-mix(in srgb, #d49a29 10%, #120e0a);
+      --s-warn-bg: color-mix(in srgb, #d49a29 10%, #111110);
       --s-warn-border: color-mix(in srgb, #d49a29 35%, transparent);
       --s-bad: #f87171;
-      --s-bad-bg: color-mix(in srgb, #f87171 12%, #120e0a);
+      --s-bad-bg: color-mix(in srgb, #f87171 12%, #111110);
       --s-bad-border: color-mix(in srgb, #f87171 35%, transparent);
       --s-shadow: 0 36px 110px rgb(0 0 0 / 0.56), 0 6px 20px rgb(0 0 0 / 0.26);
     }
@@ -373,10 +373,10 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       inset: 0;
       z-index: 30;
       pointer-events: none;
-      opacity: 0.03;
+      opacity: 0.02;
       background-image: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%22220%22%20height=%22220%22%3E%3Cfilter%20id=%22g%22%3E%3CfeTurbulence%20type=%22fractalNoise%22%20baseFrequency=%220.8%22%20numOctaves=%223%22%20stitchTiles=%22stitch%22/%3E%3CfeColorMatrix%20values=%220%200%200%200%200.45%200%200%200%200%200.3%200%200%200%200%200.18%204%200%200%200%20-1.5%22/%3E%3C/filter%3E%3Crect%20width=%22220%22%20height=%22220%22%20filter=%22url%28%23g%29%22/%3E%3C/svg%3E");
     }
-    html.dark body::after { opacity: 0.035; }
+    html.dark body::after { opacity: 0.025; }
     @media (prefers-contrast: more), (forced-colors: active), print { body::after { display: none; } }
     .brand-topbar {
       position: sticky;
@@ -716,8 +716,8 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       display: grid;
       place-items: center;
     }
-    .tile--paper { background: #f3ede3; border: 1px solid rgb(74 43 24 / 0.14); color: #2a1d14; }
-    .tile--night { background: #17120e; border: 1px solid rgb(226 215 195 / 0.12); color: #f8f3ec; }
+    .tile--paper { background: #f3f1ed; border: 1px solid rgb(74 43 24 / 0.14); color: #1f1a17; }
+    .tile--night { background: #151413; border: 1px solid rgb(226 215 195 / 0.12); color: #f7f5f2; }
     .tile__label { position: absolute; left: 14px; bottom: 10px; font-size: 12px; opacity: 0.72; }
 
     details.disclosure-card {
@@ -1009,21 +1009,21 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
         <div class="settings-card" style="padding: 16px;">
           <p class="settings-group-label" style="padding-left:0;">Warm Linen · Light</p>
           <div class="swatch-grid">
-            <button type="button" class="swatch" data-copy="#e8dfd2"><div class="swatch__chip" style="background:#e8dfd2"></div><div class="swatch__meta"><span class="swatch__name">Sidebar</span><span class="swatch__val mono">#e8dfd2</span></div></button>
-            <button type="button" class="swatch" data-copy="#f3ede3"><div class="swatch__chip" style="background:#f3ede3"></div><div class="swatch__meta"><span class="swatch__name">Canvas</span><span class="swatch__val mono">#f3ede3</span></div></button>
-            <button type="button" class="swatch" data-copy="#fffcf7"><div class="swatch__chip" style="background:#fffcf7"></div><div class="swatch__meta"><span class="swatch__name">Card / Selected</span><span class="swatch__val mono">#fffcf7</span></div></button>
-            <button type="button" class="swatch" data-copy="#e5dbcd"><div class="swatch__chip" style="background:#e5dbcd"></div><div class="swatch__meta"><span class="swatch__name">Track</span><span class="swatch__val mono">#e5dbcd</span></div></button>
-            <button type="button" class="swatch" data-copy="#5a483a"><div class="swatch__chip" style="background:#5a483a"></div><div class="swatch__meta"><span class="swatch__name">Muted ink</span><span class="swatch__val mono">#5a483a</span></div></button>
+            <button type="button" class="swatch" data-copy="#eae8e3"><div class="swatch__chip" style="background:#eae8e3"></div><div class="swatch__meta"><span class="swatch__name">Sidebar</span><span class="swatch__val mono">#eae8e3</span></div></button>
+            <button type="button" class="swatch" data-copy="#f3f1ed"><div class="swatch__chip" style="background:#f3f1ed"></div><div class="swatch__meta"><span class="swatch__name">Canvas</span><span class="swatch__val mono">#f3f1ed</span></div></button>
+            <button type="button" class="swatch" data-copy="#fefefd"><div class="swatch__chip" style="background:#fefefd"></div><div class="swatch__meta"><span class="swatch__name">Card / Selected</span><span class="swatch__val mono">#fefefd</span></div></button>
+            <button type="button" class="swatch" data-copy="#e6e4df"><div class="swatch__chip" style="background:#e6e4df"></div><div class="swatch__meta"><span class="swatch__name">Track</span><span class="swatch__val mono">#e6e4df</span></div></button>
+            <button type="button" class="swatch" data-copy="#4d463f"><div class="swatch__chip" style="background:#4d463f"></div><div class="swatch__meta"><span class="swatch__name">Muted ink</span><span class="swatch__val mono">#4d463f</span></div></button>
           </div>
         </div>
         <div class="settings-card" style="padding: 16px;">
           <p class="settings-group-label" style="padding-left:0;">Obsidian · Dark</p>
           <div class="swatch-grid">
-            <button type="button" class="swatch" data-copy="#100c09"><div class="swatch__chip" style="background:#100c09"></div><div class="swatch__meta"><span class="swatch__name">Sidebar</span><span class="swatch__val mono">#100c09</span></div></button>
-            <button type="button" class="swatch" data-copy="#17120e"><div class="swatch__chip" style="background:#17120e"></div><div class="swatch__meta"><span class="swatch__name">Canvas</span><span class="swatch__val mono">#17120e</span></div></button>
-            <button type="button" class="swatch" data-copy="#211a15"><div class="swatch__chip" style="background:#211a15"></div><div class="swatch__meta"><span class="swatch__name">Card</span><span class="swatch__val mono">#211a15</span></div></button>
-            <button type="button" class="swatch" data-copy="#352a21"><div class="swatch__chip" style="background:#352a21"></div><div class="swatch__meta"><span class="swatch__name">Selected</span><span class="swatch__val mono">#352a21</span></div></button>
-            <button type="button" class="swatch" data-copy="#bfae9e"><div class="swatch__chip" style="background:#bfae9e"></div><div class="swatch__meta"><span class="swatch__name">Muted ink</span><span class="swatch__val mono">#bfae9e</span></div></button>
+            <button type="button" class="swatch" data-copy="#0e0e0d"><div class="swatch__chip" style="background:#0e0e0d"></div><div class="swatch__meta"><span class="swatch__name">Sidebar</span><span class="swatch__val mono">#0e0e0d</span></div></button>
+            <button type="button" class="swatch" data-copy="#151413"><div class="swatch__chip" style="background:#151413"></div><div class="swatch__meta"><span class="swatch__name">Canvas</span><span class="swatch__val mono">#151413</span></div></button>
+            <button type="button" class="swatch" data-copy="#1d1c1a"><div class="swatch__chip" style="background:#1d1c1a"></div><div class="swatch__meta"><span class="swatch__name">Card</span><span class="swatch__val mono">#1d1c1a</span></div></button>
+            <button type="button" class="swatch" data-copy="#2d2a26"><div class="swatch__chip" style="background:#2d2a26"></div><div class="swatch__meta"><span class="swatch__name">Selected</span><span class="swatch__val mono">#2d2a26</span></div></button>
+            <button type="button" class="swatch" data-copy="#b7b1a9"><div class="swatch__chip" style="background:#b7b1a9"></div><div class="swatch__meta"><span class="swatch__name">Muted ink</span><span class="swatch__val mono">#b7b1a9</span></div></button>
           </div>
         </div>
       </div>
@@ -1281,7 +1281,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
             <tbody>
               <tr><td>Outer shell</td><td class="mono">min(940px, 100vw - 48px) × min(760px, 100dvh - 48px)</td><td>20px radius, 1px ring shadow, 160ms ease-out enter</td></tr>
               <tr><td>Header bar</td><td class="mono">60px height · 16px/20px padding</td><td>Title left, 320px search + ⌘K right, 1px hairline divider</td></tr>
-              <tr><td>Sidebar rail</td><td class="mono">224px fixed · #e8dfd2 / #100c09</td><td>Sentence-case group labels, active item lifts to card surface</td></tr>
+              <tr><td>Sidebar rail</td><td class="mono">224px fixed · #eae8e3 / #0e0e0d</td><td>Sentence-case group labels, active item lifts to card surface</td></tr>
               <tr><td>Content column</td><td class="mono">max-width 640px · 24px 28px 28px</td><td>20px pane title, 12px card radius, 14px 16px row padding</td></tr>
               <tr><td>Touch targets</td><td class="mono">min 44px × 44px (pointer: coarse)</td><td>Enforced automatically on phones and tablets</td></tr>
             </tbody>

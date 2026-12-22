@@ -2022,12 +2022,12 @@
   }
   .computer-list summary:focus-visible {outline:2px solid currentColor}
   .settings-command {
-    --s-canvas: #17120e;
-    --s-sidebar: #100c09;
-    --s-card: #211a15;
-    --s-track: #120e0a;
-    --s-selected: #352a21;
-    --s-muted: #bfae9e;
+    --s-canvas: #151413;
+    --s-sidebar: #0e0e0d;
+    --s-card: #1d1c1a;
+    --s-track: #111110;
+    --s-selected: #2d2a26;
+    --s-muted: #b7b1a9;
     --s-border: rgb(226 215 195 / 0.11);
     --s-border-strong: rgb(226 215 195 / 0.24);
     --s-shadow: 0 36px 110px rgb(0 0 0 / 0.56), 0 6px 20px rgb(0 0 0 / 0.26);
@@ -2048,12 +2048,12 @@
   .settings-command:focus { outline: none; }
 
   :global(html:not(.dark)) .settings-command {
-    --s-canvas: #f3ede3;
-    --s-sidebar: #e8dfd2;
-    --s-card: #fffcf7;
-    --s-track: #e5dbcd;
-    --s-selected: #fffcf7;
-    --s-muted: #5a483a;
+    --s-canvas: #f3f1ed;
+    --s-sidebar: #eae8e3;
+    --s-card: #fefefd;
+    --s-track: #e6e4df;
+    --s-selected: #fefefd;
+    --s-muted: #4d463f;
     --s-border: rgb(74 43 24 / 0.14);
     --s-border-strong: rgb(74 43 24 / 0.28);
     --s-shadow: 0 28px 80px rgb(74 43 24 / 0.16), 0 2px 10px rgb(74 43 24 / 0.08);
