@@ -1,3 +1,4 @@
+import { formatShellLegible } from "./shell-legible";
 export type ToolRowState = "running" | "ok" | "error";
 
 export const TOOL_ROW_STATUS_LABEL: Readonly<Record<ToolRowState, string>> = { running: "Running", ok: "Done", error: "Failed" };
@@ -85,7 +86,8 @@ export function toolArgFields(args: unknown): ToolArgField[] {
   if (args === undefined || args === null) return [];
   if (typeof args !== "object" || Array.isArray(args)) return [{ key: "input", value: formatValue(args), block: true }];
   return Object.entries(args as Record<string, unknown>).map(([key, value]) => {
-    const text = formatValue(value);
+    const raw = formatValue(value);
+    const text = (key === "command" || key === "cmd") && typeof value === "string" ? formatShellLegible(raw) : raw;
     return { key, value: text, block: text.includes("\n") || text.length > 60 };
   });
 }

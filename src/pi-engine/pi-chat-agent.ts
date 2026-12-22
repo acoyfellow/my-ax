@@ -20,6 +20,8 @@ import {
   type CachedReplyDraft,
 } from "../predictive-reply";
 import { parseReplyPrompt, replyPromptInput, type ReplyPromptSpec } from "../reply-prompt";
+import { runReplyPromptCoi } from "../reply-prompt-coi";
+import { detectBaroLoop, extractBaroToolSamples } from "../baro-loop";
 import { exchangeInput, intentDraft } from "../reply-intent";
 import { CLEF_MODEL, runClefModel } from "../clef-model";
 import { agentModel, inboxLength, isCompacting, liveDoc, viewEvents, type ViewEvent, type WatchedView } from "./view-events";
@@ -340,6 +342,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
 
   private inFlightPredictionKey = "";
   private inFlightPromptKey = "";
+  private lastBaroLoopId = "";
   private speculativeRunKey = "";
   private speculativeReply: { runKey: string; text: string; sourceChars: number; model: string; style: string } | null = null;
 
@@ -479,6 +482,13 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
     const input = replyPromptInput(view.entries);
     if (!input) return;
+    // System 0 (coi): resolve high-confidence shapes in <1ms / 0 tokens before calling S1.
+    const s0 = runReplyPromptCoi(input.text);
+    if (!s0.abstain) {
+      this.ctx.storage.kv.put("last-reply-prompt", { entry: input.id, model: modelId, spec: s0.spec, source: s0.source, kernelDigest: s0.kernelDigest });
+      this.broadcast(JSON.stringify({ type: "pi_reply_prompt", session, entry: input.id, spec: s0.spec, source: s0.source, kernelDigest: s0.kernelDigest }));
+      return;
+    }
     const flightKey = `${input.id}:${modelId}`;
     if (this.inFlightPromptKey === flightKey) return;
     this.inFlightPromptKey = flightKey;
@@ -494,8 +504,8 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       if (Date.now() - started > 8000 || (this.readAgentSettings().replyStyle ?? "default") === "off") return;
       const currentView = this.watchedView ?? view;
       if (latestEntryAnchor(currentView.entries) !== input.id || liveDoc(currentView).run) return;
-      this.ctx.storage.kv.put("last-reply-prompt", { entry: input.id, model: modelId, spec });
-      this.broadcast(JSON.stringify({ type: "pi_reply_prompt", session, entry: input.id, spec }));
+      this.ctx.storage.kv.put("last-reply-prompt", { entry: input.id, model: modelId, spec, source: "s1" });
+      this.broadcast(JSON.stringify({ type: "pi_reply_prompt", session, entry: input.id, spec, source: "s1" }));
     } finally {
       if (this.inFlightPromptKey === flightKey) this.inFlightPromptKey = "";
     }
@@ -549,7 +559,20 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         if (events.some((event) => event.type === "text_delta" || event.type === "message_update")) {
           this.ctx.waitUntil(this.maybeSpeculateReply(next).catch(() => undefined));
         }
+        if (events.some((event) => event.type === "entry_appended") && liveDoc(next).run) {
+          const alert = detectBaroLoop(extractBaroToolSamples(next.entries));
+          if (alert && alert.id !== this.lastBaroLoopId) {
+            this.lastBaroLoopId = alert.id;
+            const sid = this.state?.chatId;
+            if (sid) this.broadcast(JSON.stringify({ type: "pi_baro_loop", session: sid, alert }));
+          }
+        }
         if (events.some(event => event.type === "run_end")) {
+          if (this.lastBaroLoopId) {
+            this.lastBaroLoopId = "";
+            const sid = this.state?.chatId;
+            if (sid) this.broadcast(JSON.stringify({ type: "pi_baro_loop", session: sid, alert: null }));
+          }
           this.ctx.waitUntil(this.offerReply(next).catch(() => undefined));
           this.ctx.waitUntil(this.generateReplyPrompt(next).catch(() => undefined));
         }

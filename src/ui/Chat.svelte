@@ -1582,10 +1582,13 @@
   import { replyAction, suggestReply } from "../reply-suggestion";
   import { cleanPrediction } from "../predictive-reply";
   import { classifyReplyPromptFallback, type ReplyPromptSpec } from "../reply-prompt";
+  import type { BaroLoopAlert } from "../baro-loop";
   import { intentDraft } from "../reply-intent";
   let semanticReply = $state<{session: string; entry: number; text: string} | null>(null);
   let serverReplyPrompt = $state<{ session: string; entry: number; spec: ReplyPromptSpec | null } | null>(null);
   let dismissedPrompt = $state("");
+  let baroLoop = $state<{ session: string; alert: BaroLoopAlert } | null>(null);
+  let dismissedBaroId = $state("");
   let dismissedReply = $state("");
   function rememberSuggestion(session: string, entry: number, text: string) {
     if (!text || !Number.isSafeInteger(entry) || session === "unknown" || dismissedReply === replyKey) return;
@@ -1616,6 +1619,11 @@
       ? last.parts.map((part) => (part.kind === "text" ? part.text : "")).join("\n")
       : last.content || "";
   });
+  const activeBaroLoop = $derived(
+    baroLoop && baroLoop.session === currentSessionId() && baroLoop.alert.id !== dismissedBaroId && agentIsBusy()
+      ? baroLoop.alert
+      : null,
+  );
   const activeReplyPrompt = $derived.by<ReplyPromptSpec | null>(() => {
     if (
       !composerEmptyIdle ||
@@ -2912,6 +2920,14 @@
       if (frame.session === currentSessionId()) {
         semanticReply = null;
         try { sessionStorage.removeItem("ax-reply:" + frame.session); } catch {}
+      }
+      return true;
+    }
+    if (frame.type === "pi_baro_loop") {
+      if (frame.session === currentSessionId()) {
+        baroLoop = frame.alert && typeof frame.alert === "object"
+          ? { session: frame.session, alert: frame.alert as BaroLoopAlert }
+          : null;
       }
       return true;
     }
@@ -5813,7 +5829,20 @@
             </div>
           </div>
         {/if}
-        {#if activeReplyPrompt}
+        {#if activeBaroLoop}
+          <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2" data-baro-loop={activeBaroLoop.id}>
+            <ReplyPromptStrip
+              spec={activeBaroLoop.spec}
+              onSend={(val) => {
+                dismissedBaroId = activeBaroLoop.id;
+                if (val === "__baro_stop__") { requestStopTurn(); return; }
+                void sendPromptChoice(val);
+              }}
+              onModify={() => { dismissedBaroId = activeBaroLoop.id; inputEl?.focus(); }}
+              onDismiss={() => { dismissedBaroId = activeBaroLoop.id; }}
+            />
+          </div>
+        {:else if activeReplyPrompt}
           <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2">
             <ReplyPromptStrip
               spec={activeReplyPrompt}
