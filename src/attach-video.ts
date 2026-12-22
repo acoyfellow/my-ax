@@ -3,8 +3,8 @@ import type { ToolContext, ToolDef } from "./types";
 
 const VIDEO_PATH_MAX = 1024;
 const VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov)$/i;
-// 384 KiB raw -> 512 KiB base64 per chunk, leaving 2x headroom under machinectl's 1 MiB stdout cap.
-export const VIDEO_READ_CHUNK_BYTES = 393_216;
+// 128 KiB raw -> 174,764 base64 bytes per chunk, leaving 87 KiB headroom under machinectl's 256 KiB stdout cap.
+export const VIDEO_READ_CHUNK_BYTES = 131_072;
 
 export type AttachVideoSource = "workspace" | "machine";
 
