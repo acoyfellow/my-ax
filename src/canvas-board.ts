@@ -10,7 +10,11 @@ export const SESSION_CANVAS_FRAME = "session.canvas";
 export const MAX_CANVAS_CARDS = 24;
 export const MAX_CANVAS_JSON_BYTES = 64 * 1024;
 
-export type CanvasCardKind = "terminal" | "computer" | "browser" | "widget" | "app";
+export type CanvasCardKind = "terminal" | "computer" | "browser" | "widget" | "app" | "mcp_app";
+
+export function isSafeMcpAppRenderUrl(url: string | undefined): url is string {
+  return typeof url === "string" && /^\/api\/mcp-apps\/render\?/.test(url.trim());
+}
 
 export type CanvasCard = {
   readonly id: string;
@@ -65,7 +69,7 @@ export function sanitizeCanvasCard(raw: unknown): CanvasCard | null {
   const o = raw as Record<string, unknown>;
   const id = cleanString(o.id, 128);
   const kind = o.kind;
-  if (!id || (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget" && kind !== "app")) {
+  if (!id || (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget" && kind !== "app" && kind !== "mcp_app")) {
     return null;
   }
   const fallback = defaultCanvasCardSize(kind);
@@ -73,7 +77,8 @@ export function sanitizeCanvasCard(raw: unknown): CanvasCard | null {
   const artifactId = cleanString(o.artifactId, 128);
   const computerId = cleanString(o.computerId, 80);
   const recordingId = cleanString(o.recordingId, 128);
-  const url = cleanString(o.url, 2000);
+  const rawUrl = cleanString(o.url, 2000);
+  const url = kind === "mcp_app" ? (isSafeMcpAppRenderUrl(rawUrl) ? rawUrl : undefined) : rawUrl;
   const screenshotSrc = cleanString(o.screenshotSrc, 2000);
   const heightPx = typeof o.heightPx === "number" && Number.isFinite(o.heightPx)
     ? Math.max(120, Math.round(o.heightPx))

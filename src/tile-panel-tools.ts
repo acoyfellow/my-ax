@@ -6,6 +6,7 @@ import { setSessionPinned } from "./session-pinning-program";
 import { parsePinSizeValue } from "./session-pin-size";
 import { getUserAgent } from "./agent-stub";
 import { mergeTileState, parseTileState, type TileStateObject } from "./tile-panel";
+import { compileCosmTileSvelte } from "./cosm-tile";
 import type { AccessIdentity } from "./auth";
 import type { Env, ToolContext, ToolDef } from "./types";
 
@@ -115,18 +116,22 @@ export const SET_TILE_PANEL_TOOL: ToolDef = {
     properties: {
       sessionId: { type: "string", description: "Target conversation id. Omit to update the current conversation's tile." },
       title: { type: "string", description: "Short title for the compiled tile panel." },
-      source: { type: "string", description: "Self-contained Svelte 5 component source for the sidebar tile body." },
+      source: { type: "string", description: "Self-contained Svelte 5 component source for the sidebar tile body (omit when passing cosm)." },
+      cosm: { type: "string", description: "Lightweight COSM wire source compiled into an accessible, ResizeObserver-adaptive Svelte 5 tile with live cosmPatch updates." },
       state: { type: "object", description: "Initial JSON state object pushed live into window.myAxTile.state." },
       bg: { type: "string", description: "Optional full-tile background color or CSS gradient (e.g. '#111827', '#f6821f', 'linear-gradient(135deg, #111, #1e293b)'). Pass empty string to reset." },
       fg: { type: "string", description: "Optional full-tile font color (e.g. '#ffffff', '#0a0a0a'). Pass empty string to reset." },
       pin: { type: "boolean", description: "Pin the conversation to the sidebar tile grid so the panel is visible immediately." },
       size: { type: "string", enum: ["small", "medium", "large", "xlarge"], description: "Optional pinned tile size." },
     },
-    required: ["source"],
+    required: [],
   },
   execute: async (args, ctx) => {
-    const source = typeof args.source === "string" ? args.source : "";
-    if (!source.trim()) return JSON.stringify({ ok: false, error: "source is required" });
+    const rawCosm = typeof args.cosm === "string" ? args.cosm : "";
+    const rawSource = typeof args.source === "string" ? args.source : "";
+    const title = typeof args.title === "string" ? args.title : undefined;
+    const source = rawCosm.trim() ? compileCosmTileSvelte(rawCosm, title || "COSM Tile").source : rawSource;
+    if (!source.trim()) return JSON.stringify({ ok: false, error: "source or cosm is required" });
     const id = targetSessionId(args, ctx);
     const stateObj =
       args.state && typeof args.state === "object" && !Array.isArray(args.state)
@@ -137,7 +142,7 @@ export const SET_TILE_PANEL_TOOL: ToolDef = {
     const hasStatePatch = args.state !== undefined || args.bg !== undefined || args.fg !== undefined;
     const saved = await saveSessionTilePanel(ctx.env, ctx.identity, id, {
       source,
-      title: typeof args.title === "string" ? args.title : undefined,
+      title,
       state: hasStatePatch ? stateObj : undefined,
       pin: args.pin === true,
       size: typeof args.size === "string" ? args.size : undefined,
@@ -154,7 +159,7 @@ export const UPDATE_TILE_STATE_TOOL: ToolDef = {
     type: "object",
     properties: {
       sessionId: { type: "string", description: "Target conversation id. Omit to update the current conversation's tile." },
-      patch: { type: "object", description: "JSON key-value fields to merge into the tile's live state." },
+      patch: { type: "object", description: "JSON key-value fields to merge into the tile's live state (supports cosmPatch: \"set #id text=...\" for COSM tiles)." },
       bg: { type: "string", description: "Optional full-tile background color or CSS gradient. Pass empty string to reset." },
       fg: { type: "string", description: "Optional full-tile font color. Pass empty string to reset." },
     },

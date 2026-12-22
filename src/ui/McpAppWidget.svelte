@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import { readTabSession } from "@my-ax/store";
   import { compactMcpAppModelContext, type McpAppModelContext } from "../mcp-apps";
+  import { observeHostContext, readHostContext, sendHostContextChanged } from "./host-context";
 
   let {
     server,
@@ -44,9 +45,11 @@
       };
 
   let iframeEl = $state<HTMLIFrameElement | null>(null);
+  let exitBtnEl = $state<HTMLButtonElement | null>(null);
   let frameHeight = $state(360);
   let fullscreen = $state(false);
   let savedBodyOverflow: string | null = null;
+  let hostCtxObserver: { push: (force?: boolean) => void; destroy: () => void } | null = null;
 
   function setFullscreen(next: boolean) {
     if (fullscreen === next) return;
@@ -60,11 +63,9 @@
         savedBodyOverflow = null;
       }
     }
-    postToApp({
-      jsonrpc: "2.0",
-      method: "ui/notifications/host-context-changed",
-      params: { displayMode: next ? "fullscreen" : "inline" },
-    });
+    sendHostContextChanged(iframeEl?.contentWindow, readHostContext(iframeEl, { displayMode: next ? "fullscreen" : "inline" }));
+    hostCtxObserver?.push(true);
+    if (next && typeof requestAnimationFrame === "function") requestAnimationFrame(() => exitBtnEl?.focus());
   }
   let pinning = $state(false);
   let pinned = $state(false);
@@ -387,9 +388,9 @@
       const cardId = `mcp-app-${server}-${toolName}`.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 60);
       const nextCard = {
         id: cardId,
-        kind: "widget",
+        kind: "mcp_app",
         title,
-        src: themedRenderUrl,
+        url: themedRenderUrl,
         heightPx: Math.max(240, Math.min(720, frameHeight)),
         collapsed: false,
       };
@@ -424,9 +425,17 @@
   onMount(() => {
     window.addEventListener("message", onMessage);
     window.addEventListener("keydown", onKeydown, true);
+    if (iframeEl) {
+      hostCtxObserver = observeHostContext(iframeEl, {
+        getExtra: () => ({ displayMode: fullscreen ? "fullscreen" : "inline" }),
+      });
+      hostCtxObserver.push(true);
+    }
   });
 
   onDestroy(() => {
+    hostCtxObserver?.destroy();
+    hostCtxObserver = null;
     if (contextFlashTimer) clearTimeout(contextFlashTimer);
     const reg = contextRegistry();
     if (reg) delete reg[contextKey];
@@ -470,6 +479,7 @@
       </button>
       {#if fullscreen}
         <button
+          bind:this={exitBtnEl}
           type="button"
           class="mcp-app__btn mcp-app__exit"
           data-mcp-app-exit="1"

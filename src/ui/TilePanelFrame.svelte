@@ -7,6 +7,7 @@
   import type { SeismoPulse } from "../seismograph";
   import type { TileStateObject } from "../tile-panel";
   import { activeAppDocument, activeAppWindow, PIP_HOST_CHANGE_EVENT } from "./portal";
+  import { observeHostContext } from "./host-context";
 
   interface Props {
     sessionId: string;
@@ -37,6 +38,7 @@
   let visible = $state(false);
   let theme = $state<"light" | "dark">(currentTheme());
   let ready = $state(false);
+  let hostCtxObserver: { push: (force?: boolean) => void; destroy: () => void } | null = null;
   let lastPushedJson = "";
   let lastPushedWin: Window | null = null;
   let lastArtifactId = "";
@@ -154,10 +156,19 @@
     void pulse;
     void theme;
     pushState();
+    hostCtxObserver?.push();
+  });
+  $effect(() => {
+    if (!frameEl) return;
+    hostCtxObserver?.destroy();
+    const obs = observeHostContext(frameEl, { getExtra: () => ({ size }) });
+    hostCtxObserver = obs;
+    obs.push(true);
+    return () => { obs.destroy(); if (hostCtxObserver === obs) hostCtxObserver = null; };
   });
 </script>
 
-<div bind:this={hostEl} class="tile-panel-host">
+<div bind:this={hostEl} class="tile-panel-host" role="region" aria-label={title}>
   {#if visible}
     <iframe
       bind:this={frameEl}

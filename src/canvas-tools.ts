@@ -6,6 +6,7 @@ import {
   addCanvasCard,
   closeAllCanvasCards,
   defaultCanvasCardSize,
+  isSafeMcpAppRenderUrl,
   nextTerminalCardId,
   parseCanvasBoard,
   removeCanvasCard,
@@ -101,7 +102,7 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
       },
       kind: {
         type: "string",
-        enum: ["terminal", "computer", "browser", "widget"],
+        enum: ["terminal", "computer", "browser", "widget", "mcp_app"],
         description: "Panel type when action is add.",
       },
       title: {
@@ -200,8 +201,8 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
 
     if (action === "add") {
       const kind = args.kind as CanvasCardKind;
-      if (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget" && kind !== "app") {
-        return JSON.stringify({ ok: false, error: "kind must be terminal, computer, browser, widget, or app" });
+      if (kind !== "terminal" && kind !== "computer" && kind !== "browser" && kind !== "widget" && kind !== "app" && kind !== "mcp_app") {
+        return JSON.stringify({ ok: false, error: "kind must be terminal, computer, browser, widget, app, or mcp_app" });
       }
       const parsedSize = typeof args.size === "string" ? parseBentoSpec(args.size) : null;
       const size = parsedSize ?? defaultCanvasCardSize(kind);
@@ -262,6 +263,13 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
           url: liveUrl,
           size,
         };
+      } else if (kind === "mcp_app") {
+        const url = typeof args.url === "string" ? args.url.trim() : "";
+        if (!isSafeMcpAppRenderUrl(url)) {
+          return JSON.stringify({ ok: false, error: "mcp_app requires a same-origin /api/mcp-apps/render?... url" });
+        }
+        const rawId = typeof args.id === "string" && args.id.trim() ? args.id.trim() : `mcp-app:${Date.now()}`;
+        card = { id: rawId, kind: "mcp_app", title: explicitTitle ?? "MCP App", url, size };
       } else {
         let artifactId = typeof args.artifactId === "string" ? args.artifactId.trim() : "";
         let title = explicitTitle ?? "Widget";
