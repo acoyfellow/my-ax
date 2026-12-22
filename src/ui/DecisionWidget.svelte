@@ -225,12 +225,12 @@
 </section>
 
 <style>
-  .decision { display: grid; gap: 10px; margin: 8px 0 4px; padding: 14px; border: 1px solid color-mix(in srgb, var(--brand) 40%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--brand) 6%, var(--bg-alt)); min-width: 0; max-width: 100%; }
+  .decision { display: grid; gap: 10px; margin: 8px 0 4px; padding: 14px; border: 1px solid color-mix(in srgb, var(--brand) 40%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--brand) 6%, var(--bg-alt)); box-shadow: var(--edge-light); outline: 1px solid color-mix(in srgb, var(--burnt-amber) 22%, transparent); outline-offset: -5px; min-width: 0; max-width: 100%; }
   .decision__head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
   .decision__head .decision__question { flex: 1; min-width: 0; }
   .decision__dismiss { flex: none; width: 28px; height: 28px; margin: -4px -4px 0 0; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; color: var(--fg-mut); font-size: 18px; line-height: 1; cursor: pointer; }
   .decision__dismiss:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
-  .decision[data-decision-phase="answered"], .decision[data-decision-phase="replaced"], .decision[data-decision-phase="dismissed"] { border-color: var(--line); background: var(--bg-alt); }
+  .decision[data-decision-phase="answered"], .decision[data-decision-phase="replaced"], .decision[data-decision-phase="dismissed"] { border-color: var(--line); background: var(--bg-alt); outline: none; }
   .decision__question { margin: 0; font-weight: 600; color: var(--fg); line-height: 1.4; overflow-wrap: anywhere; }
   .decision__options { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
   .decision__option { min-height: 44px; max-width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); font-size: 14px; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }

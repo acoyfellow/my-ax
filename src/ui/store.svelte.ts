@@ -370,7 +370,7 @@ export function applyTheme(pref: ThemePref) {
   html.classList.toggle("light", concrete === "light");
   html.dataset.themePref = pref;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) (meta as HTMLMetaElement).content = concrete === "light" ? "#f3f1ec" : "#151514";
+  if (meta) (meta as HTMLMetaElement).content = concrete === "light" ? "#f3ede3" : "#17120e";
 }
 
 // ─── Connector reauth signaling ───────────────────────────────────────────

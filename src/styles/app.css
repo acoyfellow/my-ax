@@ -80,18 +80,18 @@
  * class is present (worst-case fallback during hydration).
  */
 @theme {
-  --color-bg: #151514;
-  --color-bg-alt: #1e1e1c;
-  --color-line: rgb(255 255 255 / 0.11);
-  --color-fg: #f7f9fb;
-  --color-fg-mut: #b5b2ab;
+  --color-bg: #17120e;
+  --color-bg-alt: #211a15;
+  --color-line: rgb(226 215 195 / 0.11);
+  --color-fg: #f8f3ec;
+  --color-fg-mut: #bfae9e;
   --color-brand: #f6821f;
   --color-good: #4ade80;
-  --color-warn: #fbbf24;
-  --color-bad: #ef4444;
-  --color-surface-1: rgb(255 255 255 / 0.04);
-  --color-surface-2: rgb(255 255 255 / 0.07);
-  --color-surface-3: rgb(255 255 255 / 0.11);
+  --color-warn: #d49a29;
+  --color-bad: #f87171;
+  --color-surface-1: rgb(226 215 195 / 0.04);
+  --color-surface-2: rgb(226 215 195 / 0.07);
+  --color-surface-3: rgb(226 215 195 / 0.11);
 
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "Obel Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -100,31 +100,43 @@
 }
 
 :root,
+/* Archive palette: raw pigments shared by both themes. Light mode uses these
+ * for lines, fills, and graphics only; text uses the darker --brand / --warn. */
+:root {
+  --burnt-amber: #c85a17;
+  --ochre-mustard: #d49a29;
+  --concrete-grey: #8a847c;
+  --walnut-wood: #4a2b18;
+  --avocado-olive: #555a3a;
+  --aged-parchment: #e2d7c3;
+  --safety-orange: #e65100;
+}
+
 .dark {
   color-scheme: dark;
   --appbar-height: 57px;
-  --s-canvas: #151514;
-  --s-sidebar: #0e0e0d;
-  --s-card: #1e1e1c;
-  --s-track: #111110;
-  --s-selected: #2f2f2b;
-  --s-muted: #b5b2ab;
-  --s-border: rgb(255 255 255 / 0.11);
-  --s-border-strong: rgb(255 255 255 / 0.24);
+  --s-canvas: #17120e;
+  --s-sidebar: #100c09;
+  --s-card: #211a15;
+  --s-track: #120e0a;
+  --s-selected: #352a21;
+  --s-muted: #bfae9e;
+  --s-border: rgb(226 215 195 / 0.11);
+  --s-border-strong: rgb(226 215 195 / 0.24);
   --s-brand: #f6821f;
   --s-shadow: 0 36px 110px rgb(0 0 0 / 0.56), 0 6px 20px rgb(0 0 0 / 0.26);
   --color-bg: var(--s-canvas);
   --color-bg-alt: var(--s-card);
   --color-line: var(--s-border);
-  --color-fg: #f7f9fb;
+  --color-fg: #f8f3ec;
   --color-fg-mut: var(--s-muted);
   --color-brand: #f6821f;
   --color-good: #4ade80;
-  --color-warn: #fbbf24;
-  --color-bad: #ef4444;
-  --color-surface-1: rgb(255 255 255 / 0.04);
-  --color-surface-2: rgb(255 255 255 / 0.07);
-  --color-surface-3: rgb(255 255 255 / 0.11);
+  --color-warn: #d49a29;
+  --color-bad: #f87171;
+  --color-surface-1: rgb(226 215 195 / 0.04);
+  --color-surface-2: rgb(226 215 195 / 0.07);
+  --color-surface-3: rgb(226 215 195 / 0.11);
   --shadow-raise: none;
   --bg: var(--color-bg);
   --bg-alt: var(--color-bg-alt);
@@ -135,38 +147,43 @@
   --good: var(--color-good);
   --warn: var(--color-warn);
   --bad: var(--color-bad);
-  --seismo-empty: rgb(181 178 171 / 0.18);
-  --seismo-llm: rgb(181 178 171 / 0.56);
-  --seismo-box: #60a5fa;
-  --seismo-mac: var(--color-brand);
-  --seismo-web: #2dd4bf;
+  --seismo-empty: rgb(226 215 195 / 0.16);
+  --seismo-llm: #d49a29;
+  --seismo-box: #8a847c;
+  --seismo-mac: #f6821f;
+  --seismo-web: #a9b184;
   --seismo-alert: var(--color-bad);
+  --verified: #a9b184;
+  --fork-line: color-mix(in srgb, var(--concrete-grey) 55%, transparent);
+  --fork-active: var(--burnt-amber);
+  --edge-light: inset 0 1px 0 rgb(226 215 195 / 0.06);
+  --grain-opacity: 0.035;
 }
 
 .light {
   color-scheme: light;
-  --s-canvas: #f3f1ec;
-  --s-sidebar: #e9e6df;
-  --s-card: #ffffff;
-  --s-track: #e6e3dc;
-  --s-selected: #ffffff;
-  --s-muted: #4a4640;
-  --s-border: rgb(28 25 23 / 0.14);
-  --s-border-strong: rgb(28 25 23 / 0.28);
+  --s-canvas: #f3ede3;
+  --s-sidebar: #e8dfd2;
+  --s-card: #fffcf7;
+  --s-track: #e5dbcd;
+  --s-selected: #fffcf7;
+  --s-muted: #5a483a;
+  --s-border: rgb(74 43 24 / 0.14);
+  --s-border-strong: rgb(74 43 24 / 0.28);
   --s-brand: #f6821f;
-  --s-shadow: 0 28px 80px rgb(28 25 23 / 0.16), 0 2px 10px rgb(28 25 23 / 0.08);
+  --s-shadow: 0 28px 80px rgb(74 43 24 / 0.16), 0 2px 10px rgb(74 43 24 / 0.08);
   --color-bg: var(--s-canvas);
   --color-bg-alt: var(--s-card);
   --color-line: var(--s-border);
-  --color-fg: #1c1917;
+  --color-fg: #2a1d14;
   --color-fg-mut: var(--s-muted);
-  --color-brand: #a84b00;
-  --color-good: #15803d;
-  --color-warn: #92400e;
-  --color-bad: #dc2626;
-  --color-surface-1: rgb(28 25 23 / 0.04);
-  --color-surface-2: rgb(28 25 23 / 0.06);
-  --color-surface-3: rgb(28 25 23 / 0.10);
+  --color-brand: #9a4310;
+  --color-good: #136a34;
+  --color-warn: #7a5206;
+  --color-bad: #b3261e;
+  --color-surface-1: rgb(74 43 24 / 0.04);
+  --color-surface-2: rgb(74 43 24 / 0.06);
+  --color-surface-3: rgb(74 43 24 / 0.10);
   --shadow-raise: none;
   --bg: var(--color-bg);
   --bg-alt: var(--color-bg-alt);
@@ -177,39 +194,44 @@
   --good: var(--color-good);
   --warn: var(--color-warn);
   --bad: var(--color-bad);
-  --seismo-empty: rgb(74 70 64 / 0.16);
-  --seismo-llm: rgb(74 70 64 / 0.46);
-  --seismo-box: #2563eb;
-  --seismo-mac: var(--color-brand);
-  --seismo-web: #0d9488;
+  --seismo-empty: rgb(74 43 24 / 0.16);
+  --seismo-llm: #a87414;
+  --seismo-box: #8a847c;
+  --seismo-mac: #c85a17;
+  --seismo-web: #555a3a;
   --seismo-alert: var(--color-bad);
+  --verified: var(--avocado-olive);
+  --fork-line: color-mix(in srgb, var(--concrete-grey) 60%, transparent);
+  --fork-active: var(--burnt-amber);
+  --edge-light: inset 0 1px 0 rgb(255 252 247 / 0.7);
+  --grain-opacity: 0.03;
 }
 
 @media (prefers-color-scheme: light) {
   :root:not(.dark):not(.light) {
     color-scheme: light;
-    --s-canvas: #f3f1ec;
-    --s-sidebar: #e9e6df;
-    --s-card: #ffffff;
-    --s-track: #e6e3dc;
-    --s-selected: #ffffff;
-    --s-muted: #4a4640;
-    --s-border: rgb(28 25 23 / 0.14);
-    --s-border-strong: rgb(28 25 23 / 0.28);
+    --s-canvas: #f3ede3;
+    --s-sidebar: #e8dfd2;
+    --s-card: #fffcf7;
+    --s-track: #e5dbcd;
+    --s-selected: #fffcf7;
+    --s-muted: #5a483a;
+    --s-border: rgb(74 43 24 / 0.14);
+    --s-border-strong: rgb(74 43 24 / 0.28);
     --s-brand: #f6821f;
-    --s-shadow: 0 28px 80px rgb(28 25 23 / 0.16), 0 2px 10px rgb(28 25 23 / 0.08);
+    --s-shadow: 0 28px 80px rgb(74 43 24 / 0.16), 0 2px 10px rgb(74 43 24 / 0.08);
     --color-bg: var(--s-canvas);
     --color-bg-alt: var(--s-card);
     --color-line: var(--s-border);
-    --color-fg: #1c1917;
+    --color-fg: #2a1d14;
     --color-fg-mut: var(--s-muted);
-    --color-brand: #a84b00;
-    --color-good: #15803d;
-    --color-warn: #92400e;
-    --color-bad: #dc2626;
-    --color-surface-1: rgb(28 25 23 / 0.04);
-    --color-surface-2: rgb(28 25 23 / 0.06);
-    --color-surface-3: rgb(28 25 23 / 0.10);
+    --color-brand: #9a4310;
+    --color-good: #136a34;
+    --color-warn: #7a5206;
+    --color-bad: #b3261e;
+    --color-surface-1: rgb(74 43 24 / 0.04);
+    --color-surface-2: rgb(74 43 24 / 0.06);
+    --color-surface-3: rgb(74 43 24 / 0.10);
     --bg: var(--color-bg);
     --bg-alt: var(--color-bg-alt);
     --line: var(--color-line);
@@ -219,12 +241,17 @@
     --good: var(--color-good);
     --warn: var(--color-warn);
     --bad: var(--color-bad);
-    --seismo-empty: rgb(74 70 64 / 0.16);
-    --seismo-llm: rgb(74 70 64 / 0.46);
-    --seismo-box: #2563eb;
-    --seismo-mac: var(--color-brand);
-    --seismo-web: #0d9488;
+    --seismo-empty: rgb(74 43 24 / 0.16);
+    --seismo-llm: #a87414;
+    --seismo-box: #8a847c;
+    --seismo-mac: #c85a17;
+    --seismo-web: #555a3a;
     --seismo-alert: var(--color-bad);
+    --verified: var(--avocado-olive);
+    --fork-line: color-mix(in srgb, var(--concrete-grey) 60%, transparent);
+    --fork-active: var(--burnt-amber);
+    --edge-light: inset 0 1px 0 rgb(255 252 247 / 0.7);
+    --grain-opacity: 0.03;
   }
 }
 
@@ -471,8 +498,8 @@
   border: 0;
   border-radius: 9px;
   background: rgb(21 21 20 / 0.88);
-  color: #f7f9fb;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 4px 16px rgb(0 0 0 / 0.28);
+  color: #f8f3ec;
+  box-shadow: 0 0 0 1px rgb(226 215 195 / 0.14), 0 4px 16px rgb(0 0 0 / 0.28);
 }
 .svelte-artifact-fullscreen:hover {
   border-color: rgba(255, 255, 255, 0.34);
@@ -634,7 +661,7 @@
   font-weight: 600;
 }
 .reusable-tool-candidate__error {
-  color: #ef4444 !important;
+  color: #f87171 !important;
 }
 @media (max-width: 639px) {
   .reusable-tool-candidate__actions > button { flex: 1 1 100%; }
@@ -815,9 +842,9 @@
   gap: 8px;
   margin-bottom: 6px;
   padding: 6px 10px;
-  border: 1px solid color-mix(in srgb, #dc2626 40%, var(--color-line));
+  border: 1px solid color-mix(in srgb, #b3261e 40%, var(--color-line));
   border-radius: 8px;
-  background: color-mix(in srgb, #dc2626 8%, var(--color-bg));
+  background: color-mix(in srgb, #b3261e 8%, var(--color-bg));
   color: var(--color-fg);
   font-size: 12px;
 }
@@ -852,11 +879,11 @@
   cursor: pointer;
 }
 .grok-composer__primary[data-primary-action="retry"] {
-  background: #dc2626;
+  background: #b3261e;
   color: #fff;
 }
 .grok-composer__primary[data-primary-action="error-disabled"] {
-  background: color-mix(in srgb, #dc2626 45%, var(--color-bg-alt));
+  background: color-mix(in srgb, #b3261e 45%, var(--color-bg-alt));
   color: #fff;
   opacity: 0.65;
   cursor: not-allowed;
@@ -972,6 +999,30 @@
   }
 }
 
+
+/* Static paper grain. Decorative only: never intercepts input, never animates,
+ * and drops out for high contrast, forced colors, and print. The Settings
+ * dialog lives in the top layer, so it carries its own copy. */
+body::after,
+dialog.settings-command::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--grain-opacity, 0.03);
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%22220%22%20height=%22220%22%3E%3Cfilter%20id=%22g%22%3E%3CfeTurbulence%20type=%22fractalNoise%22%20baseFrequency=%220.8%22%20numOctaves=%223%22%20stitchTiles=%22stitch%22/%3E%3CfeColorMatrix%20values=%220%200%200%200%200.45%200%200%200%200%200.3%200%200%200%200%200.18%204%200%200%200%20-1.5%22/%3E%3C/filter%3E%3Crect%20width=%22220%22%20height=%22220%22%20filter=%22url%28%23g%29%22/%3E%3C/svg%3E");
+}
+dialog.settings-command::after {
+  position: absolute;
+}
+@media (prefers-contrast: more), (forced-colors: active), print {
+  body::after,
+  dialog.settings-command::after {
+    display: none;
+  }
+}
 
 /* Robust app frame — one model for every device (desktop, macOS/Windows PWA,
  * iOS/Android). The shell is pinned with position:fixed; inset:0 so it can
@@ -1216,8 +1267,8 @@ html {
     --tw-prose-quote-borders: var(--color-line);
     --tw-prose-captions: var(--color-fg-mut);
     --tw-prose-code: var(--color-fg);
-    --tw-prose-pre-code: #e9e9ec;
-    --tw-prose-pre-bg: #0a0a0a;
+    --tw-prose-pre-code: #f8f3ec;
+    --tw-prose-pre-bg: #100c09;
     --tw-prose-th-borders: var(--color-line);
     --tw-prose-td-borders: var(--color-line);
   }

@@ -148,11 +148,11 @@
   });
 
   const TILE_COLOR_PRESETS: Array<{ label: string; bg: string; fg: string }> = [
-    { label: "Obsidian", bg: "#151514", fg: "#f7f9fb" },
+    { label: "Obsidian", bg: "#17120e", fg: "#f8f3ec" },
     { label: "Slate", bg: "#1e293b", fg: "#f8fafc" },
-    { label: "Paper", bg: "#ffffff", fg: "#1c1917" },
-    { label: "Linen", bg: "#f3f1ec", fg: "#1c1917" },
-    { label: "Ember", bg: "#f6821f", fg: "#1c1917" },
+    { label: "Paper", bg: "#ffffff", fg: "#2a1d14" },
+    { label: "Linen", bg: "#f3ede3", fg: "#2a1d14" },
+    { label: "Ember", bg: "#f6821f", fg: "#2a1d14" },
     { label: "Forest", bg: "#064e3b", fg: "#ecfdf5" },
     { label: "Cobalt", bg: "#1d4ed8", fg: "#eff6ff" },
     { label: "Crimson", bg: "#991b1b", fg: "#fef2f2" },
@@ -1605,7 +1605,7 @@
           <input
             type="color"
             aria-label="Background color picker"
-            value={hexForColorInput(colorDialog.bg, "#151514")}
+            value={hexForColorInput(colorDialog.bg, "#17120e")}
             oninput={(e) => { colorDialog = { ...colorDialog, bg: (e.currentTarget as HTMLInputElement).value }; }}
           />
           <input
@@ -1622,12 +1622,12 @@
           <input
             type="color"
             aria-label="Font color picker"
-            value={hexForColorInput(colorDialog.fg, "#f7f9fb")}
+            value={hexForColorInput(colorDialog.fg, "#f8f3ec")}
             oninput={(e) => { colorDialog = { ...colorDialog, fg: (e.currentTarget as HTMLInputElement).value }; }}
           />
           <input
             type="text"
-            placeholder="e.g. #ffffff or #1c1917"
+            placeholder="e.g. #ffffff or #2a1d14"
             value={colorDialog.fg}
             oninput={(e) => { colorDialog = { ...colorDialog, fg: (e.currentTarget as HTMLInputElement).value }; }}
           />
@@ -1753,12 +1753,12 @@
   :global(.session-row__meta) { font-size: 11.5px; color: var(--fg-mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
   :global(.session-row__main:focus-visible) { box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 45%, transparent); border-radius: 6px; }
 
-  :global(.session-tile) { min-width: 0; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 0; height: 100%; padding: 10px 12px; border-radius: 12px; background: var(--bg-alt); border: 1px solid var(--line); box-shadow: none; cursor: pointer; touch-action: manipulation; }
+  :global(.session-tile) { min-width: 0; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 0; height: 100%; padding: 10px 12px; border-radius: 12px; background: var(--bg-alt); border: 1px solid var(--line); box-shadow: var(--edge-light); cursor: pointer; touch-action: manipulation; }
   :global(.session-tile:hover) { background: var(--bg); border-color: color-mix(in srgb, var(--fg) 20%, transparent); }
   :global(.session-tile[data-custom-bg="1"]),
   :global(.session-tile[data-custom-bg="1"]:hover) { background: var(--tile-bg); border-color: color-mix(in srgb, var(--tile-fg, var(--fg)) 22%, transparent); }
   :global(.session-tile[data-custom-fg="1"]) { color: var(--tile-fg); --fg: var(--tile-fg); --fg-mut: color-mix(in srgb, var(--tile-fg) 72%, transparent); }
-  :global(.session-tile[data-custom-fg="1"] .session-menu) { --fg: var(--color-fg, #f7f9fb); --fg-mut: var(--color-fg-mut, #b5b2ab); color: var(--fg); }
+  :global(.session-tile[data-custom-fg="1"] .session-menu) { --fg: var(--color-fg, #f8f3ec); --fg-mut: var(--color-fg-mut, #bfae9e); color: var(--fg); }
   :global(.session-tile[data-active="1"]) { border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 16%, transparent); }
   :global(.session-tile .session-row__main) { align-self: stretch; height: 100%; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 6px; min-height: 0; overflow: hidden; }
   :global(.session-tile .session-row__title) { flex: none; width: 100%; font-weight: 500; font-size: 13px; line-height: 1.25; padding-right: 20px; }
@@ -1808,13 +1808,17 @@
   .session-tree-toggle { position: relative; z-index: 2; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 24px; min-height: 24px; height: 24px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--fg-mut); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
   .session-tree-toggle:hover { color: var(--fg); border-color: var(--fg-mut); }
   .session-tree-toggle__caret { font-size: 10px; line-height: 1; }
-  .session-tree-children { list-style: none; margin: 2px 0 4px 12px; padding: 0 0 0 8px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; }
-  .session-tree-children .session-tree-children { margin-left: 8px; padding-left: 6px; }
+  .session-tree-children { list-style: none; margin: 2px 0 4px 12px; padding: 0 0 0 8px; border-left: 1px solid var(--fork-line); display: flex; flex-direction: column; gap: 3px; --fork-reach: 8px; }
+  .session-tree-children .session-tree-children { margin-left: 8px; padding-left: 6px; --fork-reach: 6px; }
+  .session-tree-children .session-tree-item { position: relative; }
+  .session-tree-children .session-tree-item::before { content: ""; position: absolute; top: 19px; left: calc(-1 * var(--fork-reach)); width: var(--fork-reach); height: 1px; background: var(--fork-line); pointer-events: none; }
+  .session-tree-children .session-tree-item:has(> :global(.session-row[data-active="1"]))::before { background: var(--fork-active); }
   :global(.session-row--child) { font-size: 12.5px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   @media (max-width: 767px) {
     .session-group-list { gap: 4px; }
     :global(.session-row:not(.session-tile)) { min-height: 44px; padding: 10px 12px; }
+    .session-tree-children .session-tree-item::before { top: 22px; }
     :global(.session-row__more) { opacity: 1; }
     :global(.session-tile .session-row__status) { right: 32px; }
     :global(.session-tile .session-row__title) { padding-right: 28px; }

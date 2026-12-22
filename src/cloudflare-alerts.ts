@@ -596,36 +596,36 @@ export function renderCloudflareAlertsBoardHtml(snapshot: CloudflareAlertsSnapsh
     @font-face { font-family: "Obel Mono"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/obel-mono-vf.woff2") format("woff2"); }
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
-    html, body { height: 100%; margin: 0; background: #151514; color: #f7f9fb; font-family: "Inter", system-ui, -apple-system, sans-serif; font-size: 14px; line-height: 1.5; font-optical-sizing: auto; }
+    html, body { height: 100%; margin: 0; background: #17120e; color: #f8f3ec; font-family: "Inter", system-ui, -apple-system, sans-serif; font-size: 14px; line-height: 1.5; font-optical-sizing: auto; }
     body { overflow-y: auto; overscroll-behavior: contain; padding: 16px; }
     header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
     h1 { margin: 0; font-size: 16px; font-weight: 600; }
     .toolbar { display: flex; gap: 8px; }
     .feeds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-    .pill { font-size: 12px; font-weight: 500; padding: 3px 9px; border-radius: 999px; border: 1px solid rgb(255 255 255 / 0.11); background: #1e1e1c; color: #b5b2ab; }
+    .pill { font-size: 12px; font-weight: 500; padding: 3px 9px; border-radius: 999px; border: 1px solid rgb(226 215 195 / 0.11); background: #211a15; color: #bfae9e; }
     .pill--ok { border-color: rgb(74 222 128 / 0.35); color: #4ade80; }
     .pill--err { border-color: rgb(248 113 113 / 0.45); color: #fca5a5; background: rgb(248 113 113 / 0.08); }
     .list { display: grid; gap: 10px; }
-    .card { border: 1px solid rgb(255 255 255 / 0.11); border-radius: 12px; padding: 14px; background: #1e1e1c; }
+    .card { border: 1px solid rgb(226 215 195 / 0.11); border-radius: 12px; padding: 14px; background: #211a15; }
     .card__top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
-    .meta { font-size: 12px; color: #b5b2ab; }
+    .meta { font-size: 12px; color: #bfae9e; }
     .sev { font-size: 12px; font-weight: 500; padding: 2px 7px; border-radius: 6px; text-transform: capitalize; }
     .sev--critical { background: rgb(239 68 68 / 0.18); color: #fca5a5; }
     .sev--high { background: rgb(246 130 31 / 0.2); color: #fdba74; }
-    .sev--medium { background: rgb(251 191 36 / 0.18); color: #fde047; }
-    .sev--low, .sev--info { background: rgb(255 255 255 / 0.07); color: #b5b2ab; }
+    .sev--medium { background: rgb(212 154 41 / 0.18); color: #fde047; }
+    .sev--low, .sev--info { background: rgb(226 215 195 / 0.07); color: #bfae9e; }
     h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 1.35; }
-    p { margin: 0 0 10px; font-size: 13px; color: #b5b2ab; line-height: 1.45; }
+    p { margin: 0 0 10px; font-size: 13px; color: #bfae9e; line-height: 1.45; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-    .btn { font: 500 13px/1 inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid rgb(255 255 255 / 0.14); background: #111110; color: #f7f9fb; cursor: pointer; text-decoration: none; }
-    .btn:hover { background: rgb(255 255 255 / 0.08); }
-    .btn--primary { background: #f7f9fb; color: #151514; border-color: transparent; }
-    .btn--primary:hover { opacity: 0.88; background: #f7f9fb; }
-    .btn--ghost { background: transparent; color: #b5b2ab; }
+    .btn { font: 500 13px/1 inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid rgb(226 215 195 / 0.14); background: #120e0a; color: #f8f3ec; cursor: pointer; text-decoration: none; }
+    .btn:hover { background: rgb(226 215 195 / 0.08); }
+    .btn--primary { background: #f8f3ec; color: #17120e; border-color: transparent; }
+    .btn--primary:hover { opacity: 0.88; background: #f8f3ec; }
+    .btn--ghost { background: transparent; color: #bfae9e; }
     .btn:disabled { opacity: .5; cursor: default; }
-    .empty { border: 1px dashed rgb(255 255 255 / 0.16); border-radius: 12px; padding: 16px; font-size: 13px; color: #b5b2ab; }
+    .empty { border: 1px dashed rgb(226 215 195 / 0.16); border-radius: 12px; padding: 16px; font-size: 13px; color: #bfae9e; }
     .empty--warn { border-color: rgb(248 113 113 / 0.45); color: #fca5a5; }
-    #status { margin: 0 0 8px; font-size: 12px; color: #b5b2ab; min-height: 16px; }
+    #status { margin: 0 0 8px; font-size: 12px; color: #bfae9e; min-height: 16px; }
   </style>
 </head>
 <body>

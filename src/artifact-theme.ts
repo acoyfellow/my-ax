@@ -1,36 +1,36 @@
 export const ARTIFACT_THEME_CSS = `
 :root {
   color-scheme: dark;
-  --bg: #151514;
-  --bg-alt: #1e1e1c;
-  --line: rgb(255 255 255 / 0.11);
-  --fg: #f7f9fb;
-  --fg-mut: #b5b2ab;
+  --bg: #17120e;
+  --bg-alt: #211a15;
+  --line: rgb(226 215 195 / 0.11);
+  --fg: #f8f3ec;
+  --fg-mut: #bfae9e;
   --brand: #f6821f;
   --good: #4ade80;
-  --warn: #fbbf24;
-  --bad: #ef4444;
-  --surface-1: rgb(255 255 255 / 0.04);
-  --surface-2: rgb(255 255 255 / 0.07);
-  --surface-3: rgb(255 255 255 / 0.12);
+  --warn: #d49a29;
+  --bad: #f87171;
+  --surface-1: rgb(226 215 195 / 0.04);
+  --surface-2: rgb(226 215 195 / 0.07);
+  --surface-3: rgb(226 215 195 / 0.12);
   --radius: 12px;
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "Obel Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f3f1ec;
-  --bg-alt: #ffffff;
-  --line: rgb(28 25 23 / 0.14);
-  --fg: #1c1917;
-  --fg-mut: #4a4640;
-  --brand: #a84b00;
-  --good: #15803d;
-  --warn: #92400e;
-  --bad: #dc2626;
-  --surface-1: rgb(28 25 23 / 0.04);
-  --surface-2: rgb(28 25 23 / 0.07);
-  --surface-3: rgb(28 25 23 / 0.12);
+  --bg: #f3ede3;
+  --bg-alt: #fffcf7;
+  --line: rgb(74 43 24 / 0.14);
+  --fg: #2a1d14;
+  --fg-mut: #5a483a;
+  --brand: #9a4310;
+  --good: #136a34;
+  --warn: #7a5206;
+  --bad: #b3261e;
+  --surface-1: rgb(74 43 24 / 0.04);
+  --surface-2: rgb(74 43 24 / 0.07);
+  --surface-3: rgb(74 43 24 / 0.12);
 }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; font-optical-sizing: auto; -webkit-font-smoothing: antialiased; }

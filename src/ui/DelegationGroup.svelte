@@ -68,9 +68,9 @@
   .run-heading { justify-content: flex-start; }
   .state { display: inline-flex; align-items: center; gap: .25rem; font-size: .8rem; font-weight: 600; }
   .state-icon { display: inline-grid; width: 1.1rem; height: 1.1rem; place-items: center; border-radius: 50%; background: color-mix(in srgb, currentColor 10%, transparent); }
-  article[data-delegate-status="completed"] .state { color: #168052; }
-  article[data-delegate-status="error"] .state, article[data-delegate-status="aborted"] .state, .error-copy { color: #b43b36; }
-  article[data-delegate-status="interrupted"] .state { color: #9a6700; }
+  article[data-delegate-status="completed"] .state { color: var(--good); }
+  article[data-delegate-status="error"] .state, article[data-delegate-status="aborted"] .state, .error-copy { color: var(--bad); }
+  article[data-delegate-status="interrupted"] .state { color: var(--warn); }
   .attempts { margin-left: auto; }
   .summary { margin: .45rem 0 0; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
   summary { cursor: pointer; width: fit-content; font-size: .8rem; }

@@ -365,7 +365,7 @@
   }
   .notif-pill[data-tone="bad"] { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
   .notif-pill[data-tone="attention"] { border-color: color-mix(in srgb, var(--brand) 50%, var(--line)); color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, transparent); }
-  .notif-pill[data-tone="ok"] { border-color: color-mix(in srgb, #16a34a 45%, var(--line)); color: #16a34a; background: color-mix(in srgb, #16a34a 10%, transparent); }
+  .notif-pill[data-tone="ok"] { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); color: var(--good); background: color-mix(in srgb, var(--good) 10%, transparent); }
   @supports (background: paint(status-ring)) {
     .notif-pill[data-ring] { background-image: paint(status-ring); --ring-progress: 1; --ring-width: 1.5; --ring-color: var(--brand); }
     .notif-pill[data-ring="approved"] { --ring-color: var(--good); }

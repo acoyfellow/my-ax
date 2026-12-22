@@ -2022,14 +2022,14 @@
   }
   .computer-list summary:focus-visible {outline:2px solid currentColor}
   .settings-command {
-    --s-canvas: #151514;
-    --s-sidebar: #0e0e0d;
-    --s-card: #1e1e1c;
-    --s-track: #111110;
-    --s-selected: #2f2f2b;
-    --s-muted: #b5b2ab;
-    --s-border: rgb(255 255 255 / 0.11);
-    --s-border-strong: rgb(255 255 255 / 0.24);
+    --s-canvas: #17120e;
+    --s-sidebar: #100c09;
+    --s-card: #211a15;
+    --s-track: #120e0a;
+    --s-selected: #352a21;
+    --s-muted: #bfae9e;
+    --s-border: rgb(226 215 195 / 0.11);
+    --s-border-strong: rgb(226 215 195 / 0.24);
     --s-shadow: 0 36px 110px rgb(0 0 0 / 0.56), 0 6px 20px rgb(0 0 0 / 0.26);
     box-sizing: border-box;
     position: fixed;
@@ -2048,15 +2048,15 @@
   .settings-command:focus { outline: none; }
 
   :global(html:not(.dark)) .settings-command {
-    --s-canvas: #f3f1ec;
-    --s-sidebar: #e9e6df;
-    --s-card: #ffffff;
-    --s-track: #e6e3dc;
-    --s-selected: #ffffff;
-    --s-muted: #4a4640;
-    --s-border: rgb(28 25 23 / 0.14);
-    --s-border-strong: rgb(28 25 23 / 0.28);
-    --s-shadow: 0 28px 80px rgb(28 25 23 / 0.16), 0 2px 10px rgb(28 25 23 / 0.08);
+    --s-canvas: #f3ede3;
+    --s-sidebar: #e8dfd2;
+    --s-card: #fffcf7;
+    --s-track: #e5dbcd;
+    --s-selected: #fffcf7;
+    --s-muted: #5a483a;
+    --s-border: rgb(74 43 24 / 0.14);
+    --s-border-strong: rgb(74 43 24 / 0.28);
+    --s-shadow: 0 28px 80px rgb(74 43 24 / 0.16), 0 2px 10px rgb(74 43 24 / 0.08);
   }
 
   .settings-command[open] {
@@ -2417,15 +2417,15 @@
   }
 
   .settings-blocked-pill.is-warn {
-    color: #e9b96e;
-    border-color: color-mix(in srgb, #e9b96e 35%, transparent);
-    background: color-mix(in srgb, #e9b96e 10%, var(--s-track));
+    color: #d49a29;
+    border-color: color-mix(in srgb, #d49a29 35%, transparent);
+    background: color-mix(in srgb, #d49a29 10%, var(--s-track));
   }
 
   :global(html:not(.dark)) .settings-blocked-pill.is-warn {
-    color: #92400e;
-    border-color: rgb(146 64 14 / 0.28);
-    background: rgb(245 158 11 / 0.12);
+    color: #7a5206;
+    border-color: rgb(122 82 6 / 0.28);
+    background: rgb(212 154 41 / 0.12);
   }
 
   .settings-status-dot {
@@ -2454,6 +2454,7 @@
     border-radius: 12px;
     background: var(--s-card);
     overflow: hidden;
+    box-shadow: var(--edge-light);
   }
 
   .settings-row {
@@ -2709,7 +2710,7 @@
     color: white;
   }
 
-  :global(.settings-command .job-action-button.reusable-tool-approve:hover) { background: #d96d16; }
+  :global(.settings-command .job-action-button.reusable-tool-approve:hover) { background: var(--burnt-amber); }
 
   :global(.settings-command .job-action-button:focus-visible) {
     outline: 2px solid color-mix(in srgb, var(--brand) 75%, transparent);

@@ -2006,8 +2006,8 @@
         wrapper.querySelectorAll("pre > code").forEach((codeEl) => {
           const pre = codeEl.parentElement as HTMLPreElement;
           pre.classList.add("relative", "rounded-lg", "border", "border-line", "overflow-x-auto", "text-xs", "leading-relaxed");
-          pre.style.background = "var(--s-sidebar, #0e0e0d)";
-          pre.style.color = "var(--color-fg, #f7f9fb)";
+          pre.style.background = "var(--s-sidebar, #100c09)";
+          pre.style.color = "var(--color-fg, #f8f3ec)";
           pre.style.padding = "12px 14px 12px 14px";
           const langMatch = (codeEl.className || "").match(/language-([\w-]+)/);
           if (langMatch && hljs.getLanguage(langMatch[1])) {

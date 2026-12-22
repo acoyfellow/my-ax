@@ -114,8 +114,8 @@
     margin: 0.5rem 0;
     border: 1px solid var(--color-line, rgb(255 255 255 / 0.11));
     border-radius: 12px;
-    background: #0e0e0d;
-    color: #f7f9fb;
+    background: #100c09;
+    color: #f8f3ec;
     min-width: 40ch;
     max-width: 100%;
     overflow: hidden;
@@ -132,7 +132,7 @@
     font-size: 0.72rem;
     padding: 0.1rem 0.45rem;
     border-radius: 999px;
-    border: 1px solid #2a3441;
+    border: 1px solid #4a2b18;
   }
   .term-pill[data-status="ready"] { color: #3fb950; border-color: #3fb950; }
   .term-pill[data-status="connecting"] { color: #d29922; border-color: #d29922; }
@@ -142,8 +142,8 @@
     font-size: 0.8rem;
     padding: 0.2rem 0.5rem;
     border-radius: 0.35rem;
-    border: 1px solid #2a3441;
-    background: #161b22;
+    border: 1px solid #4a2b18;
+    background: #211a15;
     color: inherit;
     cursor: pointer;
   }

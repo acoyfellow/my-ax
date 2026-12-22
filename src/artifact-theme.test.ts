@@ -13,7 +13,7 @@ test("the theme defines the app's real brand tokens, not browser defaults", () =
 
 test("a light theme exists so the desk follows the owner's choice", () => {
   assert.match(ARTIFACT_THEME_CSS, /\[data-theme="light"\]/);
-  assert.match(ARTIFACT_THEME_CSS, /#a84b00/);
+  assert.match(ARTIFACT_THEME_CSS, /#9a4310/);
 });
 
 test("buttons, inputs, and forms are styled so an agent gets real controls", () => {

@@ -8,8 +8,8 @@ describe("GET /brand page", () => {
   it("renders Settings modal light/dark warm-stone tokens, rules, skill, and brand marks", () => {
     const html = renderBrandPageHtml("testnonce123", "light");
     assert.ok(html.includes('<html lang="en" class="light">'));
-    assert.ok(html.includes("--s-canvas: #f3f1ec"));
-    assert.ok(html.includes("--s-canvas: #151514"));
+    assert.ok(html.includes("--s-canvas: #f3ede3"));
+    assert.ok(html.includes("--s-canvas: #17120e"));
     assert.ok(html.includes("/static/brand/wordmark.svg"));
     assert.ok(html.includes("/static/brand/wordmark-dark.svg"));
     assert.ok(html.includes('nonce="testnonce123"'));
@@ -25,6 +25,15 @@ describe("GET /brand page", () => {
     assert.ok(!html.includes("JetBrains Mono"));
     assert.ok(!html.includes("Google Sans"));
     assert.ok(!html.includes("—"));
+  });
+
+  it("shows every archive pigment, a readable dark mark, and valid control fonts", () => {
+    const html = renderBrandPageHtml("testnonce123", "dark");
+    for (const hex of ["#C85A17", "#D49A29", "#8A847C", "#4A2B18", "#555A3A", "#E2D7C3", "#E65100"]) {
+      assert.ok(html.includes(`data-copy="${hex}"`), `missing ${hex}`);
+    }
+    assert.ok(html.includes('src="/static/brand/cloudflare-ax-dark.svg"'));
+    assert.doesNotMatch(html, /font: \d+ [^;]*\binherit;/, "inherit is invalid inside a font shorthand with other values");
   });
 
   it("supports dark initial theme class", () => {

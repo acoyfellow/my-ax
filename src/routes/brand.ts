@@ -2,20 +2,20 @@ import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 
 const BRAND_CSS_TOKENS = `:root {
-  --s-canvas: #f3f1ec;
-  --s-sidebar: #e9e6df;
-  --s-card: #ffffff;
-  --s-track: #e6e3dc;
-  --s-selected: #ffffff;
-  --s-fg: #1c1917;
-  --s-muted: #4a4640;
-  --s-border: rgb(28 25 23 / 0.14);
-  --s-border-strong: rgb(28 25 23 / 0.28);
+  --s-canvas: #f3ede3;
+  --s-sidebar: #e8dfd2;
+  --s-card: #fffcf7;
+  --s-track: #e5dbcd;
+  --s-selected: #fffcf7;
+  --s-fg: #2a1d14;
+  --s-muted: #5a483a;
+  --s-border: rgb(74 43 24 / 0.14);
+  --s-border-strong: rgb(74 43 24 / 0.28);
   --s-brand: #f6821f;
-  --s-good: #16a34a;
-  --s-warn: #b45309;
-  --s-bad: #dc2626;
-  --s-shadow: 0 28px 80px rgb(28 25 23 / 0.16), 0 2px 10px rgb(28 25 23 / 0.08);
+  --s-good: #136a34;
+  --s-warn: #7a5206;
+  --s-bad: #b3261e;
+  --s-shadow: 0 28px 80px rgb(74 43 24 / 0.16), 0 2px 10px rgb(74 43 24 / 0.08);
   --s-radius-shell: 20px;
   --s-radius-card: 12px;
   --s-radius-control: 9px;
@@ -26,19 +26,19 @@ const BRAND_CSS_TOKENS = `:root {
 }
 
 .dark {
-  --s-canvas: #151514;
-  --s-sidebar: #0e0e0d;
-  --s-card: #1e1e1c;
-  --s-track: #111110;
-  --s-selected: #2f2f2b;
-  --s-fg: #f7f9fb;
-  --s-muted: #b5b2ab;
-  --s-border: rgb(255 255 255 / 0.11);
-  --s-border-strong: rgb(255 255 255 / 0.24);
+  --s-canvas: #17120e;
+  --s-sidebar: #100c09;
+  --s-card: #211a15;
+  --s-track: #120e0a;
+  --s-selected: #352a21;
+  --s-fg: #f8f3ec;
+  --s-muted: #bfae9e;
+  --s-border: rgb(226 215 195 / 0.11);
+  --s-border-strong: rgb(226 215 195 / 0.24);
   --s-brand: #f6821f;
   --s-good: #4ade80;
-  --s-warn: #fbbf24;
-  --s-bad: #ef4444;
+  --s-warn: #d49a29;
+  --s-bad: #f87171;
   --s-shadow: 0 36px 110px rgb(0 0 0 / 0.56), 0 6px 20px rgb(0 0 0 / 0.26);
 }`;
 
@@ -83,9 +83,12 @@ Typography rules:
 
 Design primarily in neutral stone tones. Spend color only to signal focus, active state, or real operational status, paired with a non-color cue:
 
-- **Warm Linen (light):** sidebar \`#e9e6df\`, canvas \`#f3f1ec\`, card and selected \`#ffffff\`, track \`#e6e3dc\`, primary ink \`#1c1917\`, muted ink \`#4a4640\`, hairline \`rgb(28 25 23 / 0.14)\`.
-- **Obsidian (dark):** sidebar \`#0e0e0d\`, canvas \`#151514\`, card \`#1e1e1c\`, track \`#111110\`, selected \`#2f2f2b\`, primary ink \`#f7f9fb\`, muted ink \`#b5b2ab\`, hairline \`rgb(255 255 255 / 0.11)\`.
-- **Semantic accents:** brand focus and active dot \`#f6821f\`, good \`#15803d\` (light) / \`#4ade80\` (dark), warn \`#92400e\` (light) / \`#fbbf24\` (dark), danger \`#dc2626\` (light) / \`#ef4444\` (dark).
+- **Warm Linen (light):** sidebar \`#e8dfd2\`, canvas \`#f3ede3\`, card and selected \`#fffcf7\`, track \`#e5dbcd\`, primary ink \`#2a1d14\`, muted ink \`#5a483a\`, hairline \`rgb(74 43 24 / 0.14)\`.
+- **Obsidian (dark):** sidebar \`#100c09\`, canvas \`#17120e\`, card \`#211a15\`, track \`#120e0a\`, selected \`#352a21\`, primary ink \`#f8f3ec\`, muted ink \`#bfae9e\`, hairline \`rgb(226 215 195 / 0.11)\`.
+- **Semantic accents:** brand focus and active dot \`#f6821f\`, good \`#136a34\` (light) / \`#4ade80\` (dark), warn \`#7a5206\` (light) / \`#d49a29\` (dark), danger \`#b3261e\` (light) / \`#f87171\` (dark).
+
+- **Archive pigments:** burnt amber \`#C85A17\`, ochre mustard \`#D49A29\`, concrete grey \`#8A847C\`, walnut wood \`#4A2B18\`, avocado olive \`#555A3A\`, aged parchment \`#E2D7C3\`, safety orange \`#E65100\`. Use them for hairlines, activity bars, and fills. On light surfaces, amber, ochre, concrete, and safety orange fail text contrast, so set text in \`#9a4310\` or \`#7a5206\`.
+- **Show branching with a hairline.** Connect child sessions to their parent with a 1px concrete line, and turn only the active branch burnt amber.
 
 Surface rules:
 
@@ -278,53 +281,53 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
 
     :root, html.light {
       color-scheme: light;
-      --s-canvas: #f3f1ec;
-      --s-sidebar: #e9e6df;
-      --s-card: #ffffff;
-      --s-track: #e6e3dc;
-      --s-selected: #ffffff;
-      --s-fg: #1c1917;
-      --s-muted: #4a4640;
-      --s-border: rgb(28 25 23 / 0.14);
-      --s-border-strong: rgb(28 25 23 / 0.28);
-      --s-surface-2: rgb(28 25 23 / 0.06);
+      --s-canvas: #f3ede3;
+      --s-sidebar: #e8dfd2;
+      --s-card: #fffcf7;
+      --s-track: #e5dbcd;
+      --s-selected: #fffcf7;
+      --s-fg: #2a1d14;
+      --s-muted: #5a483a;
+      --s-border: rgb(74 43 24 / 0.14);
+      --s-border-strong: rgb(74 43 24 / 0.28);
+      --s-surface-2: rgb(74 43 24 / 0.06);
       --s-brand: #f6821f;
-      --s-brand-ink: #a84b00;
-      --s-good: #15803d;
-      --s-good-bg: rgb(21 128 61 / 0.09);
-      --s-good-border: rgb(21 128 61 / 0.26);
-      --s-warn: #92400e;
-      --s-warn-bg: rgb(245 158 11 / 0.12);
-      --s-warn-border: rgb(146 64 14 / 0.28);
-      --s-bad: #dc2626;
-      --s-bad-bg: rgb(220 38 38 / 0.08);
-      --s-bad-border: rgb(220 38 38 / 0.24);
-      --s-shadow: 0 28px 80px rgb(28 25 23 / 0.14), 0 2px 10px rgb(28 25 23 / 0.08);
+      --s-brand-ink: #9a4310;
+      --s-good: #136a34;
+      --s-good-bg: rgb(19 106 52 / 0.09);
+      --s-good-border: rgb(19 106 52 / 0.26);
+      --s-warn: #7a5206;
+      --s-warn-bg: rgb(212 154 41 / 0.12);
+      --s-warn-border: rgb(122 82 6 / 0.28);
+      --s-bad: #b3261e;
+      --s-bad-bg: rgb(179 38 30 / 0.08);
+      --s-bad-border: rgb(179 38 30 / 0.24);
+      --s-shadow: 0 28px 80px rgb(74 43 24 / 0.14), 0 2px 10px rgb(74 43 24 / 0.08);
     }
 
     html.dark {
       color-scheme: dark;
-      --s-canvas: #151514;
-      --s-sidebar: #0e0e0d;
-      --s-card: #1e1e1c;
-      --s-track: #111110;
-      --s-selected: #2f2f2b;
-      --s-fg: #f7f9fb;
-      --s-muted: #b5b2ab;
-      --s-border: rgb(255 255 255 / 0.11);
-      --s-border-strong: rgb(255 255 255 / 0.24);
-      --s-surface-2: rgb(255 255 255 / 0.07);
+      --s-canvas: #17120e;
+      --s-sidebar: #100c09;
+      --s-card: #211a15;
+      --s-track: #120e0a;
+      --s-selected: #352a21;
+      --s-fg: #f8f3ec;
+      --s-muted: #bfae9e;
+      --s-border: rgb(226 215 195 / 0.11);
+      --s-border-strong: rgb(226 215 195 / 0.24);
+      --s-surface-2: rgb(226 215 195 / 0.07);
       --s-brand: #f6821f;
       --s-brand-ink: #f6821f;
       --s-good: #4ade80;
-      --s-good-bg: color-mix(in srgb, #4ade80 10%, #111110);
+      --s-good-bg: color-mix(in srgb, #4ade80 10%, #120e0a);
       --s-good-border: color-mix(in srgb, #4ade80 32%, transparent);
-      --s-warn: #e9b96e;
-      --s-warn-bg: color-mix(in srgb, #e9b96e 10%, #111110);
-      --s-warn-border: color-mix(in srgb, #e9b96e 35%, transparent);
+      --s-warn: #d49a29;
+      --s-warn-bg: color-mix(in srgb, #d49a29 10%, #120e0a);
+      --s-warn-border: color-mix(in srgb, #d49a29 35%, transparent);
       --s-bad: #f87171;
-      --s-bad-bg: color-mix(in srgb, #ef4444 12%, #111110);
-      --s-bad-border: color-mix(in srgb, #ef4444 35%, transparent);
+      --s-bad-bg: color-mix(in srgb, #f87171 12%, #120e0a);
+      --s-bad-border: color-mix(in srgb, #f87171 35%, transparent);
       --s-shadow: 0 36px 110px rgb(0 0 0 / 0.56), 0 6px 20px rgb(0 0 0 / 0.26);
     }
 
@@ -364,6 +367,17 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
     }
     .skip-link:focus { top: 12px; }
 
+    body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      pointer-events: none;
+      opacity: 0.03;
+      background-image: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%22220%22%20height=%22220%22%3E%3Cfilter%20id=%22g%22%3E%3CfeTurbulence%20type=%22fractalNoise%22%20baseFrequency=%220.8%22%20numOctaves=%223%22%20stitchTiles=%22stitch%22/%3E%3CfeColorMatrix%20values=%220%200%200%200%200.45%200%200%200%200%200.3%200%200%200%200%200.18%204%200%200%200%20-1.5%22/%3E%3C/filter%3E%3Crect%20width=%22220%22%20height=%22220%22%20filter=%22url%28%23g%29%22/%3E%3C/svg%3E");
+    }
+    html.dark body::after { opacity: 0.035; }
+    @media (prefers-contrast: more), (forced-colors: active), print { body::after { display: none; } }
     .brand-topbar {
       position: sticky;
       top: 0;
@@ -500,7 +514,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       border-radius: 9px;
       background: transparent;
       color: var(--s-muted);
-      font: 500 14px/1 inherit;
+      font: 500 14px/1 "Inter", system-ui, -apple-system, sans-serif;
       text-align: left;
       cursor: pointer;
     }
@@ -563,7 +577,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       border-radius: 6px;
       background: transparent;
       color: var(--s-muted);
-      font: 500 13px/1 inherit;
+      font: 500 13px/1 "Inter", system-ui, -apple-system, sans-serif;
       cursor: pointer;
     }
     .settings-segmented__btn:hover { color: var(--s-fg); }
@@ -582,7 +596,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       border-radius: 9px;
       background: var(--s-track);
       color: var(--s-fg);
-      font: 400 14px/1.2 inherit;
+      font: 400 14px/1.2 "Inter", system-ui, -apple-system, sans-serif;
     }
     select.settings-field {
       appearance: none;
@@ -609,7 +623,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       border-radius: 8px;
       background: var(--s-fg);
       color: var(--s-canvas);
-      font: 500 14px/1 inherit;
+      font: 500 14px/1 "Inter", system-ui, -apple-system, sans-serif;
       text-decoration: none;
       cursor: pointer;
     }
@@ -624,7 +638,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       border-radius: 8px;
       background: var(--s-card);
       color: var(--s-fg);
-      font: 500 14px/1 inherit;
+      font: 500 14px/1 "Inter", system-ui, -apple-system, sans-serif;
       text-decoration: none;
       cursor: pointer;
     }
@@ -636,7 +650,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       border-radius: 6px;
       background: transparent;
       color: var(--s-brand-ink);
-      font: 500 14px/1 inherit;
+      font: 500 14px/1 "Inter", system-ui, -apple-system, sans-serif;
       cursor: pointer;
     }
     .settings-link-btn:hover { background: color-mix(in srgb, var(--s-brand) 12%, transparent); }
@@ -702,8 +716,8 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       display: grid;
       place-items: center;
     }
-    .tile--paper { background: #f3f1ec; border: 1px solid rgb(28 25 23 / 0.14); color: #1c1917; }
-    .tile--night { background: #151514; border: 1px solid rgb(255 255 255 / 0.12); color: #f7f9fb; }
+    .tile--paper { background: #f3ede3; border: 1px solid rgb(74 43 24 / 0.14); color: #2a1d14; }
+    .tile--night { background: #17120e; border: 1px solid rgb(226 215 195 / 0.12); color: #f8f3ec; }
     .tile__label { position: absolute; left: 14px; bottom: 10px; font-size: 12px; opacity: 0.72; }
 
     details.disclosure-card {
@@ -772,7 +786,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       border-radius: 8px;
       background: var(--s-card);
       color: var(--s-fg);
-      font: 500 14px/1 inherit;
+      font: 500 14px/1 "Inter", system-ui, -apple-system, sans-serif;
       cursor: pointer;
     }
     .rule-demo-hover-fast:hover { background: var(--s-fg); color: var(--s-canvas); border-color: var(--s-fg); }
@@ -783,7 +797,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       border-radius: 8px;
       background: var(--s-card);
       color: var(--s-fg);
-      font: 500 14px/1 inherit;
+      font: 500 14px/1 "Inter", system-ui, -apple-system, sans-serif;
       cursor: pointer;
       transition: background 380ms ease, color 380ms ease, border-color 380ms ease;
     }
@@ -802,7 +816,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       font-weight: 500;
     }
     .rule-icon-row { display: flex; gap: 8px; font-size: 14px; line-height: 1.45; }
-    .rule-icon-slot { display: inline-flex; align-items: center; height: 1lh; flex: none; color: var(--s-brand); }
+    .rule-icon-slot { display: inline-flex; align-items: center; height: 1lh; flex: none; color: var(--s-brand-ink); }
 
     .priority-card {
       border: 1px solid var(--s-border);
@@ -995,21 +1009,21 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
         <div class="settings-card" style="padding: 16px;">
           <p class="settings-group-label" style="padding-left:0;">Warm Linen · Light</p>
           <div class="swatch-grid">
-            <button type="button" class="swatch" data-copy="#e9e6df"><div class="swatch__chip" style="background:#e9e6df"></div><div class="swatch__meta"><span class="swatch__name">Sidebar</span><span class="swatch__val mono">#e9e6df</span></div></button>
-            <button type="button" class="swatch" data-copy="#f3f1ec"><div class="swatch__chip" style="background:#f3f1ec"></div><div class="swatch__meta"><span class="swatch__name">Canvas</span><span class="swatch__val mono">#f3f1ec</span></div></button>
-            <button type="button" class="swatch" data-copy="#ffffff"><div class="swatch__chip" style="background:#ffffff"></div><div class="swatch__meta"><span class="swatch__name">Card / Selected</span><span class="swatch__val mono">#ffffff</span></div></button>
-            <button type="button" class="swatch" data-copy="#e6e3dc"><div class="swatch__chip" style="background:#e6e3dc"></div><div class="swatch__meta"><span class="swatch__name">Track</span><span class="swatch__val mono">#e6e3dc</span></div></button>
-            <button type="button" class="swatch" data-copy="#4a4640"><div class="swatch__chip" style="background:#4a4640"></div><div class="swatch__meta"><span class="swatch__name">Muted ink</span><span class="swatch__val mono">#4a4640</span></div></button>
+            <button type="button" class="swatch" data-copy="#e8dfd2"><div class="swatch__chip" style="background:#e8dfd2"></div><div class="swatch__meta"><span class="swatch__name">Sidebar</span><span class="swatch__val mono">#e8dfd2</span></div></button>
+            <button type="button" class="swatch" data-copy="#f3ede3"><div class="swatch__chip" style="background:#f3ede3"></div><div class="swatch__meta"><span class="swatch__name">Canvas</span><span class="swatch__val mono">#f3ede3</span></div></button>
+            <button type="button" class="swatch" data-copy="#fffcf7"><div class="swatch__chip" style="background:#fffcf7"></div><div class="swatch__meta"><span class="swatch__name">Card / Selected</span><span class="swatch__val mono">#fffcf7</span></div></button>
+            <button type="button" class="swatch" data-copy="#e5dbcd"><div class="swatch__chip" style="background:#e5dbcd"></div><div class="swatch__meta"><span class="swatch__name">Track</span><span class="swatch__val mono">#e5dbcd</span></div></button>
+            <button type="button" class="swatch" data-copy="#5a483a"><div class="swatch__chip" style="background:#5a483a"></div><div class="swatch__meta"><span class="swatch__name">Muted ink</span><span class="swatch__val mono">#5a483a</span></div></button>
           </div>
         </div>
         <div class="settings-card" style="padding: 16px;">
           <p class="settings-group-label" style="padding-left:0;">Obsidian · Dark</p>
           <div class="swatch-grid">
-            <button type="button" class="swatch" data-copy="#0e0e0d"><div class="swatch__chip" style="background:#0e0e0d"></div><div class="swatch__meta"><span class="swatch__name">Sidebar</span><span class="swatch__val mono">#0e0e0d</span></div></button>
-            <button type="button" class="swatch" data-copy="#151514"><div class="swatch__chip" style="background:#151514"></div><div class="swatch__meta"><span class="swatch__name">Canvas</span><span class="swatch__val mono">#151514</span></div></button>
-            <button type="button" class="swatch" data-copy="#1e1e1c"><div class="swatch__chip" style="background:#1e1e1c"></div><div class="swatch__meta"><span class="swatch__name">Card</span><span class="swatch__val mono">#1e1e1c</span></div></button>
-            <button type="button" class="swatch" data-copy="#2f2f2b"><div class="swatch__chip" style="background:#2f2f2b"></div><div class="swatch__meta"><span class="swatch__name">Selected</span><span class="swatch__val mono">#2f2f2b</span></div></button>
-            <button type="button" class="swatch" data-copy="#b5b2ab"><div class="swatch__chip" style="background:#b5b2ab"></div><div class="swatch__meta"><span class="swatch__name">Muted ink</span><span class="swatch__val mono">#b5b2ab</span></div></button>
+            <button type="button" class="swatch" data-copy="#100c09"><div class="swatch__chip" style="background:#100c09"></div><div class="swatch__meta"><span class="swatch__name">Sidebar</span><span class="swatch__val mono">#100c09</span></div></button>
+            <button type="button" class="swatch" data-copy="#17120e"><div class="swatch__chip" style="background:#17120e"></div><div class="swatch__meta"><span class="swatch__name">Canvas</span><span class="swatch__val mono">#17120e</span></div></button>
+            <button type="button" class="swatch" data-copy="#211a15"><div class="swatch__chip" style="background:#211a15"></div><div class="swatch__meta"><span class="swatch__name">Card</span><span class="swatch__val mono">#211a15</span></div></button>
+            <button type="button" class="swatch" data-copy="#352a21"><div class="swatch__chip" style="background:#352a21"></div><div class="swatch__meta"><span class="swatch__name">Selected</span><span class="swatch__val mono">#352a21</span></div></button>
+            <button type="button" class="swatch" data-copy="#bfae9e"><div class="swatch__chip" style="background:#bfae9e"></div><div class="swatch__meta"><span class="swatch__name">Muted ink</span><span class="swatch__val mono">#bfae9e</span></div></button>
           </div>
         </div>
       </div>
@@ -1017,8 +1031,20 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
       <div class="swatch-grid">
         <button type="button" class="swatch" data-copy="#f6821f"><div class="swatch__chip" style="background:#f6821f"></div><div class="swatch__meta"><span class="swatch__name">Brand orange</span><span class="swatch__val mono">#f6821f · focus &amp; active</span></div></button>
         <button type="button" class="swatch" data-copy="#4ade80"><div class="swatch__chip" style="background:#4ade80"></div><div class="swatch__meta"><span class="swatch__name">Good / Online</span><span class="swatch__val mono">#4ade80</span></div></button>
-        <button type="button" class="swatch" data-copy="#fbbf24"><div class="swatch__chip" style="background:#fbbf24"></div><div class="swatch__meta"><span class="swatch__name">Warn / Pending</span><span class="swatch__val mono">#fbbf24</span></div></button>
-        <button type="button" class="swatch" data-copy="#ef4444"><div class="swatch__chip" style="background:#ef4444"></div><div class="swatch__meta"><span class="swatch__name">Danger / Delete</span><span class="swatch__val mono">#ef4444</span></div></button>
+        <button type="button" class="swatch" data-copy="#d49a29"><div class="swatch__chip" style="background:#d49a29"></div><div class="swatch__meta"><span class="swatch__name">Warn / Pending</span><span class="swatch__val mono">#d49a29</span></div></button>
+        <button type="button" class="swatch" data-copy="#f87171"><div class="swatch__chip" style="background:#f87171"></div><div class="swatch__meta"><span class="swatch__name">Danger / Delete</span><span class="swatch__val mono">#f87171</span></div></button>
+      </div>
+      <p class="section__lede" style="margin:24px 0 14px;">
+        Archive pigments for branch lines, pending states, and activity bars. In light mode, keep the brighter ones off text.
+      </p>
+      <div class="swatch-grid">
+        <button type="button" class="swatch" data-copy="#C85A17"><div class="swatch__chip" style="background:#C85A17"></div><div class="swatch__meta"><span class="swatch__name">Burnt Amber</span><span class="swatch__val mono">#C85A17</span></div></button>
+        <button type="button" class="swatch" data-copy="#D49A29"><div class="swatch__chip" style="background:#D49A29"></div><div class="swatch__meta"><span class="swatch__name">Ochre Mustard</span><span class="swatch__val mono">#D49A29</span></div></button>
+        <button type="button" class="swatch" data-copy="#8A847C"><div class="swatch__chip" style="background:#8A847C"></div><div class="swatch__meta"><span class="swatch__name">Concrete Grey</span><span class="swatch__val mono">#8A847C</span></div></button>
+        <button type="button" class="swatch" data-copy="#4A2B18"><div class="swatch__chip" style="background:#4A2B18"></div><div class="swatch__meta"><span class="swatch__name">Walnut Wood</span><span class="swatch__val mono">#4A2B18</span></div></button>
+        <button type="button" class="swatch" data-copy="#555A3A"><div class="swatch__chip" style="background:#555A3A"></div><div class="swatch__meta"><span class="swatch__name">Avocado Olive</span><span class="swatch__val mono">#555A3A</span></div></button>
+        <button type="button" class="swatch" data-copy="#E2D7C3"><div class="swatch__chip" style="background:#E2D7C3"></div><div class="swatch__meta"><span class="swatch__name">Aged Parchment</span><span class="swatch__val mono">#E2D7C3</span></div></button>
+        <button type="button" class="swatch" data-copy="#E65100"><div class="swatch__chip" style="background:#E65100"></div><div class="swatch__meta"><span class="swatch__name">Safety Orange</span><span class="swatch__val mono">#E65100</span></div></button>
       </div>
     </section>
 
@@ -1113,7 +1139,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
             </div>
             <div class="rule-pane">
               <span class="rule-pane__tag rule-pane__tag--bad">Avoid</span>
-              <div style="font-size:11px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:var(--s-brand);">OBSERVABILITY</div>
+              <div style="font-size:11px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:var(--s-brand-ink);">OBSERVABILITY</div>
               <div style="font-size:16px;font-weight:600;">Recent Runs</div>
             </div>
           </div>
@@ -1211,7 +1237,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
             <div class="rule-pane">
               <span class="rule-pane__tag rule-pane__tag--bad">Avoid · vertically centered across lines</span>
               <div class="rule-icon-row" style="align-items:center;">
-                <span style="color:var(--s-brand);flex:none;" aria-hidden="true">●</span>
+                <span style="color:var(--s-brand-ink);flex:none;" aria-hidden="true">●</span>
                 <span>Access policies cannot be bypassed from a deployed Worker route.</span>
               </div>
             </div>
@@ -1255,7 +1281,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
             <tbody>
               <tr><td>Outer shell</td><td class="mono">min(940px, 100vw - 48px) × min(760px, 100dvh - 48px)</td><td>20px radius, 1px ring shadow, 160ms ease-out enter</td></tr>
               <tr><td>Header bar</td><td class="mono">60px height · 16px/20px padding</td><td>Title left, 320px search + ⌘K right, 1px hairline divider</td></tr>
-              <tr><td>Sidebar rail</td><td class="mono">224px fixed · #e9e6df / #0e0e0d</td><td>Sentence-case group labels, active item lifts to card surface</td></tr>
+              <tr><td>Sidebar rail</td><td class="mono">224px fixed · #e8dfd2 / #100c09</td><td>Sentence-case group labels, active item lifts to card surface</td></tr>
               <tr><td>Content column</td><td class="mono">max-width 640px · 24px 28px 28px</td><td>20px pane title, 12px card radius, 14px 16px row padding</td></tr>
               <tr><td>Touch targets</td><td class="mono">min 44px × 44px (pointer: coarse)</td><td>Enforced automatically on phones and tablets</td></tr>
             </tbody>
@@ -1312,8 +1338,8 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
           <span class="tile__label mono">icon-mark.svg · 96 / 48 / 32 / 16</span>
         </div>
         <div class="tile tile--night">
-          <img src="/static/brand/cloudflare-ax.svg" alt="Cloudflare AX mark" style="max-width:220px;height:auto;" />
-          <span class="tile__label mono">/static/brand/cloudflare-ax.svg</span>
+          <img src="/static/brand/cloudflare-ax-dark.svg" alt="Cloudflare AX mark" style="max-width:220px;height:auto;" />
+          <span class="tile__label mono">/static/brand/cloudflare-ax-dark.svg</span>
         </div>
       </div>
     </section>
@@ -1337,7 +1363,7 @@ export function renderBrandPageHtml(nonce: string, initialTheme: "light" | "dark
             Portable agent instructions for building and reviewing My AX surfaces. Copy verbatim into a skill folder or fetch raw markdown from <code>/brand/skill.md</code>.
           </p>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;flex:none;">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
           <button type="button" id="copy-skill-btn" class="settings-btn-primary">Copy SKILL.md</button>
           <a href="/brand/skill.md" download="SKILL.md" class="job-action-button">Download</a>
           <a href="/brand/skill.md" class="job-action-button">Raw markdown</a>
