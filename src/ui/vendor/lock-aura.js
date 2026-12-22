@@ -1,5 +1,5 @@
 // cosmic lock-aura v0.1.0
-export const LOCK_AURA_MOODS = ["idle","thinking","streaming","tool","voice","approval","error","synced","dvd","sleep","fireworks","warp","coffee"];
+export const LOCK_AURA_MOODS = ["idle","thinking","streaming","tool","voice","approval","error","synced","dvd","sleep","fireworks","warp","coffee","weird"];
 export const LOCK_AURA_PALETTE = {"darkBg":"#151413","lightBg":"#f3f1ed","amber":"#C85A17","ochre":"#D49A29","orange":"#F6821F","safety":"#E65100","olive":"#555A3A","deployed":"#6E7F47","crimson":"#B3261E","walnut":"#4A2B18","concrete":"#8A847C","parchment":"#E2D7C3"};
 function clamp01(v) {
   const n = Number(v);
@@ -380,6 +380,38 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
         ctx.strokeStyle = rgba(LOCK_AURA_PALETTE.amber, 0.52);
         ctx.lineWidth = 1.5;
         ctx.stroke();
+        break;
+      }
+      case "weird": {
+        const stutter = Math.sin(elapsed * 0.73) > 0.92 ? Math.floor(elapsed * 4) / 4 : elapsed;
+        const drift = stutter * (0.19 + 0.08 * Math.sin(stutter * 0.618));
+        const amp = 1 + Math.min(state.bleed - 1.5, 3.2 * (0.4 + 0.6 * k));
+        const ghostColors = [
+          [LOCK_AURA_PALETTE.amber, 0.72, 1, 0],
+          [LOCK_AURA_PALETTE.ochre, 0.54, -0.7, 1.618],
+          [LOCK_AURA_PALETTE.deployed, 0.36, 0.45, 3.1415]
+        ];
+        const segs = 112;
+        for (const [col3, alpha, nScale, phase] of ghostColors) {
+          ctx.beginPath();
+          for (let i = 0; i <= segs; i++) {
+            const u = i / segs;
+            const pt = perimSample(rx, ry, rw, rh, r, u);
+            const w1 = Math.sin(u * Math.PI * 12 + stutter * 3.1 + phase);
+            const w2 = Math.cos(u * Math.PI * 19 - stutter * 2.13 + phase * 1.414);
+            const disp = (w1 * 0.6 + w2 * 0.4) * amp * nScale;
+            const px = pt.x + pt.nx * disp;
+            const py = pt.y + pt.ny * disp;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.strokeStyle = rgba(col3, alpha);
+          ctx.lineWidth = 1.35;
+          ctx.stroke();
+        }
+        strokePerimArc(ctx, rx, ry, rw, rh, r, drift % 1, 0.16, rgba(pri, 0.86), 2.1);
+        strokePerimArc(ctx, rx, ry, rw, rh, r, (1 - drift * 1.618 % 1) % 1, 0.11, rgba(LOCK_AURA_PALETTE.parchment, 0.48), 1.4);
         break;
       }
       case "coffee": {

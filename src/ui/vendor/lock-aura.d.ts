@@ -11,7 +11,7 @@ export type LockAuraMood =
   | "sleep"
   | "fireworks"
   | "warp"
-  | "coffee";
+  | "coffee" | "weird";
 
 export interface LockAuraState {
   mood?: LockAuraMood;

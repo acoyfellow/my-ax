@@ -14,8 +14,8 @@ test("deriveComposerAuraMood prioritizes error > approval > voice > tool > strea
   assert.equal(deriveComposerAuraMood({ ...base, hasApproval: true, hasBaroLoop: true }), "error");
 });
 
-test("vendored cosmic lock-aura exports all 13 moods and exact rounded-perimeter samples", () => {
-  assert.equal(LOCK_AURA_MOODS.length, 13);
+test("vendored cosmic lock-aura exports all 14 moods and exact rounded-perimeter samples", () => {
+  assert.equal(LOCK_AURA_MOODS.length, 14);
   assert.equal(normalizeLockAuraState({ mood: "streaming", bleed: 6 }).bleed, 6);
   // Every sample on a 300x56 pill (r=28) must lie within the exact rounded-rect boundary (zero corner cut!)
   const w = 300, h = 56, r = 28;

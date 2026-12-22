@@ -287,6 +287,7 @@ export async function sampleClefAuraMood(
 }
 
 export const WEIRD_AURA_MOODS: readonly LockAuraMood[] = [
+  "weird",
   "warp",
   "fireworks",
   "dvd",
@@ -329,7 +330,7 @@ export function nextWeirdAuraFrame(
   rng: () => number = Math.random,
 ): WeirdAuraFrame {
   const pool = prevMood ? WEIRD_AURA_MOODS.filter((m) => m !== prevMood) : WEIRD_AURA_MOODS;
-  const mood = pool[Math.floor(rng() * pool.length) % pool.length];
+  const mood = prevMood !== "weird" && rng() < 0.45 ? "weird" : pool[Math.floor(rng() * pool.length) % pool.length];
   const accent = rng() < 0.2 ? undefined : WEIRD_AURA_ACCENTS[Math.floor(rng() * WEIRD_AURA_ACCENTS.length) % WEIRD_AURA_ACCENTS.length];
   const intensity = Number((0.55 + rng() * 0.45).toFixed(2));
   const bleed = Math.round(5 + rng() * 9);
