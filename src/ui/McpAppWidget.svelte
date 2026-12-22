@@ -46,6 +46,26 @@
   let iframeEl = $state<HTMLIFrameElement | null>(null);
   let frameHeight = $state(360);
   let fullscreen = $state(false);
+  let savedBodyOverflow: string | null = null;
+
+  function setFullscreen(next: boolean) {
+    if (fullscreen === next) return;
+    fullscreen = next;
+    if (typeof document !== "undefined") {
+      if (next) {
+        savedBodyOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+      } else if (savedBodyOverflow !== null) {
+        document.body.style.overflow = savedBodyOverflow;
+        savedBodyOverflow = null;
+      }
+    }
+    postToApp({
+      jsonrpc: "2.0",
+      method: "ui/notifications/host-context-changed",
+      params: { displayMode: next ? "fullscreen" : "inline" },
+    });
+  }
   let pinning = $state(false);
   let pinned = $state(false);
   let statusNote = $state<string | null>(null);
@@ -296,6 +316,11 @@
       return;
     }
 
+    if (method === "ui/notifications/escape-pressed") {
+      if (fullscreen) setFullscreen(false);
+      return;
+    }
+
     if (method === "ui/size-changed" || method === "ui/notifications/size-changed") {
       const h = Number(params.height);
       if (Number.isFinite(h) && h > 0) {
@@ -390,21 +415,28 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && fullscreen) fullscreen = false;
+    if (event.key === "Escape" && fullscreen) {
+      event.preventDefault();
+      setFullscreen(false);
+    }
   }
 
   onMount(() => {
     window.addEventListener("message", onMessage);
-    window.addEventListener("keydown", onKeydown);
+    window.addEventListener("keydown", onKeydown, true);
   });
 
   onDestroy(() => {
     if (contextFlashTimer) clearTimeout(contextFlashTimer);
     const reg = contextRegistry();
     if (reg) delete reg[contextKey];
+    if (typeof document !== "undefined" && savedBodyOverflow !== null) {
+      document.body.style.overflow = savedBodyOverflow;
+      savedBodyOverflow = null;
+    }
     if (typeof window !== "undefined") {
       window.removeEventListener("message", onMessage);
-      window.removeEventListener("keydown", onKeydown);
+      window.removeEventListener("keydown", onKeydown, true);
     }
   });
 </script>
@@ -436,9 +468,30 @@
       <button type="button" class="mcp-app__btn" disabled={pinning} onclick={pinToCanvas}>
         {pinned ? "Pinned" : pinning ? "Pinning…" : "Pin to Canvas"}
       </button>
-      <button type="button" class="mcp-app__btn" onclick={() => { fullscreen = !fullscreen; }}>
-        {fullscreen ? "Exit" : "Fullscreen"}
-      </button>
+      {#if fullscreen}
+        <button
+          type="button"
+          class="mcp-app__btn mcp-app__exit"
+          data-mcp-app-exit="1"
+          aria-label="Exit fullscreen MCP app"
+          title="Exit fullscreen (Esc)"
+          onclick={() => setFullscreen(false)}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          <span>Exit</span>
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="mcp-app__btn"
+          data-mcp-app-fullscreen-btn="1"
+          aria-label="Open MCP app fullscreen"
+          title="Fullscreen"
+          onclick={() => setFullscreen(true)}
+        >
+          Fullscreen
+        </button>
+      {/if}
     </div>
   </header>
 
@@ -450,7 +503,7 @@
     title={title}
     sandbox="allow-scripts allow-forms allow-pointer-lock"
     referrerpolicy="no-referrer"
-    style={`height:${fullscreen ? "calc(100dvh - 88px)" : `${frameHeight}px`}`}
+    style={fullscreen ? undefined : `height:${frameHeight}px`}
   ></iframe>
 
   {#if pendingApproval}
@@ -481,8 +534,9 @@
 
 <style>
   .mcp-app { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); overflow: hidden; margin: 6px 0; }
-  .mcp-app[data-fullscreen="1"] { position: fixed; inset: 12px; z-index: 80; margin: 0; display: flex; flex-direction: column; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45); }
-  .mcp-app__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg-alt); }
+  .mcp-app[data-fullscreen="1"] { position: fixed; inset: 0; z-index: 2147483647; margin: 0; border: 0; border-radius: 0; display: flex; flex-direction: column; background: var(--bg); overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); }
+  .mcp-app__head { position: relative; z-index: 2; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg-alt); }
+  .mcp-app[data-fullscreen="1"] .mcp-app__head { padding-top: max(10px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); padding-bottom: 10px; }
   .mcp-app__title-wrap { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
   .mcp-app__title { font-size: 13px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mcp-app__meta { font-size: 11px; color: var(--fg-mut); white-space: nowrap; }
@@ -494,6 +548,13 @@
   .mcp-app__btn:hover:not(:disabled) { border-color: var(--brand); }
   .mcp-app__btn--primary { border-color: var(--brand); background: var(--brand); color: #1b0900; }
   .mcp-app__frame { display: block; width: 100%; border: 0; background: var(--bg); }
+  .mcp-app[data-fullscreen="1"] .mcp-app__frame { flex: 1 1 0; min-height: 0; height: auto; }
+  .mcp-app__exit { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px 0 10px; border-radius: 999px; border-color: var(--fg); background: var(--fg); color: var(--bg); font-size: 13px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  .mcp-app__exit:hover:not(:disabled) { border-color: var(--brand); background: var(--brand); color: #fff; }
+  @media (pointer: coarse), (max-width: 640px) {
+    .mcp-app[data-fullscreen="1"] .mcp-app__meta { display: none; }
+    .mcp-app__exit { min-height: 44px; padding: 0 16px 0 12px; }
+  }
   .mcp-app__gate { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-top: 1px solid color-mix(in srgb, var(--brand) 45%, var(--line)); background: color-mix(in srgb, var(--brand) 8%, var(--bg-alt)); }
   .mcp-app__gate-text { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--fg); min-width: 0; }
   .mcp-app__gate-text span { color: var(--fg-mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
