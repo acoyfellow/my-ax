@@ -216,7 +216,7 @@
     "dompurify": "3.5.0",
     "effect": "^4.2.1",
     "highlight.js": "11.10.0",
-    "hono": "^4.13.16",
+    "hono": "^4.13.28",
     "jose": "6.2.15",
     "just-bash": "3.6.0",
     "marked": "18.1.2",
