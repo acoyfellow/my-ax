@@ -349,6 +349,7 @@
     open: boolean;
     hasManualState: boolean;
     onToggle: (open: boolean) => void;
+    onOpen?: () => void;
   };
   function stickyDetails(node: HTMLDetailsElement, initial: StickyDetailsParams) {
     let current = initial;
@@ -357,10 +358,12 @@
       lastSyncedOpen = current.open;
       node.open = current.open;
     }
+    if (node.open) current.onOpen?.();
     const handleToggle = () => {
       if (node.open === lastSyncedOpen) return;
       lastSyncedOpen = node.open;
       current.onToggle(node.open);
+      if (node.open) current.onOpen?.();
     };
     node.addEventListener("toggle", handleToggle);
     return {
@@ -434,13 +437,17 @@
     const ids = pick(transcript).filter((id) => !fullEntryRequests.has(`${sessionId}:${id}`));
     if (!ids.length) return;
     for (const id of ids) fullEntryRequests.add(`${sessionId}:${id}`);
-    const entries = await Promise.all(ids.map(async (id) => {
+    const results = await Promise.all(ids.map(async (id) => {
       const response = await fetch(`/api/pi/chats/${encodeURIComponent(sessionId)}/entries/${id}`, { credentials: "include" }).catch(() => null);
-      const body = await response?.json().catch(() => null);
-      return body?.result?.entry ?? null;
+      if (!response?.ok) return { id, entry: null };
+      const body = await response.json().catch(() => null);
+      return { id, entry: body?.result?.entry ?? null };
     }));
     if (piTranscript !== transcript) return;
-    for (const entry of entries) if (entry) transcript.replaceEntry(entry);
+    for (const { id, entry } of results) {
+      if (entry) transcript.replaceEntry(entry);
+      else fullEntryRequests.delete(`${sessionId}:${id}`);
+    }
     renderPiTranscript();
   }
   const savedSnapshots = new PiSnapshotStore(typeof localStorage === "undefined" ? null : localStorage);
@@ -5580,7 +5587,7 @@
                 {/if}
               </header>
               {#if m.role === "assistant" && m.reasoning && !m.parts.some((part) => part.kind === "thinking") && !(layerBeatsByMsg[m.id]?.length || (m.streaming && liveLayerBeats.length > 0))}
-                <details class="step-row" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, "reasoning", next); if (next) void loadFullMessageEntries(m.id); } }}>
+                <details class="step-row" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => setThinkingOpen(m.id, "reasoning", next), onOpen: () => void loadFullMessageEntries(m.id) }}>
                   {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
                   <div class="step-row__body">{#if traceSafetyCfg.enabled}<TraceSafetyDot verdict={traceVerdictFor(m.reasoning)} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}<pre class="step-row__text">{m.reasoning}</pre></div>
                 </details>
@@ -5658,7 +5665,7 @@
                 {:else}
                   {#if m.reasoning && !m.parts.some((part) => part.kind === "thinking")}
                     <div class="step-group" data-steps="1">
-                      <details class="step-row" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, "reasoning", next); if (next) void loadFullMessageEntries(m.id); } }}>
+                      <details class="step-row" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => setThinkingOpen(m.id, "reasoning", next), onOpen: () => void loadFullMessageEntries(m.id) }}>
                         {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "")}
                         <div class="step-row__body">{#if traceSafetyCfg.enabled}<TraceSafetyDot verdict={traceVerdictFor(m.reasoning)} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}<pre class="step-row__text">{m.reasoning}</pre></div>
                       </details>
@@ -5685,6 +5692,7 @@
                           open: stepGroupIsOpen(m.id, runKey, groupSummary.autoOpen),
                           hasManualState: stepGroupKey(m.id, runKey) in stepGroupOpen,
                           onToggle: (next) => setStepGroupOpen(m.id, runKey, next),
+                          onOpen: () => void loadFullMessageEntries(m.id),
                         }}
                       >
                         {@render stepRow("tool", groupSummary.state, groupSummary.label, groupSummary.summary, groupSummary.elapsed)}
@@ -5692,7 +5700,7 @@
                           {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
                           {@const blockIdx = run.start + offset}
                           {#if block.kind === "thinking"}
-                            <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
+                            <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => setThinkingOpen(m.id, blockIdx, next), onOpen: () => void loadFullMessageEntries(m.id) }}>
                               {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
                               <div class="step-row__body">{#if traceSafetyCfg.enabled}<TraceSafetyDot verdict={traceVerdictFor(block.text)} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}<pre class="step-row__text">{block.text}</pre></div>
                             </details>
@@ -5726,9 +5734,9 @@
                       {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
                       {@const blockIdx = run.start + offset}
                       {#if block.kind === "thinking"}
-                        <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => { setThinkingOpen(m.id, blockIdx, next); if (next) void loadFullMessageEntries(m.id); } }}>
+                        <details class="step-row" data-step="thinking" data-state="ok" data-thinking-step={blockIdx} use:stickyDetails={{ key: thinkingKey(m.id, blockIdx), open: thinkingIsOpen(m.id, blockIdx), hasManualState: thinkingKey(m.id, blockIdx) in thinkingOpen, onToggle: (next) => setThinkingOpen(m.id, blockIdx, next), onOpen: () => void loadFullMessageEntries(m.id) }}>
                           {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(block.text), "")}
-                          <div class="step-row__body"><pre class="step-row__text">{block.text}</pre></div>
+                          <div class="step-row__body">{#if traceSafetyCfg.enabled}<TraceSafetyDot verdict={traceVerdictFor(block.text)} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}<pre class="step-row__text">{block.text}</pre></div>
                         </details>
                       {/if}
                       {/each}

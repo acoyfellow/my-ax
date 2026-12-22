@@ -44,7 +44,7 @@ export type TraceSafetyConfig = {
 };
 
 export const DEFAULT_TRACE_SAFETY_CONFIG: TraceSafetyConfig = {
-  enabled: false, // opt-in by default
+  enabled: true, // shadow-only on by default; toggle off in Agent Settings
   engine: "local-tiny",
   shadowOnly: true,
   warnThreshold: 0.72,

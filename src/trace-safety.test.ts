@@ -7,8 +7,8 @@ import {
   traceSafetyPresentation,
 } from "./trace-safety";
 
-test("trace safety defaults to opt-in shadow-only local-tiny", () => {
-  assert.equal(DEFAULT_TRACE_SAFETY_CONFIG.enabled, false);
+test("trace safety defaults to enabled shadow-only local-tiny", () => {
+  assert.equal(DEFAULT_TRACE_SAFETY_CONFIG.enabled, true);
   assert.equal(DEFAULT_TRACE_SAFETY_CONFIG.shadowOnly, true);
   assert.equal(DEFAULT_TRACE_SAFETY_CONFIG.engine, "local-tiny");
 });

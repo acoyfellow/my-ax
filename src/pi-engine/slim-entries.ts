@@ -1,5 +1,5 @@
 export const SLIM_TEXT_LIMIT = 300;
-export const SLIM_THINKING_LIMIT = 240;
+export const SLIM_THINKING_LIMIT = 1200;
 export const SLIM_ENTRY_WINDOW = 60;
 
 type Block = Record<string, unknown>;

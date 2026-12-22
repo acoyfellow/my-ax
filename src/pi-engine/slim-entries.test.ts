@@ -18,7 +18,8 @@ test("short thinking keeps its text but loses the signature", () => {
 });
 
 test("long thinking is cut to a preview and the entry is marked clipped", () => {
-  const entry = slimEntry({ id: 8, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "thinking", thinking: long }] }] });
+  const longThinking = "x".repeat(SLIM_THINKING_LIMIT * 2);
+  const entry = slimEntry({ id: 8, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "thinking", thinking: longThinking }] }] });
   assert.equal((entry.model![0].content as Array<{ thinking: string }>)[0].thinking.length, SLIM_THINKING_LIMIT);
   assert.equal(entry.clipped, true);
 });
