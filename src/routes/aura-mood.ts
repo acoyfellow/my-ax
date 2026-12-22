@@ -57,7 +57,7 @@ export async function classifyAuraMood(
   if (hints?.hasPendingHitl) {
     return { mood: "approval", label: "approval", confidence: 1, model: "deterministic", ms: Date.now() - started };
   }
-  const snippet = text.trim().slice(0, 800);
+  const snippet = text.trim().slice(0, 1_600);
   if (!ai || !snippet) {
     return { mood: "idle", label: "calm", confidence: 0, model: "fallback", ms: Date.now() - started };
   }

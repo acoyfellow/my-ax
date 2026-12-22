@@ -1,30 +1,52 @@
-import assert from "node:assert/strict";
 import test from "node:test";
-import { effectiveAuraBleed, normalizeAuraSettings, resolveAuraState } from "./aura-settings";
+import assert from "node:assert/strict";
+import {
+  _resetAuraSettingsCache,
+  buildAuraMoodSnippet,
+  DEFAULT_AURA_SETTINGS,
+  effectiveAuraBleed,
+  normalizeAuraSettings,
+  resolveAuraState,
+} from "./aura-settings";
 
 test("effectiveAuraBleed clamps cleanly on narrow mobile viewports", () => {
-  assert.equal(effectiveAuraBleed(12, 390), 6);
-  assert.equal(effectiveAuraBleed(12, 640), 8);
-  assert.equal(effectiveAuraBleed(12, 1440), 12);
-  assert.equal(effectiveAuraBleed(1, 390), 2);
+  assert.equal(effectiveAuraBleed(12, 375), 6);
+  assert.equal(effectiveAuraBleed(12, 500), 8);
+  assert.equal(effectiveAuraBleed(10, 1440), 10);
 });
 
-test("resolveAuraState respects auto/pin/off and Clef-2 readings", () => {
+test("buildAuraMoodSnippet includes title plus BOTH user and assistant turns", () => {
+  const snippet = buildAuraMoodSnippet(
+    [
+      { role: "user", content: "can we make the border aura read both sides?" },
+      { role: "assistant", content: "yep — wiring multi-turn context into clef-2 now." },
+      { role: "assistant", content: "partial streaming...", streaming: true },
+    ],
+    { title: "Cosmic aura" },
+  );
+  assert.match(snippet, /Topic: Cosmic aura/);
+  assert.match(snippet, /User: can we make the border aura read both sides?/);
+  assert.match(snippet, /Assistant: yep — wiring multi-turn context into clef-2 now./);
+  assert.doesNotMatch(snippet, /partial streaming/);
+});
+
+test("resolveAuraState scopes Clef-2 mood readings per session without bleed-over", () => {
+  _resetAuraSettingsCache();
   const base = normalizeAuraSettings({
-    mode: "auto",
-    clefEnabled: true,
-    intensity: 0.7,
-    lastRead: { mood: "synced", label: "synced", confidence: 0.9, model: "clef-2", ms: 118, at: 1 },
+    ...DEFAULT_AURA_SETTINGS,
+    lastRead: { mood: "fireworks", label: "celebrate", confidence: 0.9, model: "clef-2", ms: 40, at: 100 },
+    lastReadBySession: {
+      "s-a": { mood: "sleep", label: "late-night", confidence: 0.85, model: "clef-2", ms: 45, at: 200 },
+      "s-b": { mood: "synced", label: "synced", confidence: 0.88, model: "clef-2", ms: 38, at: 210 },
+    },
   });
-  // At rest -> uses Clef-2 reading
-  assert.equal(resolveAuraState(base, "idle").mood, "synced");
-  // Hard live state always overrides Clef-2!
-  assert.equal(resolveAuraState(base, "error").mood, "error");
-  assert.equal(resolveAuraState(base, "approval").mood, "approval");
-  // Pin overrides everything
-  assert.equal(resolveAuraState({ ...base, mode: "pin", pinnedMood: "dvd" }, "error").mood, "dvd");
-  // Off collapses to static idle
-  const off = resolveAuraState({ ...base, mode: "off" }, "streaming");
-  assert.equal(off.reducedMotion, true);
-  assert.equal(off.mood, "idle");
+  assert.equal(resolveAuraState(base, "idle", "s-a").mood, "sleep");
+  assert.equal(resolveAuraState(base, "idle", "s-b").mood, "synced");
+  // Unknown session stays calm idle instead of leaking s-a/s-b or global lastRead!
+  assert.equal(resolveAuraState(base, "idle", "s-new").mood, "idle");
+  // Hard live states always override Clef-2 immediately
+  assert.equal(resolveAuraState(base, "error", "s-b").mood, "error");
+  // Off and pin modes win everywhere
+  assert.equal(resolveAuraState({ ...base, mode: "off" }, "approval", "s-a").intensity, 0);
+  assert.equal(resolveAuraState({ ...base, mode: "pin", pinnedMood: "voice" }, "idle", "s-a").mood, "voice");
 });

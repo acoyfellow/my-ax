@@ -3,7 +3,7 @@
   import DecisionWidget from "./DecisionWidget.svelte";
   import { mountReplyPromptCosm, type ReplyPromptMountOptions } from "./reply-prompt-cosm";
   import { composerAuraAction, deriveComposerAuraMood } from "./composer-lock-aura";
-  import { readAuraSettings, subscribeAuraSettings, writeAuraSettings, sampleClefAuraMood, type AuraSettings } from "./aura-settings";
+  import { buildAuraMoodSnippet, readAuraSettings, subscribeAuraSettings, writeAuraSettings, sampleClefAuraMood, type AuraSettings } from "./aura-settings";
   function replyPromptCosmAction(node: HTMLElement, opts: ReplyPromptMountOptions) {
     let cleanup = mountReplyPromptCosm(node, opts);
     return {
@@ -1635,12 +1635,16 @@
     const last = messages[messages.length - 1];
     if (!last || last.role !== "assistant" || last.streaming || last.id === "pi-partial") return;
     if (auraSettings.mode !== "auto" || !auraSettings.clefEnabled) return;
-    const key = `${readTabSession() || "none"}:${last.id}:${(last.content || "").length}`;
+    const sid = readTabSession() || "";
+    const key = `${sid || "none"}:${last.id}:${messages.length}:${(last.content || "").length}`;
     if (!last.content || key === lastClefSampleKey) return;
     lastClefSampleKey = key;
-    void sampleClefAuraMood(last.content, {
+    const snippet = buildAuraMoodSnippet(messages, { title: sessionState.name });
+    if (!snippet) return;
+    void sampleClefAuraMood(snippet, {
       hasPendingHitl: Boolean(pendingDecision || activeReplyPrompt),
       hasError: Boolean(activeBaroLoop),
+      sessionId: sid || null,
     });
   });
   const composerAuraMood = $derived.by(() => {
@@ -5495,7 +5499,7 @@
   {#if pendingDecision && dismissedDecisionId !== pendingDecision.id}
     <div class="decision-banner relative" data-decision-banner>
     <button type="button" class="decision-banner__close" aria-label="Dismiss question" data-decision-banner-close onclick={() => { if (!pendingDecision) return; const id = pendingDecision.id; dismissedDecisionId = id; pendingDecision = null; void dismissDecisionOnServer(id, fetch); }}>×</button>
-    <a bind:this={decisionAuraTargetEl} href={pendingDecision.href} onclick={(event) => { if (!pendingDecision) return; const href = pendingDecision.href; event.preventDefault(); dismissedDecisionId = pendingDecision.id; void focusDecision(pendingDecision.id, decisionFocusEnv()).then((found) => { if (!found && href.startsWith("/")) location.assign(href); }); }} class="decision-aura-card relative mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-3 rounded-lg border border-brand/35 bg-brand/10 px-3 py-2 text-sm text-fg hover:bg-brand/15" aria-label="Reopen pending decision"><canvas class="lock-aura-overlay" aria-hidden="true" use:composerAuraAction={{ target: decisionAuraTargetEl, mood: "approval", surface: "hitl" }}></canvas>
+    <a bind:this={decisionAuraTargetEl} href={pendingDecision.href} onclick={(event) => { if (!pendingDecision) return; const href = pendingDecision.href; event.preventDefault(); dismissedDecisionId = pendingDecision.id; void focusDecision(pendingDecision.id, decisionFocusEnv()).then((found) => { if (!found && href.startsWith("/")) location.assign(href); }); }} class="decision-aura-card relative mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-3 rounded-lg border border-brand/35 bg-brand/10 px-3 py-2 text-sm text-fg hover:bg-brand/15" aria-label="Reopen pending decision"><canvas class="lock-aura-overlay" aria-hidden="true" use:composerAuraAction={{ target: decisionAuraTargetEl, mood: "approval", surface: "hitl", sessionId: readTabSession() || null }}></canvas>
       <span class="min-w-0"><strong class="text-brand">Needs your input</strong><span class="ml-2 text-fg-mut">{pendingDecision.question}</span></span>
       <span class="flex-none text-brand font-semibold pr-6">Go to decision</span>
     </a>

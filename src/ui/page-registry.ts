@@ -1,3 +1,5 @@
+import { readAuraSettings, writeAuraSettings, type AuraMode } from "./aura-settings";
+import { LOCK_AURA_MOODS, type LockAuraMood } from "./vendor/lock-aura.js";
 // page-registry.ts — the client half of the `page.*` codemode connector.
 //
 // The server-side agent (my.ax Durable Object) drives the LIVE browser UI over
@@ -485,6 +487,62 @@ export const PAGE_VERBS: PageVerb[] = [
         if (!response.ok) throw new Error(`POST /api/voice/tts -> ${response.status}`);
       }
       return { result: { ok: true, sessionId: sessionId || null, tts: next } };
+    },
+  },
+  {
+    name: "getAura",
+    description: "Read the current Cosmic Lock Layer border aura settings and the active conversation's Clef-2 mood reading.",
+    resolution: "receipt",
+    run: async (args) => {
+      const settings = readAuraSettings();
+      const sessionId = activeSessionId(args);
+      const sessionRead = sessionId ? settings.lastReadBySession[sessionId] ?? null : settings.lastRead;
+      return {
+        result: {
+          sessionId: sessionId || null,
+          mode: settings.mode,
+          pinnedMood: settings.pinnedMood,
+          clefEnabled: settings.clefEnabled,
+          wrapHitl: settings.wrapHitl,
+          intensity: settings.intensity,
+          bleed: settings.bleed,
+          sessionRead,
+          availableMoods: [...LOCK_AURA_MOODS],
+        },
+      };
+    },
+  },
+  {
+    name: "setAura",
+    description: "Change the Cosmic Lock Layer border aura ({mode?: 'auto'|'pin'|'off', mood?: LockAuraMood, clefEnabled?, wrapHitl?, intensity?, bleed?}).",
+    resolution: "receipt",
+    run: async (args) => {
+      const patch: Record<string, unknown> = {};
+      if (args.mode === "auto" || args.mode === "pin" || args.mode === "off") {
+        patch.mode = args.mode as AuraMode;
+      }
+      if (typeof args.mood === "string" && (LOCK_AURA_MOODS as readonly string[]).includes(args.mood.trim().toLowerCase())) {
+        patch.pinnedMood = args.mood.trim().toLowerCase() as LockAuraMood;
+        if (!patch.mode) patch.mode = "pin";
+      }
+      if (typeof args.clefEnabled === "boolean") patch.clefEnabled = args.clefEnabled;
+      if (typeof args.wrapHitl === "boolean") patch.wrapHitl = args.wrapHitl;
+      if (typeof args.intensity === "number" && Number.isFinite(args.intensity)) patch.intensity = args.intensity;
+      if (typeof args.bleed === "number" && Number.isFinite(args.bleed)) patch.bleed = args.bleed;
+      const next = writeAuraSettings(patch);
+      const sessionId = activeSessionId(args);
+      return {
+        result: {
+          ok: true,
+          sessionId: sessionId || null,
+          mode: next.mode,
+          pinnedMood: next.pinnedMood,
+          clefEnabled: next.clefEnabled,
+          wrapHitl: next.wrapHitl,
+          intensity: next.intensity,
+          bleed: next.bleed,
+        },
+      };
     },
   },
   {

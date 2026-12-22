@@ -19,9 +19,14 @@ export interface AuraSettings {
   intensity: number;
   bleed: number;
   lastRead: AuraLastRead | null;
+  lastReadBySession: Record<string, AuraLastRead>;
 }
 
 export const AURA_STORAGE_KEY = "my-ax-lock-aura-v1";
+const MAX_STORED_SESSIONS = 50;
+const MAX_SNIPPET_CHARS = 1_600;
+const MAX_MSG_CHARS = 360;
+const MAX_RECENT_TURNS = 6;
 
 export const DEFAULT_AURA_SETTINGS: AuraSettings = {
   mode: "auto",
@@ -31,6 +36,7 @@ export const DEFAULT_AURA_SETTINGS: AuraSettings = {
   intensity: 0.65,
   bleed: 6,
   lastRead: null,
+  lastReadBySession: {},
 };
 
 function isMood(v: unknown): v is LockAuraMood {
@@ -42,41 +48,59 @@ function clamp(n: unknown, min: number, max: number, fallback: number): number {
   return Math.max(min, Math.min(max, n));
 }
 
+function normalizeLastRead(raw: unknown): AuraLastRead | null {
+  if (!raw || typeof raw !== "object") return null;
+  const lr = raw as Record<string, unknown>;
+  if (!isMood(lr.mood)) return null;
+  return {
+    mood: lr.mood,
+    label: typeof lr.label === "string" ? lr.label : lr.mood,
+    confidence: clamp(lr.confidence, 0, 1, 0.5),
+    model: typeof lr.model === "string" ? lr.model : "clef-2",
+    ms: clamp(lr.ms, 0, 60_000, 0),
+    at: clamp(lr.at, 0, Number.MAX_SAFE_INTEGER, Date.now()),
+  };
+}
+
+function pruneSessionReads(map: Record<string, AuraLastRead>): Record<string, AuraLastRead> {
+  const entries = Object.entries(map);
+  if (entries.length <= MAX_STORED_SESSIONS) return map;
+  entries.sort((a, b) => b[1].at - a[1].at);
+  return Object.fromEntries(entries.slice(0, MAX_STORED_SESSIONS));
+}
+
 export function normalizeAuraSettings(raw: unknown): AuraSettings {
-  if (!raw || typeof raw !== "object") return { ...DEFAULT_AURA_SETTINGS };
-  const r = raw as Partial<AuraSettings>;
-  const mode: AuraMode = r.mode === "pin" || r.mode === "off" || r.mode === "auto" ? r.mode : "auto";
-  const lastRaw = r.lastRead;
-  const lastRead: AuraLastRead | null =
-    lastRaw && typeof lastRaw === "object" && isMood(lastRaw.mood)
-      ? {
-          mood: lastRaw.mood,
-          label: typeof lastRaw.label === "string" ? lastRaw.label.slice(0, 32) : lastRaw.mood,
-          confidence: clamp(lastRaw.confidence, 0, 1, 0),
-          model: typeof lastRaw.model === "string" ? lastRaw.model.slice(0, 64) : "clef-2",
-          ms: Math.max(0, Math.round(typeof lastRaw.ms === "number" ? lastRaw.ms : 0)),
-          at: typeof lastRaw.at === "number" ? lastRaw.at : 0,
-        }
-      : null;
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_AURA_SETTINGS, lastReadBySession: {} };
+  const r = raw as Record<string, unknown>;
+  const mode: AuraMode = r.mode === "pin" || r.mode === "off" ? r.mode : "auto";
+  const lastReadBySession: Record<string, AuraLastRead> = {};
+  if (r.lastReadBySession && typeof r.lastReadBySession === "object") {
+    for (const [k, v] of Object.entries(r.lastReadBySession as Record<string, unknown>)) {
+      if (!k) continue;
+      const norm = normalizeLastRead(v);
+      if (norm) lastReadBySession[k] = norm;
+    }
+  }
   return {
     mode,
     pinnedMood: isMood(r.pinnedMood) ? r.pinnedMood : DEFAULT_AURA_SETTINGS.pinnedMood,
-    clefEnabled: typeof r.clefEnabled === "boolean" ? r.clefEnabled : true,
-    wrapHitl: typeof r.wrapHitl === "boolean" ? r.wrapHitl : true,
-    intensity: clamp(r.intensity, 0, 1, DEFAULT_AURA_SETTINGS.intensity),
-    bleed: Math.round(clamp(r.bleed, 2, 12, DEFAULT_AURA_SETTINGS.bleed)),
-    lastRead,
+    clefEnabled: typeof r.clefEnabled === "boolean" ? r.clefEnabled : DEFAULT_AURA_SETTINGS.clefEnabled,
+    wrapHitl: typeof r.wrapHitl === "boolean" ? r.wrapHitl : DEFAULT_AURA_SETTINGS.wrapHitl,
+    intensity: clamp(r.intensity, 0.15, 1, DEFAULT_AURA_SETTINGS.intensity),
+    bleed: Math.round(clamp(r.bleed, 2, 14, DEFAULT_AURA_SETTINGS.bleed)),
+    lastRead: normalizeLastRead(r.lastRead),
+    lastReadBySession: pruneSessionReads(lastReadBySession),
   };
 }
 
 let cached: AuraSettings | null = null;
 let lastSerialized = "";
-const listeners = new Set<(s: AuraSettings) => void>();
+const listeners = new Set<(next: AuraSettings) => void>();
 
 export function readAuraSettings(): AuraSettings {
   if (cached) return cached;
   if (typeof localStorage === "undefined") {
-    cached = { ...DEFAULT_AURA_SETTINGS };
+    cached = { ...DEFAULT_AURA_SETTINGS, lastReadBySession: {} };
     return cached;
   }
   try {
@@ -86,13 +110,19 @@ export function readAuraSettings(): AuraSettings {
       cached = normalizeAuraSettings(JSON.parse(raw));
       return cached;
     }
-  } catch {}
-  cached = { ...DEFAULT_AURA_SETTINGS };
+  } catch {
+    // ignore corrupt localStorage
+  }
+  cached = { ...DEFAULT_AURA_SETTINGS, lastReadBySession: {} };
   return cached;
 }
 
 export function writeAuraSettings(patch: Partial<AuraSettings>): AuraSettings {
-  const next = normalizeAuraSettings({ ...readAuraSettings(), ...patch });
+  const prev = readAuraSettings();
+  const mergedSessions = patch.lastReadBySession
+    ? pruneSessionReads({ ...prev.lastReadBySession, ...patch.lastReadBySession })
+    : prev.lastReadBySession;
+  const next = normalizeAuraSettings({ ...prev, ...patch, lastReadBySession: mergedSessions });
   cached = next;
   if (typeof localStorage !== "undefined") {
     try {
@@ -101,61 +131,127 @@ export function writeAuraSettings(patch: Partial<AuraSettings>): AuraSettings {
         lastSerialized = ser;
         localStorage.setItem(AURA_STORAGE_KEY, ser);
       }
-    } catch {}
+    } catch {
+      // ignore quota/private-mode errors
+    }
   }
   for (const fn of listeners) fn(next);
   return next;
 }
 
-export function subscribeAuraSettings(fn: (s: AuraSettings) => void): () => void {
+export function subscribeAuraSettings(fn: (next: AuraSettings) => void): () => void {
   listeners.add(fn);
-  return () => listeners.delete(fn);
+  return () => { listeners.delete(fn); };
 }
 
-/** Clamps outer border bleed on narrow viewports so mobile never overflows horizontally. */
-export function effectiveAuraBleed(bleed: number, viewportWidth = 1024): number {
-  const safe = Math.max(2, Math.min(12, Math.round(bleed)));
-  if (viewportWidth < 430) return Math.min(safe, 6);
-  if (viewportWidth < 768) return Math.min(safe, 8);
-  return safe;
+/** Reset module cache (unit tests only). */
+export function _resetAuraSettingsCache(): void {
+  cached = null;
+  lastSerialized = "";
 }
 
-/** Computes final mood & motion state given owner settings + deterministic live chat mood. */
+/** Build a compact multi-turn snippet covering BOTH user & assistant + thread title for Clef-2. */
+export function buildAuraMoodSnippet(
+  messages: ReadonlyArray<{ role?: string; content?: string; streaming?: boolean; id?: string }>,
+  opts?: { title?: string | null; maxChars?: number },
+): string {
+  const cap = Math.max(200, Math.min(MAX_SNIPPET_CHARS, opts?.maxChars ?? MAX_SNIPPET_CHARS));
+  const lines: string[] = [];
+  const title = (opts?.title ?? "").trim().replace(/\s+/g, " ");
+  if (title) lines.push(`Topic: ${title.slice(0, 120)}`);
+
+  const usable = messages.filter(
+    (m) =>
+      (m.role === "user" || m.role === "assistant") &&
+      !m.streaming &&
+      m.id !== "pi-partial" &&
+      typeof m.content === "string" &&
+      m.content.trim().length > 0,
+  );
+  const tail = usable.slice(-MAX_RECENT_TURNS);
+  for (const m of tail) {
+    const who = m.role === "user" ? "User" : "Assistant";
+    const body = (m.content ?? "").trim().replace(/\s+/g, " ");
+    const clipped = body.length > MAX_MSG_CHARS ? `${body.slice(0, MAX_MSG_CHARS - 1)}…` : body;
+    lines.push(`${who}: ${clipped}`);
+  }
+
+  // Keep the most recent turns if total exceeds cap, preserving the Topic line when present.
+  let out = lines.join("\n");
+  if (out.length <= cap) return out;
+  const hasTopic = lines[0]?.startsWith("Topic: ") ?? false;
+  const header = hasTopic ? lines[0] + "\n" : "";
+  const bodyLines = hasTopic ? lines.slice(1) : lines.slice();
+  while (bodyLines.length > 1 && (header + bodyLines.join("\n")).length > cap) {
+    bodyLines.shift();
+  }
+  out = (header + bodyLines.join("\n")).slice(0, cap);
+  return out;
+}
+
+/** Clamp aura bleed cleanly on narrow mobile viewports so there is never horizontal overflow. */
+export function effectiveAuraBleed(bleed: number, viewportWidth: number): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return bleed;
+  if (viewportWidth < 420) return Math.min(bleed, 6);
+  if (viewportWidth < 640) return Math.min(bleed, 8);
+  return bleed;
+}
+
+/** Resolve final mood for a specific conversation (per-session Clef-2 vibe when idle). */
 export function resolveAuraState(
   cfg: AuraSettings,
   deterministicMood: LockAuraMood,
-): { mood: LockAuraMood; reducedMotion: boolean; intensity: number } {
+  sessionId?: string | null,
+): { mood: LockAuraMood; reducedMotion: boolean; intensity: number; source: "off" | "pin" | "live" | "clef" | "default" } {
   if (cfg.mode === "off") {
-    return { mood: "idle", reducedMotion: true, intensity: 0 };
+    return { mood: "idle", reducedMotion: true, intensity: 0, source: "off" };
   }
   if (cfg.mode === "pin") {
-    return { mood: cfg.pinnedMood, reducedMotion: false, intensity: cfg.intensity };
+    return { mood: cfg.pinnedMood, reducedMotion: false, intensity: cfg.intensity, source: "pin" };
   }
-  // Auto mode: hard live states always win immediately; at rest, use Clef-2 mood ring reading if enabled.
+  // Auto mode: hard live states always win immediately; at rest, use this conversation's Clef-2 mood reading.
   if (deterministicMood !== "idle") {
-    return { mood: deterministicMood, reducedMotion: false, intensity: Math.max(0.45, cfg.intensity) };
+    return { mood: deterministicMood, reducedMotion: false, intensity: Math.max(0.45, cfg.intensity), source: "live" };
   }
-  if (cfg.clefEnabled && cfg.lastRead) {
-    return { mood: cfg.lastRead.mood, reducedMotion: false, intensity: cfg.intensity };
+  const sessionRead = sessionId ? cfg.lastReadBySession[sessionId] ?? null : null;
+  if (cfg.clefEnabled && sessionRead) {
+    return { mood: sessionRead.mood, reducedMotion: false, intensity: cfg.intensity, source: "clef" };
   }
-  return { mood: "idle", reducedMotion: false, intensity: Math.min(cfg.intensity, 0.45) };
+  if (cfg.clefEnabled && !sessionId && cfg.lastRead) {
+    return { mood: cfg.lastRead.mood, reducedMotion: false, intensity: cfg.intensity, source: "clef" };
+  }
+  return { mood: "idle", reducedMotion: false, intensity: Math.min(cfg.intensity, 0.45), source: "default" };
 }
 
+let inFlightAbort: AbortController | null = null;
+let lastSampleAt = 0;
+
+/** Call /api/aura-mood (backed by @cf/cloudflare/clef-2) and persist per-session vibe. */
 export async function sampleClefAuraMood(
-  text: string,
-  opts?: { hasPendingHitl?: boolean; hasError?: boolean; fetchImpl?: typeof fetch },
+  snippet: string,
+  hints?: { hasPendingHitl?: boolean; hasError?: boolean; force?: boolean; sessionId?: string | null },
 ): Promise<AuraLastRead | null> {
-  const f = opts?.fetchImpl ?? (typeof fetch === "function" ? fetch : null);
-  if (!f) return null;
+  if (typeof fetch === "undefined") return null;
+  const text = snippet.trim();
+  if (!text) return null;
+  const now = Date.now();
+  if (!hints?.force && now - lastSampleAt < 4_000) return null;
+  lastSampleAt = now;
+
+  if (inFlightAbort) inFlightAbort.abort();
+  const ac = new AbortController();
+  inFlightAbort = ac;
+
   try {
-    const res = await f("/api/aura-mood", {
+    const res = await fetch("/api/aura-mood", {
       method: "POST",
       credentials: "include",
       headers: { "content-type": "application/json" },
+      signal: ac.signal,
       body: JSON.stringify({
-        text: text.slice(0, 800),
-        hasPendingHitl: Boolean(opts?.hasPendingHitl),
-        hasError: Boolean(opts?.hasError),
+        text: text.slice(0, MAX_SNIPPET_CHARS),
+        hasPendingHitl: Boolean(hints?.hasPendingHitl),
+        hasError: Boolean(hints?.hasError),
       }),
     });
     if (!res.ok) return null;
@@ -171,14 +267,21 @@ export async function sampleClefAuraMood(
     const read: AuraLastRead = {
       mood: data.mood,
       label: typeof data.label === "string" ? data.label : data.mood,
-      confidence: clamp(data.confidence, 0, 1, 0),
-      model: typeof data.model === "string" ? data.model : "@cf/cloudflare/clef-2",
-      ms: Math.max(0, Math.round(typeof data.ms === "number" ? data.ms : 0)),
+      confidence: clamp(data.confidence, 0, 1, 0.5),
+      model: typeof data.model === "string" ? data.model : "clef-2",
+      ms: clamp(data.ms, 0, 60_000, 0),
       at: Date.now(),
     };
-    writeAuraSettings({ lastRead: read });
+    const sid = (hints?.sessionId ?? "").trim();
+    if (sid) {
+      writeAuraSettings({ lastRead: read, lastReadBySession: { [sid]: read } });
+    } else {
+      writeAuraSettings({ lastRead: read });
+    }
     return read;
   } catch {
     return null;
+  } finally {
+    if (inFlightAbort === ac) inFlightAbort = null;
   }
 }
