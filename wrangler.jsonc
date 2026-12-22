@@ -367,6 +367,9 @@
       ]
     }
   },
+  // Disabled temporarily because src/ui/bundles.generated.ts (15 MB w/ lazy pierre-diffs)
+  // pushes encoded sourcemaps past Cloudflare 60 MiB cap (61,442 KiB).
+  "upload_source_maps": false,
   "observability": {
     "enabled": true,
     "logs": { "enabled": true, "invocation_logs": true },
