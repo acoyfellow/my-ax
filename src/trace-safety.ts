@@ -219,7 +219,8 @@ export function writeTraceSafetyConfig(next: TraceSafetyConfig): void {
   try {
     if (typeof localStorage === "undefined") return;
     const safe: TraceSafetyConfig = { ...next, shadowOnly: true };
-    localStorage.setItem(TRACE_SAFETY_STORAGE_KEY, JSON.stringify(safe));
+    const serialized = JSON.stringify(safe);
+    if (localStorage.getItem(TRACE_SAFETY_STORAGE_KEY) !== serialized) localStorage.setItem(TRACE_SAFETY_STORAGE_KEY, serialized);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(TRACE_SAFETY_EVENT, { detail: safe }));
     }

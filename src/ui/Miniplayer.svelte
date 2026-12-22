@@ -31,7 +31,7 @@
   }
 
   function savePos() {
-    try { localStorage.setItem("my-ax-miniplayer-pos", JSON.stringify(pos)); } catch { /* ignore */ }
+    try { const next = JSON.stringify(pos); if (localStorage.getItem("my-ax-miniplayer-pos") !== next) localStorage.setItem("my-ax-miniplayer-pos", next); } catch { /* ignore */ }
   }
 
   async function refresh(force = false) {

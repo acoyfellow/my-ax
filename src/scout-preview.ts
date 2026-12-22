@@ -74,6 +74,8 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
   const storageWriteTimes = [];
   let maxStorageBurst = 0;
   let lastStorageBurstKey = "";
+  const storageWriteKeys = [];
+  let storageWriteTopKeys = "";
   let maxRafGapMs = 0;
   let rafStallCount = 0;
   let sawLiveLayerVoice = false;

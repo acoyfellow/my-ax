@@ -41,25 +41,34 @@ export function draftSync() {
   return {open,update,flush};
 }
 
-export function localDraftWriter() {
+export function localDraftWriter(debounceMs = 500) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let pending: { key: string; value: string | null } | undefined;
+  const pending = new Map<string, string | null>();
+  const lastWritten = new Map<string, string | null>();
+  function writeOne(key: string, value: string | null) {
+    if (lastWritten.has(key) && lastWritten.get(key) === value) return;
+    try {
+      if (value === null) {
+        if (localStorage.getItem(key) !== null) localStorage.removeItem(key);
+      } else if (localStorage.getItem(key) !== value) {
+        localStorage.setItem(key, value);
+      }
+      lastWritten.set(key, value);
+    } catch {}
+  }
   function flush() {
     clearTimeout(timer);
     timer = undefined;
-    if (!pending) return;
-    const { key, value } = pending;
-    pending = undefined;
-    try {
-      if (value === null) localStorage.removeItem(key);
-      else if (localStorage.getItem(key) !== value) localStorage.setItem(key, value);
-    } catch {}
+    if (!pending.size) return;
+    const entries = [...pending.entries()];
+    pending.clear();
+    for (const [key, value] of entries) writeOne(key, value);
   }
   function queue(key: string, value: string | null, immediate: boolean) {
-    if (pending && pending.key !== key) flush();
-    pending = { key, value };
+    if (lastWritten.has(key) && lastWritten.get(key) === value && !pending.has(key)) return;
+    pending.set(key, value);
     if (immediate) flush();
-    else timer ??= setTimeout(flush, 350);
+    else timer ??= setTimeout(flush, debounceMs);
   }
   return { queue, flush };
 }

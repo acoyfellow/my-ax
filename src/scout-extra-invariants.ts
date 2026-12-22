@@ -5,11 +5,16 @@ export function renderScoutExtraObserversSnippet(): string {
     Storage.prototype.setItem = function (k, v) {
       if (typeof k === "string" && k.startsWith("myax:scout-sent:")) return origSetItem.call(this, k, v);
       const now = performance.now();
+      const keyName = String(k || "").slice(0, 48);
       storageWriteTimes.push(now);
-      while (storageWriteTimes.length && now - storageWriteTimes[0] > 2000) storageWriteTimes.shift();
+      storageWriteKeys.push(keyName);
+      while (storageWriteTimes.length && now - storageWriteTimes[0] > 2000) { storageWriteTimes.shift(); storageWriteKeys.shift(); }
       if (storageWriteTimes.length > maxStorageBurst) {
         maxStorageBurst = storageWriteTimes.length;
-        lastStorageBurstKey = String(k || "").slice(0, 48);
+        lastStorageBurstKey = keyName;
+        const counts = {};
+        for (const kn of storageWriteKeys) counts[kn] = (counts[kn] || 0) + 1;
+        storageWriteTopKeys = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([kn, n]) => kn + "x" + n).join(", ");
       }
       return origSetItem.call(this, k, v);
     };
@@ -188,7 +193,7 @@ export function renderScoutExtraInvariantsSnippet(): string {
       severity: "high",
       ok: maxStorageBurst <= 15,
       expected: "<= 15 storage writes per 2s window",
-      actual: "maxStorageBurst=" + maxStorageBurst + (lastStorageBurstKey ? " (" + lastStorageBurstKey + ")" : ""),
+      actual: "maxStorageBurst=" + maxStorageBurst + (lastStorageBurstKey ? " (" + lastStorageBurstKey + ")" : "") + (storageWriteTopKeys ? " [" + storageWriteTopKeys + "]" : ""),
       detail: maxStorageBurst <= 15 ? "Storage write rate stays bounded." : "Storage write burst of " + maxStorageBurst + " writes in 2s (last key: " + lastStorageBurstKey + ")."
     });
     checks.push({

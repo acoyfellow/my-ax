@@ -790,12 +790,18 @@
     return `${DRAFT_KEY_PREFIX}${fromUrl || readTabSession() || "new"}`;
   }
 
+  let lastQueuedDraftSig = "";
   function saveDraft() {
     if (!draftRestored || readTabSession() !== draftSession) return;
-    const at = drafts.update(draftSession,composerText);
+    const key = draftKey();
     const empty = !composerText && pendingAttachments.length === 0;
+    const sig = `${key}\0${composerText}\0${pendingAttachments.map((a) => a.key).join(",")}`;
+    if (sig === lastQueuedDraftSig) return;
+    lastQueuedDraftSig = sig;
+    const at = drafts.update(draftSession, composerText);
     const value = empty && !draftSession ? null : JSON.stringify({ at, text: composerText, attachments: pendingAttachments });
-    localDraft.queue(draftKey(), value, empty);
+    // Never bypass debounce on empty drafts: flushDrafts() handles pagehide, visibilitychange, and session switch.
+    localDraft.queue(key, value, false);
   }
 
   function restoreDraft() {
@@ -2431,7 +2437,8 @@
     if (typeof localStorage === "undefined") return;
     try {
       const entries = Object.entries(value).slice(-maxEntries);
-      localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)));
+      const serialized = JSON.stringify(Object.fromEntries(entries));
+      if (localStorage.getItem(key) !== serialized) localStorage.setItem(key, serialized);
     } catch {}
   }
   function readSavedLayerBeats(sessionId: string): Record<string, LayerBeat[]> {

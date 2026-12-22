@@ -66,7 +66,8 @@ function scheduleSessionEngineFlush() {
     if (!sessionEngineCache) return;
     try {
       const entries = Object.entries(sessionEngineCache).slice(-120);
-      localStorage.setItem(SESSION_ENGINES_MAP_KEY, JSON.stringify(Object.fromEntries(entries)));
+      const serialized = JSON.stringify(Object.fromEntries(entries));
+      if (localStorage.getItem(SESSION_ENGINES_MAP_KEY) !== serialized) localStorage.setItem(SESSION_ENGINES_MAP_KEY, serialized);
     } catch {}
   }, 250);
 }
@@ -127,7 +128,7 @@ export function setActiveSession(id: string | null, title?: string | null) {
   sessionState.title = nextTitle || storedSessionTitle(id) || (id ? `Session ${id.slice(0, 8)}` : "New conversation");
   sessionState.parentId = null;
   sessionState.parentTitle = null;
-  if (id && nextTitle) try { localStorage.setItem(`my-ax-session-title:${id}`, nextTitle); } catch {}
+  if (id && nextTitle) try { const k = `my-ax-session-title:${id}`; if (localStorage.getItem(k) !== nextTitle) localStorage.setItem(k, nextTitle); } catch {}
 }
 
 export function setActiveSessionParent(parentId: string | null, parentTitle: string | null) {
