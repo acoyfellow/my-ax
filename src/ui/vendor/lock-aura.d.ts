@@ -22,6 +22,7 @@ export interface LockAuraState {
   radius?: number | [number, number, number, number];
   cornerK?: number;
   cornerShape?: "round" | "squircle";
+  offscreen?: boolean;
   bleed?: number;
 }
 
@@ -52,5 +53,5 @@ export function perimSample(
 export function mountLockAura(
   canvas: HTMLCanvasElement,
   initialState?: LockAuraState,
-  opts?: { target?: Element | null; onCornerHit?: (hits: number) => void },
+  opts?: { target?: Element | null; onCornerHit?: (hits: number) => void; offscreen?: boolean },
 ): LockAuraHandle;

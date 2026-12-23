@@ -386,7 +386,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
           theme: detectTheme(),
           bleed,
         },
-        { target: params.target },
+        { target: params.target, offscreen: false },
       );
     }
     pushState(cfg);
