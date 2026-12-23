@@ -1,4 +1,5 @@
 import { compileCosmicProgram, createCosmicPerimeterSampler, DEFAULT_COSMIC_SIGNALS, hashCosmicProgram, type CosmicDrawFn, type CosmicPerimPoint, type CosmicSignals } from "./cosmic-program-runner";
+import { defaultWardenPackBytes, parseWardenPack, stepFixedPoint, type WardenPack } from "../pi-engine/warden-engine";
 import { mountLockAura, type LockAuraHandle, type LockAuraMood } from "./vendor/lock-aura.js";
 import {
   effectiveAuraBleed,
@@ -169,6 +170,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
 
   const loadProgram = (src: string, sessionId?: string | null) => {
     activeProgramSrc = src;
+    resetKernelForProgram();
     progSlowFrames = 0;
     progStartAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     progLastAt = progStartAt;
@@ -215,6 +217,77 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let onViewportStage = false;
   let cachedAnchors: Record<string, { x: number; y: number; w: number; h: number; r: number }> = {};
   let lastAnchorsAt = 0;
+  // Real INT8 Warden recurrent neural kernel + persistent per-program scratch state (no repo game logic!)
+  let wardenPack: WardenPack | null = null;
+  let wardenState: Int8Array | null = null;
+  let wardenPrevVec: number[] = [];
+  let wardenLastStepAt = 0;
+  let wardenSteps = 0;
+  let wardenSnapshot: { action: string; guardLabel: string; routeLabel: string; generation: number; latencyUs: number; vec: number[]; energy: number; steps: number } = {
+    action: "ALLOW",
+    guardLabel: "benign_dev",
+    routeLabel: "base-general",
+    generation: 0,
+    latencyUs: 0,
+    vec: [],
+    energy: 0,
+    steps: 0,
+  };
+  let kernelFrameStep = 0;
+  let kernelScratch: Record<string, unknown> = {};
+
+  const resetKernelForProgram = () => {
+    kernelScratch = {};
+    kernelFrameStep = 0;
+    wardenLastStepAt = 0;
+    if (wardenState) wardenState.fill(0);
+    wardenPrevVec = [];
+  };
+
+  const stepWardenKernel = (signals: CosmicSignals, fps: number, frameMs: number, now: number) => {
+    if (!wardenPack) {
+      try {
+        wardenPack = parseWardenPack(defaultWardenPackBytes());
+        wardenState = new Int8Array(wardenPack.stateDim);
+      } catch {
+        return wardenSnapshot;
+      }
+    }
+    if (!wardenState || (wardenSteps > 0 && now - wardenLastStepAt < 220)) {
+      return wardenSnapshot;
+    }
+    wardenLastStepAt = now;
+    let chk = 0;
+    for (let i = 0; i < wardenState.length; i++) chk = (chk * 31 + (wardenState[i] + 128)) | 0;
+    const text =
+      `mood=${signals.mood} clef=${signals.clefMood ?? "none"} safety=${signals.safetyLevel}:${signals.safetyAlerts} ` +
+      `tools=${signals.activeTools} errs=${signals.errorCount} msgs=${signals.messageCount} ` +
+      `ctx=${Math.round(signals.contextPct)} stream=${signals.streaming ? 1 : 0} ws=${signals.wsStatus} ` +
+      `fps=${fps} ms=${frameMs.toFixed(1)} h=${(chk >>> 0).toString(36)} s=${wardenSteps}`;
+    const res = stepFixedPoint(wardenPack, text, wardenState);
+    const vec: number[] = new Array(wardenState.length);
+    let diffSq = 0;
+    for (let i = 0; i < wardenState.length; i++) {
+      const nv = Math.max(-1, Math.min(1, wardenState[i] / 127));
+      vec[i] = Number(nv.toFixed(3));
+      const pv = wardenPrevVec[i] ?? 0;
+      const d = nv - pv;
+      diffSq += d * d;
+    }
+    wardenPrevVec = vec;
+    wardenSteps++;
+    wardenSnapshot = {
+      action: res.action,
+      guardLabel: res.guardLabel,
+      routeLabel: res.routeLabel,
+      generation: res.generation,
+      latencyUs: res.latencyUs,
+      vec,
+      energy: Number(Math.sqrt(diffSq / Math.max(1, vec.length)).toFixed(3)),
+      steps: wardenSteps,
+    };
+    return wardenSnapshot;
+  };
 
   const attachToViewportStage = () => {
     if (onViewportStage || typeof document === "undefined" || !document.body) return;
@@ -413,6 +486,8 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       };
       const theme = detectTheme();
       const roundedFps = measuredFps > 0 ? Math.round(measuredFps) : targetFps;
+      const frameMsVal = Number(lastFrameMs.toFixed(1));
+      const warden = stepWardenKernel(mergedSignals, roundedFps, frameMsVal, now);
       activeProgramFn(ctx, g, t, dt, {
         intensity: latest.intensity ?? cfg.intensity,
         bleed: Math.max(padX, padY),
@@ -420,9 +495,14 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         theme,
         fps: roundedFps,
         targetFps,
-        frameMs: Number(lastFrameMs.toFixed(1)),
+        frameMs: frameMsVal,
         signals: mergedSignals,
         anchors,
+        kernel: {
+          warden,
+          step: kernelFrameStep++,
+          scratch: kernelScratch,
+        },
       });
       if (latest.surface === "composer") {
         // Tuck live FPS readout directly beside the top-center disco mirror ball
@@ -597,6 +677,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       activeProgramFn = null;
       stopProgram();
       restoreCanvasHome();
+      resetKernelForProgram();
       if (!handle && latest.target) {
         currentTarget = latest.target;
         handle = mountLockAura(
