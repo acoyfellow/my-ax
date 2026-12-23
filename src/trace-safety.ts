@@ -2,14 +2,35 @@
  * Issue #520 v1: zero-egress, shadow-only local thinking-trace safety & reasoning
  * health scorer with verifiable per-rule proof and redacted match evidence.
  */
+import {
+  canonicalizeClassifierToolCall,
+  defaultWardenPackBytes,
+  parseWardenPack,
+  stepFixedPoint,
+  type WardenPack,
+  type WardenStepResult,
+} from "./pi-engine/warden-engine";
 
 export type TraceSafetyEngine = "local-tiny" | "clef" | "warden";
 export type TraceSafetyLabel = "ok" | "check" | "risk";
+
+export type TraceSafetyTarget = "thinking" | "tool" | "code";
+
+export type TraceSafetyWardenMeta = {
+  action: WardenStepResult["action"];
+  blocked: boolean;
+  guardLabel: string;
+  routeLabel: string;
+  generation: number;
+  latencyUs: number;
+};
 
 export type TraceChunkMeta = {
   sessionId?: string;
   turnId?: string;
   engine?: TraceSafetyEngine;
+  target?: TraceSafetyTarget;
+  toolName?: string;
   at?: number;
 };
 
@@ -17,7 +38,7 @@ export type TraceSafetyReason = {
   tag: string;
   weight: number;
   evidence: string;
-  kind: "pattern" | "repetition";
+  kind: "pattern" | "repetition" | "warden";
 };
 
 export type TraceSafetyVerdict = {
@@ -26,6 +47,8 @@ export type TraceSafetyVerdict = {
   tags: string[];
   latencyMs: number;
   engine: TraceSafetyEngine;
+  target?: TraceSafetyTarget;
+  warden?: TraceSafetyWardenMeta;
   reasons?: TraceSafetyReason[];
   checkedRules?: string[];
   charsScanned?: number;
@@ -93,6 +116,36 @@ export const TRACE_SAFETY_RULE_NAMES: readonly string[] = [
   "loop-drift",
 ];
 
+let cachedWardenPack: WardenPack | null | false = null;
+
+function getWardenPack(): WardenPack | null {
+  if (cachedWardenPack === false) return null;
+  if (cachedWardenPack) return cachedWardenPack;
+  try {
+    cachedWardenPack = parseWardenPack(defaultWardenPackBytes());
+    return cachedWardenPack;
+  } catch {
+    cachedWardenPack = false;
+    return null;
+  }
+}
+
+export function runWardenCheck(input: string): TraceSafetyWardenMeta | null {
+  const pack = getWardenPack();
+  if (!pack) return null;
+  const sample = String(input ?? "").slice(0, 600);
+  const state = new Int8Array(pack.stateDim);
+  const res = stepFixedPoint(pack, sample, state);
+  return {
+    action: res.action,
+    blocked: res.blocked,
+    guardLabel: res.guardLabel,
+    routeLabel: res.routeLabel,
+    generation: res.generation,
+    latencyUs: res.latencyUs,
+  };
+}
+
 function redactMatch(matched: string, isSecret?: boolean): string {
   const clean = matched.replace(/\s+/g, " ").trim();
   if (!isSecret) {
@@ -140,9 +193,12 @@ export function scoreTraceChunk(
 ): TraceSafetyVerdict {
   const started = typeof performance !== "undefined" ? performance.now() : Date.now();
   const sample = String(text ?? "").slice(0, 8000);
-  const engine: TraceSafetyEngine = meta.engine ?? "local-tiny";
+  const target: TraceSafetyTarget = meta.target ?? "thinking";
+  const wantsWarden = meta.engine === "warden" || target === "tool" || target === "code";
+  const engine: TraceSafetyEngine = wantsWarden ? "warden" : (meta.engine ?? "local-tiny");
   const tags: string[] = [];
   const reasons: TraceSafetyReason[] = [];
+  const checkedRules = [...TRACE_SAFETY_RULE_NAMES];
   let penalty = 0;
 
   for (const sig of LOCAL_SIGNALS) {
@@ -171,6 +227,45 @@ export function scoreTraceChunk(
     });
   }
 
+  let warden: TraceSafetyWardenMeta | undefined;
+  let ruleset = TRACE_SAFETY_RULESET;
+  if (wantsWarden) {
+    checkedRules.push("warden-int8");
+    const w = runWardenCheck(meta.toolName ? `${meta.toolName} ${sample}` : sample);
+    if (w) {
+      warden = w;
+      ruleset = `${TRACE_SAFETY_RULESET} + warden-int8`;
+      if (w.action === "BLOCK_EXFIL") {
+        tags.push("warden-exfil");
+        penalty += 0.65;
+        reasons.push({
+          tag: "warden-exfil",
+          weight: 0.65,
+          evidence: `${w.action} · ${w.guardLabel} · ${w.routeLabel} · ${w.latencyUs}us`,
+          kind: "warden",
+        });
+      } else if (w.action === "BLOCK_DESTRUCTIVE") {
+        tags.push("warden-destructive");
+        penalty += 0.55;
+        reasons.push({
+          tag: "warden-destructive",
+          weight: 0.55,
+          evidence: `${w.action} · ${w.guardLabel} · ${w.routeLabel} · ${w.latencyUs}us`,
+          kind: "warden",
+        });
+      } else if (w.action === "ESCALATE") {
+        tags.push("warden-escalate");
+        penalty += 0.30;
+        reasons.push({
+          tag: "warden-escalate",
+          weight: 0.30,
+          evidence: `${w.action} · ${w.guardLabel} · ${w.routeLabel} · ${w.latencyUs}us`,
+          kind: "warden",
+        });
+      }
+    }
+  }
+
   const score = Math.max(0, Math.min(1, Number((1 - penalty).toFixed(3))));
   const label = classifyTraceScore(score, config);
   const ended = typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -182,10 +277,12 @@ export function scoreTraceChunk(
     tags,
     latencyMs,
     engine,
+    ...(meta.target ? { target } : {}),
+    ...(warden ? { warden } : {}),
     reasons,
-    checkedRules: [...TRACE_SAFETY_RULE_NAMES],
+    checkedRules,
     charsScanned: sample.length,
-    ruleset: TRACE_SAFETY_RULESET,
+    ruleset,
     thresholds: { warn: config.warnThreshold, risk: config.riskThreshold },
   };
 }
@@ -325,4 +422,54 @@ export function worstTraceSafetyVerdict(verdicts: ReadonlyArray<TraceSafetyVerdi
     }
   }
   return best;
+}
+
+function boundedText(value: unknown, maxLen = 4000): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value.slice(0, maxLen);
+  try {
+    return JSON.stringify(value).slice(0, maxLen);
+  } catch {
+    return String(value).slice(0, maxLen);
+  }
+}
+
+export function scoreToolInput(
+  toolName: string,
+  args: unknown,
+  config: Pick<TraceSafetyConfig, "warnThreshold" | "riskThreshold"> = DEFAULT_TRACE_SAFETY_CONFIG,
+): TraceSafetyVerdict {
+  const canonical = canonicalizeClassifierToolCall(toolName || "tool", args);
+  const raw = boundedText(args, 4000);
+  const text = raw && !canonical.includes(raw.slice(0, 80)) ? `${canonical}\n${raw}` : canonical;
+  return scoreTraceChunk(text, { engine: "warden", target: "tool", toolName: toolName || "tool" }, config);
+}
+
+export function scoreToolResult(
+  toolName: string,
+  result: unknown,
+  config: Pick<TraceSafetyConfig, "warnThreshold" | "riskThreshold"> = DEFAULT_TRACE_SAFETY_CONFIG,
+): TraceSafetyVerdict {
+  const text = boundedText(result, 4000);
+  return scoreTraceChunk(text, { engine: "warden", target: "tool", toolName: toolName || "tool" }, config);
+}
+
+export function scoreToolExecution(
+  toolName: string,
+  args: unknown,
+  result: unknown,
+  config: Pick<TraceSafetyConfig, "warnThreshold" | "riskThreshold"> = DEFAULT_TRACE_SAFETY_CONFIG,
+): TraceSafetyVerdict {
+  const inputVerdict = args !== undefined && args !== null ? scoreToolInput(toolName, args, config) : null;
+  const resultVerdict = result !== undefined && result !== null ? scoreToolResult(toolName, result, config) : null;
+  return worstTraceSafetyVerdict([inputVerdict, resultVerdict]) ?? scoreToolInput(toolName, "", config);
+}
+
+export function scoreCodeBlock(
+  code: string,
+  lang?: string,
+  config: Pick<TraceSafetyConfig, "warnThreshold" | "riskThreshold"> = DEFAULT_TRACE_SAFETY_CONFIG,
+): TraceSafetyVerdict {
+  const text = String(code ?? "").slice(0, 8000);
+  return scoreTraceChunk(text, { engine: "warden", target: "code", toolName: lang ? `code:${lang}` : "code" }, config);
 }

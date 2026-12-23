@@ -111,6 +111,14 @@
           <span class="ts-mut">{verdict.engine} · {verdict.latencyMs}ms</span>
         </div>
 
+        {#if verdict.warden}
+          <div class="ts-warden-row">
+            <code>warden</code>
+            <span>{verdict.warden.action} · {verdict.warden.guardLabel}</span>
+            <span class="ts-mut">{verdict.warden.latencyUs}us</span>
+          </div>
+        {/if}
+
         <div class="ts-proof-row">
           <span class="ts-proof">{vis.proofLine}</span>
           <button
@@ -150,6 +158,11 @@
               <div class="ts-pass-all">
                 Passed: {(verdict.checkedRules ?? []).join(", ")}
               </div>
+              {#if verdict.warden}
+                <div class="ts-warden-meta">
+                  gen {verdict.warden.generation} · route {verdict.warden.routeLabel} · {verdict.warden.latencyUs}us
+                </div>
+              {/if}
             {/if}
             <div class="ts-thresh">
               ok &gt; {Math.round((verdict.thresholds?.warn ?? 0.72) * 100)}% · check {Math.round((verdict.thresholds?.risk ?? 0.42) * 100) + 1}–{Math.round((verdict.thresholds?.warn ?? 0.72) * 100)}% · risk ≤ {Math.round((verdict.thresholds?.risk ?? 0.42) * 100)}%
@@ -218,6 +231,14 @@
   .ts-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
   .ts-head { display: inline-flex; align-items: center; gap: 5px; }
   .ts-mut { color: var(--fg-mut); font-size: 10px; }
+  .ts-warden-row {
+    display: flex; align-items: center; gap: 6px; margin-top: 4px;
+    font-family: ui-monospace, monospace; font-size: 10px; color: var(--fg-mut);
+    font-variant-numeric: tabular-nums;
+  }
+  .ts-warden-row code { color: var(--fg); font-weight: 600; }
+  .ts-warden-row .ts-mut { margin-left: auto; }
+  .ts-warden-meta { font-family: ui-monospace, monospace; font-size: 9.5px; color: var(--fg-mut); opacity: 0.9; }
   .ts-proof-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
   .ts-proof { color: var(--fg-mut); font-size: 10px; font-variant-numeric: tabular-nums; }
   .ts-why-btn {

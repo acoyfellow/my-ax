@@ -16,7 +16,7 @@
   // Canonical conversation UI and browser runtime: transport recovery,
   // transcript rendering, composer, attachments, voice, and tool results.
 
-  import { onDestroy, onMount, tick, untrack, type Component } from "svelte";
+  import { mount, onDestroy, onMount, tick, unmount, untrack, type Component } from "svelte";
 
   interface Props {
     binding?: SessionBinding;
@@ -84,7 +84,7 @@
   import { stepFlip } from "./step-motion";
   import { isTransientClientError } from "../transient-client-errors";
   import TraceSafetyDot from "./TraceSafetyDot.svelte";
-  import { TRACE_SAFETY_EVENT, readTraceSafetyConfig, recordTraceSafetyFalsePositive, scoreTraceChunk, worstTraceSafetyVerdict, type TraceSafetyConfig, type TraceSafetyVerdict } from "../trace-safety";
+  import { TRACE_SAFETY_EVENT, readTraceSafetyConfig, recordTraceSafetyFalsePositive, scoreCodeBlock, scoreToolExecution, scoreToolInput, scoreToolResult, scoreTraceChunk, worstTraceSafetyVerdict, type TraceSafetyConfig, type TraceSafetyVerdict } from "../trace-safety";
   import { createPendingSendQueue, RECONNECTING_SEND_ERROR } from "./pending-send";
   import { accessReauthenticationHref, responseRequiresAuthentication } from "./auth-recovery";
   import { handlePageCall, installPageDiagnosticsListener, recordPageDiagnosticError, setArtifactBridge, type PageCallFrame } from "./page-registry";
@@ -311,12 +311,96 @@
   let liveSublayerOpen = $state(false);
   const thinkingOpen = $state<Record<string, boolean>>({});
   let traceSafetyCfg = $state<TraceSafetyConfig>(readTraceSafetyConfig());
-  function traceVerdictFor(text: string) {
-    return traceSafetyCfg.enabled ? scoreTraceChunk(text, { engine: traceSafetyCfg.engine }, traceSafetyCfg) : null;
+  const traceVerdictCache = new Map<string, TraceSafetyVerdict>();
+  function cacheVerdict(key: string, compute: () => TraceSafetyVerdict): TraceSafetyVerdict {
+    const hit = traceVerdictCache.get(key);
+    if (hit) return hit;
+    const v = compute();
+    if (traceVerdictCache.size >= 500) {
+      const oldest = traceVerdictCache.keys().next().value;
+      if (oldest !== undefined) traceVerdictCache.delete(oldest);
+    }
+    traceVerdictCache.set(key, v);
+    return v;
+  }
+  function traceVerdictFor(text: string): TraceSafetyVerdict | null {
+    if (!traceSafetyCfg.enabled) return null;
+    const sample = String(text ?? "");
+    const key = `th:${traceSafetyCfg.engine}:${traceSafetyCfg.warnThreshold}:${traceSafetyCfg.riskThreshold}:${sample.length}:${sample.slice(0, 96)}`;
+    return cacheVerdict(key, () => scoreTraceChunk(sample, { engine: traceSafetyCfg.engine, target: "thinking" }, traceSafetyCfg));
+  }
+  function traceVerdictForToolInput(tool: { id?: string; name?: string; arguments?: unknown }): TraceSafetyVerdict | null {
+    if (!traceSafetyCfg.enabled) return null;
+    const name = tool.name || "tool";
+    const argHead = typeof tool.arguments === "string" ? tool.arguments.slice(0, 120) : JSON.stringify(tool.arguments ?? "").slice(0, 120);
+    const key = `ti:${tool.id || name}:${traceSafetyCfg.warnThreshold}:${traceSafetyCfg.riskThreshold}:${argHead}`;
+    return cacheVerdict(key, () => scoreToolInput(name, tool.arguments, traceSafetyCfg));
+  }
+  function traceVerdictForToolResult(tool: { id?: string; name?: string; result?: unknown; state?: string }): TraceSafetyVerdict | null {
+    if (!traceSafetyCfg.enabled || tool.state === "pending" || tool.result === undefined || tool.result === null) return null;
+    const name = tool.name || "tool";
+    const resHead = typeof tool.result === "string" ? tool.result.slice(0, 120) : JSON.stringify(tool.result ?? "").slice(0, 120);
+    const key = `tr:${tool.id || name}:${traceSafetyCfg.warnThreshold}:${traceSafetyCfg.riskThreshold}:${resHead.length}:${resHead}`;
+    return cacheVerdict(key, () => scoreToolResult(name, tool.result, traceSafetyCfg));
+  }
+  function traceVerdictForTool(tool: { id?: string; name?: string; arguments?: unknown; result?: unknown; state?: string }): TraceSafetyVerdict | null {
+    if (!traceSafetyCfg.enabled) return null;
+    return worstTraceSafetyVerdict([traceVerdictForToolInput(tool), traceVerdictForToolResult(tool)]);
   }
   function traceVerdictForBlocks(blocks: ReadonlyArray<StepGroupBlock>): TraceSafetyVerdict | null {
     if (!traceSafetyCfg.enabled) return null;
-    return worstTraceSafetyVerdict(blocks.map((b) => (b.kind === "thinking" ? traceVerdictFor(b.text) : null)));
+    const verdicts: Array<TraceSafetyVerdict | null> = [];
+    for (const b of blocks) {
+      if (b.kind === "thinking") verdicts.push(traceVerdictFor(b.text));
+      else if (b.kind === "tools") {
+        for (const t of b.tools) verdicts.push(traceVerdictForTool(t));
+      }
+    }
+    return worstTraceSafetyVerdict(verdicts);
+  }
+  function decorateCodeTrust(node: HTMLElement, cfg: TraceSafetyConfig) {
+    let mounted: Array<{ inst: Record<string, any>; slot: HTMLElement; pre: HTMLPreElement }> = [];
+    function clear() {
+      for (const item of mounted) {
+        try { void unmount(item.inst); } catch {}
+        item.slot.remove();
+        item.pre.classList.remove("has-code-trust");
+      }
+      mounted = [];
+    }
+    function apply(nextCfg: TraceSafetyConfig) {
+      clear();
+      if (!nextCfg.enabled) return;
+      node.querySelectorAll("pre > code").forEach((codeEl) => {
+        const pre = codeEl.parentElement as HTMLPreElement | null;
+        if (!pre) return;
+        const text = (codeEl.textContent ?? "").trim();
+        if (text.length < 4) return;
+        const langMatch = (codeEl.className || "").match(/language-([\w-]+)/);
+        const lang = langMatch ? langMatch[1] : undefined;
+        const key = `cb:${nextCfg.warnThreshold}:${nextCfg.riskThreshold}:${lang || ""}:${text.length}:${text.slice(0, 120)}`;
+        const verdict = cacheVerdict(key, () => scoreCodeBlock(text, lang, nextCfg));
+        const slot = document.createElement("div");
+        slot.className = "code-trust-slot";
+        slot.setAttribute("data-code-trust", verdict.label);
+        pre.classList.add("has-code-trust");
+        pre.appendChild(slot);
+        const inst = mount(TraceSafetyDot, {
+          target: slot,
+          props: {
+            verdict,
+            compact: true,
+            onFalsePositive: (v: TraceSafetyVerdict) => recordTraceSafetyFalsePositive(v),
+          },
+        });
+        mounted.push({ inst, slot, pre });
+      });
+    }
+    apply(cfg);
+    return {
+      update(nextCfg: TraceSafetyConfig) { apply(nextCfg); },
+      destroy() { clear(); },
+    };
   }
   $effect(() => {
     if (typeof window === "undefined") return;
@@ -1704,15 +1788,20 @@
       ? worstTraceSafetyVerdict([
           last.thinking ? traceVerdictFor(last.thinking) : null,
           ...(Array.isArray(last.blocks)
-            ? last.blocks.map((b) => (b && b.kind === "thinking" && typeof b.text === "string" ? traceVerdictFor(b.text) : null))
+            ? last.blocks.map((b) => {
+                if (!b) return null;
+                if (b.kind === "thinking" && typeof b.text === "string") return traceVerdictFor(b.text);
+                if (b.kind === "tools" && Array.isArray(b.tools)) return worstTraceSafetyVerdict(b.tools.map((t) => traceVerdictForTool(t)));
+                return null;
+              })
             : []),
         ])
       : null;
-    const rawLevel = safetyVerdict?.level ?? "ok";
+    const rawLabel = safetyVerdict?.label ?? "ok";
     const safetyLevel: "ok" | "warn" | "critical" =
-      rawLevel === "block" || rawLevel === "high" || rawLevel === "critical"
+      rawLabel === "risk"
         ? "critical"
-        : rawLevel === "warn" || rawLevel === "flag" || rawLevel === "review"
+        : rawLabel === "check"
           ? "warn"
           : "ok";
     let approxChars = 0;
@@ -6017,11 +6106,14 @@
                                 {@const resolved = resolveToolResultWidget(tool.result, tool.name)}
                                 {@const isSuppressedCandidate = resolved.kind === "reusable-tool-candidate" && !visibleReusableCandidateIds.has(tool.id)}
                                 {@const effectiveKind = isSuppressedCandidate ? "raw-text" : resolved.kind}
+                                {@const toolSafety = traceVerdictForTool(tool)}
+                                {@const toolInputSafety = traceVerdictForToolInput(tool)}
+                                {@const toolResultSafety = traceVerdictForToolResult(tool)}
                                 <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} use:stickyDetails={{ key: `tool:${tool.id}`, open: !isSuppressedCandidate && toolIsOpen(tool, effectiveKind), hasManualState: tool.id in toolOpen, onToggle: (next) => setToolOpen(tool.id, next) }}>
-                                  {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText)}
+                                  {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText, toolSafety, m.id)}
                                   <div class="step-row__body">
-                                    {#if effectiveKind !== "decision"}{@render toolArgs(tool.arguments)}{/if}
-                                    <div class="step-row__section-label">Result</div>
+                                    {#if effectiveKind !== "decision"}{@render toolArgs(tool.arguments, toolInputSafety, m.id)}{/if}
+                                    <div class="step-row__section-label step-row__section-label--row"><span>Result</span>{#if toolResultSafety}<TraceSafetyDot verdict={toolResultSafety} compact={true} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}</div>
                                     {#if tool.state === "pending"}
                                       <pre class="tool-call__result step-row__waiting">Waiting for the result…</pre>
                                     {:else if isSuppressedCandidate}
@@ -6061,7 +6153,7 @@
               {@const toolName = historicalToolName(m.content)}
               {@const resultWidget = resolveToolResultWidget(m.content, toolName)}
               <details class="step-row tool-call tool-call--replay" data-step="tool" data-state="done" data-tool-widget={resultWidget.kind} open={resultWidget.kind !== "raw-text"}>
-                {@render stepRow("tool", "ok", toolName, "from history", "")}
+                {@render stepRow("tool", "ok", toolName, "from history", "", traceVerdictForToolResult({ id: m.id, name: toolName, result: m.content }), m.id)}
                 <div class="step-row__body"><ToolResultWidget result={m.content} {toolName} /></div>
               </details>
             {/if}
@@ -6713,10 +6805,10 @@
   </summary>
 {/snippet}
 
-{#snippet toolArgs(args: unknown)}
+{#snippet toolArgs(args: unknown, safety?: TraceSafetyVerdict | null, turnId?: string)}
   {@const fields = toolArgFields(args)}
   {#if fields.length}
-    <div class="step-row__section-label">Input</div>
+    <div class="step-row__section-label step-row__section-label--row"><span>Input</span>{#if safety}<TraceSafetyDot verdict={safety} compact={true} onFalsePositive={turnId ? (v) => recordTraceSafetyFalsePositive(v, { turnId }) : undefined} />{/if}</div>
     <dl class="step-row__args">
       {#each fields as field (field.key)}
         <dt>{field.key}</dt>
@@ -6728,14 +6820,17 @@
 
 {#snippet textBlock(block: { text: string; rendered?: string })}
   {#if block.rendered}
-                          <div class="prose prose-invert prose-sm max-w-none min-w-0 break-words [overflow-wrap:anywhere] [&_pre]:max-w-full [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto">{@html block.rendered}</div>
+                          <div class="prose prose-invert prose-sm max-w-none min-w-0 break-words [overflow-wrap:anywhere] [&_pre]:max-w-full [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto" use:decorateCodeTrust={traceSafetyCfg}>{@html block.rendered}</div>
                         {:else}
                           {block.text}
                         {/if}
 {/snippet}
 
 <style>
-  .ctx-chat-banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 12px; margin-block: 6px; border-radius: 9px; border: 1px solid color-mix(in srgb, #d9a441 35%, var(--line)); background: color-mix(in srgb, #d9a441 8%, var(--bg)); font-size: 12.5px; color: var(--fg); }
+  .step-row__section-label--row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  :global(pre.has-code-trust) { position: relative; padding-right: 34px !important; }
+  :global(.code-trust-slot) { position: absolute; top: 6px; right: 6px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; }
+    .ctx-chat-banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 12px; margin-block: 6px; border-radius: 9px; border: 1px solid color-mix(in srgb, #d9a441 35%, var(--line)); background: color-mix(in srgb, #d9a441 8%, var(--bg)); font-size: 12.5px; color: var(--fg); }
   .ctx-chat-banner__dot { width: 7px; height: 7px; border-radius: 999px; background: #d9a441; flex: none; animation: ctx-banner-pulse 1.1s ease-in-out infinite; }
   .ctx-chat-banner__text { font-weight: 500; }
   .ctx-chat-banner__sub { font-size: 12px; color: var(--fg-mut); }
