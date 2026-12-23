@@ -24,6 +24,9 @@ export interface LockAuraState {
   cornerShape?: "round" | "squircle";
   offscreen?: boolean;
   bleed?: number;
+  hue?: number;
+  tempo?: number;
+  cosm?: { rev: number; wire: string; ast: unknown; values: Record<string, string | number | boolean>; lastPatch?: string } | null;
 }
 
 export interface LockAuraHandle {
@@ -41,6 +44,9 @@ export const LOCK_AURA_PALETTE: Record<string, string>;
 export function normalizeLockAuraState(input?: LockAuraState): Required<Pick<LockAuraState, "mood" | "intensity" | "theme" | "reducedMotion" | "bleed">> & {
   accent?: string;
   radius?: number;
+  hue?: number;
+  tempo?: number;
+  cosm?: LockAuraState["cosm"];
 };
 export function perimSample(
   x: number,

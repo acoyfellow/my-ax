@@ -1,34 +1,63 @@
-// cosmic lock-aura v0.1.0
-export const LOCK_AURA_MOODS = ["idle","thinking","streaming","tool","voice","approval","error","synced","dvd","sleep","fireworks","warp","coffee","weird"];
-export const LOCK_AURA_PALETTE = {"darkBg":"#151413","lightBg":"#f3f1ed","amber":"#C85A17","ochre":"#D49A29","orange":"#F6821F","safety":"#E65100","olive":"#555A3A","deployed":"#6E7F47","crimson":"#B3261E","walnut":"#4A2B18","concrete":"#8A847C","parchment":"#E2D7C3"};
-function clamp01(v) {
+// Cosmic Lock Layer — Zero-Main-Thread Living Aura (OffscreenCanvas + Dedicated Web Worker)
+// - Runs 100% off the main thread via canvas.transferControlToOffscreen() + inline Blob Worker
+// - Main thread does 0.00 ms/frame: only posts geometry/state deltas on ResizeObserver, setState(), or visibilitychange
+// - Automatic main-thread fallback when OffscreenCanvas/Worker is unavailable (e.g. Node unit tests)
+// Contract for my-ax: mountLockAura(canvas, initialState, opts?) -> { setState, syncTarget, destroy, getState }
+
+export const LOCK_AURA_MOODS = Object.freeze([
+  'idle', 'thinking', 'streaming', 'tool', 'voice', 'approval', 'error', 'synced',
+  'dvd', 'sleep', 'fireworks', 'warp', 'coffee', 'weird',
+]);
+
+export const LOCK_AURA_PALETTE = Object.freeze({
+  darkBg: '#151413',
+  lightBg: '#f3f1ed',
+  amber: '#C85A17',
+  ochre: '#D49A29',
+  orange: '#F6821F',
+  safety: '#E65100',
+  olive: '#555A3A',
+  deployed: '#6E7F47',
+  crimson: '#B3261E',
+  walnut: '#4A2B18',
+  concrete: '#8A847C',
+  parchment: '#E2D7C3',
+});
+
+export function clamp01(v) {
   const n = Number(v);
-  return Number.isFinite(n) ? n < 0 ? 0 : n > 1 ? 1 : n : 0;
+  return Number.isFinite(n) ? (n < 0 ? 0 : n > 1 ? 1 : n) : 0;
 }
-function hexToRgb(hex) {
-  const h = String(hex || "").replace("#", "");
+
+export function hexToRgb(hex) {
+  const h = String(hex || '').replace('#', '');
   if (h.length !== 6) return [200, 90, 23];
   const n = parseInt(h, 16);
   if (Number.isNaN(n)) return [200, 90, 23];
-  return [n >> 16 & 255, n >> 8 & 255, n & 255];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
-function rgba(hex, a) {
+
+export function rgba(hex, a) {
   const [r, g, b] = hexToRgb(hex);
   return `rgba(${r},${g},${b},${clamp01(a).toFixed(3)})`;
 }
-function normalizeRadii(r, w, h) {
-  const raw = Array.isArray(r) ? [Number(r[0]) || 0, Number(r[1]) || 0, Number(r[2]) || 0, Number(r[3]) || 0] : [Number(r) || 0, Number(r) || 0, Number(r) || 0, Number(r) || 0];
-  const pos = raw.map((v) => Number.isFinite(v) && v > 0 ? v : 0);
+
+export function normalizeRadii(r, w, h) {
+  const raw = Array.isArray(r)
+    ? [Number(r[0]) || 0, Number(r[1]) || 0, Number(r[2]) || 0, Number(r[3]) || 0]
+    : [Number(r) || 0, Number(r) || 0, Number(r) || 0, Number(r) || 0];
+  const pos = raw.map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
   const f = Math.min(
     1,
     pos[0] + pos[1] > 0 ? w / (pos[0] + pos[1]) : 1,
     pos[1] + pos[2] > 0 ? h / (pos[1] + pos[2]) : 1,
     pos[2] + pos[3] > 0 ? w / (pos[2] + pos[3]) : 1,
-    pos[3] + pos[0] > 0 ? h / (pos[3] + pos[0]) : 1
+    pos[3] + pos[0] > 0 ? h / (pos[3] + pos[0]) : 1,
   );
   return [pos[0] * f, pos[1] * f, pos[2] * f, pos[3] * f];
 }
-function offsetRectRadii(x, y, w, h, radii, delta) {
+
+export function offsetRectRadii(x, y, w, h, radii, delta) {
   const rr = Array.isArray(radii) && radii.length === 4 ? radii : normalizeRadii(radii, w, h);
   if (delta === 0) return { x, y, w, h, radii: rr };
   const nw = Math.max(2, w + 2 * delta);
@@ -36,7 +65,8 @@ function offsetRectRadii(x, y, w, h, radii, delta) {
   const nr = normalizeRadii([Math.max(0, rr[0] + delta), Math.max(0, rr[1] + delta), Math.max(0, rr[2] + delta), Math.max(0, rr[3] + delta)], nw, nh);
   return { x: x - delta, y: y - delta, w: nw, h: nh, radii: nr };
 }
-function superellipsePoint(theta, cornerK = 1) {
+
+export function superellipsePoint(theta, cornerK = 1) {
   const k = Number.isFinite(cornerK) ? Math.max(0.25, Math.min(4, cornerK)) : 1;
   const n = Math.pow(2, k);
   const c = Math.max(0, Math.cos(theta));
@@ -50,7 +80,8 @@ function superellipsePoint(theta, cornerK = 1) {
   const len = Math.hypot(gu, gv) || 1;
   return { u, v, nu: gu / len, nv: gv / len };
 }
-function roundedRectPath(ctx, x, y, w, h, r, cornerK = 1) {
+
+export function roundedRectPath(ctx, x, y, w, h, r, cornerK = 1) {
   const [tl, tr, br, bl] = normalizeRadii(r, w, h);
   const k = Number.isFinite(cornerK) ? cornerK : 1;
   if (Math.abs(k - 1) < 1e-6) {
@@ -73,34 +104,35 @@ function roundedRectPath(ctx, x, y, w, h, r, cornerK = 1) {
   ctx.lineTo(x + w - tr, y);
   if (tr > 0) {
     for (let i = 1; i <= steps; i++) {
-      const sp = superellipsePoint(Math.PI / 2 * (1 - i / steps), k);
+      const sp = superellipsePoint((Math.PI / 2) * (1 - i / steps), k);
       ctx.lineTo(x + w - tr + sp.u * tr, y + tr - sp.v * tr);
     }
   }
   ctx.lineTo(x + w, y + h - br);
   if (br > 0) {
     for (let i = 1; i <= steps; i++) {
-      const sp = superellipsePoint(Math.PI / 2 * (i / steps), k);
+      const sp = superellipsePoint((Math.PI / 2) * (i / steps), k);
       ctx.lineTo(x + w - br + sp.u * br, y + h - br + sp.v * br);
     }
   }
   ctx.lineTo(x + bl, y + h);
   if (bl > 0) {
     for (let i = 1; i <= steps; i++) {
-      const sp = superellipsePoint(Math.PI / 2 * (1 - i / steps), k);
+      const sp = superellipsePoint((Math.PI / 2) * (1 - i / steps), k);
       ctx.lineTo(x + bl - sp.u * bl, y + h - bl + sp.v * bl);
     }
   }
   ctx.lineTo(x, y + tl);
   if (tl > 0) {
     for (let i = 1; i <= steps; i++) {
-      const sp = superellipsePoint(Math.PI / 2 * (i / steps), k);
+      const sp = superellipsePoint((Math.PI / 2) * (i / steps), k);
       ctx.lineTo(x + tl - sp.u * tl, y + tl - sp.v * tl);
     }
   }
   ctx.closePath();
 }
-function createPerimSampler(x, y, w, h, r, cornerK = 1, preNormalized = false) {
+
+export function createPerimSampler(x, y, w, h, r, cornerK = 1, preNormalized = false) {
   const [tl, tr, br, bl] = preNormalized && Array.isArray(r) && r.length === 4 ? r : normalizeRadii(r, w, h);
   const k = Number.isFinite(cornerK) ? cornerK : 1;
   const isCircle = Math.abs(k - 1) < 1e-6;
@@ -119,7 +151,7 @@ function createPerimSampler(x, y, w, h, r, cornerK = 1, preNormalized = false) {
   const invBl = aBl > 0 ? HP / aBl : 0, invTl = aTl > 0 ? HP / aTl : 0;
   if (isCircle) {
     return (t) => {
-      let d = (t % 1 + 1) % 1 * P;
+      let d = (((t % 1) + 1) % 1) * P;
       if (d <= eTop) return { x: x1 + d, y, nx: 0, ny: -1 };
       d -= eTop;
       if (d <= aTr && tr > 0) {
@@ -151,7 +183,7 @@ function createPerimSampler(x, y, w, h, r, cornerK = 1, preNormalized = false) {
     };
   }
   return (t) => {
-    let d = (t % 1 + 1) % 1 * P;
+    let d = (((t % 1) + 1) % 1) * P;
     if (d <= eTop) return { x: x1 + d, y, nx: 0, ny: -1 };
     d -= eTop;
     if (d <= aTr && tr > 0) {
@@ -182,7 +214,8 @@ function createPerimSampler(x, y, w, h, r, cornerK = 1, preNormalized = false) {
     return { x, y, nx: 0, ny: -1 };
   };
 }
-function perimSample(x, y, w, h, r, t, cornerK = 1) {
+
+export function perimSample(x, y, w, h, r, t, cornerK = 1) {
   const isArr = Array.isArray(r);
   const r0 = isArr ? r[0] : r, r1 = isArr ? r[1] : r, r2 = isArr ? r[2] : r, r3 = isArr ? r[3] : r;
   let c = perimSample._c;
@@ -192,22 +225,25 @@ function perimSample(x, y, w, h, r, t, cornerK = 1) {
   }
   return c.fn(t);
 }
-function strokePerimArc(ctx, x, y, w, h, r, startT, lenT, color, lw, cornerK = 1, preNormalized = false) {
+
+export function strokePerimArc(ctx, x, y, w, h, r, startT, lenT, color, lw, cornerK = 1, preNormalized = false) {
   const steps = Math.max(16, Math.round(Math.abs(lenT) * 120));
   const sample = createPerimSampler(x, y, w, h, r, cornerK, preNormalized);
   ctx.beginPath();
   for (let i = 0; i <= steps; i++) {
-    const pt = sample(startT + lenT * i / steps);
+    const pt = sample(startT + (lenT * i) / steps);
     if (i === 0) ctx.moveTo(pt.x, pt.y);
     else ctx.lineTo(pt.x, pt.y);
   }
   ctx.strokeStyle = color;
   ctx.lineWidth = lw;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
   ctx.stroke();
 }
-function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
+
+// Pure frame renderer shared identically between Web Worker (OffscreenCanvas) and main-thread fallback
+export function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
   const { w, h, rx, ry, rw, rh, radii, dpr } = g;
   const pw = Math.max(1, Math.round(w * dpr));
   const ph = Math.max(1, Math.round(h * dpr));
@@ -217,48 +253,59 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+
   const ck = state.cornerK || 1;
-  const pri = state.accent || (state.mood === "streaming" || state.mood === "voice" ? PAL.orange : state.mood === "tool" ? PAL.olive : state.mood === "approval" || state.mood === "warp" ? PAL.ochre : state.mood === "error" ? PAL.crimson : state.mood === "synced" ? PAL.deployed : PAL.amber);
+  const pri = state.accent || (
+    state.mood === 'streaming' || state.mood === 'voice' ? PAL.orange :
+    state.mood === 'tool' ? PAL.olive :
+    state.mood === 'approval' || state.mood === 'warp' ? PAL.ochre :
+    state.mood === 'error' ? PAL.crimson :
+    state.mood === 'synced' ? PAL.deployed : PAL.amber
+  );
+
   if (state.reducedMotion) {
     roundedRectPath(ctx, rx, ry, rw, rh, radii, ck);
-    ctx.strokeStyle = rgba(pri, state.theme === "light" ? 0.55 : 0.42);
+    ctx.strokeStyle = rgba(pri, state.theme === 'light' ? 0.55 : 0.42);
     ctx.lineWidth = 1;
     ctx.stroke();
     return;
   }
-  const baseHair = state.theme === "light" ? PAL.concrete : PAL.walnut;
+
+  const baseHair = state.theme === 'light' ? PAL.concrete : PAL.walnut;
   const k = state.intensity;
   const elapsed = sim.elapsed;
   const moodAge = sim.moodAge;
+
   roundedRectPath(ctx, rx, ry, rw, rh, radii, ck);
-  ctx.strokeStyle = rgba(baseHair, state.theme === "light" ? 0.35 : 0.45);
+  ctx.strokeStyle = rgba(baseHair, state.theme === 'light' ? 0.35 : 0.45);
   ctx.lineWidth = 1;
   ctx.stroke();
+
   switch (state.mood) {
-    case "idle": {
-      const b = 0.5 - 0.5 * Math.cos(elapsed / 5.5 * Math.PI * 2);
+    case 'idle': {
+      const b = 0.5 - 0.5 * Math.cos((elapsed / 5.5) * Math.PI * 2);
       roundedRectPath(ctx, rx, ry, rw, rh, radii, ck);
       ctx.strokeStyle = rgba(pri, 0.14 + 0.22 * b);
       ctx.lineWidth = 1.15 + 0.5 * b;
       ctx.stroke();
       break;
     }
-    case "thinking": {
-      const t1 = elapsed * 0.16 % 1;
-      const t2 = (1 - elapsed * 0.11 % 1) % 1;
+    case 'thinking': {
+      const t1 = (elapsed * 0.16) % 1;
+      const t2 = (1 - (elapsed * 0.11) % 1) % 1;
       strokePerimArc(ctx, rx, ry, rw, rh, radii, t1, 0.14, rgba(PAL.amber, 0.78), 2, ck);
       const o2 = offsetRectRadii(rx, ry, rw, rh, radii, 1.25);
-      strokePerimArc(ctx, o2.x, o2.y, o2.w, o2.h, o2.radii, t2, 0.1, rgba(PAL.ochre, 0.65), 1.5, ck);
+      strokePerimArc(ctx, o2.x, o2.y, o2.w, o2.h, o2.radii, t2, 0.10, rgba(PAL.ochre, 0.65), 1.5, ck);
       break;
     }
-    case "streaming": {
-      const t0 = elapsed * (0.28 + 0.22 * k) % 1;
+    case 'streaming': {
+      const t0 = (elapsed * (0.28 + 0.22 * k)) % 1;
       strokePerimArc(ctx, rx, ry, rw, rh, radii, t0, 0.22, rgba(pri, 0.85), 2.2, ck);
-      const o2 = offsetRectRadii(rx, ry, rw, rh, radii, 1);
-      strokePerimArc(ctx, o2.x, o2.y, o2.w, o2.h, o2.radii, (t0 + 0.5) % 1, 0.1, rgba(PAL.ochre, 0.48), 1.4, ck);
+      const o2 = offsetRectRadii(rx, ry, rw, rh, radii, 1.0);
+      strokePerimArc(ctx, o2.x, o2.y, o2.w, o2.h, o2.radii, (t0 + 0.5) % 1, 0.10, rgba(PAL.ochre, 0.48), 1.4, ck);
       break;
     }
-    case "tool": {
+    case 'tool': {
       const ticks = 8, active = Math.floor(elapsed * 4.5) % ticks;
       for (let i = 0; i < ticks; i++) {
         const dist = (active - i + ticks) % ticks;
@@ -267,7 +314,7 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
       }
       break;
     }
-    case "voice": {
+    case 'voice': {
       const amp = 0.8 + Math.min(state.bleed - 1.5, 3.8 * k);
       const segs = 96;
       const sampleVoice = createPerimSampler(rx, ry, rw, rh, radii, ck, true);
@@ -275,9 +322,9 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
       for (let i = 0; i <= segs; i++) {
         const u = i / segs;
         const pt = sampleVoice(u);
-        const wave2 = Math.sin(u * Math.PI * 10 + elapsed * 5.2) * amp * 0.55 + Math.sin(u * Math.PI * 18 - elapsed * 3.1) * amp * 0.25;
-        if (i === 0) ctx.moveTo(pt.x + pt.nx * wave2, pt.y + pt.ny * wave2);
-        else ctx.lineTo(pt.x + pt.nx * wave2, pt.y + pt.ny * wave2);
+        const wave = Math.sin(u * Math.PI * 10 + elapsed * 5.2) * amp * 0.55 + Math.sin(u * Math.PI * 18 - elapsed * 3.1) * amp * 0.25;
+        if (i === 0) ctx.moveTo(pt.x + pt.nx * wave, pt.y + pt.ny * wave);
+        else ctx.lineTo(pt.x + pt.nx * wave, pt.y + pt.ny * wave);
       }
       ctx.closePath();
       ctx.strokeStyle = rgba(pri, 0.45 + 0.45 * k);
@@ -285,7 +332,7 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
       ctx.stroke();
       break;
     }
-    case "approval": {
+    case 'approval': {
       const pulse = 0.45 + 0.45 * Math.sin(elapsed * 2.1);
       const [tl, tr, br, bl] = radii, arcK = 0.5 * Math.PI;
       const eTop = Math.max(0, rw - tl - tr), aTr = tr * arcK, eRight = Math.max(0, rh - tr - br), aBr = br * arcK;
@@ -297,7 +344,7 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
       strokePerimArc(ctx, rx, ry, rw, rh, radii, brC - spanBr / 2, spanBr, rgba(PAL.ochre, pulse), 2.2, ck);
       break;
     }
-    case "error": {
+    case 'error': {
       const cyc = elapsed % 1.8;
       const p1 = Math.exp(-Math.pow((cyc - 0.25) / 0.11, 2));
       const p2 = Math.exp(-Math.pow((cyc - 0.58) / 0.13, 2)) * 0.72;
@@ -307,85 +354,61 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
       ctx.stroke();
       break;
     }
-    case "synced": {
+    case 'synced': {
       const p = Math.min(1, moodAge / 1.4), fade = Math.sin(p * Math.PI);
       if (fade > 0.01) strokePerimArc(ctx, rx, ry, rw, rh, radii, p * 0.85, 0.24, rgba(PAL.deployed, 0.82 * fade), 2.2, ck);
       break;
     }
-    case "dvd": {
+    case 'dvd': {
       const dvd = sim.dvd;
-      dvd.x += dvd.vx * dt;
-      dvd.y += dvd.vy * dt;
+      dvd.x += dvd.vx * dt; dvd.y += dvd.vy * dt;
       let hitX = false, hitY = false;
-      if (dvd.x <= 0.03 || dvd.x >= 0.97) {
-        dvd.vx *= -1;
-        dvd.x = Math.max(0.03, Math.min(0.97, dvd.x));
-        hitX = true;
-      }
-      if (dvd.y <= 0.08 || dvd.y >= 0.92) {
-        dvd.vy *= -1;
-        dvd.y = Math.max(0.08, Math.min(0.92, dvd.y));
-        hitY = true;
-      }
-      if (hitX && hitY) {
-        dvd.hits++;
-        dvd.flare = 1;
-      }
+      if (dvd.x <= 0.03 || dvd.x >= 0.97) { dvd.vx *= -1; dvd.x = Math.max(0.03, Math.min(0.97, dvd.x)); hitX = true; }
+      if (dvd.y <= 0.08 || dvd.y >= 0.92) { dvd.vy *= -1; dvd.y = Math.max(0.08, Math.min(0.92, dvd.y)); hitY = true; }
+      if (hitX && hitY) { dvd.hits++; dvd.flare = 1; }
       dvd.flare = Math.max(0, dvd.flare - dt * 1.4);
       ctx.fillStyle = rgba(PAL.orange, 0.92);
-      ctx.beginPath();
-      ctx.arc(rx + dvd.x * rw, ry + dvd.y * rh, 3 + dvd.flare * 4.5, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(rx + dvd.x * rw, ry + dvd.y * rh, 3.0 + dvd.flare * 4.5, 0, Math.PI * 2); ctx.fill();
       if (dvd.flare > 0.02) {
         const fl = offsetRectRadii(rx, ry, rw, rh, radii, 1.5);
         roundedRectPath(ctx, fl.x, fl.y, fl.w, fl.h, fl.radii, ck);
-        ctx.strokeStyle = rgba(PAL.ochre, 0.65 * dvd.flare);
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        ctx.strokeStyle = rgba(PAL.ochre, 0.65 * dvd.flare); ctx.lineWidth = 2; ctx.stroke();
       }
       break;
     }
-    case "sleep": {
+    case 'sleep': {
       for (const e of sim.embers) {
-        const y = 1 - (e.y + elapsed * e.vy) % 1, x = e.x + Math.sin(elapsed * 0.6 + e.ph) * 0.02;
+        const y = 1 - ((e.y + elapsed * e.vy) % 1), x = e.x + Math.sin(elapsed * 0.6 + e.ph) * 0.02;
         ctx.fillStyle = rgba(PAL.amber, Math.sin(y * Math.PI) * 0.42);
-        ctx.beginPath();
-        ctx.arc(rx + x * rw, ry + y * rh, 1.8, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(rx + x * rw, ry + y * rh, 1.8, 0, Math.PI * 2); ctx.fill();
       }
       break;
     }
-    case "fireworks": {
+    case 'fireworks': {
       for (const sp of sim.sparks) {
         const age = (elapsed * 0.55 + sp.ph) % 1;
         ctx.fillStyle = rgba(age < 0.4 ? PAL.ochre : PAL.amber, (1 - age) * 0.78);
-        ctx.beginPath();
-        ctx.arc(rx + (sp.x + sp.vx * age) * rw, ry + (0.04 + sp.vy * age + 0.14 * age * age) * rh, 2.2 * (1 - age * 0.5), 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(rx + (sp.x + sp.vx * age) * rw, ry + (0.04 + sp.vy * age + 0.14 * age * age) * rh, 2.2 * (1 - age * 0.5), 0, Math.PI * 2); ctx.fill();
       }
       break;
     }
-    case "warp": {
-      const delta = Math.sin(Math.min(1, moodAge / 1.2) * Math.PI) * Math.min(state.bleed - 1, 3);
+    case 'warp': {
+      const delta = Math.sin(Math.min(1, moodAge / 1.2) * Math.PI) * Math.min(state.bleed - 1, 3.0);
       const outer = offsetRectRadii(rx, ry, rw, rh, radii, delta);
       const inner = offsetRectRadii(rx, ry, rw, rh, radii, -delta * 0.5);
       roundedRectPath(ctx, outer.x, outer.y, outer.w, outer.h, outer.radii, ck);
-      ctx.strokeStyle = rgba(PAL.ochre, 0.68);
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      ctx.strokeStyle = rgba(PAL.ochre, 0.68); ctx.lineWidth = 1.5; ctx.stroke();
       roundedRectPath(ctx, inner.x, inner.y, inner.w, inner.h, inner.radii, ck);
-      ctx.strokeStyle = rgba(PAL.amber, 0.52);
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      ctx.strokeStyle = rgba(PAL.amber, 0.52); ctx.lineWidth = 1.5; ctx.stroke();
       break;
     }
-    case "weird": {
-      const stutter = Math.sin(elapsed * 0.73) > 0.92 ? Math.floor(elapsed * 4) / 4 : elapsed;
+    case 'weird': {
+      const stutter = (Math.sin(elapsed * 0.73) > 0.92) ? Math.floor(elapsed * 4) / 4 : elapsed;
       const drift = stutter * (0.19 + 0.08 * Math.sin(stutter * 0.618));
-      const amp = 1 + Math.min(state.bleed - 1.5, 3 * (0.4 + 0.6 * k));
-      const ghosts = [[PAL.amber, 0.72, 1, 0, 0], [PAL.ochre, 0.54, -0.7, 1.618, 1.2], [PAL.deployed, 0.36, 0.45, 3.1415, 2.2]];
+      const amp = 1.0 + Math.min(state.bleed - 1.5, 3.0 * (0.4 + 0.6 * k));
+      const ghosts = [[PAL.amber, 0.72, 1.0, 0.0, 0.0], [PAL.ochre, 0.54, -0.7, 1.618, 1.2], [PAL.deployed, 0.36, 0.45, 3.1415, 2.2]];
       const segs = 88;
-      for (const [col3, alpha, nScale, phase, dOff] of ghosts) {
+      for (const [col, alpha, nScale, phase, dOff] of ghosts) {
         const og = offsetRectRadii(rx, ry, rw, rh, radii, Math.min(state.bleed - 2, dOff));
         const sampleG = createPerimSampler(og.x, og.y, og.w, og.h, og.radii, ck, true);
         ctx.beginPath();
@@ -395,27 +418,22 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
           if (i === 0) ctx.moveTo(pt.x + pt.nx * disp, pt.y + pt.ny * disp);
           else ctx.lineTo(pt.x + pt.nx * disp, pt.y + pt.ny * disp);
         }
-        ctx.closePath();
-        ctx.strokeStyle = rgba(col3, alpha);
-        ctx.lineWidth = 1.35;
-        ctx.stroke();
+        ctx.closePath(); ctx.strokeStyle = rgba(col, alpha); ctx.lineWidth = 1.35; ctx.stroke();
       }
       strokePerimArc(ctx, rx, ry, rw, rh, radii, drift % 1, 0.16, rgba(pri, 0.86), 2.1, ck, true);
       const oRib = offsetRectRadii(rx, ry, rw, rh, radii, 1.4);
-      strokePerimArc(ctx, oRib.x, oRib.y, oRib.w, oRib.h, oRib.radii, (1 - drift * 1.618 % 1) % 1, 0.11, rgba(PAL.parchment, 0.48), 1.4, ck, true);
+      strokePerimArc(ctx, oRib.x, oRib.y, oRib.w, oRib.h, oRib.radii, (1 - (drift * 1.618) % 1) % 1, 0.11, rgba(PAL.parchment, 0.48), 1.4, ck, true);
       break;
     }
-    case "coffee": {
-      ctx.strokeStyle = rgba(PAL.parchment, 0.24);
-      ctx.lineWidth = 1.2;
+    case 'coffee': {
+      ctx.strokeStyle = rgba(PAL.parchment, 0.24); ctx.lineWidth = 1.2;
       for (let i = 0; i < 3; i++) {
         const bx = rx + rw * (0.28 + i * 0.22);
         ctx.beginPath();
         for (let s = 0; s <= 12; s++) {
           const u = s / 12;
           const wx = bx + Math.sin(u * 4.5 + elapsed * 1.3 + i * 1.7) * 5, wy = ry + rh - u * (rh * 0.75);
-          if (s === 0) ctx.moveTo(wx, wy);
-          else ctx.lineTo(wx, wy);
+          if (s === 0) ctx.moveTo(wx, wy); else ctx.lineTo(wx, wy);
         }
         ctx.stroke();
       }
@@ -423,100 +441,199 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
     }
   }
 }
-export { normalizeRadii, offsetRectRadii, superellipsePoint, createPerimSampler, perimSample };
+
 export function normalizeLockAuraState(input = {}) {
-  const mood = LOCK_AURA_MOODS.includes(input.mood) ? input.mood : "idle";
+  const mood = LOCK_AURA_MOODS.includes(input.mood) ? input.mood : 'idle';
   let radius;
   if (Array.isArray(input.radius) && input.radius.length === 4) {
-    radius = input.radius.map((v) => Number.isFinite(v) ? Math.max(0, v) : 0);
+    radius = input.radius.map((v) => (Number.isFinite(v) ? Math.max(0, v) : 0));
   } else if (Number.isFinite(input.radius)) {
     radius = Math.max(0, input.radius);
   }
-  const cornerK = input.cornerShape === "squircle" ? 2 : Number.isFinite(input.cornerK) ? Math.max(0.25, Math.min(4, input.cornerK)) : 1;
-  return {
+  const cornerK = input.cornerShape === 'squircle'
+    ? 2
+    : Number.isFinite(input.cornerK) ? Math.max(0.25, Math.min(4, input.cornerK)) : 1;
+  const cv = input.cosm && input.cosm.values && typeof input.cosm.values === 'object' ? input.cosm.values : null;
+  const rawInt = input.intensity != null ? input.intensity : (cv && cv.intensity != null ? cv.intensity : 0.5);
+  const rawBleed = Number.isFinite(input.bleed) ? input.bleed : (cv && Number.isFinite(Number(cv.bleed)) ? Number(cv.bleed) : 6);
+  const out = {
     mood,
-    intensity: input.intensity == null ? 0.5 : clamp01(input.intensity),
-    accent: typeof input.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(input.accent) ? input.accent : void 0,
-    theme: input.theme === "light" ? "light" : "dark",
+    intensity: clamp01(rawInt),
+    accent: typeof input.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(input.accent) ? input.accent : undefined,
+    theme: input.theme === 'light' ? 'light' : 'dark',
     reducedMotion: Boolean(input.reducedMotion),
     radius,
     cornerK,
-    bleed: Number.isFinite(input.bleed) ? Math.max(2, Math.min(24, input.bleed)) : 6
+    bleed: Math.max(2, Math.min(24, rawBleed)),
   };
-}
-export function mountLockAura(canvas, initialState = {}, opts = {}) {
-  if (!canvas) throw new Error("mountLockAura requires a <canvas> element");
-  if (canvas.style) {
-    canvas.style.pointerEvents = "none";
+  if (cv) {
+    const rawHue = input.hue != null ? Number(input.hue) : (cv.hue != null ? Number(cv.hue) : NaN);
+    if (Number.isFinite(rawHue)) out.hue = ((rawHue % 360) + 360) % 360;
+    const rawTempo = input.tempo != null ? Number(input.tempo) : (cv.tempo != null ? Number(cv.tempo) : NaN);
+    if (Number.isFinite(rawTempo)) out.tempo = Math.max(0.1, Math.min(4, rawTempo));
+    out.cosm = input.cosm;
   }
+  return out;
+}
+
+function buildWorkerSource() {
+  const helpers = [clamp01, hexToRgb, rgba, normalizeRadii, offsetRectRadii, superellipsePoint, roundedRectPath, createPerimSampler, perimSample, strokePerimArc, paintLockAuraFrame].map((f) => f.toString()).join('\n');
+  return `const PAL = ${JSON.stringify(LOCK_AURA_PALETTE)};\n${helpers}\n
+let ctx = null, geom = null, state = null, hidden = false, rafId = 0, lastT = 0, lastPaint = 0, minFrameMs = 1000 / 60, goodSince = 0;
+const sim = {
+  elapsed: 0, moodAge: 0, lastToolActive: -1, settled: false, forcePaint: true,
+  dvd: { x: 0.32, y: 0.44, vx: 0.23, vy: 0.19, hits: 0, flare: 0 },
+  embers: Array.from({ length: 14 }, (_, i) => ({ x: (i * 0.6180339) % 1, y: (i * 0.381966) % 1, vy: 0.015 + (i % 5) * 0.006, ph: i * 1.1 })),
+  sparks: Array.from({ length: 18 }, (_, i) => ({ x: 0.15 + ((i * 0.37) % 0.7), vx: ((i % 7) - 3) * 0.04, vy: 0.12 + (i % 5) * 0.045, ph: (i % 6) * 0.14 })),
+};
+function loop(now) {
+  if (hidden || !ctx || !geom || !state) { rafId = 0; return; }
+  if (!lastPaint || now - lastPaint >= minFrameMs - 2) {
+    const dt = lastT ? Math.min(0.05, Math.max(0, (now - lastT) / 1000)) : 1 / 60;
+    lastT = now; lastPaint = now; sim.elapsed += dt; sim.moodAge += dt;
+    let shouldPaint = true;
+    if (!sim.forcePaint) {
+      if (state.mood === 'tool') {
+        const act = Math.floor(sim.elapsed * 4.5) % 8;
+        if (act === sim.lastToolActive) shouldPaint = false;
+      } else if (sim.settled) {
+        shouldPaint = false;
+      }
+    }
+    if (shouldPaint) {
+      sim.forcePaint = false;
+      if (state.mood === 'tool') sim.lastToolActive = Math.floor(sim.elapsed * 4.5) % 8;
+      else sim.lastToolActive = -1;
+      const t0 = performance.now();
+      paintLockAuraFrame(ctx, geom, state, sim, dt, PAL);
+      const dur = performance.now() - t0;
+      if (dur > 7) { minFrameMs = 1000 / 12; goodSince = 0; }
+      else if (dur > 3.5) { minFrameMs = Math.max(minFrameMs, 1000 / 20); goodSince = 0; }
+      else if (dur < 2.2 && minFrameMs > 1000 / 60) {
+        if (!goodSince) goodSince = now;
+        else if (now - goodSince >= 7500) {
+          minFrameMs = minFrameMs > 1000 / 20 ? 1000 / 20 : minFrameMs > 1000 / 30 ? 1000 / 30 : 1000 / 60;
+          goodSince = now;
+        }
+      }
+      if ((state.mood === 'synced' && sim.moodAge >= 1.4) || (state.mood === 'warp' && sim.moodAge >= 1.2)) {
+        sim.settled = true;
+      }
+    }
+  }
+  if (!state.reducedMotion && !sim.settled) rafId = requestAnimationFrame(loop);
+  else rafId = 0;
+}
+function kick() {
+  if (!ctx || !geom || !state || hidden) return;
+  if (state.reducedMotion) {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    paintLockAuraFrame(ctx, geom, state, sim, 0, PAL);
+    return;
+  }
+  if (!rafId) { lastT = 0; rafId = requestAnimationFrame(loop); }
+}
+self.onmessage = (e) => {
+  const m = e.data;
+  if (m.t === 'init') {
+    ctx = m.canvas.getContext('2d');
+    geom = m.geom; state = m.state; hidden = !!m.hidden;
+    if (ctx && geom && state) paintLockAuraFrame(ctx, geom, state, sim, 0, PAL);
+    kick();
+  } else if (m.t === 'geom') {
+    geom = m.geom; sim.forcePaint = true;
+    if (ctx && geom && state) paintLockAuraFrame(ctx, geom, state, sim, 0, PAL);
+  } else if (m.t === 'state') {
+    if (state && m.state.mood !== state.mood) sim.moodAge = 0;
+    state = m.state; sim.settled = false; sim.forcePaint = true; sim.lastToolActive = -1;
+    kick();
+  } else if (m.t === 'vis') {
+    hidden = !!m.hidden;
+    if (hidden && rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    else kick();
+  } else if (m.t === 'stop') {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    self.close();
+  }
+};`;
+}
+
+export function mountLockAura(canvas, initialState = {}, opts = {}) {
+  if (!canvas) throw new Error('mountLockAura requires a <canvas> element');
+  if (canvas.style) {
+    canvas.style.pointerEvents = 'none';
+  }
+
   let state = normalizeLockAuraState(initialState);
   let destroyed = false;
   let measuredW = 0, measuredH = 0;
   let measuredRadii = [16, 16, 16, 16];
   let measuredBorders = [0, 0, 0, 0];
-  let lastStyleKey = "";
+  let lastStyleKey = '';
   let cachedGeom = null;
   const target = opts.target || null;
+
   let mql = null, sysReduced = false;
-  if (typeof matchMedia === "function") {
+  if (typeof matchMedia === 'function') {
     try {
-      mql = matchMedia("(prefers-reduced-motion: reduce)");
+      mql = matchMedia('(prefers-reduced-motion: reduce)');
       sysReduced = !!(mql && mql.matches);
-    } catch {
-    }
+    } catch {}
   }
   const isReduced = () => !!(state.reducedMotion || sysReduced);
-  const isHidden = () => typeof document !== "undefined" && document.hidden === true;
+  const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
+
   function syncTarget() {
     const bleed = state.bleed;
-    const isMobile = typeof innerWidth === "number" && innerWidth <= 768;
-    const dpr = Math.min(isMobile ? 1.5 : 2, typeof devicePixelRatio === "number" && devicePixelRatio || 1);
+    const isMobile = typeof innerWidth === 'number' && innerWidth <= 768;
+    const dpr = Math.min(isMobile ? 1.5 : 2, (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1);
     const snap = (v) => Math.round(v * dpr) / dpr;
-    if (target && typeof target.getBoundingClientRect === "function") {
+
+    if (target && typeof target.getBoundingClientRect === 'function') {
       const rect = target.getBoundingClientRect();
       measuredW = Math.max(1, rect.width);
       measuredH = Math.max(1, rect.height);
       let bt = 0, br = 0, bb = 0, bl = 0;
       let rawR = Array.isArray(state.radius) ? state.radius : state.radius != null ? [state.radius, state.radius, state.radius, state.radius] : null;
-      if (typeof getComputedStyle === "function") {
+      if (typeof getComputedStyle === 'function') {
         try {
           const cs = getComputedStyle(target);
-          bt = parseFloat(cs.borderTopWidth || "0") || 0;
-          br = parseFloat(cs.borderRightWidth || "0") || 0;
-          bb = parseFloat(cs.borderBottomWidth || "0") || 0;
-          bl = parseFloat(cs.borderLeftWidth || "0") || 0;
+          bt = parseFloat(cs.borderTopWidth || '0') || 0;
+          br = parseFloat(cs.borderRightWidth || '0') || 0;
+          bb = parseFloat(cs.borderBottomWidth || '0') || 0;
+          bl = parseFloat(cs.borderLeftWidth || '0') || 0;
           if (!rawR) {
             rawR = [
-              parseFloat(cs.borderTopLeftRadius || cs.borderRadius || "16") || 0,
-              parseFloat(cs.borderTopRightRadius || cs.borderRadius || "16") || 0,
-              parseFloat(cs.borderBottomRightRadius || cs.borderRadius || "16") || 0,
-              parseFloat(cs.borderBottomLeftRadius || cs.borderRadius || "16") || 0
+              parseFloat(cs.borderTopLeftRadius || cs.borderRadius || '16') || 0,
+              parseFloat(cs.borderTopRightRadius || cs.borderRadius || '16') || 0,
+              parseFloat(cs.borderBottomRightRadius || cs.borderRadius || '16') || 0,
+              parseFloat(cs.borderBottomLeftRadius || cs.borderRadius || '16') || 0,
             ];
           }
-        } catch {
-        }
+        } catch {}
       }
       if (!rawR) rawR = [16, 16, 16, 16];
       measuredBorders = [bt, br, bb, bl];
-      const rx2 = snap(bleed + bl / 2), ry2 = snap(bleed + bt / 2);
-      const rw2 = Math.max(2, snap(measuredW - (bl + br) / 2));
-      const rh2 = Math.max(2, snap(measuredH - (bt + bb) / 2));
+      const rx = snap(bleed + bl / 2), ry = snap(bleed + bt / 2);
+      const rw = Math.max(2, snap(measuredW - (bl + br) / 2));
+      const rh = Math.max(2, snap(measuredH - (bt + bb) / 2));
       measuredRadii = normalizeRadii([
         Math.max(0, rawR[0] - (bt + bl) / 4),
         Math.max(0, rawR[1] - (bt + br) / 4),
         Math.max(0, rawR[2] - (bb + br) / 4),
-        Math.max(0, rawR[3] - (bb + bl) / 4)
-      ], rw2, rh2);
+        Math.max(0, rawR[3] - (bb + bl) / 4),
+      ], rw, rh);
       const totalW = measuredW + bleed * 2, totalH = measuredH + bleed * 2;
-      const styleKey = totalW + "x" + totalH;
+      const styleKey = totalW + 'x' + totalH;
       if (canvas.style && styleKey !== lastStyleKey) {
         lastStyleKey = styleKey;
-        canvas.style.width = totalW + "px";
-        canvas.style.height = totalH + "px";
+        canvas.style.width = totalW + 'px';
+        canvas.style.height = totalH + 'px';
       }
-      cachedGeom = { w: totalW, h: totalH, rx: rx2, ry: ry2, rw: rw2, rh: rh2, radii: measuredRadii, borders: measuredBorders, dpr };
+      cachedGeom = { w: totalW, h: totalH, rx, ry, rw, rh, radii: measuredRadii, borders: measuredBorders, dpr };
       return cachedGeom;
     }
+
     const cw = Math.max(1, Math.round(canvas.clientWidth || canvas.width || 300));
     const ch = Math.max(1, Math.round(canvas.clientHeight || canvas.height || 64));
     const pad = Math.min(bleed, Math.floor(Math.min(cw, ch) / 6));
@@ -526,64 +643,53 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
     cachedGeom = { w: cw, h: ch, rx, ry, rw, rh, radii, borders: measuredBorders, dpr };
     return cachedGeom;
   }
+
+  // Try Zero-Main-Thread OffscreenCanvas + Dedicated Web Worker first!
   let worker = null, workerUrl = null;
   let offscreenMode = false;
-  if (opts.offscreen !== false && typeof canvas.transferControlToOffscreen === "function" && typeof Worker === "function" && typeof Blob === "function" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+  if (
+    opts.offscreen !== false &&
+    typeof canvas.transferControlToOffscreen === 'function' &&
+    typeof Worker === 'function' &&
+    typeof Blob === 'function' &&
+    typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+  ) {
     try {
       const g0 = syncTarget();
       const offscreen = canvas.transferControlToOffscreen();
-      workerUrl = URL.createObjectURL(new Blob([buildWorkerSource()], { type: "application/javascript" }));
+      workerUrl = URL.createObjectURL(new Blob([buildWorkerSource()], { type: 'application/javascript' }));
       worker = new Worker(workerUrl);
-      worker.postMessage({ t: "init", canvas: offscreen, geom: g0, state: { ...state, reducedMotion: isReduced() }, hidden: isHidden() }, [offscreen]);
+      worker.postMessage({ t: 'init', canvas: offscreen, geom: g0, state: { ...state, reducedMotion: isReduced() }, hidden: isHidden() }, [offscreen]);
       offscreenMode = true;
     } catch {
-      if (worker) {
-        try {
-          worker.terminate();
-        } catch {
-        }
-        worker = null;
-      }
-      if (workerUrl) {
-        try {
-          URL.revokeObjectURL(workerUrl);
-        } catch {
-        }
-        workerUrl = null;
-      }
+      if (worker) { try { worker.terminate(); } catch {} worker = null; }
+      if (workerUrl) { try { URL.revokeObjectURL(workerUrl); } catch {} workerUrl = null; }
       offscreenMode = false;
     }
   }
-  let ctx = null, rafId = 0, lastT = 0, lastPaintAt = 0, minFrameMs = 1e3 / 60, goodSince = 0;
+
+  // Main-thread fallback (Node tests / older browsers without OffscreenCanvas)
+  let ctx = null, rafId = 0, lastT = 0, lastPaintAt = 0, minFrameMs = 1000 / 60, goodSince = 0;
   const sim = {
-    elapsed: 0,
-    moodAge: 0,
-    lastToolActive: -1,
-    settled: false,
-    forcePaint: true,
+    elapsed: 0, moodAge: 0, lastToolActive: -1, settled: false, forcePaint: true,
     dvd: { x: 0.32, y: 0.44, vx: 0.23, vy: 0.19, hits: 0, flare: 0 },
-    embers: Array.from({ length: 14 }, (_, i) => ({ x: i * 0.6180339 % 1, y: i * 0.381966 % 1, vy: 0.015 + i % 5 * 6e-3, ph: i * 1.1 })),
-    sparks: Array.from({ length: 18 }, (_, i) => ({ x: 0.15 + i * 0.37 % 0.7, vx: (i % 7 - 3) * 0.04, vy: 0.12 + i % 5 * 0.045, ph: i % 6 * 0.14 }))
+    embers: Array.from({ length: 14 }, (_, i) => ({ x: (i * 0.6180339) % 1, y: (i * 0.381966) % 1, vy: 0.015 + (i % 5) * 0.006, ph: i * 1.1 })),
+    sparks: Array.from({ length: 18 }, (_, i) => ({ x: 0.15 + ((i * 0.37) % 0.7), vx: ((i % 7) - 3) * 0.04, vy: 0.12 + (i % 5) * 0.045, ph: (i % 6) * 0.14 })),
   };
+
   function paintMain(dt) {
     if (!ctx) return;
     const g = cachedGeom || syncTarget();
     paintLockAuraFrame(ctx, g, { ...state, reducedMotion: isReduced() }, sim, dt, LOCK_AURA_PALETTE);
   }
   function tickMain(now) {
-    if (destroyed || isHidden()) {
-      rafId = 0;
-      return;
-    }
+    if (destroyed || isHidden()) { rafId = 0; return; }
     if (!lastPaintAt || now - lastPaintAt >= minFrameMs - 2) {
-      const dt = lastT ? Math.min(0.05, Math.max(0, (now - lastT) / 1e3)) : 1 / 60;
-      lastT = now;
-      lastPaintAt = now;
-      sim.elapsed += dt;
-      sim.moodAge += dt;
+      const dt = lastT ? Math.min(0.05, Math.max(0, (now - lastT) / 1000)) : 1 / 60;
+      lastT = now; lastPaintAt = now; sim.elapsed += dt; sim.moodAge += dt;
       let shouldPaint = true;
       if (!sim.forcePaint) {
-        if (state.mood === "tool") {
+        if (state.mood === 'tool') {
           const act = Math.floor(sim.elapsed * 4.5) % 8;
           if (act === sim.lastToolActive) shouldPaint = false;
         } else if (sim.settled) {
@@ -592,86 +698,79 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
       }
       if (shouldPaint) {
         sim.forcePaint = false;
-        if (state.mood === "tool") sim.lastToolActive = Math.floor(sim.elapsed * 4.5) % 8;
+        if (state.mood === 'tool') sim.lastToolActive = Math.floor(sim.elapsed * 4.5) % 8;
         else sim.lastToolActive = -1;
-        const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+        const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
         paintMain(dt);
         if (t0) {
           const dur = performance.now() - t0;
-          if (dur > 7) {
-            minFrameMs = 1e3 / 12;
-            goodSince = 0;
-          } else if (dur > 3.5) {
-            minFrameMs = Math.max(minFrameMs, 1e3 / 20);
-            goodSince = 0;
-          } else if (dur < 2.2 && minFrameMs > 1e3 / 60) {
+          if (dur > 7) { minFrameMs = 1000 / 12; goodSince = 0; }
+          else if (dur > 3.5) { minFrameMs = Math.max(minFrameMs, 1000 / 20); goodSince = 0; }
+          else if (dur < 2.2 && minFrameMs > 1000 / 60) {
             if (!goodSince) goodSince = now;
             else if (now - goodSince >= 7500) {
-              minFrameMs = minFrameMs > 1e3 / 20 ? 1e3 / 20 : minFrameMs > 1e3 / 30 ? 1e3 / 30 : 1e3 / 60;
+              minFrameMs = minFrameMs > 1000 / 20 ? 1000 / 20 : minFrameMs > 1000 / 30 ? 1000 / 30 : 1000 / 60;
               goodSince = now;
             }
           }
         }
-        if (state.mood === "synced" && sim.moodAge >= 1.4 || state.mood === "warp" && sim.moodAge >= 1.2) {
+        if ((state.mood === 'synced' && sim.moodAge >= 1.4) || (state.mood === 'warp' && sim.moodAge >= 1.2)) {
           sim.settled = true;
         }
       }
     }
-    if (!isReduced() && !sim.settled && typeof requestAnimationFrame === "function") rafId = requestAnimationFrame(tickMain);
+    if (!isReduced() && !sim.settled && typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(tickMain);
     else rafId = 0;
   }
   function scheduleMain() {
     if (destroyed || isHidden() || offscreenMode) return;
-    if (isReduced()) {
-      paintMain(0);
-      return;
-    }
-    if (!rafId && typeof requestAnimationFrame === "function") {
-      lastT = 0;
-      rafId = requestAnimationFrame(tickMain);
-    }
+    if (isReduced()) { paintMain(0); return; }
+    if (!rafId && typeof requestAnimationFrame === 'function') { lastT = 0; rafId = requestAnimationFrame(tickMain); }
   }
+
   if (!offscreenMode) {
-    ctx = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
-    if (!ctx) throw new Error("2D canvas context unavailable");
+    ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+    if (!ctx) throw new Error('2D canvas context unavailable');
     scheduleMain();
   }
+
   let ro = null;
   const observeEl = target || canvas.parentElement || canvas;
-  if (typeof ResizeObserver === "function" && observeEl) {
+  if (typeof ResizeObserver === 'function' && observeEl) {
     try {
       ro = new ResizeObserver(() => {
         if (destroyed) return;
         const g = syncTarget();
         sim.forcePaint = true;
-        if (worker) worker.postMessage({ t: "geom", geom: g });
+        if (worker) worker.postMessage({ t: 'geom', geom: g });
         else paintMain(0);
       });
       ro.observe(observeEl);
-    } catch {
-    }
+    } catch {}
   }
+
   const onVis = () => {
     if (worker) {
-      worker.postMessage({ t: "vis", hidden: isHidden() });
+      worker.postMessage({ t: 'vis', hidden: isHidden() });
     } else if (isHidden()) {
-      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
       rafId = 0;
     } else {
       scheduleMain();
     }
   };
-  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
-    document.addEventListener("visibilitychange", onVis);
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVis);
   }
+
   const onMqlChange = (e) => {
     if (destroyed) return;
-    sysReduced = !!(e ? e.matches : mql && mql.matches);
+    sysReduced = !!(e ? e.matches : (mql && mql.matches));
     sim.forcePaint = true;
     if (worker) {
-      worker.postMessage({ t: "state", state: { ...state, reducedMotion: isReduced() } });
+      worker.postMessage({ t: 'state', state: { ...state, reducedMotion: isReduced() } });
     } else if (isReduced()) {
-      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
       rafId = 0;
       paintMain(0);
     } else {
@@ -680,9 +779,10 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
     }
   };
   if (mql) {
-    if (typeof mql.addEventListener === "function") mql.addEventListener("change", onMqlChange);
-    else if (typeof mql.addListener === "function") mql.addListener(onMqlChange);
+    if (typeof mql.addEventListener === 'function') mql.addEventListener('change', onMqlChange);
+    else if (typeof mql.addListener === 'function') mql.addListener(onMqlChange);
   }
+
   return {
     setState(patch = {}) {
       const prevMood = state.mood;
@@ -694,10 +794,10 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
       cachedGeom = null;
       const g = syncTarget();
       if (worker) {
-        worker.postMessage({ t: "geom", geom: g });
-        worker.postMessage({ t: "state", state: { ...state, reducedMotion: isReduced() } });
+        worker.postMessage({ t: 'geom', geom: g });
+        worker.postMessage({ t: 'state', state: { ...state, reducedMotion: isReduced() } });
       } else if (isReduced()) {
-        if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+        if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
         rafId = 0;
         paintMain(0);
       } else {
@@ -706,7 +806,7 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
     },
     syncTarget() {
       const g = syncTarget();
-      if (worker) worker.postMessage({ t: "geom", geom: g });
+      if (worker) worker.postMessage({ t: 'geom', geom: g });
       else paintMain(0);
       return g;
     },
@@ -716,39 +816,21 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
     destroy() {
       destroyed = true;
       if (worker) {
-        try {
-          worker.postMessage({ t: "stop" });
-        } catch {
-        }
-        try {
-          worker.terminate();
-        } catch {
-        }
+        try { worker.postMessage({ t: 'stop' }); } catch {}
+        try { worker.terminate(); } catch {}
         worker = null;
       }
-      if (workerUrl) {
-        try {
-          URL.revokeObjectURL(workerUrl);
-        } catch {
-        }
-        workerUrl = null;
-      }
-      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      if (workerUrl) { try { URL.revokeObjectURL(workerUrl); } catch {} workerUrl = null; }
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
       rafId = 0;
-      if (ro) {
-        try {
-          ro.disconnect();
-        } catch {
-        }
-        ro = null;
-      }
-      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
-        document.removeEventListener("visibilitychange", onVis);
+      if (ro) { try { ro.disconnect(); } catch {} ro = null; }
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVis);
       }
       if (mql) {
-        if (typeof mql.removeEventListener === "function") mql.removeEventListener("change", onMqlChange);
-        else if (typeof mql.removeListener === "function") mql.removeListener(onMqlChange);
+        if (typeof mql.removeEventListener === 'function') mql.removeEventListener('change', onMqlChange);
+        else if (typeof mql.removeListener === 'function') mql.removeListener(onMqlChange);
       }
-    }
+    },
   };
 }

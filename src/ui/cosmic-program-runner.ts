@@ -64,7 +64,7 @@ export type CosmicDrawFn = (
   g: CosmicGeometry,
   t: number,
   dt: number,
-  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals; anchors?: Record<string, { x: number; y: number; w: number; h: number; r: number }>; kernel?: { warden: { action: string; guardLabel: string; routeLabel: string; generation: number; latencyUs: number; vec: number[]; energy: number; steps: number }; step: number; scratch: Record<string, unknown> }; world?: Record<string, unknown> | null },
+  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals; anchors?: Record<string, { x: number; y: number; w: number; h: number; r: number }>; kernel?: { warden: { action: string; guardLabel: string; routeLabel: string; generation: number; latencyUs: number; vec: number[]; energy: number; steps: number }; step: number; scratch: Record<string, unknown> }; world?: Record<string, unknown> | null; cosm?: { rev: number; values: Record<string, string | number | boolean>; lastPatch?: string } | null },
 ) => void;
 
 const BLOCKED_PROGRAM_TOKENS: readonly RegExp[] = [
