@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deriveComposerAuraMood } from "./composer-lock-aura";
+import { deriveComposerAuraMood, fpsBadgeTone, stepMeasuredFps } from "./composer-lock-aura";
 import { LOCK_AURA_MOODS, normalizeLockAuraState, perimSample } from "./vendor/lock-aura.js";
 
 test("deriveComposerAuraMood prioritizes error > approval > voice > tool > streaming > thinking > idle", () => {
@@ -27,4 +27,16 @@ test("vendored cosmic lock-aura exports all 14 moods and exact rounded-perimeter
     const mag = Math.hypot(p.nx, p.ny);
     assert.ok(Math.abs(mag - 1) < 0.01, `outward normal should be unit length, got ${mag}`);
   }
+});
+
+test("stepMeasuredFps smooths frame deltas and ignores hidden-tab gaps", () => {
+  const first = stepMeasuredFps(0, 33.33);
+  assert.ok(Math.abs(first - 30) < 0.2);
+  const smoothed = stepMeasuredFps(30, 50);
+  assert.ok(smoothed > 27 && smoothed < 30, `expected smoothed FPS between 27 and 30, got ${smoothed}`);
+  // Hidden-tab resume gap (>1500ms) must not corrupt the reading
+  assert.equal(stepMeasuredFps(smoothed, 9000), smoothed);
+  assert.equal(fpsBadgeTone(30), "#6E7F47");
+  assert.equal(fpsBadgeTone(18), "#D49A29");
+  assert.equal(fpsBadgeTone(8), "#B3261E");
 });

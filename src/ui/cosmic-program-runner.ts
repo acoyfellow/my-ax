@@ -63,7 +63,7 @@ export type CosmicDrawFn = (
   g: CosmicGeometry,
   t: number,
   dt: number,
-  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; signals: CosmicSignals },
+  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals },
 ) => void;
 
 const BLOCKED_PROGRAM_TOKENS: readonly RegExp[] = [
@@ -116,7 +116,7 @@ export function compileCosmicProgram(source: string): { ok: true; fn: CosmicDraw
       g: CosmicGeometry,
       t: number,
       dt: number,
-      state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; signals: CosmicSignals },
+      state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals },
     ) => void;
     return { ok: true, fn: (ctx, g, t, dt, state) => fn(ctx, g, t, dt, state) };
   } catch (err) {

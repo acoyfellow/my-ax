@@ -30,6 +30,70 @@ export function deriveComposerAuraMood(input: ComposerAuraInputs): LockAuraMood 
   return "idle";
 }
 
+export function stepMeasuredFps(prevFps: number, gapMs: number): number {
+  if (!(gapMs > 1 && gapMs < 1500)) return prevFps;
+  const inst = Math.min(120, 1000 / gapMs);
+  return prevFps > 0 ? prevFps * 0.85 + inst * 0.15 : inst;
+}
+
+export function fpsBadgeTone(fps: number): string {
+  if (fps >= 24) return "#6E7F47"; // Deployed Olive
+  if (fps >= 12) return "#D49A29"; // Ochre Mustard
+  return "#B3261E"; // Brake Crimson
+}
+
+function drawCosmicFpsBadge(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  fps: number,
+  targetFps: number,
+  theme: "dark" | "light",
+): void {
+  const shown = fps > 0 ? Math.round(fps) : Math.round(targetFps);
+  const label = shown + " fps";
+  const tone = fpsBadgeTone(shown);
+  ctx.save();
+  ctx.font = "600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  const textW = ctx.measureText(label).width;
+  const padX = 5;
+  const dotR = 2.2;
+  const pillW = Math.ceil(padX + dotR * 2 + 4 + textW + padX);
+  const pillH = 14;
+  const top = Math.round(y - pillH * 0.5);
+  const left = Math.round(x);
+  const rad = 7;
+
+  ctx.beginPath();
+  ctx.moveTo(left + rad, top);
+  ctx.lineTo(left + pillW - rad, top);
+  ctx.arcTo(left + pillW, top, left + pillW, top + rad, rad);
+  ctx.lineTo(left + pillW, top + pillH - rad);
+  ctx.arcTo(left + pillW, top + pillH, left + pillW - rad, top + pillH, rad);
+  ctx.lineTo(left + rad, top + pillH);
+  ctx.arcTo(left, top + pillH, left, top + pillH - rad, rad);
+  ctx.lineTo(left, top + rad);
+  ctx.arcTo(left, top, left + rad, top, rad);
+  ctx.closePath();
+
+  ctx.fillStyle = theme === "dark" ? "rgba(21, 20, 19, 0.78)" : "rgba(243, 241, 237, 0.88)";
+  ctx.fill();
+  ctx.strokeStyle = theme === "dark" ? "rgba(226, 215, 195, 0.22)" : "rgba(74, 43, 24, 0.18)";
+  ctx.lineWidth = 0.75;
+  ctx.stroke();
+
+  ctx.fillStyle = tone;
+  ctx.beginPath();
+  ctx.arc(left + padX + dotR, top + pillH * 0.5, dotR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = theme === "dark" ? "#E2D7C3" : "#2A2724";
+  ctx.fillText(label, left + padX + dotR * 2 + 4, top + pillH * 0.5 + 0.5);
+  ctx.restore();
+}
+
 function detectTheme(): "dark" | "light" {
   if (typeof document === "undefined") return "dark";
   const attr = document.documentElement.getAttribute("data-theme");
@@ -125,6 +189,9 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let targetFps = 30;
   let lastDrawnAt = 0;
   let healthySinceAt = 0;
+  let measuredFps = 0;
+  let lastFrameMs = 0;
+  let lastFpsAttrAt = 0;
 
   const paintProgramNow = (now: number) => {
     const cfg = readAuraSettings(latest.sessionId);
@@ -136,8 +203,12 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const prevDrawnAt = lastDrawnAt;
     const dt = Math.min(0.05, Math.max(0.001, (now - (progLastAt || now)) / 1000));
     const t = (now - (progStartAt || now)) / 1000;
+    if (prevDrawnAt > 0) {
+      measuredFps = stepMeasuredFps(measuredFps, now - prevDrawnAt);
+    }
     progLastAt = now;
     lastDrawnAt = now;
 
@@ -187,19 +258,34 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         clefMood: roomRead?.mood ?? null,
         ...(latest.signals ?? {}),
       };
+      const theme = detectTheme();
+      const roundedFps = measuredFps > 0 ? Math.round(measuredFps) : targetFps;
       activeProgramFn(ctx, g, t, dt, {
         intensity: latest.intensity ?? cfg.intensity,
         bleed: Math.max(padX, padY),
         cornerK,
-        theme: detectTheme(),
+        theme,
+        fps: roundedFps,
+        targetFps,
+        frameMs: Number(lastFrameMs.toFixed(1)),
         signals: mergedSignals,
       });
+      if (latest.surface === "composer") {
+        // Tuck live FPS readout directly beside the top-center disco mirror ball
+        drawCosmicFpsBadge(ctx, g.rx + g.rw * 0.5 + 11, g.ry - 4, measuredFps, targetFps, theme);
+      }
     } catch {
       activeProgramFn = null;
       return;
     }
     const finishedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     const elapsedMs = finishedAt - startMs;
+    lastFrameMs = lastFrameMs > 0 ? lastFrameMs * 0.8 + elapsedMs * 0.2 : elapsedMs;
+    if (finishedAt - lastFpsAttrAt >= 1000) {
+      lastFpsAttrAt = finishedAt;
+      const shown = measuredFps > 0 ? Math.round(measuredFps) : targetFps;
+      canvas.dataset.cosmicFps = shown + "/" + targetFps + " " + lastFrameMs.toFixed(1) + "ms";
+    }
     if (elapsedMs > 16) {
       progSlowFrames++;
       healthySinceAt = 0;
