@@ -221,6 +221,19 @@ export function createScrollFollower(
     if (event.deltaY < 0) release();
   };
 
+  let scrollbarDrag = false;
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.pointerType === "touch") return;
+    // Detect clicking/dragging the vertical scrollbar track/thumb.
+    const rect = typeof element.getBoundingClientRect === "function" ? element.getBoundingClientRect() : null;
+    if (rect && element.clientWidth > 0 && event.clientX >= rect.left + element.clientWidth) {
+      scrollbarDrag = true;
+    }
+  };
+  const onPointerUp = () => {
+    scrollbarDrag = false;
+  };
+
   const onTouchStart = (event: TouchEvent) => {
     touchActive = true;
     touchDraggedUp = false;
@@ -241,8 +254,10 @@ export function createScrollFollower(
         touchStartY = y;
         lastTouchY = y;
       }
+      // Unlock ONLY on a real upward drag (pulling content up >= 6px), NEVER just !isNearBottom.
       if (isTouchDraggingUp(touchStartY, lastTouchY ?? y, y)) {
         touchDraggedUp = true;
+        release();
       } else if (lastTouchY !== null && y < lastTouchY - 4) {
         touchDraggedUp = false;
       }
@@ -254,11 +269,16 @@ export function createScrollFollower(
     touchActive = false;
     touchStartY = null;
     lastTouchY = null;
+    if (touchDraggedUp) {
+      touchEndCooldownUntil = clock() + MOMENTUM_COOLDOWN_MS;
+      release();
+      return;
+    }
     if (following) jump();
   };
 
-  const onKey = (_event: KeyboardEvent) => {
-    // Only wheel/touchpad upward scroll (deltaY < 0) may unlock follow-bottom.
+  const onKey = (event: KeyboardEvent) => {
+    if (["PageUp", "ArrowUp", "Home"].includes(event.key)) release();
   };
 
   const schedulePointerRelease = () => {
@@ -325,8 +345,12 @@ export function createScrollFollower(
     }
 
     if (following) {
-      // Never unlock from scroll events, layout shifts, collapses, or rubber-band bounce.
-      // Only a real upward WheelEvent (deltaY < 0) unlocks follow-bottom.
+      // Scrollbar thumb dragged upward explicitly unlocks.
+      if (scrollbarDrag && currentTop < prevTop - 1) {
+        release();
+        return;
+      }
+      // Otherwise never unlock from layout shifts, collapses, or rubber-band bounce.
       if (jumpRaf === null && !isNearBottom(element) && !pointerHoldTarget) {
         jump();
       }
@@ -383,6 +407,8 @@ export function createScrollFollower(
   element.addEventListener("touchcancel", onTouchEnd, { passive: true });
   element.addEventListener("keydown", onKey);
   element.addEventListener("scroll", onScroll, { passive: true });
+  element.addEventListener("pointerdown", onPointerDown, { passive: true });
+  if (typeof window !== "undefined") window.addEventListener("pointerup", onPointerUp, { passive: true });
   element.addEventListener("pointerover", onPointerOver, { passive: true });
   element.addEventListener("pointerleave", onPointerLeave, { passive: true });
   mutations?.observe(element, { childList: true, subtree: true, characterData: true });
@@ -395,6 +421,7 @@ export function createScrollFollower(
     unread: () => unread,
     pin(pinOptions?: { settleMs?: number }) {
       clearPointerHold();
+      scrollbarDrag = false;
       touchActive = false;
       touchDraggedUp = false;
       touchEndCooldownUntil = 0;
@@ -455,6 +482,8 @@ export function createScrollFollower(
       element.removeEventListener("touchcancel", onTouchEnd);
       element.removeEventListener("keydown", onKey);
       element.removeEventListener("scroll", onScroll);
+      element.removeEventListener("pointerdown", onPointerDown);
+      if (typeof window !== "undefined") window.removeEventListener("pointerup", onPointerUp);
       element.removeEventListener("pointerover", onPointerOver);
       element.removeEventListener("pointerleave", onPointerLeave);
     },

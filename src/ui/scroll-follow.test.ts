@@ -114,45 +114,55 @@ test("smooth scroll chase damps normal step arrivals and snaps large jumps or re
   assert.deepEqual(computeSmoothScrollStep(439.5, 440, 16, false), { nextTop: 440, done: true });
 });
 
-test("only upward wheel/touchpad scroll (deltaY < 0) can unlock follow-bottom", () => {
+test("scroll-down pin survives taps, layout shifts, and down-wheel, while real upward gestures ALWAYS unlock", () => {
   const raf = installFakeRaf();
   let now = 1000;
   try {
-    const el = createFakeScrollElement({ scrollHeight: 2000, clientHeight: 500, scrollTop: 1500 });
+    const el = createFakeScrollElement({ scrollHeight: 2000, clientHeight: 500, scrollTop: 900 });
     const states: Array<{ following: boolean; unread: number }> = [];
     const follower = createScrollFollower(el as unknown as HTMLElement, (state) => states.push(state), { now: () => now });
 
-    // Hit scroll down / pin
+    // Hit scroll down / pin while far from bottom
     follower.pin({ settleMs: 450 });
     raf.flush(now);
     assert.equal(follower.following(), true);
+    assert.equal(el.scrollTop, 1500);
 
-    // Touch events MUST NOT unlock
+    // Simple tap while far away MUST NOT unlock
     el.dispatch("touchstart", { touches: [{ clientY: 200 }] });
-    el.dispatch("touchmove", { touches: [{ clientY: 260 }] });
     el.dispatch("touchend", {});
     assert.equal(follower.following(), true);
 
-    // Programmatic / layout scroll jumps upward MUST NOT unlock
+    // Layout / programmatic scroll jumps upward without gesture MUST NOT unlock
     now += 600;
     el.userScrollTo(900);
     assert.equal(follower.following(), true);
 
-    // Keyboard PageUp/ArrowUp/Home MUST NOT unlock
-    el.dispatch("keydown", { key: "PageUp" });
-    el.dispatch("keydown", { key: "ArrowUp" });
-    el.dispatch("keydown", { key: "Home" });
-    assert.equal(follower.following(), true);
-
-    // Downward wheel (deltaY >= 0) MUST NOT unlock
+    // Downward wheel MUST NOT unlock
     el.dispatch("wheel", { deltaY: 120 });
-    el.dispatch("wheel", { deltaY: 0 });
     assert.equal(follower.following(), true);
 
-    // Upward wheel / touchpad scroll (deltaY < 0) DOES unlock immediately
+    // 1) Upward wheel / touchpad DOES unlock immediately
     el.dispatch("wheel", { deltaY: -40 });
     assert.equal(follower.following(), false);
     assert.equal(states.at(-1)?.following, false);
+
+    // Re-pin -> 2) Real upward touch drag (>= 6px) DOES unlock immediately (iPhone!)
+    follower.pin({ settleMs: 450 });
+    raf.flush(now);
+    assert.equal(follower.following(), true);
+    el.dispatch("touchstart", { touches: [{ clientY: 200 }] });
+    el.dispatch("touchmove", { touches: [{ clientY: 224 }] });
+    assert.equal(follower.following(), false);
+    el.dispatch("touchend", {});
+    assert.equal(follower.following(), false);
+
+    // Re-pin -> 3) Keyboard PageUp / ArrowUp / Home DOES unlock immediately
+    follower.pin({ settleMs: 450 });
+    raf.flush(now);
+    assert.equal(follower.following(), true);
+    el.dispatch("keydown", { key: "PageUp" });
+    assert.equal(follower.following(), false);
 
     follower.dispose();
   } finally {
