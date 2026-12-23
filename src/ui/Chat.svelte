@@ -6557,6 +6557,9 @@
     left: -7px;
     pointer-events: none;
     z-index: 0;
+    transform: translateZ(0);
+    will-change: transform;
+    contain: layout style;
   }
   .grok-composer > :not(.grok-composer__aura) {
     position: relative;
