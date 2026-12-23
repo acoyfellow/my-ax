@@ -51,7 +51,7 @@ describe("canvas-board", () => {
 
     const updated = updateCanvasCard(board, "Metrics", { size: "fullx5", collapsed: true, title: "Live Metrics" });
     assert.equal(updated.updated?.title, "Live Metrics");
-    assert.deepEqual(updated.updated?.size, { cols: 4, rows: 5, full: true });
+    assert.deepEqual(updated.updated?.size, { cols: 8, rows: 5, full: true });
     assert.equal(updated.updated?.collapsed, true);
     board = updated.state;
 

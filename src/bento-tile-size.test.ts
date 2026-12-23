@@ -20,8 +20,11 @@ test("bento size parser supports legacy full-width presets and CxR / fullxR grid
   assert.deepEqual(bentoSizeOf("xlarge"), { cols: 2, rows: 3, full: true });
   assert.deepEqual(parseBentoSpec("1x3"), { cols: 1, rows: 3, full: false });
   assert.deepEqual(parseBentoSpec("3x2"), { cols: 3, rows: 2, full: false });
-  assert.deepEqual(parseBentoSpec("fullx3"), { cols: 4, rows: 3, full: true });
-  assert.equal(parseBentoSpec("5x2"), null);
+  assert.deepEqual(parseBentoSpec("fullx3"), { cols: 8, rows: 3, full: true });
+  assert.deepEqual(parseBentoSpec("5x2"), { cols: 5, rows: 2, full: false });
+  assert.deepEqual(parseBentoSpec("8x48"), { cols: 8, rows: 48, full: false });
+  assert.equal(parseBentoSpec("9x2"), null);
+  assert.equal(parseBentoSpec("2x49"), null);
   assert.equal(parseBentoSpec("0x1"), null);
   assert.equal(parsePinSizeValue("2x3"), "2x3");
   assert.equal(parsePinSizeValue("fullx3"), "fullx3");

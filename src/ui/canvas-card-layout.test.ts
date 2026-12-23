@@ -14,7 +14,7 @@ const DRAWER_SOURCE = readFileSync(new URL("./ArtifactDrawer.svelte", import.met
 test("collapsed canvas cards shrink to exact 36px header height for every kind and column count", () => {
   const kinds: CanvasCardKind[] = ["app", "widget", "browser", "computer", "terminal"];
   for (const kind of kinds) {
-    for (const boardCols of [1, 2, 3, 4]) {
+    for (const boardCols of [1, 2, 3, 4, 6, 8]) {
       const layout = computeCanvasCardLayout(
         {
           kind,
@@ -37,7 +37,7 @@ test("collapsed canvas cards shrink to exact 36px header height for every kind a
 
 test("expanded cards never exceed their reserved grid track height across any column count or freeform height", () => {
   const heights = [120, 185, 317, 520, 680, 950];
-  for (const boardCols of [1, 2, 3, 4]) {
+  for (const boardCols of [1, 2, 3, 4, 6, 8]) {
     for (const heightPx of heights) {
       const layout = computeCanvasCardLayout(
         {
@@ -83,4 +83,13 @@ test("ArtifactDrawer removes overflowing app min-height rule and uses commitCard
   assert.match(DRAWER_SOURCE, /computeCanvasCardLayout/);
   assert.match(DRAWER_SOURCE, /\.artifact-board\[data-board-cols="1"\]/);
   assert.match(DRAWER_SOURCE, /\.artifact-card\[data-collapsed="1"\]/);
+});
+
+test("collapsed canvas cards keep horizontal right-edge resize handle mounted and preserve rows", () => {
+  assert.match(DRAWER_SOURCE, /if \(card\.collapsed && axis !== "right"\) return;/);
+  assert.match(DRAWER_SOURCE, /data-collapsed-handle=\{card\.collapsed \? "1" : "0"\}/);
+  assert.match(DRAWER_SOURCE, /const widthOnly = dragAxis === "right" \|\| Boolean\(prevCard\?\.collapsed\);/);
+  const expandedEnd = DRAWER_SOURCE.indexOf("bento-handle--corner");
+  const rightHandle = DRAWER_SOURCE.indexOf("data-collapsed-handle=");
+  assert.ok(expandedEnd > 0 && rightHandle > expandedEnd, "right handle must render outside expanded-only block");
 });

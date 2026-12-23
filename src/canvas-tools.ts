@@ -112,7 +112,7 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
       },
       size: {
         type: "string",
-        description: "Grid size spec like '1x3', '2x4', 'fullx4'.",
+        description: "Grid size spec like '2x4', '3x6', '4x8', 'fullx4' (cols 1-8, rows 1-48).",
       },
       collapsed: {
         type: "boolean",

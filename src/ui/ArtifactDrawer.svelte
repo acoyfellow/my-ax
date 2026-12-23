@@ -44,7 +44,7 @@
     stepBentoResize,
     type BentoResizeState,
   } from "../fsm/bento-resize";
-  import { computeCanvasCardLayout } from "./canvas-card-layout";
+  import { CANVAS_ROW_GAP_PX, computeCanvasCardLayout } from "./canvas-card-layout";
   import {
     extractMissionIdFromCard,
     missionBoardCardIds,
@@ -652,17 +652,18 @@
   }
 
   function startCardResize(event: PointerEvent, card: CanvasCard, axis: BentoResizeAxis) {
-    if (event.button !== 0 || card.collapsed) return;
+    if (event.button !== 0) return;
+    if (card.collapsed && axis !== "right") return;
     event.preventDefault();
     event.stopPropagation();
     const target = event.currentTarget as HTMLElement | null;
     target?.setPointerCapture?.(event.pointerId);
     const listRect = boardEl?.getBoundingClientRect();
     const cols = boardCols;
-    const colWidth = listRect ? (listRect.width - BENTO_GAP_PX * Math.max(0, cols - 1)) / cols : 180;
+    const colWidth = listRect ? (listRect.width - CANVAS_ROW_GAP_PX * Math.max(0, cols - 1)) / cols : 180;
     const cardEl = target?.closest<HTMLElement>(".artifact-card");
     const measuredHeight = Math.max(120, Math.round(cardEl?.getBoundingClientRect().height ?? card.heightPx ?? 320));
-    if (axis === "bottom" || axis === "both") {
+    if (!card.collapsed && (axis === "bottom" || axis === "both")) {
       cardHeightDrag = {
         cardId: card.id,
         pointerId: event.pointerId,
@@ -704,13 +705,14 @@
         clientY: event.clientY,
       },
       BENTO_ROW_PX,
-      BENTO_GAP_PX,
+      CANVAS_ROW_GAP_PX,
     );
     if (state !== cardResize) cardResize = state;
   }
 
   function endCardResize(event: PointerEvent) {
     if (cardResize.phase === "idle") return;
+    const dragAxis = cardResize.phase === "dragging" ? cardResize.axis : null;
     const heightCommit = cardHeightDrag && cardHeightDrag.pointerId === event.pointerId ? cardHeightDrag : null;
     cardHeightDrag = null;
     const { state, effects } = stepBentoResize(cardResize, {
@@ -722,14 +724,17 @@
     for (const effect of effects) {
       if (effect.type === "commit" && activeSessionId) {
         committed = true;
+        const prevCard = cards.find((c) => c.id === effect.sessionId);
+        const widthOnly = dragAxis === "right" || Boolean(prevCard?.collapsed);
+        const nextRows = widthOnly ? Math.max(2, prevCard?.size.rows ?? effect.size.rows) : Math.max(2, effect.size.rows);
         const clamped = clampBentoSize(
           effect.size.cols,
-          Math.max(2, effect.size.rows),
+          nextRows,
           boardCols,
           Boolean(effect.size.full),
         );
         const patch: Partial<CanvasCard> = { size: clamped };
-        if (heightCommit && heightCommit.cardId === effect.sessionId) {
+        if (!widthOnly && heightCommit && heightCommit.cardId === effect.sessionId) {
           patch.heightPx = heightCommit.currentHeightPx;
         }
         const next = updateCanvasCard({ cards }, effect.sessionId, patch).state.cards;
@@ -750,14 +755,17 @@
   }
 
   function onResizeHandleKeydown(event: KeyboardEvent, card: CanvasCard) {
-    if (!activeSessionId || card.collapsed) return;
+    if (!activeSessionId) return;
     const cur = card.size;
     let next: BentoSize | null = null;
     if (event.key === "ArrowRight") next = clampBentoSize(resolvedBentoCols(cur, boardCols) + 1, cur.rows, boardCols, false);
     else if (event.key === "ArrowLeft") next = clampBentoSize(resolvedBentoCols(cur, boardCols) - 1, cur.rows, boardCols, false);
-    else if (event.key === "ArrowDown") next = clampBentoSize(cur.cols, cur.rows + 1, boardCols, Boolean(cur.full));
-    else if (event.key === "ArrowUp") next = clampBentoSize(cur.cols, Math.max(2, cur.rows - 1), boardCols, Boolean(cur.full));
-    else if (event.key === "r" || event.key === "R") next = defaultCanvasCardSize(card.kind);
+    else if (!card.collapsed && event.key === "ArrowDown") next = clampBentoSize(cur.cols, cur.rows + 1, boardCols, Boolean(cur.full));
+    else if (!card.collapsed && event.key === "ArrowUp") next = clampBentoSize(cur.cols, Math.max(2, cur.rows - 1), boardCols, Boolean(cur.full));
+    else if (event.key === "r" || event.key === "R") {
+      const def = defaultCanvasCardSize(card.kind);
+      next = card.collapsed ? clampBentoSize(def.cols, cur.rows, boardCols, Boolean(def.full)) : def;
+    }
     if (!next) return;
     event.preventDefault();
     const updated = updateCanvasCard({ cards }, card.id, { size: next }).state.cards;
@@ -1549,20 +1557,6 @@
                 {@render cardBody(card, false)}
               </div>
 
-              {#if isResizingThis}
-                <span class="artifact-size-pill" aria-live="polite">{formatBentoLabel(size, boardCols)}</span>
-              {/if}
-
-              <button
-                type="button"
-                class="bento-handle bento-handle--right"
-                tabindex={-1}
-                aria-hidden="true"
-                onpointerdown={(e) => startCardResize(e, card, "right")}
-                onpointermove={moveCardResize}
-                onpointerup={endCardResize}
-                onpointercancel={cancelCardResize}
-              ></button>
               <button
                 type="button"
                 class="bento-handle bento-handle--bottom"
@@ -1583,6 +1577,27 @@
                 onpointerup={endCardResize}
                 onpointercancel={cancelCardResize}
                 onkeydown={(e) => onResizeHandleKeydown(e, card)}
+              ></button>
+            {/if}
+
+            {#if open && isResizingThis}
+              <span class="artifact-size-pill" aria-live="polite">{card.collapsed ? (size.full ? "Full" : `${resolvedBentoCols(size, boardCols)}/${boardCols}`) : formatBentoLabel(size, boardCols)}</span>
+            {/if}
+
+            {#if open && boardCols > 1}
+              <button
+                type="button"
+                class="bento-handle bento-handle--right"
+                data-collapsed-handle={card.collapsed ? "1" : "0"}
+                tabindex={card.collapsed ? 0 : -1}
+                aria-hidden={card.collapsed ? undefined : "true"}
+                aria-label={card.collapsed ? `Resize ${card.title} width (${size.full ? "Full" : `${resolvedBentoCols(size, boardCols)} of ${boardCols} columns`}). Drag or use Left/Right arrows, press R to reset.` : undefined}
+                title={card.collapsed ? `Drag to resize width (${size.full ? "Full" : `${resolvedBentoCols(size, boardCols)}/${boardCols}`})` : undefined}
+                onpointerdown={(e) => startCardResize(e, card, "right")}
+                onpointermove={moveCardResize}
+                onpointerup={endCardResize}
+                onpointercancel={cancelCardResize}
+                onkeydown={card.collapsed ? (e) => onResizeHandleKeydown(e, card) : undefined}
               ></button>
             {/if}
           </li>
@@ -2009,6 +2024,15 @@
     max-height: 36px;
     align-self: start;
   }
+  .artifact-board:not([data-board-cols="1"]) .artifact-card[data-collapsed="1"] .artifact-card__head {
+    padding-right: 14px;
+  }
+  .artifact-card[data-collapsed="1"] .artifact-size-pill {
+    top: 50%;
+    bottom: auto;
+    right: 14px;
+    transform: translateY(-50%);
+  }
   .artifact-card[data-drag-over="1"] {
     outline: 2px solid var(--brand);
     outline-offset: -2px;
@@ -2344,11 +2368,47 @@
     z-index: 4;
   }
   .bento-handle--right {
-    top: 34px;
-    right: -2px;
+    top: 4px;
+    right: -1px;
     bottom: 14px;
-    width: 6px;
+    width: 8px;
     cursor: ew-resize;
+    touch-action: none;
+  }
+  .bento-handle--right::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 2px;
+    width: 2px;
+    height: 16px;
+    transform: translateY(-50%);
+    border-radius: 999px;
+    background: var(--fg-mut);
+    opacity: 0;
+    transition: opacity 120ms ease, background 120ms ease;
+  }
+  .artifact-card:hover .bento-handle--right::after {
+    opacity: 0.5;
+  }
+  .bento-handle--right:hover::after,
+  .bento-handle--right:focus-visible::after,
+  .artifact-card[data-resizing="1"] .bento-handle--right::after {
+    opacity: 0.95;
+    background: var(--brand);
+  }
+  .artifact-card[data-collapsed="1"] .bento-handle--right {
+    top: 0;
+    bottom: 0;
+    right: -1px;
+    width: 9px;
+  }
+  .artifact-card[data-collapsed="1"] .bento-handle--right::after {
+    height: 14px;
+    opacity: 0.4;
+  }
+  .artifact-card[data-collapsed="1"]:hover .bento-handle--right::after {
+    opacity: 0.85;
   }
   .bento-handle--bottom {
     left: 10px;

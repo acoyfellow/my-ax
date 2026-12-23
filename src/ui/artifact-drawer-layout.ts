@@ -18,10 +18,12 @@ export const DEFAULT_ARTIFACT_PANEL_LAYOUT: ArtifactPanelLayout = {
 };
 
 export function artifactBoardColumnsForWidth(panelWidthPx: number): number {
-  if (!Number.isFinite(panelWidthPx) || panelWidthPx < 520) return 1;
-  if (panelWidthPx < 780) return 2;
-  if (panelWidthPx < 1100) return 3;
-  return 4;
+  if (!Number.isFinite(panelWidthPx) || panelWidthPx < 480) return 1;
+  if (panelWidthPx < 640) return 2;
+  if (panelWidthPx < 800) return 3;
+  if (panelWidthPx < 960) return 4;
+  if (panelWidthPx < 1160) return 6;
+  return 8;
 }
 
 export function canDockArtifactPanel(viewportWidth: number): boolean {

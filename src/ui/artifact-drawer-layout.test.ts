@@ -11,12 +11,16 @@ import {
 describe("artifact-drawer-layout", () => {
   it("maps drawer widths to readable kanban columns", () => {
     assert.equal(artifactBoardColumnsForWidth(360), 1);
-    assert.equal(artifactBoardColumnsForWidth(519), 1);
-    assert.equal(artifactBoardColumnsForWidth(520), 2);
-    assert.equal(artifactBoardColumnsForWidth(779), 2);
-    assert.equal(artifactBoardColumnsForWidth(780), 3);
-    assert.equal(artifactBoardColumnsForWidth(1099), 3);
-    assert.equal(artifactBoardColumnsForWidth(1100), 4);
+    assert.equal(artifactBoardColumnsForWidth(479), 1);
+    assert.equal(artifactBoardColumnsForWidth(480), 2);
+    assert.equal(artifactBoardColumnsForWidth(639), 2);
+    assert.equal(artifactBoardColumnsForWidth(640), 3);
+    assert.equal(artifactBoardColumnsForWidth(799), 3);
+    assert.equal(artifactBoardColumnsForWidth(800), 4);
+    assert.equal(artifactBoardColumnsForWidth(959), 4);
+    assert.equal(artifactBoardColumnsForWidth(960), 6);
+    assert.equal(artifactBoardColumnsForWidth(1159), 6);
+    assert.equal(artifactBoardColumnsForWidth(1160), 8);
   });
 
   it("clamps right drawer width up to 95% of viewport and reserves safe chat space", () => {
