@@ -22,6 +22,7 @@ export interface LockAuraState {
   radius?: number | [number, number, number, number];
   cornerK?: number;
   cornerShape?: "round" | "squircle";
+  offscreen?: boolean;
   bleed?: number;
 }
 
