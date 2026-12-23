@@ -186,7 +186,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         .then((mod) => {
           if (activeProgramSrc !== src || typeof mod?.default !== "function") return;
           activeProgramFn = (ctx, g, t, dt, state) => mod.default(ctx, g, t, dt, state);
-          if (!progRaf) progRaf = requestAnimationFrame(runProgramFrame);
+          pushState(readAuraSettings(latest.sessionId));
         })
         .catch(() => { if (activeProgramSrc === src) fallbackToDefaultAura(); });
     }
@@ -496,6 +496,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         if (!progRaf) progRaf = requestAnimationFrame(runProgramFrame);
         return;
       }
+      if (!handle) fallbackToDefaultAura();
     } else {
       activeProgramSrc = null;
       activeProgramFn = null;
