@@ -5679,10 +5679,18 @@
             </button>
             <button
               type="button"
-              class="thread-pulse__btn"
+              class="thread-pulse__btn thread-pulse__btn--icon"
               onclick={() => (noiseFoldEnabled = !noiseFoldEnabled)}
-              title="Override circuit folding"
-            >{noiseFoldEnabled ? "Show all" : "Fold noise"}</button>
+              aria-label={noiseFoldEnabled ? "Show all messages" : "Fold noise messages"}
+              aria-pressed={!noiseFoldEnabled}
+              title={noiseFoldEnabled ? "Show all" : "Fold noise"}
+            >
+              {#if noiseFoldEnabled}
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 6 5 5 5-5"/><path d="m7 13 5 5 5-5"/></svg>
+              {:else}
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 18 5-5 5 5"/><path d="m7 11 5-5 5 5"/></svg>
+              {/if}
+            </button>
           </div>
           {#if threadPulseOpen}
             <div class="thread-pulse__sheet" data-thread-pulse-sheet="1">
@@ -6078,8 +6086,19 @@
                           {#if art.updates > 1}
                             <span class="artifact-tray__meta">updated {art.updates}x</span>
                           {/if}
-                          <button type="button" class="artifact-tray__btn" onclick={() => toggleTrayItem(rowKey)}>
-                            {rowExpanded ? "Hide" : "Show"}
+                          <button
+                            type="button"
+                            class="artifact-tray__btn"
+                            onclick={() => toggleTrayItem(rowKey)}
+                            aria-label={rowExpanded ? "Hide artifact preview" : "Show artifact preview"}
+                            aria-expanded={rowExpanded}
+                            title={rowExpanded ? "Hide" : "Show"}
+                          >
+                            {#if rowExpanded}
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>
+                            {:else}
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                            {/if}
                           </button>
                         </div>
                         {#if rowExpanded}
@@ -7348,11 +7367,14 @@
     margin-left: auto;
     border: 1px solid var(--line);
     background: transparent;
-    color: var(--fg);
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 10.5px;
-    padding: 2px 8px;
+    color: var(--fg-mut);
+    width: 22px;
+    height: 22px;
+    padding: 0;
     border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
     flex: none;
   }
@@ -7468,6 +7490,13 @@
     color: var(--fg-mut);
     font-size: 11px;
     cursor: pointer;
+  }
+  .thread-pulse__btn--icon {
+    width: 24px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
   .thread-pulse__btn:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); }
   .thread-pulse__sheet {
