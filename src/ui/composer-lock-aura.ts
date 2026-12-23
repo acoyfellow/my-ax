@@ -341,10 +341,13 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         loadProgram(progSrc, latest.sessionId);
       }
       if (activeProgramFn) {
-        handle?.setState({ mood: "idle", intensity: 0, reducedMotion: true, theme: detectTheme(), bleed });
-        // Force style re-sync + immediate paint so canvas.style.top/left/width/height match padX/padY identically
+        if (handle) {
+          handle.destroy();
+          handle = null;
+        }
+        // Single owner of <canvas>: sync geometry and paint immediately with zero competing ResizeObserver!
         lastStyledKey = "";
-        paintProgramNow(typeof performance !== "undefined" ? performance.now() : Date.now());
+        refreshCachedGeo(latest.target);
         if (!progRaf) progRaf = requestAnimationFrame(runProgramFrame);
         return;
       }
@@ -352,6 +355,20 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       activeProgramSrc = null;
       activeProgramFn = null;
       stopProgram();
+      if (!handle && latest.target) {
+        currentTarget = latest.target;
+        handle = mountLockAura(
+          canvas,
+          {
+            mood: resolved.mood,
+            intensity: latest.intensity ?? resolved.intensity,
+            reducedMotion: resolved.reducedMotion,
+            theme: detectTheme(),
+            bleed,
+          },
+          { target: latest.target, offscreen: false },
+        );
+      }
     }
     applyBleedInsets(canvas, bleed, latest.target);
     if (cfg.mode === "weird" && !hiddenForHitl) {
