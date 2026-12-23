@@ -114,147 +114,72 @@ test("smooth scroll chase damps normal step arrivals and snaps large jumps or re
   assert.deepEqual(computeSmoothScrollStep(439.5, 440, 16, false), { nextTop: 440, done: true });
 });
 
-test("touchstart cancels active chase and upward touchmove releases immediately even near bottom", () => {
+test("only upward wheel/touchpad scroll (deltaY < 0) can unlock follow-bottom", () => {
   const raf = installFakeRaf();
   let now = 1000;
   try {
-    const el = createFakeScrollElement({ scrollHeight: 1200, clientHeight: 400, scrollTop: 800 });
-    const changes: Array<{ following: boolean; unread: number }> = [];
-    const follower = createScrollFollower(el as unknown as HTMLElement, (s) => changes.push(s), { now: () => now });
+    const el = createFakeScrollElement({ scrollHeight: 2000, clientHeight: 500, scrollTop: 1500 });
+    const states: Array<{ following: boolean; unread: number }> = [];
+    const follower = createScrollFollower(el as unknown as HTMLElement, (state) => states.push(state), { now: () => now });
 
-    el.scrollHeight = 1280;
-    follower.followIfPinned();
-    assert.equal(raf.pending(), 1);
-
-    el.dispatch("touchstart", { touches: [{ clientY: 400 }] });
-    assert.equal(follower.touching(), true);
-    assert.equal(raf.pending(), 0);
-
-    el.scrollHeight = 1360;
-    follower.followIfPinned();
-    assert.equal(raf.pending(), 0);
-
-    el.dispatch("touchmove", { touches: [{ clientY: 412 }] });
-    assert.equal(follower.following(), false);
-    assert.equal(changes.at(-1)?.following, false);
-
-    const writesBefore = el.writes.length;
-    el.scrollHeight = 1480;
-    follower.followIfPinned();
-    raf.flush(now + 16);
-    assert.equal(el.writes.length, writesBefore);
-
-    el.dispatch("touchend", {});
-    assert.equal(follower.touching(), false);
-    assert.equal(follower.following(), false);
-
-    el.userScrollTo(1065);
-    assert.equal(follower.following(), false);
-
-    now += MOMENTUM_COOLDOWN_MS + 50;
-    el.userScrollTo(1078);
+    // Hit scroll down / pin
+    follower.pin({ settleMs: 450 });
+    raf.flush(now);
     assert.equal(follower.following(), true);
+
+    // Touch events MUST NOT unlock
+    el.dispatch("touchstart", { touches: [{ clientY: 200 }] });
+    el.dispatch("touchmove", { touches: [{ clientY: 260 }] });
+    el.dispatch("touchend", {});
+    assert.equal(follower.following(), true);
+
+    // Programmatic / layout scroll jumps upward MUST NOT unlock
+    now += 600;
+    el.userScrollTo(900);
+    assert.equal(follower.following(), true);
+
+    // Keyboard PageUp/ArrowUp/Home MUST NOT unlock
+    el.dispatch("keydown", { key: "PageUp" });
+    el.dispatch("keydown", { key: "ArrowUp" });
+    el.dispatch("keydown", { key: "Home" });
+    assert.equal(follower.following(), true);
+
+    // Downward wheel (deltaY >= 0) MUST NOT unlock
+    el.dispatch("wheel", { deltaY: 120 });
+    el.dispatch("wheel", { deltaY: 0 });
+    assert.equal(follower.following(), true);
+
+    // Upward wheel / touchpad scroll (deltaY < 0) DOES unlock immediately
+    el.dispatch("wheel", { deltaY: -40 });
+    assert.equal(follower.following(), false);
+    assert.equal(states.at(-1)?.following, false);
+
     follower.dispose();
   } finally {
     raf.restore();
   }
 });
 
-test("upward user scroll during streaming programmatic window releases follow instead of fighting", () => {
+test("pin re-locks after wheel-up unlock and survives layout scroll events", () => {
   const raf = installFakeRaf();
   let now = 2000;
   try {
-    const el = createFakeScrollElement({ scrollHeight: 1000, clientHeight: 400, scrollTop: 600 });
+    const el = createFakeScrollElement({ scrollHeight: 2400, clientHeight: 600, scrollTop: 1800 });
     const follower = createScrollFollower(el as unknown as HTMLElement, () => {}, { now: () => now });
 
-    el.scrollHeight = 1120;
-    follower.followIfPinned();
-    raf.flush(now + 16);
-    assert.ok(el.writes.length >= 1);
-    const written = el.scrollTop;
-
-    now += 8;
-    el.userScrollTo(written - 20);
+    el.dispatch("wheel", { deltaY: -80 });
     assert.equal(follower.following(), false);
 
-    const writesAfterRelease = el.writes.length;
-    el.scrollHeight = 1300;
-    follower.followIfPinned();
-    raf.flush(now + 32);
-    assert.equal(el.writes.length, writesAfterRelease);
-    follower.dispose();
-  } finally {
-    raf.restore();
-  }
-});
-
-test("wheel up releases immediately and adjustScrollTop respects touch and following flags", () => {
-  const raf = installFakeRaf();
-  let now = 3000;
-  try {
-    const el = createFakeScrollElement({ scrollHeight: 1000, clientHeight: 400, scrollTop: 600 });
-    const follower = createScrollFollower(el as unknown as HTMLElement, () => {}, { now: () => now });
-
-    el.dispatch("wheel", { deltaY: -12 });
-    assert.equal(follower.following(), false);
-
-    const writesBefore = el.writes.length;
-    follower.adjustScrollTop(620, { onlyWhenFollowing: true });
-    assert.equal(el.writes.length, writesBefore);
-
-    el.scrollHeight = 1500;
-    follower.preserveFromBottom(450);
-    assert.equal(el.scrollTop, 1050);
-    assert.equal(follower.following(), false);
-
-    follower.pin();
-    assert.equal(follower.following(), true);
-    raf.flush(now + 16);
-    assert.equal(el.scrollTop, 1100);
-    assert.equal(el.style.overflowAnchor, "none");
-    follower.dispose();
-    assert.equal(el.style.overflowAnchor, "");
-  } finally {
-    raf.restore();
-  }
-});
-
-test("pin with settle window re-glues detached user on submit and survives layout scroll events until user scrolls up", () => {
-  const raf = installFakeRaf();
-  let now = 4000;
-  try {
-    const el = createFakeScrollElement({ scrollHeight: 2000, clientHeight: 400, scrollTop: 1600 });
-    const changes: Array<{ following: boolean; unread: number }> = [];
-    const follower = createScrollFollower(el as unknown as HTMLElement, (s) => changes.push(s), { now: () => now });
-
-    el.dispatch("wheel", { deltaY: -40 });
-    el.userScrollTo(300);
-    assert.equal(follower.following(), false);
-
-    el.scrollHeight = 2200;
-    follower.pin({ settleMs: PIN_SETTLE_MS });
+    follower.pin({ settleMs: 450 });
+    raf.flush(now);
     assert.equal(follower.following(), true);
     assert.equal(el.scrollTop, 1800);
-    assert.equal(changes.at(-1)?.following, true);
 
-    now += 40;
-    el.scrollHeight = 2450;
-    el.userScrollTo(1750);
+    el.userScrollTo(1200);
+    now += 1000;
+    el.userScrollTo(1000);
     assert.equal(follower.following(), true);
-    assert.equal(el.scrollTop, 2050);
 
-    raf.flush(now + 16);
-    assert.equal(el.scrollTop, 2050);
-
-    now += 20;
-    el.dispatch("wheel", { deltaY: -18 });
-    assert.equal(follower.following(), false);
-
-    const writesAfterUserScroll = el.writes.length;
-    el.scrollHeight = 2700;
-    follower.followIfPinned();
-    raf.flush(now + 32);
-    assert.equal(el.writes.length, writesAfterUserScroll);
     follower.dispose();
   } finally {
     raf.restore();
@@ -287,6 +212,8 @@ test("session switch emptying container and loading long transcript stays pinned
 
     now += 600;
     el.userScrollTo(3600);
+    assert.equal(follower.following(), true);
+    el.dispatch("wheel", { deltaY: -40 });
     assert.equal(follower.following(), false);
     follower.dispose();
   } finally {

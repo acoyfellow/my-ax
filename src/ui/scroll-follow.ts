@@ -224,7 +224,6 @@ export function createScrollFollower(
   const onTouchStart = (event: TouchEvent) => {
     touchActive = true;
     touchDraggedUp = false;
-    pinSettleUntil = 0;
     cancelPendingJump();
     const touch = event.touches?.[0];
     touchStartY = touch ? touch.clientY : null;
@@ -244,29 +243,22 @@ export function createScrollFollower(
       }
       if (isTouchDraggingUp(touchStartY, lastTouchY ?? y, y)) {
         touchDraggedUp = true;
-        release();
       } else if (lastTouchY !== null && y < lastTouchY - 4) {
         touchDraggedUp = false;
       }
       lastTouchY = y;
     }
-    if (!isNearBottom(element)) release();
   };
 
   const onTouchEnd = () => {
     touchActive = false;
     touchStartY = null;
     lastTouchY = null;
-    if (touchDraggedUp || !isNearBottom(element)) {
-      touchEndCooldownUntil = clock() + MOMENTUM_COOLDOWN_MS;
-      release();
-      return;
-    }
     if (following) jump();
   };
 
-  const onKey = (event: KeyboardEvent) => {
-    if (["PageUp", "ArrowUp", "Home"].includes(event.key)) release();
+  const onKey = (_event: KeyboardEvent) => {
+    // Only wheel/touchpad upward scroll (deltaY < 0) may unlock follow-bottom.
   };
 
   const schedulePointerRelease = () => {
@@ -317,11 +309,6 @@ export function createScrollFollower(
 
     const inProgrammatic = now <= programmaticUntil && lastProgrammaticTarget !== null;
     if (inProgrammatic) {
-      if (currentTop < lastProgrammaticTarget! - 2) {
-        touchDraggedUp = touchActive || touchDraggedUp;
-        release();
-        return;
-      }
       if (Math.abs(currentTop - lastProgrammaticTarget!) <= 2) {
         return;
       }
@@ -334,17 +321,13 @@ export function createScrollFollower(
     }
 
     if (touchActive) {
-      if (currentTop < prevTop - 1 || !isNearBottom(element)) {
-        touchDraggedUp = true;
-        release();
-      }
       return;
     }
 
     if (following) {
-      if (currentTop < prevTop - 2) {
-        release();
-      } else if (jumpRaf === null && !isNearBottom(element) && !pointerHoldTarget) {
+      // Never unlock from scroll events, layout shifts, collapses, or rubber-band bounce.
+      // Only a real upward WheelEvent (deltaY < 0) unlocks follow-bottom.
+      if (jumpRaf === null && !isNearBottom(element) && !pointerHoldTarget) {
         jump();
       }
       return;
@@ -415,6 +398,8 @@ export function createScrollFollower(
       touchActive = false;
       touchDraggedUp = false;
       touchEndCooldownUntil = 0;
+      lastProgrammaticTarget = null;
+      programmaticUntil = 0;
       following = true;
       unread = 0;
       const settleMs = typeof pinOptions?.settleMs === "number" && pinOptions.settleMs > 0 ? pinOptions.settleMs : 0;
