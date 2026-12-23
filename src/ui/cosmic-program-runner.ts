@@ -124,6 +124,99 @@ export function compileCosmicProgram(source: string): { ok: true; fn: CosmicDraw
   }
 }
 
+export function createCosmicPerimeterSampler(
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+  r: number,
+  cornerK: number,
+): (u: number) => CosmicPerimPoint {
+  const rr = Math.max(0, Math.min(r, rw * 0.5, rh * 0.5));
+  const sw = Math.max(0, rw - 2 * rr);
+  const sh = Math.max(0, rh - 2 * rr);
+  const k = Math.max(1, Math.min(3, Number.isFinite(cornerK) ? cornerK : 1));
+  const isRound = k === 1;
+  const pCorner = isRound ? 0.5 * Math.PI * rr : 1.75 * rr;
+  const P = 2 * sw + 2 * sh + 4 * pCorner;
+  if (P <= 0) {
+    return () => ({ x: rx, y: ry, nx: 0, ny: -1, tx: 1, ty: 0 });
+  }
+  const rxR = rx + rr;
+  const ryR = ry + rr;
+  const rxWR = rx + rw - rr;
+  const ryHR = ry + rh - rr;
+  const rxW = rx + rw;
+  const ryH = ry + rh;
+  const s1 = sw;
+  const s2 = s1 + pCorner;
+  const s3 = s2 + sh;
+  const s4 = s3 + pCorner;
+  const s5 = s4 + sw;
+  const s6 = s5 + pCorner;
+  const s7 = s6 + sh;
+  const invCornerHalfPi = pCorner > 0 ? (Math.PI * 0.5) / pCorner : 0;
+
+  if (isRound) {
+    return (u: number): CosmicPerimPoint => {
+      let uu = u % 1;
+      if (uu < 0) uu += 1;
+      const d = uu * P;
+      if (d <= s1) return { x: rxR + d, y: ry, nx: 0, ny: -1, tx: 1, ty: 0 };
+      if (d <= s2 && rr > 0) {
+        const a = (pCorner - (d - s1)) * invCornerHalfPi;
+        const c = Math.cos(a), s = Math.sin(a);
+        return { x: rxWR + rr * c, y: ryR - rr * s, nx: c, ny: -s, tx: s, ty: c };
+      }
+      if (d <= s3) return { x: rxW, y: ryR + (d - s2), nx: 1, ny: 0, tx: 0, ty: 1 };
+      if (d <= s4 && rr > 0) {
+        const a = (d - s3) * invCornerHalfPi;
+        const c = Math.cos(a), s = Math.sin(a);
+        return { x: rxWR + rr * c, y: ryHR + rr * s, nx: c, ny: s, tx: -s, ty: c };
+      }
+      if (d <= s5) return { x: rxWR - (d - s4), y: ryH, nx: 0, ny: 1, tx: -1, ty: 0 };
+      if (d <= s6 && rr > 0) {
+        const a = (pCorner - (d - s5)) * invCornerHalfPi;
+        const c = Math.cos(a), s = Math.sin(a);
+        return { x: rxR - rr * c, y: ryHR + rr * s, nx: -c, ny: s, tx: -s, ty: -c };
+      }
+      if (d <= s7) return { x: rx, y: ryHR - (d - s6), nx: -1, ny: 0, tx: 0, ty: -1 };
+      const a = Math.min(1, (d - s7) / Math.max(pCorner, 1e-6)) * (Math.PI * 0.5);
+      const c = Math.cos(a), s = Math.sin(a);
+      return { x: rxR - rr * c, y: ryR - rr * s, nx: -c, ny: -s, tx: s, ty: -c };
+    };
+  }
+
+  const exp = Math.pow(2, k);
+  const pow = 2 / exp;
+  const gExp = exp - 1;
+  const cornerPt = (cx: number, cy: number, sx: number, sy: number, theta: number): CosmicPerimPoint => {
+    const c = Math.max(0, Math.cos(theta));
+    const s = Math.max(0, Math.sin(theta));
+    const dx = Math.pow(c, pow);
+    const dy = Math.pow(s, pow);
+    let gx = sx * Math.pow(Math.max(1e-6, dx), gExp);
+    let gy = sy * Math.pow(Math.max(1e-6, dy), gExp);
+    const glen = Math.hypot(gx, gy) || 1;
+    gx /= glen;
+    gy /= glen;
+    return { x: cx + sx * rr * dx, y: cy + sy * rr * dy, nx: gx, ny: gy, tx: -gy, ty: gx };
+  };
+  return (u: number): CosmicPerimPoint => {
+    let uu = u % 1;
+    if (uu < 0) uu += 1;
+    const d = uu * P;
+    if (d <= s1) return { x: rxR + d, y: ry, nx: 0, ny: -1, tx: 1, ty: 0 };
+    if (d <= s2 && rr > 0) return cornerPt(rxWR, ryR, 1, -1, (pCorner - (d - s1)) * invCornerHalfPi);
+    if (d <= s3) return { x: rxW, y: ryR + (d - s2), nx: 1, ny: 0, tx: 0, ty: 1 };
+    if (d <= s4 && rr > 0) return cornerPt(rxWR, ryHR, 1, 1, (d - s3) * invCornerHalfPi);
+    if (d <= s5) return { x: rxWR - (d - s4), y: ryH, nx: 0, ny: 1, tx: -1, ty: 0 };
+    if (d <= s6 && rr > 0) return cornerPt(rxR, ryHR, -1, 1, (pCorner - (d - s5)) * invCornerHalfPi);
+    if (d <= s7) return { x: rx, y: ryHR - (d - s6), nx: -1, ny: 0, tx: 0, ty: -1 };
+    return cornerPt(rxR, ryR, -1, -1, Math.min(1, (d - s7) / Math.max(pCorner, 1e-6)) * (Math.PI * 0.5));
+  };
+}
+
 export function sampleCosmicPerimeter(
   rx: number,
   ry: number,

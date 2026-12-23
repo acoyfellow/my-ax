@@ -43,12 +43,13 @@ export function normalizeLockAuraState(input?: LockAuraState): Required<Pick<Loc
   radius?: number;
 };
 export function perimSample(
-  u: number,
   x: number,
   y: number,
   w: number,
   h: number,
-  r: number,
+  r: number | number[],
+  t: number,
+  cornerK?: number,
 ): { x: number; y: number; nx: number; ny: number };
 export function mountLockAura(
   canvas: HTMLCanvasElement,

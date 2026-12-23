@@ -1,4 +1,4 @@
-import { compileCosmicProgram, DEFAULT_COSMIC_SIGNALS, hashCosmicProgram, sampleCosmicPerimeter, type CosmicDrawFn, type CosmicSignals } from "./cosmic-program-runner";
+import { compileCosmicProgram, createCosmicPerimeterSampler, DEFAULT_COSMIC_SIGNALS, hashCosmicProgram, type CosmicDrawFn, type CosmicPerimPoint, type CosmicSignals } from "./cosmic-program-runner";
 import { mountLockAura, type LockAuraHandle, type LockAuraMood } from "./vendor/lock-aura.js";
 import {
   effectiveAuraBleed,
@@ -129,6 +129,22 @@ export function applyBleedInsets(canvas: HTMLCanvasElement, bleed: number, targe
   canvas.style.bottom = "auto";
 }
 
+const MAX_PROGRAM_FPS = 120;
+
+export function nextSlowerProgramFps(fps: number): number {
+  if (fps > 60) return 60;
+  if (fps > 30) return 30;
+  if (fps > 24) return 24;
+  return 12;
+}
+
+export function nextFasterProgramFps(fps: number): number {
+  if (fps < 24) return 24;
+  if (fps < 30) return 30;
+  if (fps < 60) return 60;
+  return MAX_PROGRAM_FPS;
+}
+
 export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerAuraActionParams) {
   let handle: LockAuraHandle | null = null;
   let currentTarget: HTMLElement | null = null;
@@ -147,7 +163,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       cancelAnimationFrame(progRaf);
       progRaf = 0;
     }
-    targetFps = 30;
+    targetFps = MAX_PROGRAM_FPS;
     lastStyledKey = "";
   };
 
@@ -172,7 +188,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
           activeProgramFn = (ctx, g, t, dt, state) => mod.default(ctx, g, t, dt, state);
           if (!progRaf) progRaf = requestAnimationFrame(runProgramFrame);
         })
-        .catch(() => { /* leave normal lock-aura active */ });
+        .catch(() => { if (activeProgramSrc === src) fallbackToDefaultAura(); });
     }
   };
 
@@ -186,12 +202,50 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       refreshCachedGeo(observedTarget);
     }
   };
-  let targetFps = 30;
+  let targetFps = MAX_PROGRAM_FPS;
   let lastDrawnAt = 0;
   let healthySinceAt = 0;
   let measuredFps = 0;
   let lastFrameMs = 0;
   let lastFpsAttrAt = 0;
+  let cachedSamplerKey = "";
+  let cachedSamplerFn: ((u: number) => CosmicPerimPoint) | null = null;
+
+  const fallbackToDefaultAura = (ctxToReset?: CanvasRenderingContext2D | null) => {
+    if (ctxToReset) {
+      try {
+        ctxToReset.globalAlpha = 1;
+        ctxToReset.globalCompositeOperation = "source-over";
+        ctxToReset.shadowBlur = 0;
+      } catch {}
+    }
+    activeProgramFn = null;
+    stopProgram();
+    const target = latest.target;
+    if (!target || handle) return;
+    const cfg = readAuraSettings(latest.sessionId);
+    if (cfg.mode === "off") return;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+    const bleed = effectiveAuraBleed(cfg.bleed, vw);
+    const resolved = resolveAuraState(cfg, latest.mood, latest.sessionId);
+    currentTarget = target;
+    applyBleedInsets(canvas, bleed, target);
+    try {
+      handle = mountLockAura(
+        canvas,
+        {
+          mood: resolved.mood,
+          intensity: latest.intensity ?? resolved.intensity,
+          reducedMotion: resolved.reducedMotion,
+          theme: detectTheme(),
+          bleed,
+        },
+        { target, offscreen: false },
+      );
+    } catch {
+      handle = null;
+    }
+  };
 
   const paintProgramNow = (now: number) => {
     const cfg = readAuraSettings(latest.sessionId);
@@ -245,9 +299,14 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     const rh = Math.max(1, geo.height - (geo.bt + geo.bb) * 0.5);
     const r = Math.max(0, geo.rOuter - geo.bt * 0.5);
     const cornerK = cfg.cornerK ?? 1;
+    const samplerKey = `${rx},${ry},${rw},${rh},${r},${cornerK}`;
+    if (samplerKey !== cachedSamplerKey || !cachedSamplerFn) {
+      cachedSamplerKey = samplerKey;
+      cachedSamplerFn = createCosmicPerimeterSampler(rx, ry, rw, rh, r, cornerK);
+    }
     const g = {
       rx, ry, rw, rh, r, cornerK, dpr,
-      sample: (u: number) => sampleCosmicPerimeter(rx, ry, rw, rh, r, cornerK, u),
+      sample: cachedSamplerFn,
     };
     const startMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     try {
@@ -275,7 +334,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         drawCosmicFpsBadge(ctx, g.rx + g.rw * 0.5 + 11, g.ry - 4, measuredFps, targetFps, theme);
       }
     } catch {
-      activeProgramFn = null;
+      fallbackToDefaultAura(ctx);
       return;
     }
     const finishedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -289,7 +348,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     if (elapsedMs > 16) {
       progSlowFrames++;
       healthySinceAt = 0;
-      if (progSlowFrames >= 3) { activeProgramFn = null; return; }
+      if (progSlowFrames >= 3) { fallbackToDefaultAura(ctx); return; }
     } else if (elapsedMs > 8) {
       progSlowFrames++;
       healthySinceAt = 0;
@@ -297,14 +356,14 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     } else if (elapsedMs > 4 && targetFps > 24) {
       progSlowFrames++;
       healthySinceAt = 0;
-      if (progSlowFrames >= 4) { targetFps = 24; progSlowFrames = 0; }
+      if (progSlowFrames >= 4) { targetFps = nextSlowerProgramFps(targetFps); progSlowFrames = 0; }
     } else {
       progSlowFrames = 0;
       // three-cinematic-dof hysteresis: recover FPS only after >=7.5s of clean headroom (<2.5ms)
-      if (elapsedMs < 2.5 && targetFps < 30) {
+      if (elapsedMs < 2.5 && targetFps < MAX_PROGRAM_FPS) {
         if (!healthySinceAt) healthySinceAt = finishedAt;
         else if (finishedAt - healthySinceAt >= 7500) {
-          targetFps = targetFps < 24 ? 24 : 30;
+          targetFps = nextFasterProgramFps(targetFps);
           healthySinceAt = finishedAt;
         }
       } else {
@@ -485,7 +544,12 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     const cfg = readAuraSettings(params.sessionId);
     const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
     const bleed = effectiveAuraBleed(cfg.bleed, vw);
-    if (!handle || currentTarget !== params.target) {
+    const willRunProgram = cfg.mode !== "off" && params.surface !== "hitl" && Boolean(cfg.program);
+    if (willRunProgram && activeProgramFn && currentTarget === params.target) {
+      pushState(cfg);
+      return;
+    }
+    if (!willRunProgram && (!handle || currentTarget !== params.target)) {
       handle?.destroy();
       currentTarget = params.target;
       applyBleedInsets(canvas, bleed, params.target);
@@ -501,6 +565,10 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         },
         { target: params.target, offscreen: false },
       );
+    } else if (currentTarget !== params.target) {
+      handle?.destroy();
+      handle = null;
+      currentTarget = params.target;
     }
     pushState(cfg);
   };
