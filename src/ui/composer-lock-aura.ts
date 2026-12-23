@@ -72,29 +72,6 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let weirdTimer: ReturnType<typeof setTimeout> | null = null;
   let lastWeirdMood: LockAuraMood | undefined;
   let progRaf = 0;
-  let progCanvas: HTMLCanvasElement | null = null;
-  const ensureProgCanvas = (): HTMLCanvasElement | null => {
-    if (progCanvas && progCanvas.isConnected) return progCanvas;
-    const parent = canvas.parentElement;
-    if (!parent || typeof document === "undefined") return null;
-    const el = document.createElement("canvas");
-    el.className = "grok-composer__aura";
-    el.setAttribute("aria-hidden", "true");
-    el.style.pointerEvents = "none";
-    el.style.zIndex = "0";
-    el.style.transform = "translateZ(0)";
-    el.style.willChange = "transform";
-    parent.insertBefore(el, canvas.nextSibling);
-    progCanvas = el;
-    return el;
-  };
-  const dropProgCanvas = () => {
-    if (progCanvas) {
-      progCanvas.remove();
-      progCanvas = null;
-      lastStyledKey = "";
-    }
-  };
   let activeProgramSrc: string | null = null;
   let activeProgramFn: CosmicDrawFn | null = null;
   let progSlowFrames = 0;
@@ -106,7 +83,6 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       cancelAnimationFrame(progRaf);
       progRaf = 0;
     }
-    dropProgCanvas();
     targetFps = 30;
     lastStyledKey = "";
   };
@@ -151,9 +127,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     if (!target || !geo || !activeProgramFn || cfg.mode === "off" || (latest.surface === "hitl" && !cfg.wrapHitl)) {
       return;
     }
-    const pc = ensureProgCanvas();
-    if (!pc) return;
-    const ctx = pc.getContext("2d");
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     const dt = Math.min(0.05, Math.max(0.001, (now - (progLastAt || now)) / 1000));
@@ -170,21 +144,20 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     const dpr = Math.min(2, typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
     const pw = Math.round(w * dpr);
     const ph = Math.round(h * dpr);
-    const resized = pc.width !== pw || pc.height !== ph;
+    const resized = canvas.width !== pw || canvas.height !== ph;
     if (resized) {
-      pc.width = pw;
-      pc.height = ph;
+      canvas.width = pw;
+      canvas.height = ph;
     }
     const styleKey = `${w}x${h}@${padX},${padY},${geo.bt},${geo.bl}`;
     if (styleKey !== lastStyledKey) {
       lastStyledKey = styleKey;
-      pc.style.width = w + "px";
-      pc.style.height = h + "px";
-      pc.style.top = `-${padY + geo.bt}px`;
-      pc.style.left = `-${padX + geo.bl}px`;
-      pc.style.opacity = "1";
+      canvas.style.width = w + "px";
+      canvas.style.height = h + "px";
+      canvas.style.top = `-${padY + geo.bt}px`;
+      canvas.style.left = `-${padX + geo.bl}px`;
+      canvas.style.opacity = "1";
     }
-    canvas.style.opacity = "0";
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (!resized) ctx.clearRect(0, 0, w, h);
