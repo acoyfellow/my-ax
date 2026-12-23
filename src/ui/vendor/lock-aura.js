@@ -29,10 +29,11 @@ function normalizeRadii(r, w, h) {
   return [pos[0] * f, pos[1] * f, pos[2] * f, pos[3] * f];
 }
 function offsetRectRadii(x, y, w, h, radii, delta) {
-  const rr = normalizeRadii(radii, w, h);
+  const rr = Array.isArray(radii) && radii.length === 4 ? radii : normalizeRadii(radii, w, h);
+  if (delta === 0) return { x, y, w, h, radii: rr };
   const nw = Math.max(2, w + 2 * delta);
   const nh = Math.max(2, h + 2 * delta);
-  const nr = normalizeRadii(rr.map((r) => Math.max(0, r + delta)), nw, nh);
+  const nr = normalizeRadii([Math.max(0, rr[0] + delta), Math.max(0, rr[1] + delta), Math.max(0, rr[2] + delta), Math.max(0, rr[3] + delta)], nw, nh);
   return { x: x - delta, y: y - delta, w: nw, h: nh, radii: nr };
 }
 function superellipsePoint(theta, cornerK = 1) {
@@ -99,51 +100,104 @@ function roundedRectPath(ctx, x, y, w, h, r, cornerK = 1) {
   }
   ctx.closePath();
 }
-function perimSample(x, y, w, h, r, t, cornerK = 1) {
-  const [tl, tr, br, bl] = normalizeRadii(r, w, h);
+function createPerimSampler(x, y, w, h, r, cornerK = 1, preNormalized = false) {
+  const [tl, tr, br, bl] = preNormalized && Array.isArray(r) && r.length === 4 ? r : normalizeRadii(r, w, h);
   const k = Number.isFinite(cornerK) ? cornerK : 1;
-  const arcK = Math.abs(k - 1) < 1e-6 ? 0.5 * Math.PI : 0.5 * Math.PI + (2 - 0.5 * Math.PI) * Math.min(1, Math.max(0, (k - 1) * 0.34));
+  const isCircle = Math.abs(k - 1) < 1e-6;
+  const HP = 0.5 * Math.PI;
+  const arcK = isCircle ? HP : HP + (2 - HP) * Math.min(1, Math.max(0, (k - 1) * 0.34));
   const eTop = Math.max(0, w - tl - tr), aTr = tr * arcK;
   const eRight = Math.max(0, h - tr - br), aBr = br * arcK;
   const eBot = Math.max(0, w - br - bl), aBl = bl * arcK;
   const eLeft = Math.max(0, h - bl - tl), aTl = tl * arcK;
   const P = eTop + aTr + eRight + aBr + eBot + aBl + eLeft + aTl;
-  if (P <= 0) return { x, y, nx: 0, ny: -1 };
-  let d = (t % 1 + 1) % 1 * P;
-  if (d <= eTop) return { x: x + tl + d, y, nx: 0, ny: -1 };
-  d -= eTop;
-  if (d <= aTr && tr > 0) {
-    const sp = superellipsePoint(Math.PI / 2 * (1 - d / aTr), k);
-    return { x: x + w - tr + sp.u * tr, y: y + tr - sp.v * tr, nx: sp.nu, ny: -sp.nv };
+  if (P <= 0) return () => ({ x, y, nx: 0, ny: -1 });
+  const x1 = x + tl, x2 = x + w - tr, x3 = x + w - br, x4 = x + bl;
+  const y1 = y + tr, y2 = y + h - br, y3 = y + h - bl, y4 = y + tl;
+  const xR = x + w, yB = y + h;
+  const invTr = aTr > 0 ? HP / aTr : 0, invBr = aBr > 0 ? HP / aBr : 0;
+  const invBl = aBl > 0 ? HP / aBl : 0, invTl = aTl > 0 ? HP / aTl : 0;
+  if (isCircle) {
+    return (t) => {
+      let d = (t % 1 + 1) % 1 * P;
+      if (d <= eTop) return { x: x1 + d, y, nx: 0, ny: -1 };
+      d -= eTop;
+      if (d <= aTr && tr > 0) {
+        const th = HP - d * invTr, c = Math.cos(th), s = Math.sin(th);
+        return { x: x2 + c * tr, y: y1 - s * tr, nx: c, ny: -s };
+      }
+      d -= aTr;
+      if (d <= eRight) return { x: xR, y: y1 + d, nx: 1, ny: 0 };
+      d -= eRight;
+      if (d <= aBr && br > 0) {
+        const th = d * invBr, c = Math.cos(th), s = Math.sin(th);
+        return { x: x3 + c * br, y: y2 + s * br, nx: c, ny: s };
+      }
+      d -= aBr;
+      if (d <= eBot) return { x: x3 - d, y: yB, nx: 0, ny: 1 };
+      d -= eBot;
+      if (d <= aBl && bl > 0) {
+        const th = HP - d * invBl, c = Math.cos(th), s = Math.sin(th);
+        return { x: x4 - c * bl, y: y3 + s * bl, nx: -c, ny: s };
+      }
+      d -= aBl;
+      if (d <= eLeft) return { x, y: y3 - d, nx: -1, ny: 0 };
+      d -= eLeft;
+      if (tl > 0) {
+        const th = Math.min(HP, d * invTl), c = Math.cos(th), s = Math.sin(th);
+        return { x: x1 - c * tl, y: y4 - s * tl, nx: -c, ny: -s };
+      }
+      return { x, y, nx: 0, ny: -1 };
+    };
   }
-  d -= aTr;
-  if (d <= eRight) return { x: x + w, y: y + tr + d, nx: 1, ny: 0 };
-  d -= eRight;
-  if (d <= aBr && br > 0) {
-    const sp = superellipsePoint(Math.PI / 2 * (d / aBr), k);
-    return { x: x + w - br + sp.u * br, y: y + h - br + sp.v * br, nx: sp.nu, ny: sp.nv };
-  }
-  d -= aBr;
-  if (d <= eBot) return { x: x + w - br - d, y: y + h, nx: 0, ny: 1 };
-  d -= eBot;
-  if (d <= aBl && bl > 0) {
-    const sp = superellipsePoint(Math.PI / 2 * (1 - d / aBl), k);
-    return { x: x + bl - sp.u * bl, y: y + h - bl + sp.v * bl, nx: -sp.nu, ny: sp.nv };
-  }
-  d -= aBl;
-  if (d <= eLeft) return { x, y: y + h - bl - d, nx: -1, ny: 0 };
-  d -= eLeft;
-  if (tl > 0) {
-    const sp = superellipsePoint(Math.PI / 2 * Math.min(1, d / Math.max(aTl, 1e-6)), k);
-    return { x: x + tl - sp.u * tl, y: y + tl - sp.v * tl, nx: -sp.nu, ny: -sp.nv };
-  }
-  return { x, y, nx: 0, ny: -1 };
+  return (t) => {
+    let d = (t % 1 + 1) % 1 * P;
+    if (d <= eTop) return { x: x1 + d, y, nx: 0, ny: -1 };
+    d -= eTop;
+    if (d <= aTr && tr > 0) {
+      const sp = superellipsePoint(HP - d * invTr, k);
+      return { x: x2 + sp.u * tr, y: y1 - sp.v * tr, nx: sp.nu, ny: -sp.nv };
+    }
+    d -= aTr;
+    if (d <= eRight) return { x: xR, y: y1 + d, nx: 1, ny: 0 };
+    d -= eRight;
+    if (d <= aBr && br > 0) {
+      const sp = superellipsePoint(d * invBr, k);
+      return { x: x3 + sp.u * br, y: y2 + sp.v * br, nx: sp.nu, ny: sp.nv };
+    }
+    d -= aBr;
+    if (d <= eBot) return { x: x3 - d, y: yB, nx: 0, ny: 1 };
+    d -= eBot;
+    if (d <= aBl && bl > 0) {
+      const sp = superellipsePoint(HP - d * invBl, k);
+      return { x: x4 - sp.u * bl, y: y3 + sp.v * bl, nx: -sp.nu, ny: sp.nv };
+    }
+    d -= aBl;
+    if (d <= eLeft) return { x, y: y3 - d, nx: -1, ny: 0 };
+    d -= eLeft;
+    if (tl > 0) {
+      const sp = superellipsePoint(Math.min(HP, d * invTl), k);
+      return { x: x1 - sp.u * tl, y: y4 - sp.v * tl, nx: -sp.nu, ny: -sp.nv };
+    }
+    return { x, y, nx: 0, ny: -1 };
+  };
 }
-function strokePerimArc(ctx, x, y, w, h, r, startT, lenT, color, lw, cornerK = 1) {
+function perimSample(x, y, w, h, r, t, cornerK = 1) {
+  const isArr = Array.isArray(r);
+  const r0 = isArr ? r[0] : r, r1 = isArr ? r[1] : r, r2 = isArr ? r[2] : r, r3 = isArr ? r[3] : r;
+  let c = perimSample._c;
+  if (!c || c.x !== x || c.y !== y || c.w !== w || c.h !== h || c.r0 !== r0 || c.r1 !== r1 || c.r2 !== r2 || c.r3 !== r3 || c.k !== cornerK) {
+    c = { x, y, w, h, r0, r1, r2, r3, k: cornerK, fn: createPerimSampler(x, y, w, h, r, cornerK) };
+    perimSample._c = c;
+  }
+  return c.fn(t);
+}
+function strokePerimArc(ctx, x, y, w, h, r, startT, lenT, color, lw, cornerK = 1, preNormalized = false) {
   const steps = Math.max(16, Math.round(Math.abs(lenT) * 120));
+  const sample = createPerimSampler(x, y, w, h, r, cornerK, preNormalized);
   ctx.beginPath();
   for (let i = 0; i <= steps; i++) {
-    const pt = perimSample(x, y, w, h, r, startT + lenT * i / steps, cornerK);
+    const pt = sample(startT + lenT * i / steps);
     if (i === 0) ctx.moveTo(pt.x, pt.y);
     else ctx.lineTo(pt.x, pt.y);
   }
@@ -216,10 +270,11 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
     case "voice": {
       const amp = 0.8 + Math.min(state.bleed - 1.5, 3.8 * k);
       const segs = 96;
+      const sampleVoice = createPerimSampler(rx, ry, rw, rh, radii, ck, true);
       ctx.beginPath();
       for (let i = 0; i <= segs; i++) {
         const u = i / segs;
-        const pt = perimSample(rx, ry, rw, rh, radii, u, ck);
+        const pt = sampleVoice(u);
         const wave2 = Math.sin(u * Math.PI * 10 + elapsed * 5.2) * amp * 0.55 + Math.sin(u * Math.PI * 18 - elapsed * 3.1) * amp * 0.25;
         if (i === 0) ctx.moveTo(pt.x + pt.nx * wave2, pt.y + pt.ny * wave2);
         else ctx.lineTo(pt.x + pt.nx * wave2, pt.y + pt.ny * wave2);
@@ -332,9 +387,10 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
       const segs = 88;
       for (const [col3, alpha, nScale, phase, dOff] of ghosts) {
         const og = offsetRectRadii(rx, ry, rw, rh, radii, Math.min(state.bleed - 2, dOff));
+        const sampleG = createPerimSampler(og.x, og.y, og.w, og.h, og.radii, ck, true);
         ctx.beginPath();
         for (let i = 0; i <= segs; i++) {
-          const u = i / segs, pt = perimSample(og.x, og.y, og.w, og.h, og.radii, u, ck);
+          const u = i / segs, pt = sampleG(u);
           const disp = (Math.sin(u * Math.PI * 12 + stutter * 3.1 + phase) * 0.6 + Math.cos(u * Math.PI * 19 - stutter * 2.13 + phase * 1.414) * 0.4) * amp * nScale;
           if (i === 0) ctx.moveTo(pt.x + pt.nx * disp, pt.y + pt.ny * disp);
           else ctx.lineTo(pt.x + pt.nx * disp, pt.y + pt.ny * disp);
@@ -344,9 +400,9 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
         ctx.lineWidth = 1.35;
         ctx.stroke();
       }
-      strokePerimArc(ctx, rx, ry, rw, rh, radii, drift % 1, 0.16, rgba(pri, 0.86), 2.1, ck);
+      strokePerimArc(ctx, rx, ry, rw, rh, radii, drift % 1, 0.16, rgba(pri, 0.86), 2.1, ck, true);
       const oRib = offsetRectRadii(rx, ry, rw, rh, radii, 1.4);
-      strokePerimArc(ctx, oRib.x, oRib.y, oRib.w, oRib.h, oRib.radii, (1 - drift * 1.618 % 1) % 1, 0.11, rgba(PAL.parchment, 0.48), 1.4, ck);
+      strokePerimArc(ctx, oRib.x, oRib.y, oRib.w, oRib.h, oRib.radii, (1 - drift * 1.618 % 1) % 1, 0.11, rgba(PAL.parchment, 0.48), 1.4, ck, true);
       break;
     }
     case "coffee": {
@@ -367,7 +423,7 @@ function paintLockAuraFrame(ctx, g, state, sim, dt, PAL) {
     }
   }
 }
-export { normalizeRadii, offsetRectRadii, superellipsePoint, perimSample };
+export { normalizeRadii, offsetRectRadii, superellipsePoint, createPerimSampler, perimSample };
 export function normalizeLockAuraState(input = {}) {
   const mood = LOCK_AURA_MOODS.includes(input.mood) ? input.mood : "idle";
   let radius;
@@ -401,16 +457,15 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
   let lastStyleKey = "";
   let cachedGeom = null;
   const target = opts.target || null;
-  const isReduced = () => {
-    if (state.reducedMotion) return true;
-    if (typeof matchMedia === "function") {
-      try {
-        return matchMedia("(prefers-reduced-motion: reduce)").matches;
-      } catch {
-      }
+  let mql = null, sysReduced = false;
+  if (typeof matchMedia === "function") {
+    try {
+      mql = matchMedia("(prefers-reduced-motion: reduce)");
+      sysReduced = !!(mql && mql.matches);
+    } catch {
     }
-    return false;
-  };
+  }
+  const isReduced = () => !!(state.reducedMotion || sysReduced);
   const isHidden = () => typeof document !== "undefined" && document.hidden === true;
   function syncTarget() {
     const bleed = state.bleed;
@@ -499,10 +554,13 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
       offscreenMode = false;
     }
   }
-  let ctx = null, rafId = 0, lastT = 0, lastPaintAt = 0, minFrameMs = 1e3 / 30, goodSince = 0;
+  let ctx = null, rafId = 0, lastT = 0, lastPaintAt = 0, minFrameMs = 1e3 / 60, goodSince = 0;
   const sim = {
     elapsed: 0,
     moodAge: 0,
+    lastToolActive: -1,
+    settled: false,
+    forcePaint: true,
     dvd: { x: 0.32, y: 0.44, vx: 0.23, vy: 0.19, hits: 0, flare: 0 },
     embers: Array.from({ length: 14 }, (_, i) => ({ x: i * 0.6180339 % 1, y: i * 0.381966 % 1, vy: 0.015 + i % 5 * 6e-3, ph: i * 1.1 })),
     sparks: Array.from({ length: 18 }, (_, i) => ({ x: 0.15 + i * 0.37 % 0.7, vx: (i % 7 - 3) * 0.04, vy: 0.12 + i % 5 * 0.045, ph: i % 6 * 0.14 }))
@@ -517,32 +575,49 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
       rafId = 0;
       return;
     }
-    if (!lastPaintAt || now - lastPaintAt >= minFrameMs) {
-      const dt = lastT ? Math.min(0.05, Math.max(0, (now - lastT) / 1e3)) : 0.033;
+    if (!lastPaintAt || now - lastPaintAt >= minFrameMs - 2) {
+      const dt = lastT ? Math.min(0.05, Math.max(0, (now - lastT) / 1e3)) : 1 / 60;
       lastT = now;
       lastPaintAt = now;
       sim.elapsed += dt;
       sim.moodAge += dt;
-      const t0 = typeof performance !== "undefined" ? performance.now() : 0;
-      paintMain(dt);
-      if (t0) {
-        const dur = performance.now() - t0;
-        if (dur > 7) {
-          minFrameMs = 1e3 / 12;
-          goodSince = 0;
-        } else if (dur > 3.5) {
-          minFrameMs = Math.max(minFrameMs, 1e3 / 20);
-          goodSince = 0;
-        } else if (dur < 2.2 && minFrameMs > 1e3 / 30) {
-          if (!goodSince) goodSince = now;
-          else if (now - goodSince >= 7500) {
-            minFrameMs = minFrameMs > 1e3 / 20 ? 1e3 / 20 : 1e3 / 30;
-            goodSince = now;
+      let shouldPaint = true;
+      if (!sim.forcePaint) {
+        if (state.mood === "tool") {
+          const act = Math.floor(sim.elapsed * 4.5) % 8;
+          if (act === sim.lastToolActive) shouldPaint = false;
+        } else if (sim.settled) {
+          shouldPaint = false;
+        }
+      }
+      if (shouldPaint) {
+        sim.forcePaint = false;
+        if (state.mood === "tool") sim.lastToolActive = Math.floor(sim.elapsed * 4.5) % 8;
+        else sim.lastToolActive = -1;
+        const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+        paintMain(dt);
+        if (t0) {
+          const dur = performance.now() - t0;
+          if (dur > 7) {
+            minFrameMs = 1e3 / 12;
+            goodSince = 0;
+          } else if (dur > 3.5) {
+            minFrameMs = Math.max(minFrameMs, 1e3 / 20);
+            goodSince = 0;
+          } else if (dur < 2.2 && minFrameMs > 1e3 / 60) {
+            if (!goodSince) goodSince = now;
+            else if (now - goodSince >= 7500) {
+              minFrameMs = minFrameMs > 1e3 / 20 ? 1e3 / 20 : minFrameMs > 1e3 / 30 ? 1e3 / 30 : 1e3 / 60;
+              goodSince = now;
+            }
           }
+        }
+        if (state.mood === "synced" && sim.moodAge >= 1.4 || state.mood === "warp" && sim.moodAge >= 1.2) {
+          sim.settled = true;
         }
       }
     }
-    if (!isReduced() && typeof requestAnimationFrame === "function") rafId = requestAnimationFrame(tickMain);
+    if (!isReduced() && !sim.settled && typeof requestAnimationFrame === "function") rafId = requestAnimationFrame(tickMain);
     else rafId = 0;
   }
   function scheduleMain() {
@@ -568,6 +643,7 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
       ro = new ResizeObserver(() => {
         if (destroyed) return;
         const g = syncTarget();
+        sim.forcePaint = true;
         if (worker) worker.postMessage({ t: "geom", geom: g });
         else paintMain(0);
       });
@@ -588,11 +664,33 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", onVis);
   }
+  const onMqlChange = (e) => {
+    if (destroyed) return;
+    sysReduced = !!(e ? e.matches : mql && mql.matches);
+    sim.forcePaint = true;
+    if (worker) {
+      worker.postMessage({ t: "state", state: { ...state, reducedMotion: isReduced() } });
+    } else if (isReduced()) {
+      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      rafId = 0;
+      paintMain(0);
+    } else {
+      sim.settled = false;
+      scheduleMain();
+    }
+  };
+  if (mql) {
+    if (typeof mql.addEventListener === "function") mql.addEventListener("change", onMqlChange);
+    else if (typeof mql.addListener === "function") mql.addListener(onMqlChange);
+  }
   return {
     setState(patch = {}) {
       const prevMood = state.mood;
       state = normalizeLockAuraState({ ...state, ...patch });
       if (state.mood !== prevMood) sim.moodAge = 0;
+      sim.settled = false;
+      sim.forcePaint = true;
+      sim.lastToolActive = -1;
       cachedGeom = null;
       const g = syncTarget();
       if (worker) {
@@ -646,6 +744,10 @@ export function mountLockAura(canvas, initialState = {}, opts = {}) {
       }
       if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
         document.removeEventListener("visibilitychange", onVis);
+      }
+      if (mql) {
+        if (typeof mql.removeEventListener === "function") mql.removeEventListener("change", onMqlChange);
+        else if (typeof mql.removeListener === "function") mql.removeListener(onMqlChange);
       }
     }
   };
