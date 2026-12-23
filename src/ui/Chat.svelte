@@ -1660,6 +1660,48 @@
       busy: Boolean(composerLocked || piBusy),
     });
   });
+  const composerAuraSignals = $derived.by(() => {
+    const last = messages[messages.length - 1];
+    const isStreaming = Boolean(last && last.role === "assistant" && (last.streaming || last.id === "pi-partial"));
+    const safetyVerdict = last && last.role === "assistant"
+      ? worstTraceSafetyVerdict([
+          last.thinking ? traceVerdictFor(last.thinking) : null,
+          ...(Array.isArray(last.blocks)
+            ? last.blocks.map((b) => (b && b.kind === "thinking" && typeof b.text === "string" ? traceVerdictFor(b.text) : null))
+            : []),
+        ])
+      : null;
+    const rawLevel = safetyVerdict?.level ?? "ok";
+    const safetyLevel: "ok" | "warn" | "critical" =
+      rawLevel === "block" || rawLevel === "high" || rawLevel === "critical"
+        ? "critical"
+        : rawLevel === "warn" || rawLevel === "flag" || rawLevel === "review"
+          ? "warn"
+          : "ok";
+    let approxChars = 0;
+    for (let i = Math.max(0, messages.length - 60); i < messages.length; i++) {
+      approxChars += (messages[i]?.content?.length ?? 0) + (messages[i]?.thinking?.length ?? 0);
+    }
+    const contextPct = Math.max(0, Math.min(1, approxChars / 240_000));
+    const sid = readTabSession() || "";
+    const roomRead = sid ? (auraSettings.lastReadBySession[sid] ?? null) : auraSettings.lastRead;
+    return {
+      mood: composerAuraMood,
+      clefMood: roomRead?.mood ?? null,
+      safetyLevel,
+      safetyAlerts: safetyLevel === "ok" ? 0 : 1,
+      contextPct,
+      activeTools: wsState.status === "tool" ? 1 : 0,
+      running: Boolean(composerLocked || piBusy),
+      streaming: isStreaming,
+      pendingHitl: Boolean(pendingDecision || activeReplyPrompt),
+      voiceActive: Boolean(voiceBarLive),
+      voiceLevel: voiceBarLive ? 0.72 : 0,
+      wsStatus: wsState.conn,
+      messageCount: messages.length,
+      errorCount: activeBaroLoop || sendStatus === "error" ? 1 : 0,
+    };
+  });
   let composerWrapped = $state(false);
   let composerSingleLineWidthPx = $state<number | null>(null);
   const composerSizer = createBrowserComposerSizer();
@@ -6060,7 +6102,7 @@
             <canvas
               class="grok-composer__aura"
               aria-hidden="true"
-              use:composerAuraAction={{ target: composerAuraTargetEl, mood: composerAuraMood, surface: "composer", sessionId: readTabSession() || null }}
+              use:composerAuraAction={{ target: composerAuraTargetEl, mood: composerAuraMood, surface: "composer", sessionId: readTabSession() || null, signals: composerAuraSignals }}
             ></canvas>
             <div class="grok-composer__left" data-menu-open={plusMenuOpen ? "1" : "0"}>
               {#if cameraOn}

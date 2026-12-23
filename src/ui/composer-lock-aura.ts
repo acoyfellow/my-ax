@@ -1,4 +1,4 @@
-import { compileCosmicProgram, hashCosmicProgram, sampleCosmicPerimeter, type CosmicDrawFn } from "./cosmic-program-runner";
+import { compileCosmicProgram, DEFAULT_COSMIC_SIGNALS, hashCosmicProgram, sampleCosmicPerimeter, type CosmicDrawFn, type CosmicSignals } from "./cosmic-program-runner";
 import { mountLockAura, type LockAuraHandle, type LockAuraMood } from "./vendor/lock-aura.js";
 import {
   effectiveAuraBleed,
@@ -49,6 +49,7 @@ export interface ComposerAuraActionParams {
   surface?: "composer" | "hitl";
   intensity?: number;
   sessionId?: string | null;
+  signals?: Partial<CosmicSignals>;
 }
 
 export function applyBleedInsets(canvas: HTMLCanvasElement, bleed: number, target?: HTMLElement | null) {
@@ -160,11 +161,19 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     };
     const startMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     try {
+      const roomRead = latest.sessionId ? (cfg.lastReadBySession[latest.sessionId] ?? null) : cfg.lastRead;
+      const mergedSignals: CosmicSignals = {
+        ...DEFAULT_COSMIC_SIGNALS,
+        mood: latest.mood,
+        clefMood: roomRead?.mood ?? null,
+        ...(latest.signals ?? {}),
+      };
       activeProgramFn(ctx, g, t, dt, {
         intensity: latest.intensity ?? cfg.intensity,
         bleed: pad,
         cornerK,
         theme: detectTheme(),
+        signals: mergedSignals,
       });
     } catch {
       activeProgramFn = null;

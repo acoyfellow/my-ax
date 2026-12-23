@@ -495,8 +495,8 @@ export const PAGE_VERBS: PageVerb[] = [
     description: "Read the current Cosmic Lock Layer border aura settings and the active conversation's Clef-2 mood reading.",
     resolution: "receipt",
     run: async (args) => {
-      const settings = readAuraSettings();
       const sessionId = activeSessionId(args);
+      const settings = readAuraSettings(sessionId);
       const sessionRead = sessionId ? settings.lastReadBySession[sessionId] ?? null : settings.lastRead;
       return {
         result: {
@@ -515,7 +515,7 @@ export const PAGE_VERBS: PageVerb[] = [
   },
   {
     name: "setAura",
-    description: "Change the Cosmic Lock Layer border aura ({mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, cornerK?: 1|2, clefEnabled?, wrapHitl?, intensity?, bleed?}).",
+    description: "Change the Cosmic Lock Layer border aura ({mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, cornerK?: 1|2, clefEnabled?, wrapHitl?, intensity?, bleed?}). Programs receive state.signals ({ mood, clefMood, safetyLevel, safetyAlerts, contextPct, activeTools, running, streaming, pendingHitl, voiceActive, voiceLevel, wsStatus, messageCount, errorCount }).",
     resolution: "receipt",
     run: async (args) => {
       const patch: Record<string, unknown> = {};

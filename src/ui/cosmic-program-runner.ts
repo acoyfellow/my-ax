@@ -24,12 +24,46 @@ export interface CosmicGeometry {
   sample(u: number): CosmicPerimPoint;
 }
 
+export interface CosmicSignals {
+  mood: string;
+  clefMood: string | null;
+  safetyLevel: "ok" | "warn" | "critical";
+  safetyAlerts: number;
+  contextPct: number;
+  activeTools: number;
+  running: boolean;
+  streaming: boolean;
+  pendingHitl: boolean;
+  voiceActive: boolean;
+  voiceLevel: number;
+  wsStatus: string;
+  messageCount: number;
+  errorCount: number;
+}
+
+export const DEFAULT_COSMIC_SIGNALS: CosmicSignals = {
+  mood: "idle",
+  clefMood: null,
+  safetyLevel: "ok",
+  safetyAlerts: 0,
+  contextPct: 0,
+  activeTools: 0,
+  running: false,
+  streaming: false,
+  pendingHitl: false,
+  voiceActive: false,
+  voiceLevel: 0,
+  wsStatus: "live",
+  messageCount: 0,
+  errorCount: 0,
+};
+
 export type CosmicDrawFn = (
   ctx: CanvasRenderingContext2D,
   g: CosmicGeometry,
   t: number,
   dt: number,
-  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light" },
+  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; signals: CosmicSignals },
 ) => void;
 
 const BLOCKED_PROGRAM_TOKENS: readonly RegExp[] = [
@@ -82,7 +116,7 @@ export function compileCosmicProgram(source: string): { ok: true; fn: CosmicDraw
       g: CosmicGeometry,
       t: number,
       dt: number,
-      state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light" },
+      state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; signals: CosmicSignals },
     ) => void;
     return { ok: true, fn: (ctx, g, t, dt, state) => fn(ctx, g, t, dt, state) };
   } catch (err) {
