@@ -130,6 +130,25 @@ export function ancestorIdsOf(sessionId: string | null | undefined, parentById: 
   return ancestors;
 }
 
+export function wouldCreateReparentCycle(
+  parentById: ReadonlyMap<string, string | null | undefined>,
+  sessionId: string,
+  targetParentId: string | null | undefined,
+): boolean {
+  if (!targetParentId) return false;
+  if (targetParentId === sessionId) return true;
+  const seen = new Set<string>([sessionId]);
+  let cursor: string | null | undefined = targetParentId;
+  let steps = 0;
+  while (cursor && steps < 64) {
+    if (seen.has(cursor)) return true;
+    seen.add(cursor);
+    cursor = parentById.get(cursor);
+    steps += 1;
+  }
+  return false;
+}
+
 export function countDescendants<T extends TreeSessionLike>(
   parentId: string,
   childrenByParent: ReadonlyMap<string, readonly T[]>,

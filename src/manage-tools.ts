@@ -1,4 +1,7 @@
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
+import { normalizeTargetParentId, reparentSession, resolveCreateParentId } from "./session-reparent";
+import { childAgentSettingsPatch, childTaskMessage } from "./agent-tree";
+import { inheritChildPolicyOnSpawn, parseChatToolMode, resolveInheritedChildModel, writeChatPolicy } from "./chat-policy";
 import { Effect } from "effect";
 import { deleteOwnedArtifact, listOwnedArtifacts, renameOwnedArtifact, updateOwnedArtifactSource } from "./artifacts";
 import { resolveBridgeOrigin } from "./bridge-origin";
@@ -143,13 +146,19 @@ export const MANAGE_CONNECTORS_TOOL: ToolDef = {
 
 export const MANAGE_CONVERSATIONS_TOOL: ToolDef = {
   name: "manage_conversations",
-  description: "List or rename the owner's conversations. To delete one, ask the owner to do it from the sidebar.",
+  description: "List, rename, move/reparent, or create the owner's conversations at any nesting level (top-level root, sibling of this chat, child, or under any owned parentId). To delete one, ask the owner to do it from the sidebar.",
   parameters: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["list", "rename"] },
-      id: { type: "string", description: "Conversation id, for rename. Omit to rename this conversation." },
-      name: { type: "string", description: "New name, for rename" },
+      action: { type: "string", enum: ["list", "rename", "move", "create"] },
+      id: { type: "string", description: "Conversation id for rename or move. Omit to target this conversation." },
+      name: { type: "string", description: "Conversation name for rename or create." },
+      parentId: { type: ["string", "null"], description: "For move or create: target parent conversation id, or null/empty string for top level (no parent)." },
+      relation: { type: "string", enum: ["root", "sibling", "child"], description: "For create (when parentId is omitted): root (top-level, default), sibling (same parent as this chat), or child (under this chat)." },
+      task: { type: "string", description: "For create: optional opening message to inject and start running immediately." },
+      model: { type: "string", description: "For create: optional model id to pin." },
+      reasoning: { type: "string", description: "For create: optional reasoning level (low, medium, or high)." },
+      mode: { type: "string", enum: ["full", "coordinate", "work"], description: "For create: optional tool policy mode." },
       limit: { type: "number", description: "For list: max rows, default 50" },
     },
     required: ["action"],
@@ -158,7 +167,7 @@ export const MANAGE_CONVERSATIONS_TOOL: ToolDef = {
     const email = ctx.identity.email;
     if (args.action === "list") {
       const limit = Math.max(1, Math.min(Number(args.limit) || 50, 200));
-      const rows = await ctx.env.DB.prepare("SELECT id, name, status, pinned, updated_at FROM sessions WHERE owner_email = ? ORDER BY updated_at DESC LIMIT ?")
+      const rows = await ctx.env.DB.prepare("SELECT id, name, status, pinned, parent_id AS parentId, updated_at FROM sessions WHERE owner_email = ? ORDER BY updated_at DESC LIMIT ?")
         .bind(email, limit).all();
       return ok({ conversations: rows.results ?? [] });
     }
@@ -168,6 +177,72 @@ export const MANAGE_CONVERSATIONS_TOOL: ToolDef = {
       if (!name) throw new Error("name is required");
       const result = await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S08_NAME, [name, id, email]);
       return ok({ renamed: (result.meta?.changes ?? 0) > 0, id, name });
+    }
+    if (args.action === "move") {
+      const id = text(args.id) || ctx.sessionId || "";
+      if (!id) throw new Error("conversation id is required");
+      if (!Object.prototype.hasOwnProperty.call(args, "parentId")) {
+        throw new Error("parentId is required (pass null or empty string for top level)");
+      }
+      const target = normalizeTargetParentId(args.parentId);
+      if (target === undefined) throw new Error("parentId must be a conversation id string or null");
+      const res = await reparentSession(ctx.env.DB as unknown as SessionStoreDb, email, id, target);
+      if (!res.ok) return JSON.stringify({ ok: false, error: res.message, code: res.code });
+      return ok({ moved: res.moved, id: res.id, previousParentId: res.previousParentId, parentId: res.parentId });
+    }
+    if (args.action === "create") {
+      const explicitMode = typeof args.mode === "string" ? parseChatToolMode(args.mode) ?? undefined : undefined;
+      if (args.mode !== undefined && !explicitMode) {
+        return JSON.stringify({ ok: false, error: "mode must be full, coordinate, or work" });
+      }
+      const resolved = await resolveCreateParentId(
+        ctx.env.DB as unknown as SessionStoreDb,
+        email,
+        ctx.sessionId,
+        { parentId: args.parentId, relation: args.relation },
+      );
+      if (!resolved.ok) return JSON.stringify({ ok: false, error: resolved.message, code: resolved.code });
+      const id = crypto.randomUUID();
+      const rawTask = text(args.task).trim();
+      const name = (text(args.name).replace(/\s+/g, " ").trim() || rawTask.replace(/\s+/g, " ") || `Session ${id.slice(0, 8)}`).slice(0, 200);
+      const reqModel = typeof args.model === "string" && args.model.trim() ? args.model.trim() : undefined;
+      const reqReasoning = typeof args.reasoning === "string" && args.reasoning.trim() ? args.reasoning.trim() : undefined;
+      const policyBase = resolved.parentId ?? ctx.sessionId;
+      const inherited = reqModel || reqReasoning
+        ? await resolveInheritedChildModel(ctx.env.DB, email.toLowerCase(), policyBase, reqModel, reqReasoning)
+        : { choice: undefined, reasoning: undefined, error: undefined };
+      if (inherited.error) return JSON.stringify({ ok: false, error: inherited.error });
+      if (resolved.parentId) {
+        await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S05_OPEN, [id, name, resolved.ownerEmail, resolved.parentId]);
+        await inheritChildPolicyOnSpawn(ctx.env.DB, resolved.ownerEmail, resolved.parentId, id, explicitMode).catch(() => null);
+      } else {
+        await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [id, name, resolved.ownerEmail]);
+        if (explicitMode) {
+          await writeChatPolicy(ctx.env.DB, resolved.ownerEmail, id, { mode: explicitMode }).catch(() => null);
+        }
+      }
+      if (inherited.choice || inherited.reasoning) {
+        const { openPiChat } = await import("./pi-engine/routes");
+        const chat = await openPiChat(ctx.env, email, id);
+        if (inherited.choice) await chat.setModel(inherited.choice.provider, inherited.choice.id);
+        if (inherited.reasoning) await chat.applyThinkingLevel(inherited.reasoning);
+        const settingsPatch = childAgentSettingsPatch(inherited.choice, inherited.reasoning);
+        if (settingsPatch) await chat.setAgentSettings(settingsPatch);
+      }
+      if (rawTask) {
+        const { sessionControl } = await import("./session-control");
+        const opening = resolved.parentId ? childTaskMessage(resolved.parentId, rawTask) : rawTask;
+        await (await sessionControl(ctx.env, ctx.identity, id)).inject(opening, `conv:${id}:init`);
+      }
+      return ok({
+        id,
+        name,
+        parentId: resolved.parentId,
+        relation: resolved.relation,
+        started: Boolean(rawTask),
+        ...(inherited.choice ? { model: inherited.choice.id } : {}),
+        ...(inherited.reasoning ? { reasoning: inherited.reasoning } : {}),
+      });
     }
     return unknownAction("conversation", args.action);
   },

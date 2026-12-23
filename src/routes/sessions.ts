@@ -43,6 +43,7 @@ import {
   validateChatPolicyPatch,
   writeChatPolicy,
 } from "../chat-policy";
+import { normalizeTargetParentId, reparentSession } from "../session-reparent";
 
 type SequencedConversationEntryRow = ConversationEntryRow & {
   sequence_number: number | null;
@@ -293,6 +294,48 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
         inheritedChildReasoning: inherited.reasoning ?? null,
         inheritedFromSessionId: inherited.sourceSessionId,
         briefing,
+      },
+      next_actions: [],
+    });
+  });
+
+  app.patch("/api/sessions/:id/parent", async (c) => {
+    const id = c.req.param("id");
+    const parsed = await c.req.json<unknown>().catch(() => null);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Object.hasOwn(parsed, "parentId")) {
+      return c.json<ApiResponse>({
+        ok: false,
+        command: `PATCH /api/sessions/${id}/parent`,
+        error: { code: "BAD_REQUEST", message: "parentId (conversation id string or null) is required" },
+        next_actions: [],
+      }, 400);
+    }
+    const target = normalizeTargetParentId((parsed as { parentId?: unknown }).parentId);
+    if (target === undefined) {
+      return c.json<ApiResponse>({
+        ok: false,
+        command: `PATCH /api/sessions/${id}/parent`,
+        error: { code: "BAD_REQUEST", message: "parentId must be a string or null" },
+        next_actions: [],
+      }, 400);
+    }
+    const res = await reparentSession(c.env.DB as unknown as SessionStoreDb, c.get("identity").email, id, target);
+    if (!res.ok) {
+      return c.json<ApiResponse>({
+        ok: false,
+        command: `PATCH /api/sessions/${id}/parent`,
+        error: { code: res.code, message: res.message },
+        next_actions: [],
+      }, res.status);
+    }
+    return c.json<ApiResponse>({
+      ok: true,
+      command: `PATCH /api/sessions/${id}/parent`,
+      result: {
+        id: res.id,
+        previousParentId: res.previousParentId,
+        parentId: res.parentId,
+        moved: res.moved,
       },
       next_actions: [],
     });

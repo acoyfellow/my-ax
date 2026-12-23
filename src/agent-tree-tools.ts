@@ -2,6 +2,7 @@ import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session
 import type { ToolContext, ToolDef } from "./types";
 import { childAgentSettingsPatch, childTaskMessage, parseSpawnArgs, waitOutcome, waitSeconds } from "./agent-tree";
 import { inheritChildPolicyOnSpawn, parseChatToolMode, resolveInheritedChildModel } from "./chat-policy";
+import { resolveCreateParentId } from "./session-reparent";
 import { formatKilledByOwner } from "./killable-shell";
 
 const POLL_MS = 2000;
@@ -36,15 +37,17 @@ async function lastAssistantText(ctx: ToolContext, childId: string): Promise<str
 
 export const SPAWN_CHILD_TOOL: ToolDef = {
   name: "spawn_child",
-  description: "Start a child conversation for a side task. The child is an ordinary my.ax conversation on the same shared computer, with this conversation as its parent. It starts working on the task at once and you get its id back. When it ends a reply with a line starting DONE:, that line arrives here as a message. Use wait_child to wait for it.",
+  description: "Start a child, sibling, top-level, or nested conversation for a side task. Defaults to making this conversation its parent; pass sibling: true to place it beside this conversation (same parent, or top-level if this chat has no parent), or pass parentId (conversation id or null for top-level) to nest it anywhere. It starts working on the task at once. When parented, a final DONE: line is sent to that parent.",
   parameters: {
     type: "object",
     properties: {
-      task: { type: "string", description: "What the child should do, in full; it does not see this conversation" },
-      name: { type: "string", description: "Optional short title for the child conversation" },
-      model: { type: "string", description: "Optional model id to pin on the child conversation (e.g. claude-haiku-5-5, gpt-6-luna, @cf/zai-org/glm-5.3-flash)" },
-      reasoning: { type: "string", description: "Optional reasoning effort for the child conversation (low, medium, or high)" },
-      mode: { type: "string", enum: ["full", "coordinate", "work"], description: "Optional tool policy mode for the child conversation" },
+      task: { type: "string", description: "What the new conversation should do, in full; it does not see this conversation" },
+      name: { type: "string", description: "Optional short title for the new conversation" },
+      sibling: { type: "boolean", description: "When true, create as a sibling of this conversation (same parent, or top-level if none)." },
+      parentId: { type: ["string", "null"], description: "Optional target parent conversation id, or null for a top-level conversation. Overrides sibling." },
+      model: { type: "string", description: "Optional model id to pin on the conversation (e.g. claude-haiku-5-5, gpt-6-luna, @cf/zai-org/glm-5.3-flash)" },
+      reasoning: { type: "string", description: "Optional reasoning effort for the conversation (low, medium, or high)" },
+      mode: { type: "string", enum: ["full", "coordinate", "work"], description: "Optional tool policy mode for the conversation" },
     },
     required: ["task"],
   },
@@ -55,17 +58,37 @@ export const SPAWN_CHILD_TOOL: ToolDef = {
       return JSON.stringify({ ok: false, error: "mode must be full, coordinate, or work" });
     }
     const email = ctx.identity.email.toLowerCase();
-    const parent = await ctx.env.DB.prepare("SELECT id FROM sessions WHERE id = ? AND owner_email = ?").bind(ctx.sessionId, email).first<{ id: string }>();
-    if (!parent) return JSON.stringify({ ok: false, error: "this conversation is not owned by the caller" });
-    const inherited = await resolveInheritedChildModel(ctx.env.DB, email, ctx.sessionId, request.model, request.reasoning);
+    const resolved = await resolveCreateParentId(
+      ctx.env.DB as unknown as SessionStoreDb,
+      email,
+      ctx.sessionId,
+      {
+        parentId: args.parentId,
+        sibling: args.sibling,
+        relation: args.parentId === undefined && args.sibling !== true ? "child" : undefined,
+      },
+    );
+    if (!resolved.ok) {
+      return JSON.stringify({ ok: false, error: resolved.message });
+    }
+    const policyParentId = resolved.parentId ?? ctx.sessionId;
+    const inherited = await resolveInheritedChildModel(ctx.env.DB, email, policyParentId, request.model, request.reasoning);
     if (inherited.error) {
       return JSON.stringify({ ok: false, error: inherited.error });
     }
     const choice = inherited.choice;
     const reasoning = inherited.reasoning;
     const childId = crypto.randomUUID();
-    await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S05_OPEN, [childId, request.name, email, ctx.sessionId]);
-    const policy = await inheritChildPolicyOnSpawn(ctx.env.DB, email, ctx.sessionId, childId, explicitMode).catch(() => null);
+    if (resolved.parentId) {
+      await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S05_OPEN, [childId, request.name, resolved.ownerEmail, resolved.parentId]);
+    } else {
+      await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [childId, request.name, resolved.ownerEmail]);
+    }
+    const policy = resolved.parentId
+      ? await inheritChildPolicyOnSpawn(ctx.env.DB, resolved.ownerEmail, resolved.parentId, childId, explicitMode).catch(() => null)
+      : explicitMode
+        ? await import("./chat-policy").then((m) => m.writeChatPolicy(ctx.env.DB, resolved.ownerEmail, childId, { mode: explicitMode })).catch(() => null)
+        : null;
     if (choice || reasoning) {
       const { openPiChat } = await import("./pi-engine/routes");
       const chat = await openPiChat(ctx.env, ctx.identity.email, childId);
@@ -75,11 +98,15 @@ export const SPAWN_CHILD_TOOL: ToolDef = {
       if (settingsPatch) await chat.setAgentSettings(settingsPatch);
     }
     const { sessionControl } = await import("./session-control");
-    await (await sessionControl(ctx.env, ctx.identity, childId)).inject(childTaskMessage(ctx.sessionId, request.task), `child:${childId}:task`);
+    const opening = resolved.parentId ? childTaskMessage(resolved.parentId, request.task) : request.task;
+    await (await sessionControl(ctx.env, ctx.identity, childId)).inject(opening, `child:${childId}:task`);
     return JSON.stringify({
       ok: true,
       childId,
+      id: childId,
       name: request.name,
+      parentId: resolved.parentId,
+      relation: resolved.relation,
       ...(choice ? { model: choice.id } : {}),
       ...(reasoning ? { reasoning } : {}),
       ...(policy ? { mode: policy.mode } : {}),

@@ -37,7 +37,7 @@ async function markSessionUnreadSafe(db: SessionStoreDb, id: string, ownerEmail:
   }
 }
 
-async function touchSessionAncestors(db: SessionStoreDb, sessionId: string, ownerEmail: string | null): Promise<void> {
+export async function touchSessionAncestors(db: SessionStoreDb, sessionId: string, ownerEmail: string | null): Promise<void> {
   try {
     if (ownerEmail) {
       await db.prepare(TOUCH_ANCESTORS_BY_OWNER_SQL).bind(sessionId, ownerEmail, ownerEmail, ownerEmail, sessionId).run();
@@ -72,6 +72,7 @@ export const SESSION_SQL = {
   S19_CANVAS: { sql: "UPDATE sessions SET canvas_json = ?, updated_at = datetime('now') WHERE id = ? AND owner_email = ?", kind: "pin", id: 1, owner: 2, name: null },
   S20_IMPORT_OPEN: { sql: "INSERT INTO sessions (id, name, status, owner_email, engine, pinned, created_at, updated_at) VALUES (?, ?, 'active', ?, 'pi', ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))", kind: "open", id: 0, owner: 2, name: 1 },
   S22_MARK_READ: { sql: "UPDATE sessions SET last_read_at = datetime('now') WHERE id = ? AND owner_email = ?", kind: "pin", id: 0, owner: 1, name: null },
+  S23_REPARENT: { sql: "UPDATE sessions SET parent_id = ?, updated_at = datetime('now') WHERE id = ? AND owner_email = ?", kind: "parent", id: 1, owner: 2, name: null },
 } as const satisfies Record<string, SessionSqlEntry>;
 
 const stageOf = (status: string): SessionStage => (status.charAt(0).toUpperCase() + status.slice(1)) as SessionStage;

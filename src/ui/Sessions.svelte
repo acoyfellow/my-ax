@@ -29,7 +29,7 @@
   import { planKeyboardStep, planReorder, reorderAnnouncement, splitPinned } from "./pinned-reorder";
   import { matchesTitle, runStateOf } from "./session-groups";
   import { nextSessionSortMode, readSessionSortMode, sortSessionsByLatest, writeSessionSortMode, type SessionSortMode } from "./session-sort";
-  import { ancestorIdsOf, buildSessionTree, countDescendants, effectiveUpdatedDateOf, groupTreeLevel, treeGroupKey } from "./session-tree";
+  import { ancestorIdsOf, buildSessionTree, countDescendants, effectiveUpdatedDateOf, groupTreeLevel, treeGroupKey, wouldCreateReparentCycle } from "./session-tree";
   import { pinSizeOf } from "../session-pin-size";
   import {
     BENTO_GAP_PX,
@@ -282,8 +282,56 @@
         ...(row.tile_artifact_id || rowTileColors.bg || rowTileColors.fg ? [{ kind: "action" as const, id: "tile-reset", icon: "sliders" as const, label: "Reset to default bars", onSelect: () => { void resetTilePanel(row); } }] : []),
       ],
     });
+    const rowParentId = row.parent_session_id?.trim() || null;
+    const activeRow = currentId ? sessions.find((s) => s.id === currentId) : undefined;
+    const activeParentId = activeRow?.parent_session_id?.trim() || null;
+    const moveTargets = sessions
+      .filter((s) => s.id !== row.id && s.id !== rowParentId && !wouldCreateReparentCycle(fullSessionTree.parentById, row.id, s.id))
+      .slice(0, 15);
+    const moveItems: ContextMenuItem[] = [];
+    if (rowParentId) {
+      moveItems.push({
+        kind: "action",
+        id: "move-root",
+        icon: "size",
+        label: "Top level (no parent)",
+        onSelect: () => { void moveConversation(row, null); },
+      });
+    }
+    if (activeRow && activeRow.id !== row.id && activeParentId !== rowParentId && !wouldCreateReparentCycle(fullSessionTree.parentById, row.id, activeParentId)) {
+      moveItems.push({
+        kind: "action",
+        id: "move-sibling-active",
+        icon: "size",
+        label: "Make sibling of active chat",
+        hint: activeParentId ? (sessions.find((s) => s.id === activeParentId)?.name || activeParentId.slice(0, 8)) : "Top level",
+        onSelect: () => { void moveConversation(row, activeParentId); },
+      });
+    }
+    if (moveTargets.length > 0 && moveItems.length > 0) {
+      moveItems.push({ kind: "separator" });
+    }
+    for (const target of moveTargets) {
+      moveItems.push({
+        kind: "action",
+        id: `move-${target.id}`,
+        icon: "size",
+        label: target.name || `Session ${target.id.slice(0, 8)}`,
+        hint: target.parent_session_id ? "Nested" : undefined,
+        onSelect: () => { void moveConversation(row, target.id); },
+      });
+    }
+    moveItems.push({ kind: "separator" });
+    moveItems.push({
+      kind: "action",
+      id: "move-by-id",
+      icon: "rename",
+      label: "Move by ID…",
+      onSelect: () => { void moveConversationByPrompt(row); },
+    });
     items.push(
       { kind: "action", id: "rename", icon: "rename", label: "Rename", onSelect: () => { void rename(row); } },
+      { kind: "submenu", id: "move", icon: "size", label: "Move to…", hint: rowParentId ? "Nested" : "Top", items: moveItems },
       {
         kind: "submenu",
         id: "export",
@@ -742,6 +790,41 @@
       console.error("renameSession failed:", err);
       pushError("Couldn't rename: " + (err?.message || err), { alreadyReported: true });
     }
+  }
+
+  async function moveConversation(row: SessionRow, targetParentId: string | null) {
+    try {
+      const r = await fetch(`/api/sessions/${encodeURIComponent(row.id)}/parent`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parentId: targetParentId }),
+      });
+      const data = await r.json().catch(() => null) as { ok?: boolean; error?: { message?: string } } | null;
+      if (!r.ok || !data?.ok) {
+        throw new Error(data?.error?.message || ("HTTP " + r.status));
+      }
+      sessions = sessions.map((s) => s.id === row.id ? { ...s, parent_session_id: targetParentId } : s);
+      if (targetParentId) {
+        expandedParents = { ...expandedParents, [targetParentId]: true };
+      }
+      invalidateSessionsCache();
+      void refresh({ force: true });
+    } catch (err: any) {
+      console.error("moveConversation failed:", err);
+      pushError("Couldn't move conversation: " + (err?.message || err), { alreadyReported: true });
+    }
+  }
+
+  async function moveConversationByPrompt(row: SessionRow) {
+    const raw = await promptDialog({
+      title: "Move conversation",
+      value: row.parent_session_id || "",
+      placeholder: "Parent conversation ID (blank = top level)",
+    });
+    if (raw === null) return;
+    const trimmed = raw.trim();
+    await moveConversation(row, trimmed || null);
   }
 
   async function del(row: SessionRow) {
