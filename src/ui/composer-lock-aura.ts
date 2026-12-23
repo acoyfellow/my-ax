@@ -224,6 +224,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let wardenPrevVec: number[] = [];
   let wardenLastStepAt = 0;
   let wardenSteps = 0;
+  let wardenLastText = "";
   let wardenSnapshot: { action: string; guardLabel: string; routeLabel: string; generation: number; latencyUs: number; vec: number[]; energy: number; steps: number } = {
     action: "ALLOW",
     guardLabel: "benign_dev",
@@ -291,6 +292,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     kernelScratch = {};
     kernelFrameStep = 0;
     wardenLastStepAt = 0;
+    wardenLastText = "";
     if (wardenState) wardenState.fill(0);
     wardenPrevVec = [];
   };
@@ -308,13 +310,14 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       return wardenSnapshot;
     }
     wardenLastStepAt = now;
-    let chk = 0;
-    for (let i = 0; i < wardenState.length; i++) chk = (chk * 31 + (wardenState[i] + 128)) | 0;
     const text =
       `mood=${signals.mood} clef=${signals.clefMood ?? "none"} safety=${signals.safetyLevel}:${signals.safetyAlerts} ` +
       `tools=${signals.activeTools} errs=${signals.errorCount} msgs=${signals.messageCount} ` +
-      `ctx=${Math.round(signals.contextPct)} stream=${signals.streaming ? 1 : 0} ws=${signals.wsStatus} ` +
-      `fps=${fps} ms=${frameMs.toFixed(1)} h=${(chk >>> 0).toString(36)} s=${wardenSteps}`;
+      `ctx=${Math.round(signals.contextPct)} stream=${signals.streaming ? 1 : 0} ws=${signals.wsStatus}`;
+    if (wardenSteps > 0 && text === wardenLastText) {
+      return wardenSnapshot;
+    }
+    wardenLastText = text;
     const res = stepFixedPoint(wardenPack, text, wardenState);
     const vec: number[] = new Array(wardenState.length);
     let diffSq = 0;
