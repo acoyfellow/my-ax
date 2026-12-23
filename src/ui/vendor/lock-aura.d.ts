@@ -19,7 +19,9 @@ export interface LockAuraState {
   accent?: string;
   theme?: "dark" | "light";
   reducedMotion?: boolean;
-  radius?: number;
+  radius?: number | [number, number, number, number];
+  cornerK?: number;
+  cornerShape?: "round" | "squircle";
   bleed?: number;
 }
 
