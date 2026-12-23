@@ -117,6 +117,11 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let lastStyledKey = "";
   let geoObserver: ResizeObserver | null = null;
   let observedTarget: HTMLElement | null = null;
+  const onTargetTransitionEnd = (ev: TransitionEvent) => {
+    if (ev.propertyName === "border-radius" || ev.propertyName === "padding") {
+      refreshCachedGeo(observedTarget);
+    }
+  };
   let targetFps = 30;
   let lastDrawnAt = 0;
   let healthySinceAt = 0;
@@ -244,11 +249,13 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   const attachGeoObserver = (target: HTMLElement | null) => {
     if (target === observedTarget) return;
     geoObserver?.disconnect();
+    if (observedTarget) observedTarget.removeEventListener("transitionend", onTargetTransitionEnd);
     observedTarget = target;
     refreshCachedGeo(target);
     if (target && typeof ResizeObserver !== "undefined") {
       geoObserver = new ResizeObserver(() => refreshCachedGeo(target));
       geoObserver.observe(target);
+      target.addEventListener("transitionend", onTargetTransitionEnd);
     }
   };
 
@@ -317,7 +324,6 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     const isHitl = latest.surface === "hitl";
     const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
     const bleed = effectiveAuraBleed(cfg.bleed, vw);
-    applyBleedInsets(canvas, bleed, latest.target);
 
     const hiddenForHitl = isHitl && !cfg.wrapHitl;
     canvas.style.opacity = hiddenForHitl || cfg.mode === "off" ? (cfg.mode === "off" && !isHitl ? "0.45" : "0") : "1";
@@ -336,6 +342,9 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       }
       if (activeProgramFn) {
         handle?.setState({ mood: "idle", intensity: 0, reducedMotion: true, theme: detectTheme(), bleed });
+        // Force style re-sync + immediate paint so canvas.style.top/left/width/height match padX/padY identically
+        lastStyledKey = "";
+        paintProgramNow(typeof performance !== "undefined" ? performance.now() : Date.now());
         if (!progRaf) progRaf = requestAnimationFrame(runProgramFrame);
         return;
       }
@@ -344,6 +353,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       activeProgramFn = null;
       stopProgram();
     }
+    applyBleedInsets(canvas, bleed, latest.target);
     if (cfg.mode === "weird" && !hiddenForHitl) {
       if (weirdTimer === null) stepWeird();
       return;
@@ -432,6 +442,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     destroy() {
       stopProgram();
       geoObserver?.disconnect();
+      if (observedTarget) observedTarget.removeEventListener("transitionend", onTargetTransitionEnd);
       stopWeird();
       unsub();
       themeObserver?.disconnect();
