@@ -119,6 +119,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let observedTarget: HTMLElement | null = null;
   let targetFps = 30;
   let lastDrawnAt = 0;
+  let healthySinceAt = 0;
 
   const paintProgramNow = (now: number) => {
     const cfg = readAuraSettings(latest.sessionId);
@@ -141,7 +142,8 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     const padY = Math.max(30, cfg.bleed + 8);
     const w = geo.width + padX * 2;
     const h = geo.height + padY * 2;
-    const dpr = Math.min(2, typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
+    const dprCap = vw < 480 ? 1.5 : 2;
+    const dpr = Math.min(dprCap, typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
     const pw = Math.round(w * dpr);
     const ph = Math.round(h * dpr);
     const resized = canvas.width !== pw || canvas.height !== ph;
@@ -191,18 +193,32 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       activeProgramFn = null;
       return;
     }
-    const elapsedMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startMs;
-    if (elapsedMs > 14) {
+    const finishedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const elapsedMs = finishedAt - startMs;
+    if (elapsedMs > 16) {
       progSlowFrames++;
+      healthySinceAt = 0;
       if (progSlowFrames >= 3) { activeProgramFn = null; return; }
-    } else if (elapsedMs > 7) {
+    } else if (elapsedMs > 8) {
       progSlowFrames++;
+      healthySinceAt = 0;
       if (progSlowFrames >= 3) { targetFps = 12; progSlowFrames = 0; }
     } else if (elapsedMs > 4 && targetFps > 24) {
       progSlowFrames++;
+      healthySinceAt = 0;
       if (progSlowFrames >= 4) { targetFps = 24; progSlowFrames = 0; }
     } else {
       progSlowFrames = 0;
+      // three-cinematic-dof hysteresis: recover FPS only after >=7.5s of clean headroom (<2.5ms)
+      if (elapsedMs < 2.5 && targetFps < 30) {
+        if (!healthySinceAt) healthySinceAt = finishedAt;
+        else if (finishedAt - healthySinceAt >= 7500) {
+          targetFps = targetFps < 24 ? 24 : 30;
+          healthySinceAt = finishedAt;
+        }
+      } else {
+        healthySinceAt = 0;
+      }
     }
   };
 
@@ -249,7 +265,6 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       return;
     }
     if (typeof document !== "undefined" && document.hidden) {
-      scheduleNextProgramFrame();
       return;
     }
     attachGeoObserver(target);
@@ -386,12 +401,32 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
   }
   const onResize = () => pushState(readAuraSettings(latest.sessionId));
+  const onVisibility = () => {
+    if (typeof document === "undefined") return;
+    if (document.hidden) {
+      if (progRaf) { cancelAnimationFrame(progRaf); progRaf = 0; }
+    } else if (activeProgramFn && !progRaf) {
+      progLastAt = 0;
+      lastDrawnAt = 0;
+      progRaf = requestAnimationFrame(runProgramFrame);
+    }
+  };
   if (typeof window !== "undefined") {
     window.addEventListener("resize", onResize, { passive: true });
   }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibility);
+  }
 
+  let lastUpdateKey = `${initial.mood}|${initial.surface ?? ""}|${initial.sessionId ?? ""}|${initial.intensity ?? ""}`;
   return {
     update(next: ComposerAuraActionParams) {
+      // Keep latest.signals fresh in-place without firing pushState/getComputedStyle on every streaming token!
+      const key = `${next.mood}|${next.surface ?? ""}|${next.sessionId ?? ""}|${next.intensity ?? ""}`;
+      const targetChanged = next.target !== currentTarget;
+      latest = next;
+      if (key === lastUpdateKey && !targetChanged) return;
+      lastUpdateKey = key;
       ensureMounted(next);
     },
     destroy() {
@@ -401,6 +436,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       unsub();
       themeObserver?.disconnect();
       if (typeof window !== "undefined") window.removeEventListener("resize", onResize);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
       handle?.destroy();
       handle = null;
       currentTarget = null;

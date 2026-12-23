@@ -6505,7 +6505,7 @@
   .msg-reaction-icon[data-msg-reaction-icon="alert"] { color: color-mix(in srgb, #dc2626 84%, var(--fg)); }
   .msg-reaction-icon[data-msg-reaction-icon="hand-stop"] { color: color-mix(in srgb, #ea580c 84%, var(--fg)); }
   @keyframes reaction-pop { from { opacity: 0; transform: scale(0.55) translateY(3px); } to { opacity: 1; transform: scale(1) translateY(0); } }
-  :global(.msg:not([data-streaming]):not(.msg-duration--running)) { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+  /* content-visibility removed: caused long-thread scroll jumps/relayout on iOS Safari */
   .layer-trace__list { margin: 0 0 0 4px; padding-left: 10px; border-left: 1px solid var(--fork-line, var(--line)); display: flex; flex-direction: column; gap: 4px; }
   .layer-beat { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; min-width: 0; }
   .layer-beat__key { flex: none; font-family: var(--font-mono); font-size: 11px; text-transform: lowercase; color: var(--fg-mut); margin: 0; white-space: nowrap; }
@@ -6557,8 +6557,6 @@
     left: -7px;
     pointer-events: none;
     z-index: 0;
-    transform: translateZ(0);
-    will-change: transform;
     contain: layout style;
   }
   .grok-composer > :not(.grok-composer__aura) {
