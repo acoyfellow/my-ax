@@ -5807,7 +5807,10 @@
                   type="button"
                   class="noise-folded__action"
                   onclick={() => toggleNoiseExpand(m.id)}
-                >Show</button>
+                  aria-label="Expand folded message"
+                  aria-expanded="false"
+                  title="Expand"
+                ><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
               </div>
               {#if signalTraceOpenId === m.id}
                 {@render noiseSignalTrace(nc)}
@@ -5842,7 +5845,14 @@
                     title="Inspect circuit decision signal"
                   >{nc.vetoedBy.length > 0 ? `kept · ${nc.vetoedBy[0].id.replace(/^f_/, "")} veto` : `${nc.circuitId} ${fmtCircuitNum(nc.score)}`}</button>
                   {#if nc.collapsed && expandedNoiseIds[m.id]}
-                    <button type="button" class="noise-head-chip" onclick={() => toggleNoiseExpand(m.id)}>Fold</button>
+                    <button
+                      type="button"
+                      class="noise-head-chip noise-head-chip--icon"
+                      onclick={() => toggleNoiseExpand(m.id)}
+                      aria-label="Collapse message"
+                      aria-expanded="true"
+                      title="Collapse"
+                    ><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg></button>
                   {/if}
                 {/if}
                 {#if !m.pending && !m.streaming}
@@ -6637,8 +6647,18 @@
       <span>bias {fmtCircuitNum(nc.bias)}</span>
       <span>score {fmtCircuitNum(nc.score)}</span>
       <span>threshold {fmtCircuitNum(nc.threshold)}</span>
-      <span class="noise-trace__verdict" data-collapsed={nc.collapsed ? "1" : "0"}>
-        {nc.collapsed ? "COLLAPSE" : "KEEP OPEN"}
+      <span
+        class="noise-trace__verdict"
+        data-collapsed={nc.collapsed ? "1" : "0"}
+        role="img"
+        aria-label={nc.collapsed ? "Verdict: collapse" : "Verdict: keep open"}
+        title={nc.collapsed ? "Verdict: collapse" : "Verdict: keep open"}
+      >
+        {#if nc.collapsed}
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 14 5-5 5 5"/><line x1="6" y1="6" x2="18" y2="6"/></svg>
+        {:else}
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/><line x1="6" y1="18" x2="18" y2="18"/></svg>
+        {/if}
       </span>
     </div>
     <ul class="noise-trace__list">
@@ -7547,6 +7567,14 @@
     border-color: color-mix(in srgb, var(--burnt-amber, var(--brand)) 50%, var(--line));
     color: var(--burnt-amber, var(--brand));
   }
+  .noise-folded__action,
+  .noise-head-chip--icon {
+    width: 20px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
   .noise-folded__score:hover,
   .noise-folded__action:hover,
   .noise-head-chip:hover { color: var(--fg); }
@@ -7569,6 +7597,9 @@
   }
   .noise-trace__verdict {
     margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font-weight: 600;
     color: var(--good);
   }
