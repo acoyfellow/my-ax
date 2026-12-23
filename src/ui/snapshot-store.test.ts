@@ -57,3 +57,23 @@ test("no storage means no cache and no errors", () => {
   store.write("a", snapshot("a"));
   assert.equal(store.read("a"), null);
 });
+
+test("rewriting the active chat does not rewrite the snapshot index", () => {
+  const data = new Map<string, string>();
+  const writes: string[] = [];
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => { writes.push(key); data.set(key, value); },
+    removeItem: (key: string) => { data.delete(key); },
+  };
+  const store = new PiSnapshotStore(storage, 8);
+  store.write("a", snapshot("1"));
+  assert.deepEqual(writes, ["my-ax-pi-snapshot:a", "my-ax-pi-snapshot-index"]);
+  writes.length = 0;
+  store.write("a", { ...snapshot("2"), partial: { id: "p1", kind: "pi.assistant", model: [{ role: "assistant", content: "ab" }] } });
+  store.write("a", { ...snapshot("3"), partial: { id: "p1", kind: "pi.assistant", model: [{ role: "assistant", content: "abcdef" }] } });
+  assert.deepEqual(writes, ["my-ax-pi-snapshot:a", "my-ax-pi-snapshot:a"]);
+  writes.length = 0;
+  store.write("b", snapshot("b1"));
+  assert.deepEqual(writes, ["my-ax-pi-snapshot:b", "my-ax-pi-snapshot-index"]);
+});

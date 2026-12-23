@@ -9,6 +9,7 @@ import {
   normalizeAuraSettings,
   readAuraSettings,
   resolveAuraState,
+  flushAuraSettings,
   writeAuraSettings,
 } from "./aura-settings";
 
@@ -81,4 +82,33 @@ test("per-room settings stay isolated per sessionId", () => {
   assert.equal(readAuraSettings("room-b").pinnedMood, "sleep");
   assert.equal(readAuraSettings("room-b").bleed, 4);
   assert.equal(readAuraSettings("room-c").mode, "auto");
+});
+
+test("rapid writeAuraSettings calls coalesce into one localStorage write", () => {
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  const writes: string[] = [];
+  const map = new Map<string, string>();
+  (globalThis as { localStorage?: Partial<Storage> }).localStorage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { writes.push(k); map.set(k, v); },
+    removeItem: (k: string) => { map.delete(k); },
+  };
+  try {
+    _resetAuraSettingsCache();
+    for (let i = 0; i < 30; i++) {
+      writeAuraSettings({ bleed: 4 + (i % 8) }, "room-burst", { skipRemote: true });
+    }
+    assert.equal(writes.length, 0, "writes must be debounced");
+    flushAuraSettings();
+    assert.equal(writes.length, 1, "30 rapid writes flush as 1 localStorage.setItem");
+    // Revert back to persisted value then back to same value -> 0 extra writes
+    writeAuraSettings({ bleed: 10 }, "room-burst", { skipRemote: true });
+    writeAuraSettings({ bleed: 4 + (29 % 8) }, "room-burst", { skipRemote: true });
+    flushAuraSettings();
+    assert.equal(writes.length, 1, "reverting within debounce window skips write");
+  } finally {
+    _resetAuraSettingsCache();
+    if (prevStorage === undefined) delete (globalThis as { localStorage?: Storage }).localStorage;
+    else (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+  }
 });

@@ -32,6 +32,39 @@ const MAX_STORED_SESSIONS = 50;
 const MAX_SNIPPET_CHARS = 1_600;
 const MAX_MSG_CHARS = 360;
 const MAX_RECENT_TURNS = 6;
+const AURA_PERSIST_DEBOUNCE_MS = 400;
+
+let pendingPersist: string | null = null;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let persistLifecycleBound = false;
+
+function ensurePersistLifecycle(): void {
+  if (persistLifecycleBound || typeof window === "undefined") return;
+  persistLifecycleBound = true;
+  window.addEventListener("pagehide", flushAuraSettings);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flushAuraSettings();
+    });
+  }
+}
+
+export function flushAuraSettings(): void {
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (pendingPersist === null || typeof localStorage === "undefined") return;
+  const ser = pendingPersist;
+  pendingPersist = null;
+  if (ser === lastSerialized) return;
+  lastSerialized = ser;
+  try {
+    localStorage.setItem(AURA_STORAGE_KEY, ser);
+  } catch {
+    // ignore quota/private-mode errors
+  }
+}
 
 export const DEFAULT_AURA_SETTINGS: AuraSettings = {
   mode: "auto",
@@ -180,9 +213,17 @@ export function writeAuraSettings(patch: Partial<AuraSettings>, sessionId?: stri
   if (typeof localStorage !== "undefined") {
     try {
       const ser = JSON.stringify(next);
-      if (ser !== lastSerialized) {
-        lastSerialized = ser;
-        localStorage.setItem(AURA_STORAGE_KEY, ser);
+      if (ser === lastSerialized) {
+        pendingPersist = null;
+        if (persistTimer !== null) {
+          clearTimeout(persistTimer);
+          persistTimer = null;
+        }
+      } else if (ser !== pendingPersist) {
+        pendingPersist = ser;
+        ensurePersistLifecycle();
+        if (persistTimer !== null) clearTimeout(persistTimer);
+        persistTimer = setTimeout(flushAuraSettings, AURA_PERSIST_DEBOUNCE_MS);
       }
     } catch {
       // ignore quota/private-mode errors
@@ -208,6 +249,11 @@ export function subscribeAuraSettings(fn: (next: AuraSettings) => void): () => v
 
 /** Reset module cache (unit tests only). */
 export function _resetAuraSettingsCache(): void {
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  pendingPersist = null;
   cached = null;
   lastSerialized = "";
 }

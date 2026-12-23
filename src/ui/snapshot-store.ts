@@ -25,8 +25,9 @@ export class PiSnapshotStore {
   private readonly fingerprints = new Map<string, string>();
   private readonly pendingWrites = new Map<string, PiSnapshot>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastIndexRaw: string | null = null;
 
-  constructor(private readonly storage: KeyValueStore | null, private readonly capacity = 24) {}
+  constructor(private readonly storage: KeyValueStore | null, private readonly capacity = 24, private readonly flushDelayMs = 1_200) {}
 
   has(sessionId: string): boolean {
     if (!this.storage) return false;
@@ -103,7 +104,7 @@ export class PiSnapshotStore {
         this.flushNext();
       }
     };
-    this.flushTimer = setTimeout(run, 180);
+    this.flushTimer = setTimeout(run, this.flushDelayMs);
   }
 
   private flushNext(): void {
@@ -130,7 +131,8 @@ export class PiSnapshotStore {
 
   private persistOne(sessionId: string, snapshot: PiSnapshot): void {
     if (!this.storage) return;
-    const index = this.index().filter((id) => id !== sessionId);
+    const prevIndexRaw = this.indexRaw();
+    const index = this.parseIndex(prevIndexRaw).filter((id) => id !== sessionId);
     index.push(sessionId);
     while (index.length > this.capacity) this.remove(index.shift()!);
     try {
@@ -139,7 +141,15 @@ export class PiSnapshotStore {
       for (const id of index.splice(0, Math.max(1, index.length - 2))) if (id !== sessionId) this.remove(id);
       try { this.storage.setItem(KEY_PREFIX + sessionId, JSON.stringify(snapshot)); } catch { return; }
     }
-    try { this.storage.setItem(INDEX_KEY, JSON.stringify(index)); } catch {}
+    const nextIndexRaw = JSON.stringify(index);
+    if (nextIndexRaw !== prevIndexRaw) {
+      try {
+        this.storage.setItem(INDEX_KEY, nextIndexRaw);
+        this.lastIndexRaw = nextIndexRaw;
+      } catch {}
+    } else {
+      this.lastIndexRaw = prevIndexRaw;
+    }
   }
 
   private remove(sessionId: string): void {
@@ -149,9 +159,18 @@ export class PiSnapshotStore {
     try { this.storage?.removeItem(KEY_PREFIX + sessionId); } catch {}
   }
 
-  private index(): string[] {
+  private indexRaw(): string {
+    if (this.lastIndexRaw !== null) return this.lastIndexRaw;
     try {
-      const parsed = JSON.parse(this.storage?.getItem(INDEX_KEY) ?? "[]");
+      return this.storage?.getItem(INDEX_KEY) ?? "[]";
+    } catch {
+      return "[]";
+    }
+  }
+
+  private parseIndex(raw: string): string[] {
+    try {
+      const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
     } catch {
       return [];
