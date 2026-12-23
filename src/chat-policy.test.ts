@@ -172,6 +172,34 @@ describe("chat-policy D1 tree rules", () => {
     assert.equal(turnRelay.parentId, "branch");
     assert.ok(injected.some((entry) => entry.key === "child-done:leaf:42" && entry.message.includes("DONE: Finished checking")));
     assert.equal(summarizeChildTurn("hello\nDONE: All checks green."), "DONE: All checks green.");
+
+    // Redundant [Child idle] echo suppression: a child finishing with DONE: wakes parent ONCE (no second [Child idle] inject).
+    const idleSuppressedInjected: Array<{ parentId: string; message: string; key: string }> = [];
+    await db
+      .prepare(
+        `INSERT INTO chat_policies (session_id, owner_email, open_request_id, noticed_request_id, updated_at)
+         VALUES ('leaf', ?, 'req-dedup', NULL, datetime('now'))
+         ON CONFLICT(session_id) DO UPDATE SET open_request_id = 'req-dedup', noticed_request_id = NULL, updated_at = datetime('now')`,
+      )
+      .bind(EMAIL)
+      .run();
+    const dedupRelay = await relayChildTurnToParent(
+      { DB: db } as unknown as Env,
+      EMAIL,
+      "leaf",
+      43,
+      "DONE: Single delivery only.",
+      { inject: async (parentId, message, key) => { idleSuppressedInjected.push({ parentId, message, key }); } },
+    );
+    assert.equal(dedupRelay.delivered, true);
+    assert.equal(idleSuppressedInjected.length, 1);
+    assert.equal(idleSuppressedInjected[0].key, "child-done:leaf:43");
+    const afterDoneWake = await maybeWakeParentOnce(db, EMAIL, "leaf", async (parentId, message, key) => {
+      idleSuppressedInjected.push({ parentId, message, key });
+    });
+    assert.equal(afterDoneWake.woken, false);
+    assert.equal(afterDoneWake.reason, "already_noticed");
+    assert.equal(idleSuppressedInjected.length, 1);
   });
 
   it("injects mission contract and open child decisions into runtime policy briefing", async () => {

@@ -103,6 +103,7 @@
   import { shouldApplyRemoteTurnResponse } from "./remote-turn-guard";
   import { createSessionAsyncGuard, fetchJsonShared, fetchSessionsShared } from "./session-list-cache";
   import { isScheduledJobRunMessage } from "../jobs-prompt";
+  import { classifyThreadNoise, NOISE_CIRCUIT_SPEC, type NoiseCircuitDecision } from "./noise-circuit";
   import { decideComposerKey, isMobileComposer } from "./composer-keys";
   import {
     composerPlaceholder,
@@ -917,6 +918,42 @@
   let voiceClient: VoiceClient | null = null;
   let realtimeVoiceClient: RealtimeVoiceClient | null = null;
   let voiceTransport: TappedVoiceTransport | null = null;
+  // Deterministic handwired circuit (noise-circuit-v1) — full signal trace exposed, zero hidden filtering
+  let noiseFoldEnabled = $state(true);
+  let expandedNoiseIds = $state<Record<string, boolean>>({});
+  let signalTraceOpenId = $state<string | null>(null);
+  let threadPulseOpen = $state(false);
+  const noiseAnalysis = $derived.by(() =>
+    classifyThreadNoise(
+      timelineRows.map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content ?? "",
+        timestamp: m.timestamp,
+        streaming: m.streaming,
+        pending: m.pending,
+        hasArtifacts:
+          ((m.parts ?? []).some((pt) => pt.kind !== "text" && pt.kind !== "reasoning")) ||
+          ((m.attachments?.length ?? 0) > 0),
+      })),
+    ),
+  );
+  const fmtCircuitNum = (n: number) => (n >= 0 ? `+${n.toFixed(2)}` : n.toFixed(2));
+  function toggleNoiseExpand(id: string) {
+    expandedNoiseIds = { ...expandedNoiseIds, [id]: !expandedNoiseIds[id] };
+  }
+  function toggleSignalTrace(id: string) {
+    signalTraceOpenId = signalTraceOpenId === id ? null : id;
+  }
+  function jumpToNoiseMessage(id: string) {
+    expandedNoiseIds = { ...expandedNoiseIds, [id]: true };
+    threadPulseOpen = false;
+    void tick().then(() => {
+      const el = logEl?.querySelector(`[data-id="${id.replace(/"/g, "")}"]`) as HTMLElement | null;
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }
+
   let voiceOutputAnimationFrame: number | null = null;
   const voiceActivation = new VoiceActivationLifecycle<VoiceClient>();
   let voiceLifecycleGeneration = 0;
@@ -5613,6 +5650,64 @@
       {#if threadSyncing && !bootstrapPending && !sessionResumeVisible}
         <div class="thread-sync-bar" data-thread-syncing="1" role="status" aria-live="polite" aria-label="Syncing conversation"></div>
       {/if}
+      {#if !bootstrapPending && !sessionResumeVisible && (noiseAnalysis.pulse.totalMachineEvents > 0 || noiseAnalysis.pulse.alertCount > 0 || noiseAnalysis.pulse.latestRefs.length > 0)}
+        {@const pulse = noiseAnalysis.pulse}
+        <section class="thread-pulse" data-thread-pulse="1" aria-label="Ongoing thread summary">
+          <div class="thread-pulse__bar">
+            <button
+              type="button"
+              class="thread-pulse__toggle"
+              aria-expanded={threadPulseOpen}
+              onclick={() => (threadPulseOpen = !threadPulseOpen)}
+            >
+              <span
+                class="thread-pulse__dot"
+                data-tone={pulse.alertCount > 0 ? "bad" : pulse.latestQuestion ? "warn" : "good"}
+                aria-hidden="true"
+              ></span>
+              <span class="thread-pulse__title">Now</span>
+              <span class="thread-pulse__meta font-mono">
+                {pulse.circuitId} · {pulse.foldedCount} folded{#if pulse.vetoedCount > 0} · {pulse.vetoedCount} kept{/if}{#if pulse.alertCount > 0} · {pulse.alertCount} alert{/if}
+              </span>
+              {#if pulse.latestRefs.length > 0}
+                <span class="thread-pulse__refs">
+                  {#each pulse.latestRefs.slice(0, 2) as ref (ref)}
+                    <code class="thread-pulse__ref">{ref}</code>
+                  {/each}
+                </span>
+              {/if}
+            </button>
+            <button
+              type="button"
+              class="thread-pulse__btn"
+              onclick={() => (noiseFoldEnabled = !noiseFoldEnabled)}
+              title="Override circuit folding"
+            >{noiseFoldEnabled ? "Show all" : "Fold noise"}</button>
+          </div>
+          {#if threadPulseOpen}
+            <div class="thread-pulse__sheet" data-thread-pulse-sheet="1">
+              <div class="thread-pulse__spec font-mono">
+                bias {fmtCircuitNum(NOISE_CIRCUIT_SPEC.bias)} · threshold {fmtCircuitNum(NOISE_CIRCUIT_SPEC.threshold)} · {noiseFoldEnabled ? "folding active" : "override: showing all"}
+              </div>
+              {#if pulse.latestQuestion}
+                <div class="thread-pulse__row thread-pulse__row--question">
+                  <span class="thread-pulse__tag">waiting</span>
+                  <span class="thread-pulse__summary">{pulse.latestQuestion.text}</span>
+                  <button type="button" class="thread-pulse__btn" onclick={() => jumpToNoiseMessage(pulse.latestQuestion!.id)}>Jump</button>
+                </div>
+              {/if}
+              {#each pulse.items as item (item.id)}
+                <div class="thread-pulse__row" data-pulse-collapsed={item.collapsed ? "1" : "0"}>
+                  <span class="thread-pulse__tag">{item.label}</span>
+                  <span class="thread-pulse__score font-mono">{fmtCircuitNum(item.score)}</span>
+                  <span class="thread-pulse__summary">{item.vetoedReason ? `kept: ${item.vetoedReason} — ${item.summary}` : item.summary}</span>
+                  <button type="button" class="thread-pulse__btn" onclick={() => jumpToNoiseMessage(item.id)}>Jump</button>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </section>
+      {/if}
       <main
         bind:this={logEl}
         use:stepFlip
@@ -5689,8 +5784,39 @@
               {/if}
             </article>
           {:else}
+          {@const nc = noiseAnalysis.byId[m.id]}
+          {#if nc && nc.collapsed && noiseFoldEnabled && !expandedNoiseIds[m.id]}
+            <article
+              class="msg noise-folded-row"
+              data-id={m.id}
+              data-noise-circuit="collapsed"
+              data-noise-kind={nc.kind}
+              data-noise-score={nc.score}
+            >
+              <div class="noise-folded__bar">
+                <span class="noise-folded__label">{nc.label}</span>
+                <span class="noise-folded__summary">{nc.summary}</span>
+                <button
+                  type="button"
+                  class="noise-folded__score font-mono"
+                  aria-expanded={signalTraceOpenId === m.id}
+                  onclick={() => toggleSignalTrace(m.id)}
+                  title="Inspect circuit weights and fired synapses"
+                >{nc.circuitId} {fmtCircuitNum(nc.score)}</button>
+                <button
+                  type="button"
+                  class="noise-folded__action"
+                  onclick={() => toggleNoiseExpand(m.id)}
+                >Show</button>
+              </div>
+              {#if signalTraceOpenId === m.id}
+                {@render noiseSignalTrace(nc)}
+              {/if}
+            </article>
+          {:else}
           <article
             class={`msg msg-${m.role} min-w-0 overflow-x-hidden` + (m.role === "tool" ? " msg-tool-compact" : "")}
+            data-noise-circuit={nc?.hasExcitation ? (nc.vetoedBy.length > 0 ? "vetoed" : "expanded") : undefined}
             data-id={m.id}
             data-pending={m.pending ? "1" : "0"}
             data-streaming={m.streaming ? "1" : "0"}
@@ -5705,6 +5831,19 @@
                   <time class="msg-head__ts" datetime={d.toISOString()} title={d.toLocaleString()}>
                     {formatMsgTime(d)}
                   </time>
+                {/if}
+                {#if nc && nc.hasExcitation}
+                  <button
+                    type="button"
+                    class="noise-head-chip font-mono"
+                    data-vetoed={nc.vetoedBy.length > 0 ? "1" : "0"}
+                    aria-expanded={signalTraceOpenId === m.id}
+                    onclick={() => toggleSignalTrace(m.id)}
+                    title="Inspect circuit decision signal"
+                  >{nc.vetoedBy.length > 0 ? `kept · ${nc.vetoedBy[0].id.replace(/^f_/, "")} veto` : `${nc.circuitId} ${fmtCircuitNum(nc.score)}`}</button>
+                  {#if nc.collapsed && expandedNoiseIds[m.id]}
+                    <button type="button" class="noise-head-chip" onclick={() => toggleNoiseExpand(m.id)}>Fold</button>
+                  {/if}
                 {/if}
                 {#if !m.pending && !m.streaming}
                   <button type="button" onclick={() => copyMessage(m)} class="ml-auto inline-flex h-6 w-6 items-center justify-center rounded text-fg-mut/60 hover:bg-surface-2 hover:text-fg" aria-label={copiedMessageId === m.id ? "Copied" : "Copy message as Markdown"} title={copiedMessageId === m.id ? "Copied" : "Copy as Markdown"}>
@@ -5733,6 +5872,9 @@
                   {/if}
                 {/if}
               </header>
+              {#if nc && signalTraceOpenId === m.id}
+                {@render noiseSignalTrace(nc)}
+              {/if}
               {#if m.role === "assistant" && m.reasoning && !m.parts.some((part) => part.kind === "thinking") && !(layerBeatsByMsg[m.id]?.length || (m.streaming && liveLayerBeats.length > 0))}
                 <details class="step-row" data-step="thinking" data-state="ok" use:stickyDetails={{ key: thinkingKey(m.id, "reasoning"), open: thinkingIsOpen(m.id, "reasoning"), hasManualState: thinkingKey(m.id, "reasoning") in thinkingOpen, onToggle: (next) => setThinkingOpen(m.id, "reasoning", next), onOpen: () => void loadFullMessageEntries(m.id) }}>
                   {@render stepRow("thinking", "ok", "Thinking", thinkingSummary(m.reasoning), "", traceVerdictFor(m.reasoning), m.id)}
@@ -5953,6 +6095,7 @@
               <div class="text-[11px] font-mono text-fg-mut mt-1" data-layer-metrics>{formatTurnLayerMetrics(turnMetricsByMsg[m.id])}</div>
             {/if}
           </article>
+          {/if}
           {/if}
         {/each}
 
@@ -6485,6 +6628,29 @@
   {:else}
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
   {/if}
+{/snippet}
+
+{#snippet noiseSignalTrace(nc: NoiseCircuitDecision)}
+  <div class="noise-trace font-mono" data-noise-trace="1">
+    <div class="noise-trace__head">
+      <span>{nc.circuitId}</span>
+      <span>bias {fmtCircuitNum(nc.bias)}</span>
+      <span>score {fmtCircuitNum(nc.score)}</span>
+      <span>threshold {fmtCircuitNum(nc.threshold)}</span>
+      <span class="noise-trace__verdict" data-collapsed={nc.collapsed ? "1" : "0"}>
+        {nc.collapsed ? "COLLAPSE" : "KEEP OPEN"}
+      </span>
+    </div>
+    <ul class="noise-trace__list">
+      {#each nc.fired as syn (syn.id)}
+        <li data-polarity={syn.polarity}>
+          <span class="noise-trace__syn">{syn.id}</span>
+          <span class="noise-trace__math">{syn.value} × {fmtCircuitNum(syn.weight)} = {fmtCircuitNum(syn.contrib)}</span>
+          <span class="noise-trace__why">{syn.why}</span>
+        </li>
+      {/each}
+    </ul>
+  </div>
 {/snippet}
 
 {#snippet stepRow(step: "thinking" | "tool", state: ToolRowState, label: string, summary: string, elapsed: string, safety?: TraceSafetyVerdict | null, turnId?: string)}
@@ -7205,4 +7371,226 @@
       animation: none;
     }
   }
+
+  /* Thread Pulse bar + noise-circuit-v1 folded event strips (Chrono/TVA calm stone tokens) */
+  .thread-pulse {
+    flex: none;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-alt);
+    font-size: 12px;
+  }
+  .thread-pulse__bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    padding: 4px 12px;
+    max-width: 52rem;
+    margin: 0 auto;
+    width: 100%;
+  }
+  .thread-pulse__toggle {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    background: transparent;
+    border: 0;
+    padding: 2px 0;
+    text-align: left;
+    color: var(--fg);
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .thread-pulse__dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--good);
+  }
+  .thread-pulse__dot[data-tone="warn"] { background: var(--burnt-amber, var(--brand)); }
+  .thread-pulse__dot[data-tone="bad"] { background: var(--bad); }
+  .thread-pulse__title { font-weight: 600; flex: none; }
+  .thread-pulse__meta {
+    color: var(--fg-mut);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .thread-pulse__refs {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    flex: none;
+  }
+  @media (min-width: 640px) {
+    .thread-pulse__refs { display: inline-flex; }
+  }
+  .thread-pulse__ref {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg-mut);
+  }
+  .thread-pulse__btn {
+    flex: none;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg-mut);
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .thread-pulse__btn:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); }
+  .thread-pulse__sheet {
+    max-width: 52rem;
+    margin: 0 auto;
+    padding: 6px 12px 10px;
+    border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+    display: grid;
+    gap: 5px;
+    max-height: 15rem;
+    overflow-y: auto;
+  }
+  .thread-pulse__spec {
+    font-size: 10.5px;
+    color: var(--fg-mut);
+  }
+  .thread-pulse__row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 4px 8px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+    background: var(--bg);
+  }
+  .thread-pulse__row--question {
+    border-color: color-mix(in srgb, var(--burnt-amber, var(--brand)) 45%, var(--line));
+  }
+  .thread-pulse__tag {
+    flex: none;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--fg-mut);
+    white-space: nowrap;
+  }
+  .thread-pulse__score {
+    flex: none;
+    font-size: 10.5px;
+    color: var(--fg-mut);
+  }
+  .thread-pulse__summary {
+    flex: 1;
+    min-width: 0;
+    font-size: 11.5px;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .noise-folded-row {
+    margin: 2px auto !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+  }
+  .noise-folded__bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 5px 10px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+    background: color-mix(in srgb, var(--bg-alt) 65%, transparent);
+    font-size: 12px;
+  }
+  .noise-folded__label {
+    flex: none;
+    font-weight: 600;
+    color: var(--fg-mut);
+    white-space: nowrap;
+  }
+  .noise-folded__summary {
+    flex: 1;
+    min-width: 0;
+    color: var(--fg-mut);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .noise-folded__score,
+  .noise-folded__action,
+  .noise-head-chip {
+    flex: none;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg-mut);
+    font-size: 10.5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .noise-head-chip[data-vetoed="1"] {
+    border-color: color-mix(in srgb, var(--burnt-amber, var(--brand)) 50%, var(--line));
+    color: var(--burnt-amber, var(--brand));
+  }
+  .noise-folded__score:hover,
+  .noise-folded__action:hover,
+  .noise-head-chip:hover { color: var(--fg); }
+  .noise-trace {
+    margin-top: 5px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--bg-alt);
+    font-size: 11px;
+    display: grid;
+    gap: 5px;
+  }
+  .noise-trace__head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    color: var(--fg-mut);
+  }
+  .noise-trace__verdict {
+    margin-left: auto;
+    font-weight: 600;
+    color: var(--good);
+  }
+  .noise-trace__verdict[data-collapsed="1"] {
+    color: var(--fg-mut);
+  }
+  .noise-trace__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 3px;
+  }
+  .noise-trace__list li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: baseline;
+  }
+  .noise-trace__list li[data-polarity="veto"] .noise-trace__syn { color: var(--bad); }
+  .noise-trace__list li[data-polarity="excite"] .noise-trace__syn { color: var(--burnt-amber, var(--brand)); }
+  .noise-trace__syn { font-weight: 600; }
+  .noise-trace__math { color: var(--fg); }
+  .noise-trace__why { color: var(--fg-mut); }
 </style>

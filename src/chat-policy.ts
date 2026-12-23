@@ -625,7 +625,14 @@ export async function relayChildTurnToParent(
     : summarizeChildTurn(text);
   await sendToParent(parent.id, parentMessage(childId, child.name, summary), `child-done:${childId}:${entryId}`);
 
-  const wake = await maybeWakeParentOnce(env.DB, email, childId, sendToParent).catch(() => ({ woken: false }));
+  // DONE: already delivered a concrete turn summary to the parent — claim noticed_request_id
+  // when this child is otherwise quiescent so maybeWakeParentOnce does not fire a redundant [Child idle] echo turn.
+  const wake = await maybeWakeParentOnce(
+    env.DB,
+    email,
+    childId,
+    async () => undefined,
+  ).catch(() => ({ woken: false }));
   return { delivered: true, parentId: parent.id, woken: wake.woken };
 }
 
