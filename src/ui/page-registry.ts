@@ -515,7 +515,7 @@ export const PAGE_VERBS: PageVerb[] = [
   },
   {
     name: "setAura",
-    description: "Change the Cosmic Lock Layer border aura ({mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, cornerK?: 1|2, clefEnabled?, wrapHitl?, intensity?, bleed?}). Programs receive state.signals ({ mood, clefMood, safetyLevel, safetyAlerts, contextPct, activeTools, running, streaming, pendingHitl, voiceActive, voiceLevel, wsStatus, messageCount, errorCount }).",
+    description: "Change the Cosmic Lock Layer border aura ({mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, cornerK?: 1|2, worldSlug?: string|null, clefEnabled?, wrapHitl?, intensity?, bleed?}). Programs receive state.signals ({ mood, clefMood, safetyLevel, safetyAlerts, contextPct, activeTools, running, streaming, pendingHitl, voiceActive, voiceLevel, wsStatus, messageCount, errorCount }).",
     resolution: "receipt",
     run: async (args) => {
       const patch: Record<string, unknown> = {};
@@ -531,6 +531,13 @@ export const PAGE_VERBS: PageVerb[] = [
       if (typeof args.intensity === "number" && Number.isFinite(args.intensity)) patch.intensity = args.intensity;
       if (typeof args.bleed === "number" && Number.isFinite(args.bleed)) patch.bleed = args.bleed;
       if (typeof args.cornerK === "number" && Number.isFinite(args.cornerK)) patch.cornerK = args.cornerK;
+      if (args.worldSlug === null || args.worldSlug === "") {
+        patch.worldSlug = null;
+      } else if (typeof args.worldSlug === "string") {
+        const ws = args.worldSlug.trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(ws)) return { result: { ok: false, error: "invalid worldSlug" } };
+        patch.worldSlug = ws;
+      }
       if (typeof args.preset === "string") {
         const key = args.preset.trim().toLowerCase();
         if (key === "clear" || key === "none") {
@@ -568,6 +575,7 @@ export const PAGE_VERBS: PageVerb[] = [
           bleed: next.bleed,
           cornerK: next.cornerK ?? 1,
           programLabel: next.programLabel ?? null,
+          worldSlug: next.worldSlug ?? null,
           hasProgram: Boolean(next.program),
         },
       };

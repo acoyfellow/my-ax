@@ -33,6 +33,7 @@ export interface RoomAuraSettings {
   program?: string | null;
   programLabel?: string | null;
   cornerK?: number;
+  worldSlug?: string | null;
 }
 
 export const DEFAULT_ROOM_AURA_SETTINGS: RoomAuraSettings = {
@@ -45,11 +46,20 @@ export const DEFAULT_ROOM_AURA_SETTINGS: RoomAuraSettings = {
   program: null,
   programLabel: null,
   cornerK: 1,
+  worldSlug: null,
 };
 
 function clamp(n: unknown, min: number, max: number, fallback: number): number {
   if (typeof n !== "number" || !Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
+}
+
+const WORLD_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
+export function normalizeWorldSlug(v: unknown): string | null {
+  if (v === null) return null;
+  if (typeof v !== "string") return null;
+  const s = v.trim().toLowerCase();
+  return WORLD_SLUG_RE.test(s) ? s : null;
 }
 
 function isMood(v: unknown): v is RoomAuraMood {
@@ -76,5 +86,6 @@ export function sanitizeRoomAuraSettings(
     program: r.program === null ? null : (typeof r.program === "string" ? (r.program.trim().length > 0 ? r.program.slice(0, 16_000) : null) : fallback.program ?? null),
     programLabel: r.programLabel === null ? null : (typeof r.programLabel === "string" ? (r.programLabel.trim().slice(0, 48) || null) : fallback.programLabel ?? null),
     cornerK: clamp(r.cornerK, 1, 3, fallback.cornerK ?? 1),
+    worldSlug: r.worldSlug === undefined ? (fallback.worldSlug ?? null) : normalizeWorldSlug(r.worldSlug),
   };
 }

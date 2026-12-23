@@ -51,3 +51,12 @@ test("sanitizeRoomAuraSettings persists generative program, label, and cornerK a
   assert.equal(cleared.program, null);
   assert.equal(cleared.programLabel, null);
 });
+
+test("sanitizeRoomAuraSettings validates worldSlug and allows clearing", () => {
+  const ok = sanitizeRoomAuraSettings({ worldSlug: "cosmic-evo" });
+  assert.equal(ok.worldSlug, "cosmic-evo");
+  const bad = sanitizeRoomAuraSettings({ worldSlug: "../evil/path" });
+  assert.equal(bad.worldSlug, null);
+  const cleared = sanitizeRoomAuraSettings({ worldSlug: null }, ok);
+  assert.equal(cleared.worldSlug, null);
+});

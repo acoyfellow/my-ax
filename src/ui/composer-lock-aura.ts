@@ -235,6 +235,55 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   };
   let kernelFrameStep = 0;
   let kernelScratch: Record<string, unknown> = {};
+  // Generic read-only same-origin Personal App world snapshot (/p/<slug>/live/api/state)
+  let activeWorldSlug: string | null = null;
+  let cachedWorld: Record<string, unknown> | null = null;
+  let worldTimer: ReturnType<typeof setInterval> | null = null;
+  let worldAbort: AbortController | null = null;
+
+  const stopWorldPoll = () => {
+    if (worldTimer !== null) {
+      clearInterval(worldTimer);
+      worldTimer = null;
+    }
+    worldAbort?.abort();
+    worldAbort = null;
+    activeWorldSlug = null;
+  };
+
+  const fetchWorldNow = (slug: string) => {
+    if (typeof fetch !== "function") return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    worldAbort?.abort();
+    const ac = new AbortController();
+    worldAbort = ac;
+    fetch(`/p/${encodeURIComponent(slug)}/live/api/state`, {
+      credentials: "include",
+      signal: ac.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (activeWorldSlug !== slug || !data || typeof data !== "object") return;
+        cachedWorld = data as Record<string, unknown>;
+      })
+      .catch(() => {
+        // silent fallback: keep last cachedWorld
+      });
+  };
+
+  const syncWorldPoll = (slug: string | null) => {
+    if (slug === activeWorldSlug) return;
+    stopWorldPoll();
+    if (!slug) {
+      cachedWorld = null;
+      return;
+    }
+    activeWorldSlug = slug;
+    fetchWorldNow(slug);
+    worldTimer = setInterval(() => {
+      if (activeWorldSlug === slug) fetchWorldNow(slug);
+    }, 10_000);
+  };
 
   const resetKernelForProgram = () => {
     kernelScratch = {};
@@ -503,6 +552,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
           step: kernelFrameStep++,
           scratch: kernelScratch,
         },
+        world: cachedWorld,
       });
       if (latest.surface === "composer") {
         // Tuck live FPS readout directly beside the top-center disco mirror ball
@@ -657,6 +707,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     const progSrc = !hiddenForHitl && cfg.mode !== "off" && latest.surface !== "hitl" ? (cfg.program ?? null) : null;
     if (progSrc) {
       stopWeird();
+      syncWorldPoll(cfg.worldSlug ?? null);
       if (progSrc !== activeProgramSrc) {
         loadProgram(progSrc, latest.sessionId);
       }
@@ -675,6 +726,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     } else {
       activeProgramSrc = null;
       activeProgramFn = null;
+      stopWorldPoll();
       stopProgram();
       restoreCanvasHome();
       resetKernelForProgram();
@@ -789,6 +841,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       ensureMounted(next);
     },
     destroy() {
+      stopWorldPoll();
       stopProgram();
       restoreCanvasHome();
       geoObserver?.disconnect();

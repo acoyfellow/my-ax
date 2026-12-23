@@ -1,4 +1,4 @@
-import { sanitizeRoomAuraSettings, type RoomAuraSettings } from "../aura-room-settings";
+import { normalizeWorldSlug, sanitizeRoomAuraSettings, type RoomAuraSettings } from "../aura-room-settings";
 import { LOCK_AURA_MOODS, type LockAuraMood } from "./vendor/lock-aura.js";
 
 export type AuraMode = "auto" | "pin" | "weird" | "off";
@@ -22,6 +22,7 @@ export interface AuraSettings {
   program?: string | null;
   programLabel?: string | null;
   cornerK?: number;
+  worldSlug?: string | null;
   lastRead: AuraLastRead | null;
   lastReadBySession: Record<string, AuraLastRead>;
   bySession?: Record<string, RoomAuraSettings>;
@@ -76,6 +77,7 @@ export const DEFAULT_AURA_SETTINGS: AuraSettings = {
   program: null,
   programLabel: null,
   cornerK: 1,
+  worldSlug: null,
   lastRead: null,
   lastReadBySession: {},
 };
@@ -132,6 +134,7 @@ export function normalizeAuraSettings(raw: unknown): AuraSettings {
     program: r.program === null ? null : (typeof r.program === "string" && r.program.trim() ? r.program.slice(0, 16_000) : null),
     programLabel: r.programLabel === null ? null : (typeof r.programLabel === "string" && r.programLabel.trim() ? r.programLabel.trim().slice(0, 48) : null),
     cornerK: clamp(r.cornerK, 1, 3, 1),
+    worldSlug: r.worldSlug === undefined ? null : normalizeWorldSlug(r.worldSlug),
     lastRead: normalizeLastRead(r.lastRead),
     lastReadBySession: pruneSessionReads(lastReadBySession),
     bySession: (() => {
@@ -198,6 +201,7 @@ export function writeAuraSettings(patch: Partial<AuraSettings>, sessionId?: stri
     if (patch.program !== undefined) roomPatch.program = patch.program;
     if (patch.programLabel !== undefined) roomPatch.programLabel = patch.programLabel;
     if (patch.cornerK !== undefined) roomPatch.cornerK = patch.cornerK;
+    if (patch.worldSlug !== undefined) roomPatch.worldSlug = patch.worldSlug;
     if (Object.keys(roomPatch).length > 0) {
       roomAura = sanitizeRoomAuraSettings({ ...prevRoom, ...roomPatch }, prevRoom);
       nextBySession[sessionId] = roomAura;
