@@ -2857,6 +2857,37 @@
     });
   }
   const mergedQueuedText = $derived(queuedMessages.map((item) => item.text).join("\n\n"));
+  let queuedScrollEl = $state<HTMLDivElement | null>(null);
+  let queuedThumb = $state<{ show: boolean; topPct: number; heightPct: number }>({
+    show: false,
+    topPct: 0,
+    heightPct: 100,
+  });
+  function updateQueuedThumb() {
+    const el = queuedScrollEl;
+    if (!el) {
+      queuedThumb = { show: false, topPct: 0, heightPct: 100 };
+      return;
+    }
+    const { scrollTop, scrollHeight, clientHeight } = el;
+    if (scrollHeight <= clientHeight + 1) {
+      queuedThumb = { show: false, topPct: 0, heightPct: 100 };
+      return;
+    }
+    const heightPct = Math.max(18, (clientHeight / scrollHeight) * 100);
+    const maxScroll = scrollHeight - clientHeight;
+    const topPct = maxScroll > 0 ? (scrollTop / maxScroll) * (100 - heightPct) : 0;
+    queuedThumb = { show: true, topPct, heightPct };
+  }
+  $effect(() => {
+    void mergedQueuedText;
+    const el = queuedScrollEl;
+    void tick().then(updateQueuedThumb);
+    if (!el || typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(() => updateQueuedThumb());
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   function removeQueued(id: string) {
     localQueue.remove(id);
     syncQueuedMessages();
@@ -6034,16 +6065,30 @@
         {#if queuedMessages.length > 0}
           <div class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2" aria-label="Queued message">
             <div class="queued-messages-list" data-queued-list="1">
-              <div class="queued-message-row flex items-start gap-2.5 rounded-2xl ring ring-line bg-bg-alt px-3.5 py-2.5 text-sm">
+              <div class="queued-message-row rounded-2xl ring ring-line bg-bg-alt text-sm">
+                <div
+                  bind:this={queuedScrollEl}
+                  class="queued-message-scroll"
+                  onscroll={updateQueuedThumb}
+                >
+                  <button
+                    type="button"
+                    class="queued-message-row__text w-full text-left whitespace-pre-wrap break-words text-fg leading-relaxed"
+                    title="Click or press ↑ to edit"
+                    onclick={recallQueueForEditing}
+                  >{mergedQueuedText}</button>
+                </div>
+                {#if queuedThumb.show}
+                  <div class="queued-scrollbar" aria-hidden="true">
+                    <div
+                      class="queued-scrollbar__thumb"
+                      style={`top:${queuedThumb.topPct}%;height:${queuedThumb.heightPct}%;`}
+                    ></div>
+                  </div>
+                {/if}
                 <button
                   type="button"
-                  class="queued-message-row__text flex-1 min-w-0 text-left whitespace-pre-wrap break-words text-fg leading-relaxed"
-                  title="Click or press ↑ to edit"
-                  onclick={recallQueueForEditing}
-                >{mergedQueuedText}</button>
-                <button
-                  type="button"
-                  class="flex-none text-fg-mut hover:text-fg min-w-6 min-h-6 inline-flex items-center justify-center rounded-full"
+                  class="queued-message-row__close text-fg-mut hover:text-fg inline-flex items-center justify-center rounded-full"
                   aria-label="Clear queued message"
                   onclick={clearQueued}
                 >×</button>
@@ -6737,17 +6782,62 @@
     50% { opacity: 0.4; transform: scale(0.82); }
   }
   .queued-messages-list {
-    max-height: 11rem;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior: contain;
     padding: 1px;
   }
+  .queued-message-row {
+    position: relative;
+    overflow: hidden;
+  }
+  .queued-message-scroll {
+    max-height: 11rem;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding: 10px 44px 10px 14px;
+    scrollbar-width: none;
+  }
+  .queued-message-scroll::-webkit-scrollbar {
+    display: none;
+  }
   .queued-message-row__text {
+    display: block;
     background: transparent;
     border: 0;
     padding: 0;
     cursor: pointer;
+  }
+  .queued-message-row__close {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    z-index: 2;
+    width: 24px;
+    height: 24px;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+  .queued-message-row__close:hover {
+    background: color-mix(in srgb, var(--fg) 7%, transparent);
+  }
+  .queued-scrollbar {
+    position: absolute;
+    top: 38px;
+    bottom: 12px;
+    right: 20.5px;
+    width: 3px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--line) 55%, transparent);
+    pointer-events: none;
+    z-index: 1;
+  }
+  .queued-scrollbar__thumb {
+    position: absolute;
+    left: 0;
+    right: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--fg-mut) 52%, transparent);
   }
   .grok-composer__right {
     position: relative;
