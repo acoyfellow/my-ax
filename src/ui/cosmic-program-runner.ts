@@ -21,6 +21,7 @@ export interface CosmicGeometry {
   r: number;
   cornerK: number;
   dpr: number;
+  viewport?: { width: number; height: number };
   sample(u: number): CosmicPerimPoint;
 }
 
@@ -63,7 +64,7 @@ export type CosmicDrawFn = (
   g: CosmicGeometry,
   t: number,
   dt: number,
-  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals },
+  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals; anchors?: Record<string, { x: number; y: number; w: number; h: number; r: number }> },
 ) => void;
 
 const BLOCKED_PROGRAM_TOKENS: readonly RegExp[] = [

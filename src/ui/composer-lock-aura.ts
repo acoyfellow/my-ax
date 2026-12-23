@@ -210,6 +210,80 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let lastFpsAttrAt = 0;
   let cachedSamplerKey = "";
   let cachedSamplerFn: ((u: number) => CosmicPerimPoint) | null = null;
+  const homeParent = canvas.parentNode;
+  const homeNext = canvas.nextSibling;
+  let onViewportStage = false;
+  let cachedAnchors: Record<string, { x: number; y: number; w: number; h: number; r: number }> = {};
+  let lastAnchorsAt = 0;
+
+  const attachToViewportStage = () => {
+    if (onViewportStage || typeof document === "undefined" || !document.body) return;
+    document.body.appendChild(canvas);
+    canvas.style.position = "fixed";
+    canvas.style.inset = "0";
+    canvas.style.top = "0";
+    canvas.style.left = "0";
+    canvas.style.right = "0";
+    canvas.style.bottom = "0";
+    canvas.style.margin = "0";
+    canvas.style.pointerEvents = "none";
+    canvas.style.zIndex = "35";
+    canvas.style.opacity = "1";
+    canvas.dataset.cosmicStage = "viewport";
+    lastStyledKey = "";
+    onViewportStage = true;
+  };
+
+  const restoreCanvasHome = () => {
+    if (!onViewportStage) return;
+    onViewportStage = false;
+    delete canvas.dataset.cosmicStage;
+    canvas.style.position = "";
+    canvas.style.inset = "";
+    canvas.style.right = "";
+    canvas.style.bottom = "";
+    canvas.style.margin = "";
+    canvas.style.zIndex = "";
+    canvas.style.width = "";
+    canvas.style.height = "";
+    canvas.style.top = "";
+    canvas.style.left = "";
+    lastStyledKey = "";
+    if (homeParent && homeParent.isConnected) {
+      if (homeNext && homeNext.parentNode === homeParent) homeParent.insertBefore(canvas, homeNext);
+      else homeParent.appendChild(canvas);
+    } else if (canvas.parentNode) {
+      canvas.parentNode.removeChild(canvas);
+    }
+  };
+
+  const collectCosmicAnchors = (target: HTMLElement, composerRect: { x: number; y: number; w: number; h: number; r: number }, now: number) => {
+    if (now - lastAnchorsAt < 250 && cachedAnchors.composer) {
+      cachedAnchors.composer = composerRect;
+      return cachedAnchors;
+    }
+    lastAnchorsAt = now;
+    const next: Record<string, { x: number; y: number; w: number; h: number; r: number }> = { composer: composerRect };
+    if (typeof document !== "undefined") {
+      const pick = (key: string, selector: string, fallbackR = 12) => {
+        const el = document.querySelector(selector) as HTMLElement | null;
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return;
+        next[key] = { x: r.left, y: r.top, w: r.width, h: r.height, r: fallbackR };
+      };
+      pick("header", "header", 0);
+      pick("pulseBar", "[data-thread-pulse]", 0);
+      pick("decision", ".decision-aura-card", 10);
+      const msgs = document.querySelectorAll("main article.msg");
+      if (msgs.length > 0) {
+        const r = (msgs[msgs.length - 1] as HTMLElement).getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) next.lastMessage = { x: r.left, y: r.top, w: r.width, h: r.height, r: 12 };
+      }
+    }
+    cachedAnchors = next;
+    return next;
+  };
 
   const fallbackToDefaultAura = (ctxToReset?: CanvasRenderingContext2D | null) => {
     if (ctxToReset) {
@@ -221,6 +295,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     }
     activeProgramFn = null;
     stopProgram();
+    restoreCanvasHome();
     const target = latest.target;
     if (!target || handle) return;
     const cfg = readAuraSettings(latest.sessionId);
@@ -267,11 +342,15 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     lastDrawnAt = now;
 
     const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
-    // Asymmetric safe padding: roomy vertically (no dino/mirror-ball clipping), clamped horizontally on mobile
+    const vh = typeof window !== "undefined" ? window.innerHeight : 768;
+    const useViewportStage = latest.surface === "composer" && typeof document !== "undefined" && !!document.body;
     const padX = vw < 480 ? Math.max(10, Math.min(16, cfg.bleed)) : Math.max(24, cfg.bleed);
     const padY = Math.max(30, cfg.bleed + 8);
-    const w = geo.width + padX * 2;
-    const h = geo.height + padY * 2;
+    if (useViewportStage) attachToViewportStage();
+    else restoreCanvasHome();
+
+    const w = useViewportStage ? vw : geo.width + padX * 2;
+    const h = useViewportStage ? vh : geo.height + padY * 2;
     const dprCap = vw < 480 ? 1.5 : 2;
     const dpr = Math.min(dprCap, typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
     const pw = Math.round(w * dpr);
@@ -281,22 +360,35 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       canvas.width = pw;
       canvas.height = ph;
     }
-    const styleKey = `${w}x${h}@${padX},${padY},${geo.bt},${geo.bl}`;
+    const styleKey = useViewportStage ? `vp:${w}x${h}` : `${w}x${h}@${padX},${padY},${geo.bt},${geo.bl}`;
     if (styleKey !== lastStyledKey) {
       lastStyledKey = styleKey;
       canvas.style.width = w + "px";
       canvas.style.height = h + "px";
-      canvas.style.top = `-${padY + geo.bt}px`;
-      canvas.style.left = `-${padX + geo.bl}px`;
+      canvas.style.top = useViewportStage ? "0px" : `-${padY + geo.bt}px`;
+      canvas.style.left = useViewportStage ? "0px" : `-${padX + geo.bl}px`;
       canvas.style.opacity = "1";
     }
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (!resized) ctx.clearRect(0, 0, w, h);
-    const rx = padX + geo.bl * 0.5;
-    const ry = padY + geo.bt * 0.5;
-    const rw = Math.max(1, geo.width - (geo.bl + geo.br) * 0.5);
-    const rh = Math.max(1, geo.height - (geo.bt + geo.bb) * 0.5);
+
+    let rx: number;
+    let ry: number;
+    let rw: number;
+    let rh: number;
+    if (useViewportStage) {
+      const rect = target.getBoundingClientRect();
+      rx = rect.left + geo.bl * 0.5;
+      ry = rect.top + geo.bt * 0.5;
+      rw = Math.max(1, rect.width - (geo.bl + geo.br) * 0.5);
+      rh = Math.max(1, rect.height - (geo.bt + geo.bb) * 0.5);
+    } else {
+      rx = padX + geo.bl * 0.5;
+      ry = padY + geo.bt * 0.5;
+      rw = Math.max(1, geo.width - (geo.bl + geo.br) * 0.5);
+      rh = Math.max(1, geo.height - (geo.bt + geo.bb) * 0.5);
+    }
     const r = Math.max(0, geo.rOuter - geo.bt * 0.5);
     const cornerK = cfg.cornerK ?? 1;
     const samplerKey = `${rx},${ry},${rw},${rh},${r},${cornerK}`;
@@ -306,8 +398,10 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     }
     const g = {
       rx, ry, rw, rh, r, cornerK, dpr,
+      viewport: { width: vw, height: vh },
       sample: cachedSamplerFn,
     };
+    const anchors = useViewportStage ? collectCosmicAnchors(target, { x: rx, y: ry, w: rw, h: rh, r }, now) : undefined;
     const startMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     try {
       const roomRead = latest.sessionId ? (cfg.lastReadBySession[latest.sessionId] ?? null) : cfg.lastRead;
@@ -328,6 +422,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         targetFps,
         frameMs: Number(lastFrameMs.toFixed(1)),
         signals: mergedSignals,
+        anchors,
       });
       if (latest.surface === "composer") {
         // Tuck live FPS readout directly beside the top-center disco mirror ball
@@ -452,7 +547,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     lastWeirdMood = frame.mood;
     const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
     const bleed = effectiveAuraBleed(frame.bleed, vw);
-    applyBleedInsets(canvas, bleed, latest.target);
+    if (!onViewportStage) applyBleedInsets(canvas, bleed, latest.target);
     canvas.style.opacity = "1";
     handle.setState({
       mood: frame.mood,
@@ -501,6 +596,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       activeProgramSrc = null;
       activeProgramFn = null;
       stopProgram();
+      restoreCanvasHome();
       if (!handle && latest.target) {
         currentTarget = latest.target;
         handle = mountLockAura(
@@ -613,6 +709,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     },
     destroy() {
       stopProgram();
+      restoreCanvasHome();
       geoObserver?.disconnect();
       if (observedTarget) observedTarget.removeEventListener("transitionend", onTargetTransitionEnd);
       stopWeird();
