@@ -1,3 +1,4 @@
+import { COSMIC_PROGRAM_PRESETS, COSMIC_PROGRAM_PRESET_NAMES, validateCosmicProgram } from "./cosmic-program-runner";
 import { readAuraSettings, saveAuraSettingsToServer, writeAuraSettings, type AuraMode } from "./aura-settings";
 import { LOCK_AURA_MOODS, type LockAuraMood } from "./vendor/lock-aura.js";
 // page-registry.ts — the client half of the `page.*` codemode connector.
@@ -514,7 +515,7 @@ export const PAGE_VERBS: PageVerb[] = [
   },
   {
     name: "setAura",
-    description: "Change the Cosmic Lock Layer border aura ({mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, clefEnabled?, wrapHitl?, intensity?, bleed?}).",
+    description: "Change the Cosmic Lock Layer border aura ({mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, cornerK?: 1|2, clefEnabled?, wrapHitl?, intensity?, bleed?}).",
     resolution: "receipt",
     run: async (args) => {
       const patch: Record<string, unknown> = {};
@@ -529,6 +530,27 @@ export const PAGE_VERBS: PageVerb[] = [
       if (typeof args.wrapHitl === "boolean") patch.wrapHitl = args.wrapHitl;
       if (typeof args.intensity === "number" && Number.isFinite(args.intensity)) patch.intensity = args.intensity;
       if (typeof args.bleed === "number" && Number.isFinite(args.bleed)) patch.bleed = args.bleed;
+      if (typeof args.cornerK === "number" && Number.isFinite(args.cornerK)) patch.cornerK = args.cornerK;
+      if (typeof args.preset === "string") {
+        const key = args.preset.trim().toLowerCase();
+        if (key === "clear" || key === "none") {
+          patch.program = null;
+          patch.programLabel = null;
+        } else if (COSMIC_PROGRAM_PRESETS[key]) {
+          patch.program = COSMIC_PROGRAM_PRESETS[key];
+          patch.programLabel = key;
+          if (!patch.mode) patch.mode = "auto";
+        }
+      }
+      if (args.program === null || args.program === "") {
+        patch.program = null;
+        patch.programLabel = null;
+      } else if (typeof args.program === "string") {
+        const check = validateCosmicProgram(args.program);
+        if (!check.ok) return { result: { ok: false, error: check.error } };
+        patch.program = args.program;
+        patch.programLabel = typeof args.programLabel === "string" && args.programLabel.trim() ? args.programLabel.trim().slice(0, 48) : "custom";
+      }
       const sessionId = activeSessionId(args);
       const local = writeAuraSettings(patch, sessionId, { skipRemote: Boolean(sessionId) });
       const saved = sessionId ? await saveAuraSettingsToServer(sessionId, patch) : null;
@@ -544,6 +566,9 @@ export const PAGE_VERBS: PageVerb[] = [
           wrapHitl: next.wrapHitl,
           intensity: next.intensity,
           bleed: next.bleed,
+          cornerK: next.cornerK ?? 1,
+          programLabel: next.programLabel ?? null,
+          hasProgram: Boolean(next.program),
         },
       };
     },

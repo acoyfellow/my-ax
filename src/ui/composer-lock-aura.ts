@@ -1,3 +1,4 @@
+import { compileCosmicProgram, hashCosmicProgram, sampleCosmicPerimeter, type CosmicDrawFn } from "./cosmic-program-runner";
 import { mountLockAura, type LockAuraHandle, type LockAuraMood } from "./vendor/lock-aura.js";
 import {
   effectiveAuraBleed,
@@ -69,6 +70,115 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let latest = initial;
   let weirdTimer: ReturnType<typeof setTimeout> | null = null;
   let lastWeirdMood: LockAuraMood | undefined;
+  let progRaf = 0;
+  let activeProgramSrc: string | null = null;
+  let activeProgramFn: CosmicDrawFn | null = null;
+  let progSlowFrames = 0;
+  let progStartAt = 0;
+  let progLastAt = 0;
+
+  const stopProgram = () => {
+    if (progRaf) {
+      cancelAnimationFrame(progRaf);
+      progRaf = 0;
+    }
+  };
+
+  const loadProgram = (src: string, sessionId?: string | null) => {
+    activeProgramSrc = src;
+    progSlowFrames = 0;
+    progStartAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    progLastAt = progStartAt;
+    const compiled = compileCosmicProgram(src);
+    if (compiled.ok) {
+      activeProgramFn = compiled.fn;
+      if (!progRaf) progRaf = requestAnimationFrame(runProgramFrame);
+      return;
+    }
+    // Zero-eval CSP fallback: load same-origin ES module from DO KV route
+    activeProgramFn = null;
+    if (sessionId && typeof window !== "undefined") {
+      const url = `/api/sessions/${encodeURIComponent(sessionId)}/aura/program.js?v=${hashCosmicProgram(src)}`;
+      import(/* @vite-ignore */ url)
+        .then((mod) => {
+          if (activeProgramSrc !== src || typeof mod?.default !== "function") return;
+          activeProgramFn = (ctx, g, t, dt, state) => mod.default(ctx, g, t, dt, state);
+          if (!progRaf) progRaf = requestAnimationFrame(runProgramFrame);
+        })
+        .catch(() => { /* leave normal lock-aura active */ });
+    }
+  };
+
+  const runProgramFrame = (now: number) => {
+    progRaf = 0;
+    const cfg = readAuraSettings(latest.sessionId);
+    const target = latest.target;
+    if (!target || !activeProgramFn || cfg.mode === "off" || (latest.surface === "hitl" && !cfg.wrapHitl)) {
+      return;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const dt = Math.min(0.05, Math.max(0.001, (now - (progLastAt || now)) / 1000));
+    const t = (now - (progStartAt || now)) / 1000;
+    progLastAt = now;
+
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+    const pad = vw < 480 ? Math.max(16, cfg.bleed) : Math.max(24, cfg.bleed);
+    const rect = target.getBoundingClientRect();
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(target) : null;
+    const bt = cs ? (parseFloat(cs.borderTopWidth) || 1) : 1;
+    const bl = cs ? (parseFloat(cs.borderLeftWidth) || 1) : 1;
+    const br = cs ? (parseFloat(cs.borderRightWidth) || 1) : 1;
+    const bb = cs ? (parseFloat(cs.borderBottomWidth) || 1) : 1;
+    const rOuter = cs ? (parseFloat(cs.borderTopLeftRadius || cs.borderRadius || "24") || 24) : 24;
+    const w = rect.width + pad * 2;
+    const h = rect.height + pad * 2;
+    const dpr = Math.min(3, typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
+    const pw = Math.round(w * dpr);
+    const ph = Math.round(h * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
+    canvas.style.top = `-${pad + bt}px`;
+    canvas.style.left = `-${pad + bl}px`;
+    canvas.style.opacity = "1";
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const rx = pad + bl * 0.5;
+    const ry = pad + bt * 0.5;
+    const rw = Math.max(1, rect.width - (bl + br) * 0.5);
+    const rh = Math.max(1, rect.height - (bt + bb) * 0.5);
+    const r = Math.max(0, rOuter - bt * 0.5);
+    const cornerK = cfg.cornerK ?? 1;
+    const g = {
+      rx, ry, rw, rh, r, cornerK, dpr,
+      sample: (u: number) => sampleCosmicPerimeter(rx, ry, rw, rh, r, cornerK, u),
+    };
+    const startMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    try {
+      activeProgramFn(ctx, g, t, dt, {
+        intensity: latest.intensity ?? cfg.intensity,
+        bleed: pad,
+        cornerK,
+        theme: detectTheme(),
+      });
+    } catch {
+      activeProgramFn = null;
+      return;
+    }
+    const elapsedMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startMs;
+    if (elapsedMs > 12) {
+      progSlowFrames++;
+      if (progSlowFrames >= 4) { activeProgramFn = null; return; }
+    } else {
+      progSlowFrames = 0;
+    }
+    progRaf = requestAnimationFrame(runProgramFrame);
+  };
 
   const stopWeird = () => {
     if (weirdTimer !== null) {
@@ -120,6 +230,22 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         ? { mood: latest.mood, reducedMotion: false, intensity: Math.max(0.55, cfg.intensity) }
         : resolveAuraState(cfg, latest.mood, latest.sessionId);
 
+    const progSrc = !hiddenForHitl && cfg.mode !== "off" && latest.surface !== "hitl" ? (cfg.program ?? null) : null;
+    if (progSrc) {
+      stopWeird();
+      if (progSrc !== activeProgramSrc) {
+        loadProgram(progSrc, latest.sessionId);
+      }
+      if (activeProgramFn) {
+        handle?.setState({ mood: "idle", intensity: 0, reducedMotion: true, theme: detectTheme(), bleed });
+        if (!progRaf) progRaf = requestAnimationFrame(runProgramFrame);
+        return;
+      }
+    } else {
+      activeProgramSrc = null;
+      activeProgramFn = null;
+      stopProgram();
+    }
     if (cfg.mode === "weird" && !hiddenForHitl) {
       if (weirdTimer === null) stepWeird();
       return;
@@ -186,6 +312,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       ensureMounted(next);
     },
     destroy() {
+      stopProgram();
       stopWeird();
       unsub();
       themeObserver?.disconnect();

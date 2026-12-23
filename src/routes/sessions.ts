@@ -360,6 +360,31 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { sessionId: id, aura }, next_actions: [] });
   });
 
+  app.get("/api/sessions/:id/aura/program.js", async (c) => {
+    const id = c.req.param("id");
+    const identity = c.get("identity");
+    if (!(await requireOwnedSession(c.env, id, identity.email))) {
+      return c.text("// not found\nexport default function() {}", 404, { "Content-Type": "application/javascript; charset=utf-8" });
+    }
+    const { openPiChat } = await import("../pi-engine/routes");
+    const { validateCosmicProgram } = await import("../ui/cosmic-program-runner");
+    const chat = await openPiChat(c.env, identity.email, id);
+    const aura = await rpc.query("PiChat.getAuraSettings", async () => chat.getAuraSettings());
+    const src = typeof aura.program === "string" ? aura.program.trim() : "";
+    if (!src || !validateCosmicProgram(src).ok) {
+      return c.text("export default function() {}", 200, {
+        "Content-Type": "application/javascript; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+    }
+    const moduleCode = `export default function(ctx, g, t, dt, state, window, document, fetch, localStorage, sessionStorage, globalThis) {\n${src}\n}\n`;
+    return c.text(moduleCode, 200, {
+      "Content-Type": "application/javascript; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+  });
+
   app.put("/api/sessions/:id/aura", async (c) => {
     const id = c.req.param("id");
     const identity = c.get("identity");

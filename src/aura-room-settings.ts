@@ -30,6 +30,9 @@ export interface RoomAuraSettings {
   wrapHitl: boolean;
   intensity: number;
   bleed: number;
+  program?: string | null;
+  programLabel?: string | null;
+  cornerK?: number;
 }
 
 export const DEFAULT_ROOM_AURA_SETTINGS: RoomAuraSettings = {
@@ -39,6 +42,9 @@ export const DEFAULT_ROOM_AURA_SETTINGS: RoomAuraSettings = {
   wrapHitl: true,
   intensity: 0.65,
   bleed: 6,
+  program: null,
+  programLabel: null,
+  cornerK: 1,
 };
 
 function clamp(n: unknown, min: number, max: number, fallback: number): number {
@@ -66,6 +72,9 @@ export function sanitizeRoomAuraSettings(
     clefEnabled: typeof r.clefEnabled === "boolean" ? r.clefEnabled : fallback.clefEnabled,
     wrapHitl: typeof r.wrapHitl === "boolean" ? r.wrapHitl : fallback.wrapHitl,
     intensity: clamp(r.intensity, 0.15, 1, fallback.intensity),
-    bleed: Math.round(clamp(r.bleed, 2, 14, fallback.bleed)),
+    bleed: Math.round(clamp(r.bleed, 2, 24, fallback.bleed)),
+    program: r.program === null ? null : (typeof r.program === "string" ? (r.program.trim().length > 0 ? r.program.slice(0, 16_000) : null) : fallback.program ?? null),
+    programLabel: r.programLabel === null ? null : (typeof r.programLabel === "string" ? (r.programLabel.trim().slice(0, 48) || null) : fallback.programLabel ?? null),
+    cornerK: clamp(r.cornerK, 1, 3, fallback.cornerK ?? 1),
   };
 }
