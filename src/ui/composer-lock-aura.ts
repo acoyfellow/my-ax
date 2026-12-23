@@ -83,6 +83,12 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       cancelAnimationFrame(progRaf);
       progRaf = 0;
     }
+    if (progTimer) {
+      clearTimeout(progTimer);
+      progTimer = null;
+    }
+    targetFps = 30;
+    lastStyledKey = "";
   };
 
   const loadProgram = (src: string, sessionId?: string | null) => {
@@ -110,6 +116,63 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     }
   };
 
+  // Zero-reflow geometry cache (updated ONLY by ResizeObserver / mount — never inside rAF!)
+  let cachedGeo: { width: number; height: number; bt: number; bl: number; br: number; bb: number; rOuter: number } | null = null;
+  let lastStyledKey = "";
+  let geoObserver: ResizeObserver | null = null;
+  let observedTarget: HTMLElement | null = null;
+  let scrollPausedUntil = 0;
+  let progTimer: ReturnType<typeof setTimeout> | null = null;
+  let targetFps = 30; // Default smooth 30fps cap so chat typing/scrolling stays 100% unblocked
+  let lastDrawnAt = 0;
+
+  const refreshCachedGeo = (target: HTMLElement | null) => {
+    if (!target) { cachedGeo = null; return; }
+    const rect = target.getBoundingClientRect();
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(target) : null;
+    cachedGeo = {
+      width: Math.max(1, rect.width),
+      height: Math.max(1, rect.height),
+      bt: cs ? (parseFloat(cs.borderTopWidth) || 1) : 1,
+      bl: cs ? (parseFloat(cs.borderLeftWidth) || 1) : 1,
+      br: cs ? (parseFloat(cs.borderRightWidth) || 1) : 1,
+      bb: cs ? (parseFloat(cs.borderBottomWidth) || 1) : 1,
+      rOuter: cs ? (parseFloat(cs.borderTopLeftRadius || cs.borderRadius || "24") || 24) : 24,
+    };
+  };
+
+  const attachGeoObserver = (target: HTMLElement | null) => {
+    if (target === observedTarget) return;
+    geoObserver?.disconnect();
+    observedTarget = target;
+    refreshCachedGeo(target);
+    if (target && typeof ResizeObserver !== "undefined") {
+      geoObserver = new ResizeObserver(() => refreshCachedGeo(target));
+      geoObserver.observe(target);
+    }
+  };
+
+  const onAnyScroll = () => {
+    scrollPausedUntil = (typeof performance !== "undefined" ? performance.now() : Date.now()) + 140;
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("scroll", onAnyScroll, { passive: true, capture: true });
+  }
+
+  const scheduleNextProgramFrame = () => {
+    if (progRaf || progTimer) return;
+    const minIntervalMs = Math.max(16, Math.round(1000 / targetFps));
+    const waitMs = Math.max(0, minIntervalMs - ((typeof performance !== "undefined" ? performance.now() : Date.now()) - lastDrawnAt));
+    if (waitMs > 4) {
+      progTimer = setTimeout(() => {
+        progTimer = null;
+        if (!progRaf && activeProgramFn) progRaf = requestAnimationFrame(runProgramFrame);
+      }, waitMs);
+    } else {
+      progRaf = requestAnimationFrame(runProgramFrame);
+    }
+  };
+
   const runProgramFrame = (now: number) => {
     progRaf = 0;
     const cfg = readAuraSettings(latest.sessionId);
@@ -117,43 +180,58 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     if (!target || !activeProgramFn || cfg.mode === "off" || (latest.surface === "hitl" && !cfg.wrapHitl)) {
       return;
     }
+    // Pause automatically when tab is hidden or user is actively scrolling
+    if (typeof document !== "undefined" && document.hidden) {
+      scheduleNextProgramFrame();
+      return;
+    }
+    if (now < scrollPausedUntil) {
+      scheduleNextProgramFrame();
+      return;
+    }
+    attachGeoObserver(target);
+    const geo = cachedGeo;
+    if (!geo) {
+      scheduleNextProgramFrame();
+      return;
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+
     const dt = Math.min(0.05, Math.max(0.001, (now - (progLastAt || now)) / 1000));
     const t = (now - (progStartAt || now)) / 1000;
     progLastAt = now;
+    lastDrawnAt = now;
 
     const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
-    const pad = vw < 480 ? Math.max(16, cfg.bleed) : Math.max(24, cfg.bleed);
-    const rect = target.getBoundingClientRect();
-    const cs = typeof getComputedStyle === "function" ? getComputedStyle(target) : null;
-    const bt = cs ? (parseFloat(cs.borderTopWidth) || 1) : 1;
-    const bl = cs ? (parseFloat(cs.borderLeftWidth) || 1) : 1;
-    const br = cs ? (parseFloat(cs.borderRightWidth) || 1) : 1;
-    const bb = cs ? (parseFloat(cs.borderBottomWidth) || 1) : 1;
-    const rOuter = cs ? (parseFloat(cs.borderTopLeftRadius || cs.borderRadius || "24") || 24) : 24;
-    const w = rect.width + pad * 2;
-    const h = rect.height + pad * 2;
-    const dpr = Math.min(3, typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
+    const pad = vw < 480 ? Math.max(14, Math.min(20, cfg.bleed)) : Math.max(20, cfg.bleed);
+    const w = geo.width + pad * 2;
+    const h = geo.height + pad * 2;
+    // Cap DPR at 2x (56% fewer pixels than 3x on high-DPI phones with virtually identical sharpness)
+    const dpr = Math.min(2, typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
     const pw = Math.round(w * dpr);
     const ph = Math.round(h * dpr);
     if (canvas.width !== pw || canvas.height !== ph) {
       canvas.width = pw;
       canvas.height = ph;
     }
-    canvas.style.width = w + "px";
-    canvas.style.height = h + "px";
-    canvas.style.top = `-${pad + bt}px`;
-    canvas.style.left = `-${pad + bl}px`;
-    canvas.style.opacity = "1";
+    const styleKey = `${w}x${h}@${pad},${geo.bt},${geo.bl}`;
+    if (styleKey !== lastStyledKey) {
+      lastStyledKey = styleKey;
+      canvas.style.width = w + "px";
+      canvas.style.height = h + "px";
+      canvas.style.top = `-${pad + geo.bt}px`;
+      canvas.style.left = `-${pad + geo.bl}px`;
+      canvas.style.opacity = "1";
+    }
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    const rx = pad + bl * 0.5;
-    const ry = pad + bt * 0.5;
-    const rw = Math.max(1, rect.width - (bl + br) * 0.5);
-    const rh = Math.max(1, rect.height - (bt + bb) * 0.5);
-    const r = Math.max(0, rOuter - bt * 0.5);
+    const rx = pad + geo.bl * 0.5;
+    const ry = pad + geo.bt * 0.5;
+    const rw = Math.max(1, geo.width - (geo.bl + geo.br) * 0.5);
+    const rh = Math.max(1, geo.height - (geo.bt + geo.bb) * 0.5);
+    const r = Math.max(0, geo.rOuter - geo.bt * 0.5);
     const cornerK = cfg.cornerK ?? 1;
     const g = {
       rx, ry, rw, rh, r, cornerK, dpr,
@@ -179,14 +257,21 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       activeProgramFn = null;
       return;
     }
+    // Adaptive FPS governor: protect the main thread at all costs
     const elapsedMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startMs;
-    if (elapsedMs > 12) {
+    if (elapsedMs > 14) {
       progSlowFrames++;
-      if (progSlowFrames >= 4) { activeProgramFn = null; return; }
+      if (progSlowFrames >= 3) { activeProgramFn = null; return; }
+    } else if (elapsedMs > 7) {
+      progSlowFrames++;
+      if (progSlowFrames >= 3) { targetFps = 12; progSlowFrames = 0; }
+    } else if (elapsedMs > 3.5 && targetFps > 20) {
+      progSlowFrames++;
+      if (progSlowFrames >= 3) { targetFps = 20; progSlowFrames = 0; }
     } else {
       progSlowFrames = 0;
     }
-    progRaf = requestAnimationFrame(runProgramFrame);
+    scheduleNextProgramFrame();
   };
 
   const stopWeird = () => {
@@ -322,6 +407,8 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     },
     destroy() {
       stopProgram();
+      geoObserver?.disconnect();
+      if (typeof window !== "undefined") window.removeEventListener("scroll", onAnyScroll, true);
       stopWeird();
       unsub();
       themeObserver?.disconnect();
