@@ -1,6 +1,7 @@
 import { mountLockAura, type LockAuraHandle, type LockAuraMood } from "./vendor/lock-aura.js";
 import {
   effectiveAuraBleed,
+  loadAuraSettingsFromServer,
   nextWeirdAuraFrame,
   readAuraSettings,
   resolveAuraState,
@@ -46,6 +47,7 @@ export interface ComposerAuraActionParams {
   mood: LockAuraMood;
   surface?: "composer" | "hitl";
   intensity?: number;
+  sessionId?: string | null;
 }
 
 export function applyBleedInsets(canvas: HTMLCanvasElement, bleed: number, target?: HTMLElement | null) {
@@ -76,7 +78,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   };
 
   const stepWeird = () => {
-    const cfg = readAuraSettings();
+    const cfg = readAuraSettings(latest.sessionId);
     if (cfg.mode !== "weird" || !handle) {
       stopWeird();
       return;
@@ -116,7 +118,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       ? { mood: "idle" as LockAuraMood, reducedMotion: true, intensity: 0 }
       : isHitl && cfg.mode === "auto"
         ? { mood: latest.mood, reducedMotion: false, intensity: Math.max(0.55, cfg.intensity) }
-        : resolveAuraState(cfg, latest.mood);
+        : resolveAuraState(cfg, latest.mood, latest.sessionId);
 
     if (cfg.mode === "weird" && !hiddenForHitl) {
       if (weirdTimer === null) stepWeird();
@@ -135,17 +137,22 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     }
   };
 
+  let syncedSessionId: string | null = null;
   const ensureMounted = (params: ComposerAuraActionParams) => {
     latest = params;
     if (!params.target) return;
-    const cfg = readAuraSettings();
+    if (params.sessionId && params.sessionId !== syncedSessionId) {
+      syncedSessionId = params.sessionId;
+      void loadAuraSettingsFromServer(params.sessionId);
+    }
+    const cfg = readAuraSettings(params.sessionId);
     const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
     const bleed = effectiveAuraBleed(cfg.bleed, vw);
     if (!handle || currentTarget !== params.target) {
       handle?.destroy();
       currentTarget = params.target;
       applyBleedInsets(canvas, bleed, params.target);
-      const resolved = resolveAuraState(cfg, params.mood);
+      const resolved = resolveAuraState(cfg, params.mood, params.sessionId);
       handle = mountLockAura(
         canvas,
         {
@@ -163,13 +170,13 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
 
   ensureMounted(initial);
 
-  const unsub = subscribeAuraSettings((cfg) => pushState(cfg));
+  const unsub = subscribeAuraSettings(() => pushState(readAuraSettings(latest.sessionId)));
   let themeObserver: MutationObserver | null = null;
   if (typeof MutationObserver === "function" && typeof document !== "undefined") {
-    themeObserver = new MutationObserver(() => pushState(readAuraSettings()));
+    themeObserver = new MutationObserver(() => pushState(readAuraSettings(latest.sessionId)));
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
   }
-  const onResize = () => pushState(readAuraSettings());
+  const onResize = () => pushState(readAuraSettings(latest.sessionId));
   if (typeof window !== "undefined") {
     window.addEventListener("resize", onResize, { passive: true });
   }

@@ -1,0 +1,71 @@
+/**
+ * Pure per-room Cosmic Lock Layer settings schema & validator.
+ * Shared between PiChatAgent Durable Object storage, HTTP routes, and browser cache.
+ */
+
+export const ROOM_AURA_MOODS = [
+  "idle",
+  "thinking",
+  "streaming",
+  "tool",
+  "voice",
+  "approval",
+  "error",
+  "synced",
+  "dvd",
+  "sleep",
+  "fireworks",
+  "warp",
+  "coffee",
+  "weird",
+] as const;
+
+export type RoomAuraMood = (typeof ROOM_AURA_MOODS)[number];
+export type RoomAuraMode = "auto" | "pin" | "weird" | "off";
+
+export interface RoomAuraSettings {
+  mode: RoomAuraMode;
+  pinnedMood: RoomAuraMood;
+  clefEnabled: boolean;
+  wrapHitl: boolean;
+  intensity: number;
+  bleed: number;
+}
+
+export const DEFAULT_ROOM_AURA_SETTINGS: RoomAuraSettings = {
+  mode: "auto",
+  pinnedMood: "thinking",
+  clefEnabled: true,
+  wrapHitl: true,
+  intensity: 0.65,
+  bleed: 6,
+};
+
+function clamp(n: unknown, min: number, max: number, fallback: number): number {
+  if (typeof n !== "number" || !Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function isMood(v: unknown): v is RoomAuraMood {
+  return typeof v === "string" && (ROOM_AURA_MOODS as readonly string[]).includes(v);
+}
+
+export function sanitizeRoomAuraSettings(
+  raw: unknown,
+  fallback: RoomAuraSettings = DEFAULT_ROOM_AURA_SETTINGS,
+): RoomAuraSettings {
+  if (!raw || typeof raw !== "object") return { ...fallback };
+  const r = raw as Record<string, unknown>;
+  const mode: RoomAuraMode =
+    r.mode === "pin" || r.mode === "weird" || r.mode === "off" || r.mode === "auto"
+      ? r.mode
+      : fallback.mode;
+  return {
+    mode,
+    pinnedMood: isMood(r.pinnedMood) ? r.pinnedMood : fallback.pinnedMood,
+    clefEnabled: typeof r.clefEnabled === "boolean" ? r.clefEnabled : fallback.clefEnabled,
+    wrapHitl: typeof r.wrapHitl === "boolean" ? r.wrapHitl : fallback.wrapHitl,
+    intensity: clamp(r.intensity, 0.15, 1, fallback.intensity),
+    bleed: Math.round(clamp(r.bleed, 2, 14, fallback.bleed)),
+  };
+}

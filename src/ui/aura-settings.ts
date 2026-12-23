@@ -1,3 +1,4 @@
+import { sanitizeRoomAuraSettings, type RoomAuraSettings } from "../aura-room-settings";
 import { LOCK_AURA_MOODS, type LockAuraMood } from "./vendor/lock-aura.js";
 
 export type AuraMode = "auto" | "pin" | "weird" | "off";
@@ -20,6 +21,7 @@ export interface AuraSettings {
   bleed: number;
   lastRead: AuraLastRead | null;
   lastReadBySession: Record<string, AuraLastRead>;
+  bySession?: Record<string, RoomAuraSettings>;
 }
 
 export const AURA_STORAGE_KEY = "my-ax-lock-aura-v1";
@@ -90,6 +92,16 @@ export function normalizeAuraSettings(raw: unknown): AuraSettings {
     bleed: Math.round(clamp(r.bleed, 2, 14, DEFAULT_AURA_SETTINGS.bleed)),
     lastRead: normalizeLastRead(r.lastRead),
     lastReadBySession: pruneSessionReads(lastReadBySession),
+    bySession: (() => {
+      const out: Record<string, RoomAuraSettings> = {};
+      if (r.bySession && typeof r.bySession === "object") {
+        for (const [k, v] of Object.entries(r.bySession as Record<string, unknown>)) {
+          if (!k) continue;
+          out[k] = sanitizeRoomAuraSettings(v);
+        }
+      }
+      return out;
+    })(),
   };
 }
 
@@ -97,7 +109,15 @@ let cached: AuraSettings | null = null;
 let lastSerialized = "";
 const listeners = new Set<(next: AuraSettings) => void>();
 
-export function readAuraSettings(): AuraSettings {
+export function readAuraSettings(sessionId?: string | null): AuraSettings {
+  const base = cached ?? loadBaseAuraSettings();
+  if (sessionId && base.bySession?.[sessionId]) {
+    return { ...base, ...base.bySession[sessionId] };
+  }
+  return base;
+}
+
+function loadBaseAuraSettings(): AuraSettings {
   if (cached) return cached;
   if (typeof localStorage === "undefined") {
     cached = { ...DEFAULT_AURA_SETTINGS, lastReadBySession: {} };
@@ -117,12 +137,33 @@ export function readAuraSettings(): AuraSettings {
   return cached;
 }
 
-export function writeAuraSettings(patch: Partial<AuraSettings>): AuraSettings {
-  const prev = readAuraSettings();
+export function writeAuraSettings(patch: Partial<AuraSettings>, sessionId?: string | null, opts?: { skipRemote?: boolean }): AuraSettings {
+  const prev = loadBaseAuraSettings();
   const mergedSessions = patch.lastReadBySession
     ? pruneSessionReads({ ...prev.lastReadBySession, ...patch.lastReadBySession })
     : prev.lastReadBySession;
-  const next = normalizeAuraSettings({ ...prev, ...patch, lastReadBySession: mergedSessions });
+  const nextBySession = { ...(prev.bySession ?? {}) };
+  let roomAura: RoomAuraSettings | null = null;
+  if (sessionId) {
+    const prevRoom = nextBySession[sessionId] ?? sanitizeRoomAuraSettings(prev);
+    const roomPatch: Partial<RoomAuraSettings> = {};
+    if (patch.mode !== undefined) roomPatch.mode = patch.mode;
+    if (patch.pinnedMood !== undefined) roomPatch.pinnedMood = patch.pinnedMood;
+    if (patch.clefEnabled !== undefined) roomPatch.clefEnabled = patch.clefEnabled;
+    if (patch.wrapHitl !== undefined) roomPatch.wrapHitl = patch.wrapHitl;
+    if (patch.intensity !== undefined) roomPatch.intensity = patch.intensity;
+    if (patch.bleed !== undefined) roomPatch.bleed = patch.bleed;
+    if (Object.keys(roomPatch).length > 0) {
+      roomAura = sanitizeRoomAuraSettings({ ...prevRoom, ...roomPatch }, prevRoom);
+      nextBySession[sessionId] = roomAura;
+    }
+  }
+  const next = normalizeAuraSettings({
+    ...prev,
+    ...(sessionId && roomAura ? {} : patch),
+    lastReadBySession: mergedSessions,
+    bySession: nextBySession,
+  });
   cached = next;
   if (typeof localStorage !== "undefined") {
     try {
@@ -135,8 +176,17 @@ export function writeAuraSettings(patch: Partial<AuraSettings>): AuraSettings {
       // ignore quota/private-mode errors
     }
   }
-  for (const fn of listeners) fn(next);
-  return next;
+  const effective = sessionId && next.bySession?.[sessionId] ? { ...next, ...next.bySession[sessionId] } : next;
+  for (const fn of listeners) fn(effective);
+  if (sessionId && roomAura && !opts?.skipRemote && typeof fetch !== "undefined") {
+    void fetch(`/api/sessions/${encodeURIComponent(sessionId)}/aura`, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(roomAura),
+    }).catch(() => undefined);
+  }
+  return effective;
 }
 
 export function subscribeAuraSettings(fn: (next: AuraSettings) => void): () => void {
@@ -336,4 +386,48 @@ export function nextWeirdAuraFrame(
   const bleed = Math.round(5 + rng() * 9);
   const delayMs = Math.round(1400 + rng() * 2800);
   return { mood, accent, intensity, bleed, delayMs };
+}
+
+const fetchedAuraRooms = new Map<string, number>();
+
+/** Pull durable per-room aura settings from the server (cross-device sync). */
+export async function loadAuraSettingsFromServer(sessionId: string | null | undefined, opts?: { force?: boolean }): Promise<RoomAuraSettings | null> {
+  if (!sessionId || typeof fetch === "undefined") return null;
+  const now = Date.now();
+  const prevAt = fetchedAuraRooms.get(sessionId) ?? 0;
+  if (!opts?.force && now - prevAt < 5_000) return null;
+  fetchedAuraRooms.set(sessionId, now);
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/aura`, {
+      credentials: "include",
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; result?: { aura?: unknown } };
+    if (!data?.ok || !data.result?.aura) return null;
+    const aura = sanitizeRoomAuraSettings(data.result.aura);
+    writeAuraSettings(aura, sessionId, { skipRemote: true });
+    return aura;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAuraSettingsToServer(sessionId: string, patch: Partial<RoomAuraSettings>): Promise<RoomAuraSettings | null> {
+  if (!sessionId || typeof fetch === "undefined") return null;
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/aura`, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; result?: { aura?: unknown } };
+    if (!data?.ok || !data.result?.aura) return null;
+    const aura = sanitizeRoomAuraSettings(data.result.aura);
+    writeAuraSettings(aura, sessionId, { skipRemote: true });
+    return aura;
+  } catch {
+    return null;
+  }
 }

@@ -1,3 +1,4 @@
+import { DEFAULT_ROOM_AURA_SETTINGS, sanitizeRoomAuraSettings, type RoomAuraSettings } from "../aura-room-settings";
 import { collectRuntimeSecrets, scrubSecrets } from "../secret-scrubber";
 import { UserEntry, AssistantEntry, LiveDoc } from '@earendil-works/pi-durable';
 import { contactReply } from '../voice-contact';
@@ -1105,6 +1106,21 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (current && current.at >= at) return false;
     this.ctx.storage.kv.put("composer-draft", {text,at});
     return true;
+  }
+
+  async getAuraSettings(): Promise<RoomAuraSettings> {
+    const raw = this.ctx.storage.kv.get<unknown>("aura-settings");
+    return sanitizeRoomAuraSettings(raw, DEFAULT_ROOM_AURA_SETTINGS);
+  }
+
+  async setAuraSettings(patch: unknown): Promise<RoomAuraSettings> {
+    const prev = await this.getAuraSettings();
+    const merged = sanitizeRoomAuraSettings(
+      { ...prev, ...(patch && typeof patch === "object" ? patch : {}) },
+      prev,
+    );
+    this.ctx.storage.kv.put("aura-settings", merged);
+    return merged;
   }
 
   async getAgentSettings(): Promise<AgentSettings> {

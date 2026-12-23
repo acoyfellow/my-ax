@@ -1,4 +1,4 @@
-import { readAuraSettings, writeAuraSettings, type AuraMode } from "./aura-settings";
+import { readAuraSettings, saveAuraSettingsToServer, writeAuraSettings, type AuraMode } from "./aura-settings";
 import { LOCK_AURA_MOODS, type LockAuraMood } from "./vendor/lock-aura.js";
 // page-registry.ts — the client half of the `page.*` codemode connector.
 //
@@ -529,12 +529,15 @@ export const PAGE_VERBS: PageVerb[] = [
       if (typeof args.wrapHitl === "boolean") patch.wrapHitl = args.wrapHitl;
       if (typeof args.intensity === "number" && Number.isFinite(args.intensity)) patch.intensity = args.intensity;
       if (typeof args.bleed === "number" && Number.isFinite(args.bleed)) patch.bleed = args.bleed;
-      const next = writeAuraSettings(patch);
       const sessionId = activeSessionId(args);
+      const local = writeAuraSettings(patch, sessionId, { skipRemote: Boolean(sessionId) });
+      const saved = sessionId ? await saveAuraSettingsToServer(sessionId, patch) : null;
+      const next = saved ? { ...local, ...saved } : local;
       return {
         result: {
           ok: true,
           sessionId: sessionId || null,
+          persisted: Boolean(saved),
           mode: next.mode,
           pinnedMood: next.pinnedMood,
           clefEnabled: next.clefEnabled,

@@ -7,7 +7,9 @@ import {
   effectiveAuraBleed,
   nextWeirdAuraFrame,
   normalizeAuraSettings,
+  readAuraSettings,
   resolveAuraState,
+  writeAuraSettings,
 } from "./aura-settings";
 
 test("effectiveAuraBleed clamps cleanly on narrow mobile viewports", () => {
@@ -67,4 +69,16 @@ test("weird mode persists and nextWeirdAuraFrame never repeats back-to-back mood
     assert.ok(f.delayMs >= 1400 && f.delayMs <= 4200);
     prev = f.mood;
   }
+});
+
+test("per-room settings stay isolated per sessionId", () => {
+  _resetAuraSettingsCache();
+  writeAuraSettings({ mode: "weird", bleed: 12 }, "room-a", { skipRemote: true });
+  writeAuraSettings({ mode: "pin", pinnedMood: "sleep", bleed: 4 }, "room-b", { skipRemote: true });
+  assert.equal(readAuraSettings("room-a").mode, "weird");
+  assert.equal(readAuraSettings("room-a").bleed, 12);
+  assert.equal(readAuraSettings("room-b").mode, "pin");
+  assert.equal(readAuraSettings("room-b").pinnedMood, "sleep");
+  assert.equal(readAuraSettings("room-b").bleed, 4);
+  assert.equal(readAuraSettings("room-c").mode, "auto");
 });

@@ -348,6 +348,34 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
     return c.json<ApiResponse>({ ok: true, command: c.req.path, result: outcome, next_actions: [] });
   });
 
+  app.get("/api/sessions/:id/aura", async (c) => {
+    const id = c.req.param("id");
+    const identity = c.get("identity");
+    if (!(await requireOwnedSession(c.env, id, identity.email))) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+    }
+    const { openPiChat } = await import("../pi-engine/routes");
+    const chat = await openPiChat(c.env, identity.email, id);
+    const aura = await rpc.query("PiChat.getAuraSettings", async () => chat.getAuraSettings());
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { sessionId: id, aura }, next_actions: [] });
+  });
+
+  app.put("/api/sessions/:id/aura", async (c) => {
+    const id = c.req.param("id");
+    const identity = c.get("identity");
+    if (!(await requireOwnedSession(c.env, id, identity.email))) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
+    }
+    const body = await c.req.json<unknown>().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_REQUEST", message: "aura settings object is required" }, next_actions: [] }, 400);
+    }
+    const { openPiChat } = await import("../pi-engine/routes");
+    const chat = await openPiChat(c.env, identity.email, id);
+    const aura = await rpc.command("PiChat.setAuraSettings", async () => chat.setAuraSettings(body));
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { sessionId: id, aura }, next_actions: [] });
+  });
+
   app.get("/api/sessions/:id/agent-settings", async (c) => {
     const id = c.req.param("id");
     const identity = c.get("identity");
