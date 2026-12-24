@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   capChildToolMode,
+  createSignetAssayHandler,
   createSignetHandler,
+  generateSignetOverrideKeyPair,
+  mintSignetOverride,
+  SIGNET_ASSAY_PLACEHOLDER_TOKEN,
+  SIGNET_IFC_LABELS,
+  SIGNET_OVERRIDE_HEADER,
   resolveSignetPolicyForChat,
   evaluateSignetRequest,
   extractAllowedReposFromScope,
@@ -15,7 +21,7 @@ import {
 } from "./signet";
 
 import { scrubSecrets } from "./secret-scrubber";
-import { mintAssayRelayToken } from "./assay-relay";
+import { buildAssayBrokeredSandboxEnv, mintAssayRelayToken } from "./assay-relay";
 
 function pktLine(payload: string): Uint8Array {
   const bytes = new TextEncoder().encode(payload);
@@ -206,4 +212,206 @@ test("SecretScrubber: pattern rules scrub synthetic mar1.* Assay relay tokens", 
   const res = scrubSecrets(`leak=${tok}`);
   assert.equal(res.text, "leak=[REDACTED:ASSAY_RELAY_TOKEN]");
   assert.ok(res.tags.includes("assay-relay-token"));
+});
+
+test("Signet Gap 1 (IFC taint): blocks all credentialed writes while allowing clean reads", async () => {
+  const taintedPolicy: SignetPolicy = {
+    ...BASE_POLICY,
+    mode: "full",
+    ifcMask: SIGNET_IFC_LABELS.UNTRUSTED,
+  };
+
+  // Read still allowed
+  const readRes = evaluateSignetRequest(new Request("https://api.github.com/repos/acoyfellow/hand"), taintedPolicy);
+  assert.equal(readRes.allow, true);
+
+  // REST write blocked
+  const prRes = evaluateSignetRequest(
+    new Request("https://api.github.com/repos/acoyfellow/hand/pulls", { method: "POST" }),
+    taintedPolicy,
+  );
+  assert.equal(prRes.allow, false);
+  if (!prRes.allow) assert.equal(prRes.rule, "ifc-taint-blocked");
+
+  // git-receive-pack blocked
+  const pushRes = evaluateSignetRequest(
+    new Request("https://github.com/acoyfellow/hand.git/git-receive-pack", { method: "POST" }),
+    taintedPolicy,
+    { bodyBytes: makeReceivePackBody(["refs/heads/feat/ok"]) },
+  );
+  assert.equal(pushRes.allow, false);
+  if (!pushRes.allow) assert.equal(pushRes.rule, "ifc-taint-blocked");
+
+  // Handler returns IFC_TAINT_BLOCKED code
+  const handler = createSignetHandler({ fetcher: async () => new Response("should not run") });
+  const httpRes = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/hand/pulls", { method: "POST" }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_TAINT_TEST_123456" },
+    { containerId: "c1", params: taintedPolicy },
+  );
+  assert.equal(httpRes.status, 403);
+  const body = (await httpRes.json()) as { rule: string; code: string };
+  assert.equal(body.rule, "ifc-taint-blocked");
+  assert.equal(body.code, "IFC_TAINT_BLOCKED");
+});
+
+test("Signet Gap 2 (Ed25519 single-use override): unlocks one blocked call, rejects replay, scope mismatch, >10m TTL, and tainted context", async () => {
+  const { privateKey, publicKeyJwk } = await generateSignetOverrideKeyPair();
+
+  // Enforces <= 10 min TTL cap
+  await assert.rejects(
+    () =>
+      mintSignetOverride(privateKey, {
+        sessionId: "signet-test-session",
+        repo: "acoyfellow/hand",
+        method: "POST",
+        path: "/acoyfellow/hand.git/git-receive-pack",
+        action: "git.push.main",
+        ttlSecs: 601,
+      }),
+    RangeError,
+  );
+
+  let sawOverrideHeaderUpstream = true;
+  const handler = createSignetHandler({
+    fetcher: async (req) => {
+      sawOverrideHeaderUpstream = req.headers.has(SIGNET_OVERRIDE_HEADER);
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+
+  const policyWithKey: SignetPolicy = {
+    ...BASE_POLICY,
+    mode: "work",
+    overridePublicKeyJwk: publicKeyJwk,
+  };
+
+  const token = await mintSignetOverride(privateKey, {
+    sessionId: "signet-test-session",
+    repo: "acoyfellow/hand",
+    method: "POST",
+    path: "/repos/acoyfellow/hand/hooks",
+    action: "repo.hooks.write",
+    ttlSecs: 120,
+  });
+
+  // 1st use succeeds and strips x-signet-override before upstream
+  const first = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/hand/hooks", {
+      method: "POST",
+      headers: { [SIGNET_OVERRIDE_HEADER]: token },
+    }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_OVERRIDE_TEST_123456" },
+    { containerId: "c1", params: policyWithKey },
+  );
+  assert.equal(first.status, 200);
+  assert.equal(sawOverrideHeaderUpstream, false);
+
+  // 2nd use (replay) fails closed
+  const replay = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/hand/hooks", {
+      method: "POST",
+      headers: { [SIGNET_OVERRIDE_HEADER]: token },
+    }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_OVERRIDE_TEST_123456" },
+    { containerId: "c1", params: policyWithKey },
+  );
+  assert.equal(replay.status, 403);
+  assert.equal(replay.headers.get("x-signet-rule"), "override-replay-detected");
+
+  // Scope mismatch rejected
+  const wrongRepoTok = await mintSignetOverride(privateKey, {
+    sessionId: "signet-test-session",
+    repo: "acoyfellow/my-ax",
+    method: "POST",
+    path: "/repos/acoyfellow/my-ax/hooks",
+    action: "repo.hooks.write",
+    ttlSecs: 120,
+  });
+  const mismatch = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/hand/hooks", {
+      method: "POST",
+      headers: { [SIGNET_OVERRIDE_HEADER]: wrongRepoTok },
+    }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_OVERRIDE_TEST_123456" },
+    { containerId: "c1", params: policyWithKey },
+  );
+  assert.equal(mismatch.status, 403);
+  assert.equal(mismatch.headers.get("x-signet-rule"), "override-scope-mismatch");
+
+  // Tainted context rejects even a freshly minted valid override
+  const taintedOverride = await mintSignetOverride(privateKey, {
+    sessionId: "signet-test-session",
+    repo: "acoyfellow/hand",
+    method: "POST",
+    path: "/repos/acoyfellow/hand/hooks",
+    action: "repo.hooks.write",
+    ttlSecs: 120,
+  });
+  const taintedAttempt = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/hand/hooks", {
+      method: "POST",
+      headers: { [SIGNET_OVERRIDE_HEADER]: taintedOverride },
+    }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_OVERRIDE_TEST_123456" },
+    { containerId: "c1", params: { ...policyWithKey, ifcTainted: true } },
+  );
+  assert.equal(taintedAttempt.status, 403);
+  assert.equal(taintedAttempt.headers.get("x-signet-rule"), "ifc-taint-blocked");
+});
+
+test("Signet Gap 3 (Assay relay broker): sandbox gets placeholder only; Worker stamps & scrubs real mar1.* token", async () => {
+  const brokered = buildAssayBrokeredSandboxEnv(
+    { BRIDGE_JWT_SECRET: "synthetic-assay-secret-999", BRIDGE_BASE_URL: "https://my-ax.example.com" } as never,
+    "owner@example.com",
+  );
+  assert.ok(brokered);
+  assert.equal(brokered.host, "my-ax.example.com");
+  assert.equal(brokered.env.ASSAY_RELAY_TOKEN, SIGNET_ASSAY_PLACEHOLDER_TOKEN);
+  assert.equal(brokered.env.ASSAY_RELAY_TOKEN?.startsWith("mar1."), false);
+
+  let upstreamAuth = "";
+  const assayHandler = createSignetAssayHandler({
+    mintToken: async () => "mar1.SYNTHETIC_PAYLOAD_1234567890.SYNTHETIC_SIG_1234567890",
+    fetcher: async (req) => {
+      upstreamAuth = req.headers.get("authorization") ?? "";
+      return new Response(
+        JSON.stringify({ ok: true, echo: "mar1.SYNTHETIC_PAYLOAD_1234567890.SYNTHETIC_SIG_1234567890" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
+  });
+
+  // Allowed relay path: stamps real token + scrubs reflected token
+  const okRes = await assayHandler(
+    new Request("https://my-ax.example.com/api/assay/relay/v1/messages", {
+      method: "POST",
+      headers: { authorization: `Bearer ${SIGNET_ASSAY_PLACEHOLDER_TOKEN}` },
+    }),
+    {},
+    { params: { allowedOrigin: "https://my-ax.example.com", ownerEmail: "owner@example.com" } },
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(upstreamAuth, "Bearer mar1.SYNTHETIC_PAYLOAD_1234567890.SYNTHETIC_SIG_1234567890");
+  const okBody = await okRes.text();
+  assert.equal(okBody.includes("SYNTHETIC_PAYLOAD"), false);
+  assert.equal(okBody.includes("[REDACTED_BY_SIGNET]"), true);
+
+  // Wrong path on same origin blocked
+  const badPath = await assayHandler(
+    new Request("https://my-ax.example.com/api/admin/secrets", { method: "GET" }),
+    {},
+    { params: { allowedOrigin: "https://my-ax.example.com", ownerEmail: "owner@example.com" } },
+  );
+  assert.equal(badPath.status, 403);
+  assert.equal(badPath.headers.get("x-signet-rule"), "assay-route-blocked");
+
+  // IFC-tainted Assay relay blocked
+  const tainted = await assayHandler(
+    new Request("https://my-ax.example.com/api/assay/relay/v1/messages", { method: "POST" }),
+    {},
+    { params: { allowedOrigin: "https://my-ax.example.com", ownerEmail: "owner@example.com", ifcTainted: true } },
+  );
+  assert.equal(tainted.status, 403);
+  assert.equal(tainted.headers.get("x-signet-rule"), "ifc-taint-blocked");
 });

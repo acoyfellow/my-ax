@@ -29,6 +29,16 @@ export type SignetGitHubHost = (typeof SIGNET_GITHUB_HOSTS)[number];
  * Signet strips this header and stamps the real token only for allowed requests.
  */
 export const SIGNET_PLACEHOLDER_TOKEN = "signet_broker_placeholder_not_a_real_token";
+export const SIGNET_ASSAY_PLACEHOLDER_TOKEN = "mar1_signet_broker_placeholder_not_a_real_token";
+export const SIGNET_OVERRIDE_HEADER = "x-signet-override";
+export const SIGNET_MAX_OVERRIDE_TTL_SECS = 600;
+
+export const SIGNET_IFC_LABELS = {
+  CLEAN: 0,
+  SECRET: 1,
+  UNTRUSTED: 2,
+  PRIVATE: 4,
+} as const;
 
 export type SignetMode = "readonly" | "work" | "full";
 
@@ -45,6 +55,12 @@ export interface SignetPolicy {
   allowReadUserProfile?: boolean;
   /** Optional chat/session id for audit correlation. */
   sessionId?: string;
+  /** Sticky IFC taint flag (matches cap-os / Spore IFC posture). Blocks all credentialed writes. */
+  ifcTainted?: boolean;
+  /** Optional bitmask matching SIGNET_IFC_LABELS; any non-zero value taints writes. */
+  ifcMask?: number;
+  /** Optional Ed25519 public JWK for verifying host-minted single-use destructive override tokens. */
+  overridePublicKeyJwk?: JsonWebKey;
 }
 
 export interface SignetDecisionAllow {
@@ -283,12 +299,17 @@ export async function maybeGunzip(bytes: Uint8Array, contentEncoding: string | n
   }
 }
 
+export function isSignetPolicyTainted(policy: Pick<SignetPolicy, "ifcTainted" | "ifcMask">): boolean {
+  return policy.ifcTainted === true || (typeof policy.ifcMask === "number" && policy.ifcMask !== 0);
+}
+
 export function evaluateSignetRequest(
   request: Pick<Request, "method" | "url" | "headers">,
   policy: SignetPolicy,
   options: { bodyBytes?: Uint8Array | null; allowHttpForLocalTest?: boolean } = {},
 ): SignetDecision {
   const mode: SignetMode = policy.mode ?? "work";
+  const tainted = isSignetPolicyTainted(policy);
   const allowRepoDeletion = policy.allowRepoDeletion === true;
   const protectedBranches = policy.protectedBranches?.length ? policy.protectedBranches : DEFAULT_PROTECTED_BRANCHES;
   const allowReadUserProfile = policy.allowReadUserProfile !== false;
@@ -354,6 +375,16 @@ export function evaluateSignetRequest(
     }
 
     if (method === "POST" && tail === "git-receive-pack") {
+      if (tainted) {
+        return {
+          allow: false,
+          status: 403,
+          rule: "ifc-taint-blocked",
+          reason: "Git push blocked: execution context is IFC-tainted (IFC_TAINT_BLOCKED).",
+          host,
+          repo,
+        };
+      }
       if (mode === "readonly") {
         return { allow: false, status: 403, rule: "readonly-git-push-blocked", reason: "Git push is blocked in readonly mode.", host, repo };
       }
@@ -403,6 +434,15 @@ export function evaluateSignetRequest(
   }
 
   if (host === "uploads.github.com") {
+    if (tainted) {
+      return {
+        allow: false,
+        status: 403,
+        rule: "ifc-taint-blocked",
+        reason: "Release upload blocked: execution context is IFC-tainted (IFC_TAINT_BLOCKED).",
+        host,
+      };
+    }
     if (mode === "readonly") {
       return { allow: false, status: 403, rule: "readonly-write-blocked", reason: "Uploads are blocked in readonly mode.", host };
     }
@@ -458,6 +498,15 @@ export function evaluateSignetRequest(
         return { allow: false, status: 400, rule: "graphql-empty", reason: "Empty GraphQL query.", host };
       }
       const isMutation = /\bmutation\b/i.test(query);
+      if (isMutation && tainted) {
+        return {
+          allow: false,
+          status: 403,
+          rule: "ifc-taint-blocked",
+          reason: "GraphQL mutation blocked: execution context is IFC-tainted (IFC_TAINT_BLOCKED).",
+          host,
+        };
+      }
       if (isMutation && mode === "readonly") {
         return { allow: false, status: 403, rule: "readonly-graphql-mutation-blocked", reason: "GraphQL mutations are blocked in readonly mode.", host };
       }
@@ -511,6 +560,16 @@ export function evaluateSignetRequest(
 
       if (segments.length === 3) {
         if (method === "DELETE") {
+          if (tainted) {
+            return {
+              allow: false,
+              status: 403,
+              rule: "ifc-taint-blocked",
+              reason: `Deleting repository '${repo}' blocked: execution context is IFC-tainted (IFC_TAINT_BLOCKED).`,
+              host,
+              repo,
+            };
+          }
           if (!allowRepoDeletion) {
             return {
               allow: false,
@@ -550,6 +609,17 @@ export function evaluateSignetRequest(
 
       if (isReadMethod) {
         return { allow: true, host, repo, action: `repo.${sub}.read`, authKind: "bearer" };
+      }
+
+      if (tainted) {
+        return {
+          allow: false,
+          status: 403,
+          rule: "ifc-taint-blocked",
+          reason: `Write method ${method} on /repos/${repo}/${sub} blocked: execution context is IFC-tainted (IFC_TAINT_BLOCKED).`,
+          host,
+          repo,
+        };
       }
 
       if (mode === "readonly") {
@@ -624,6 +694,7 @@ export interface SignetHandlerOptions {
 
 export function createSignetHandler(options: SignetHandlerOptions = {}) {
   const runFetch = options.fetcher ?? ((req: Request) => fetch(req));
+  const usedOverrideNonces = new Set<string>();
   const resolveToken =
     options.resolveToken ??
     ((env: Record<string, unknown>) => {
@@ -662,31 +733,74 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
       allowHttpForLocalTest: options.allowHttpForLocalTest,
     });
 
-    if (!decision.allow) {
+    let effectiveDecision: SignetDecision = decision;
+    const rawOverride = request.headers.get(SIGNET_OVERRIDE_HEADER)?.trim() ?? "";
+    const OVERRIDABLE_RULES = new Set([
+      "protected-branch-blocked",
+      "repo-admin-blocked",
+      "repo-secrets-blocked",
+      "branch-protection-blocked",
+      "repo-delete-blocked",
+      "repo-delete-mode-blocked",
+    ]);
+
+    if (!effectiveDecision.allow && rawOverride && policy.overridePublicKeyJwk && OVERRIDABLE_RULES.has(effectiveDecision.rule)) {
+      const check = await verifyAndConsumeSignetOverride(
+        policy.overridePublicKeyJwk,
+        rawOverride,
+        {
+          sessionId,
+          repo: effectiveDecision.repo ?? "",
+          method,
+          path: url.pathname,
+          rule: effectiveDecision.rule,
+          ifcTainted: isSignetPolicyTainted(policy),
+        },
+        usedOverrideNonces,
+      );
+      if (check.ok) {
+        effectiveDecision = {
+          allow: true,
+          host: (effectiveDecision.host ?? url.hostname.toLowerCase()) as SignetGitHubHost,
+          repo: effectiveDecision.repo ?? null,
+          action: `override:${check.claims.action}`,
+          authKind: url.hostname.toLowerCase() === "github.com" ? "basic-git" : "bearer",
+        };
+      } else {
+        effectiveDecision = {
+          ...effectiveDecision,
+          rule: check.rule,
+          reason: check.reason,
+        };
+      }
+    }
+
+    if (!effectiveDecision.allow) {
       options.onAudit?.({
         ts: Date.now(),
         sessionId,
         method,
         host: url.hostname.toLowerCase(),
         path: url.pathname,
-        repo: decision.repo ?? null,
+        repo: effectiveDecision.repo ?? null,
         decision: "DENY",
-        rule: decision.rule,
-        status: decision.status,
+        rule: effectiveDecision.rule,
+        status: effectiveDecision.status,
       });
       return Response.json(
         {
           ok: false,
           broker: "signet",
-          rule: decision.rule,
-          error: decision.reason,
+          rule: effectiveDecision.rule,
+          code: effectiveDecision.rule === "ifc-taint-blocked" ? "IFC_TAINT_BLOCKED" : effectiveDecision.rule.toUpperCase().replace(/-/g, "_"),
+          error: effectiveDecision.reason,
         },
         {
-          status: decision.status,
+          status: effectiveDecision.status,
           headers: {
             "cache-control": "no-store",
             "x-signet-decision": "DENY",
-            "x-signet-rule": decision.rule,
+            "x-signet-rule": effectiveDecision.rule,
           },
         },
       );
@@ -703,10 +817,11 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
     const upstreamHeaders = new Headers(request.headers);
     upstreamHeaders.delete("authorization");
     upstreamHeaders.delete("proxy-authorization");
+    upstreamHeaders.delete(SIGNET_OVERRIDE_HEADER);
     upstreamHeaders.delete("cookie");
     upstreamHeaders.delete("x-forwarded-for");
 
-    if (decision.authKind === "basic-git") {
+    if (effectiveDecision.authKind === "basic-git") {
       upstreamHeaders.set("authorization", `Basic ${toBase64(`x-access-token:${realToken}`)}`);
     } else {
       upstreamHeaders.set("authorization", `Bearer ${realToken}`);
@@ -736,7 +851,7 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
       safeHeaders.set(key, scrubbed.text);
     });
     safeHeaders.set("x-signet-decision", "ALLOW");
-    safeHeaders.set("x-signet-action", decision.action);
+    safeHeaders.set("x-signet-action", effectiveDecision.action);
 
     const contentType = (upstreamRes.headers.get("content-type") ?? "").toLowerCase();
     const isTextLike =
@@ -758,11 +873,11 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
       ts: Date.now(),
       sessionId,
       method,
-      host: decision.host,
+      host: effectiveDecision.host,
       path: url.pathname,
-      repo: decision.repo,
+      repo: effectiveDecision.repo,
       decision: "ALLOW",
-      rule: decision.action,
+      rule: effectiveDecision.action,
       status: upstreamRes.status,
       redactedCount,
     });
@@ -823,5 +938,268 @@ export function resolveSignetPolicyForChat(
     mode,
     allowRepoDeletion: false,
     sessionId: policy.sessionId,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Gap 2: Host-minted Ed25519 single-use destructive override tokens
+// Matches cap-os issueDestructiveToken posture (<=10 min TTL, single-use, exact binding).
+// ---------------------------------------------------------------------------
+
+export interface SignetOverrideClaims {
+  v: 1;
+  sessionId: string;
+  repo: string;
+  method: string;
+  path: string;
+  action: string;
+  nonce: string;
+  iat: number;
+  exp: number;
+}
+
+function toB64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function fromB64Url(input: string): Uint8Array<ArrayBuffer> | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(input)) return null;
+  const pad = input.length % 4 === 0 ? "" : "=".repeat(4 - (input.length % 4));
+  const b64 = input.replace(/-/g, "+").replace(/_/g, "/") + pad;
+  try {
+    const bin = atob(b64);
+    const out = new Uint8Array(new ArrayBuffer(bin.length));
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export async function generateSignetOverrideKeyPair(): Promise<{
+  privateKey: CryptoKey;
+  publicKey: CryptoKey;
+  publicKeyJwk: JsonWebKey;
+}> {
+  const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  const publicKeyJwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
+  return { privateKey: pair.privateKey, publicKey: pair.publicKey, publicKeyJwk };
+}
+
+/**
+ * Host-only: mint a single-use Ed25519 capability override token.
+ * NEVER call this inside an untrusted sandbox or agent process.
+ */
+export async function mintSignetOverride(
+  privateKey: CryptoKey,
+  input: {
+    sessionId: string;
+    repo: string;
+    method: string;
+    path: string;
+    action: string;
+    ttlSecs?: number;
+    nowSecs?: number;
+  },
+): Promise<string> {
+  const ttl = Math.floor(input.ttlSecs ?? 300);
+  if (!Number.isFinite(ttl) || ttl < 1 || ttl > SIGNET_MAX_OVERRIDE_TTL_SECS) {
+    throw new RangeError(`Signet override ttlSecs must be between 1 and ${SIGNET_MAX_OVERRIDE_TTL_SECS}.`);
+  }
+  const iat = Math.floor(input.nowSecs ?? Date.now() / 1000);
+  const nonceBytes = new Uint8Array(16);
+  crypto.getRandomValues(nonceBytes);
+  const claims: SignetOverrideClaims = {
+    v: 1,
+    sessionId: input.sessionId.trim(),
+    repo: input.repo.trim().toLowerCase(),
+    method: input.method.trim().toUpperCase(),
+    path: input.path.trim(),
+    action: input.action.trim(),
+    nonce: toB64Url(nonceBytes),
+    iat,
+    exp: iat + ttl,
+  };
+  const payloadB64 = toB64Url(new TextEncoder().encode(JSON.stringify(claims)));
+  const sigBuf = await crypto.subtle.sign({ name: "Ed25519" }, privateKey, new TextEncoder().encode(payloadB64));
+  return `sgo1.${payloadB64}.${toB64Url(new Uint8Array(sigBuf))}`;
+}
+
+export async function verifyAndConsumeSignetOverride(
+  publicKeyJwk: JsonWebKey,
+  token: string,
+  expected: {
+    sessionId: string;
+    repo: string;
+    method: string;
+    path: string;
+    rule: string;
+    ifcTainted?: boolean;
+    nowSecs?: number;
+  },
+  usedNonces: Set<string>,
+): Promise<{ ok: true; claims: SignetOverrideClaims } | { ok: false; rule: string; reason: string }> {
+  if (expected.ifcTainted) {
+    return {
+      ok: false,
+      rule: "ifc-taint-blocked",
+      reason: "Override rejected: execution context is IFC-tainted (IFC_TAINT_BLOCKED).",
+    };
+  }
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts[0] !== "sgo1") {
+    return { ok: false, rule: "override-invalid-format", reason: "Malformed Signet override token." };
+  }
+  const payloadBytes = fromB64Url(parts[1]!);
+  const sigBytes = fromB64Url(parts[2]!);
+  if (!payloadBytes || !sigBytes) {
+    return { ok: false, rule: "override-invalid-encoding", reason: "Invalid Signet override encoding." };
+  }
+  let validSig = false;
+  try {
+    const pubKey = await crypto.subtle.importKey("jwk", publicKeyJwk, { name: "Ed25519" }, false, ["verify"]);
+    validSig = await crypto.subtle.verify(
+      { name: "Ed25519" },
+      pubKey,
+      sigBytes,
+      new TextEncoder().encode(parts[1]!),
+    );
+  } catch {
+    validSig = false;
+  }
+  if (!validSig) {
+    return { ok: false, rule: "override-invalid-signature", reason: "Signet override signature verification failed." };
+  }
+  let claims: SignetOverrideClaims;
+  try {
+    claims = JSON.parse(new TextDecoder().decode(payloadBytes)) as SignetOverrideClaims;
+  } catch {
+    return { ok: false, rule: "override-invalid-payload", reason: "Unparseable Signet override payload." };
+  }
+  const now = Math.floor(expected.nowSecs ?? Date.now() / 1000);
+  if (claims.v !== 1 || !claims.nonce || typeof claims.iat !== "number" || typeof claims.exp !== "number") {
+    return { ok: false, rule: "override-invalid-claims", reason: "Incomplete Signet override claims." };
+  }
+  if (claims.exp - claims.iat > SIGNET_MAX_OVERRIDE_TTL_SECS || claims.exp <= claims.iat) {
+    return { ok: false, rule: "override-ttl-exceeded", reason: "Signet override TTL exceeds 10-minute cap." };
+  }
+  if (now >= claims.exp) {
+    return { ok: false, rule: "override-expired", reason: "Signet override token has expired." };
+  }
+  if (
+    claims.sessionId !== expected.sessionId ||
+    claims.repo !== expected.repo.toLowerCase() ||
+    claims.method !== expected.method.toUpperCase() ||
+    claims.path !== expected.path
+  ) {
+    return { ok: false, rule: "override-scope-mismatch", reason: "Signet override does not match target session/repo/method/path." };
+  }
+  if ((expected.rule === "repo-delete-blocked" || expected.rule === "repo-delete-mode-blocked") && claims.action !== "repo.delete") {
+    return { ok: false, rule: "override-action-mismatch", reason: "Repository deletion override must explicitly specify action='repo.delete'." };
+  }
+  if (usedNonces.has(claims.nonce)) {
+    return { ok: false, rule: "override-replay-detected", reason: "Signet override token was already consumed (single-use)." };
+  }
+  usedNonces.add(claims.nonce);
+  return { ok: true, claims };
+}
+
+// ---------------------------------------------------------------------------
+// Gap 3: Zero-secret Assay Relay outbound broker (zero mar1.* token in sandbox)
+// ---------------------------------------------------------------------------
+
+export interface SignetAssayPolicy {
+  allowedOrigin: string;
+  allowedPathPrefix?: string;
+  ownerEmail: string;
+  missionId?: string;
+  sessionId?: string;
+  ifcTainted?: boolean;
+}
+
+export interface SignetAssayHandlerOptions {
+  fetcher?: (req: Request) => Promise<Response>;
+  mintToken: (env: Record<string, unknown>, policy: SignetAssayPolicy) => Promise<string | null>;
+}
+
+export function createSignetAssayHandler(options: SignetAssayHandlerOptions) {
+  const runFetch = options.fetcher ?? ((req: Request) => fetch(req));
+  return async function signetAssayHandler(
+    request: Request,
+    env: unknown,
+    ctx: { containerId?: string; className?: string; params?: unknown },
+  ): Promise<Response> {
+    const envRecord = (env && typeof env === "object" ? env : {}) as Record<string, unknown>;
+    const policy = (ctx?.params && typeof ctx.params === "object" ? ctx.params : null) as SignetAssayPolicy | null;
+    if (!policy?.allowedOrigin || !policy.ownerEmail) {
+      return Response.json(
+        { ok: false, broker: "signet-assay", rule: "assay-policy-missing", error: "Assay Signet policy missing." },
+        { status: 403, headers: { "cache-control": "no-store", "x-signet-decision": "DENY" } },
+      );
+    }
+    if (policy.ifcTainted) {
+      return Response.json(
+        { ok: false, broker: "signet-assay", rule: "ifc-taint-blocked", code: "IFC_TAINT_BLOCKED", error: "Assay relay blocked: execution context is IFC-tainted." },
+        { status: 403, headers: { "cache-control": "no-store", "x-signet-decision": "DENY", "x-signet-rule": "ifc-taint-blocked" } },
+      );
+    }
+    let reqUrl: URL;
+    let allowedUrl: URL;
+    try {
+      reqUrl = new URL(request.url);
+      allowedUrl = new URL(policy.allowedOrigin);
+    } catch {
+      return Response.json(
+        { ok: false, broker: "signet-assay", rule: "invalid-url", error: "Invalid Assay relay URL." },
+        { status: 400, headers: { "cache-control": "no-store", "x-signet-decision": "DENY" } },
+      );
+    }
+    const prefix = (policy.allowedPathPrefix ?? "/api/assay/relay").replace(/\/+$/, "");
+    if (
+      reqUrl.protocol !== "https:" ||
+      reqUrl.origin.toLowerCase() !== allowedUrl.origin.toLowerCase() ||
+      hasPathSmuggling(reqUrl.pathname, request.url) ||
+      !(reqUrl.pathname === prefix || reqUrl.pathname.startsWith(`${prefix}/`))
+    ) {
+      return Response.json(
+        { ok: false, broker: "signet-assay", rule: "assay-route-blocked", error: "Outbound Assay request outside allowlisted origin/path." },
+        { status: 403, headers: { "cache-control": "no-store", "x-signet-decision": "DENY", "x-signet-rule": "assay-route-blocked" } },
+      );
+    }
+    const realToken = await options.mintToken(envRecord, policy);
+    if (!realToken) {
+      return Response.json(
+        { ok: false, broker: "signet-assay", rule: "missing-assay-secret", error: "Assay relay secret not configured." },
+        { status: 503, headers: { "cache-control": "no-store" } },
+      );
+    }
+    const headers = new Headers(request.headers);
+    headers.delete("authorization");
+    headers.delete("cookie");
+    headers.delete("proxy-authorization");
+    headers.set("authorization", `Bearer ${realToken}`);
+    const upstreamReq = new Request(request.url, {
+      method: request.method,
+      headers,
+      body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+      redirect: "manual",
+    });
+    const upstreamRes = await runFetch(upstreamReq);
+    const outHeaders = new Headers(upstreamRes.headers);
+    outHeaders.set("x-signet-decision", "ALLOW");
+    outHeaders.set("x-signet-action", "assay.relay");
+    for (const [k, v] of outHeaders.entries()) {
+      if (v.includes(realToken)) outHeaders.set(k, v.split(realToken).join("[REDACTED_BY_SIGNET]"));
+    }
+    const ct = (outHeaders.get("content-type") ?? "").toLowerCase();
+    if (ct.includes("json") || ct.startsWith("text/")) {
+      const text = await upstreamRes.text();
+      const scrubbed = scrubTokenReflection(text, realToken).text;
+      outHeaders.delete("content-length");
+      return new Response(scrubbed, { status: upstreamRes.status, statusText: upstreamRes.statusText, headers: outHeaders });
+    }
+    return new Response(upstreamRes.body, { status: upstreamRes.status, statusText: upstreamRes.statusText, headers: outHeaders });
   };
 }
