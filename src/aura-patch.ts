@@ -1,6 +1,12 @@
 import { ROOM_AURA_MOODS, type RoomAuraMood, type RoomAuraSettings } from "./aura-room-settings";
 import { COSMIC_PROGRAM_PRESETS, validateCosmicProgram } from "./ui/cosmic-program-runner";
 
+/** Which chat a page call names. Open tabs and the server must agree on this. */
+export function sessionArgument(args: Record<string, unknown>): string {
+  const candidate = args.id ?? args.sessionId;
+  return typeof candidate === "string" || typeof candidate === "number" ? String(candidate).trim() : "";
+}
+
 export type AuraPatchResult = { ok: true; patch: Partial<RoomAuraSettings> } | { ok: false; error: string };
 
 /** Turn setAura arguments into a settings change. Used by an open tab and, when none is open, by the server. */

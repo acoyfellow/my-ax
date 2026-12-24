@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { auraPatchFromArgs, auraWithoutTab } from "./aura-patch";
+import { auraPatchFromArgs, auraWithoutTab, sessionArgument } from "./aura-patch";
 import { DEFAULT_ROOM_AURA_SETTINGS, sanitizeRoomAuraSettings, type RoomAuraSettings } from "./aura-room-settings";
 
 function store() {
@@ -44,4 +44,10 @@ test("the page surface writes the page scene and leaves the composer scene alone
   const cleared = auraPatchFromArgs({ preset: "clear" });
   assert.ok(cleared.ok);
   assert.deepEqual(cleared.patch, { program: null, programLabel: null });
+});
+
+test("a chat can be named by id or sessionId, so a look never lands in the wrong chat", () => {
+  assert.equal(sessionArgument({ id: " chat-2 " }), "chat-2");
+  assert.equal(sessionArgument({ sessionId: "chat-3" }), "chat-3");
+  assert.equal(sessionArgument({}), "");
 });

@@ -1,4 +1,4 @@
-import { auraPatchFromArgs } from "../aura-patch";
+import { auraPatchFromArgs, sessionArgument } from "../aura-patch";
 import { COSMIC_PROGRAM_PRESET_NAMES } from "./cosmic-program-runner";
 import { readAuraSettings, saveAuraSettingsToServer, writeAuraSettings } from "./aura-settings";
 import { ACCENT_PRESETS, accentShades, looksLikeAwait } from "../accent";
@@ -72,10 +72,7 @@ export interface ArtifactBridge {
 let artifactBridge: ArtifactBridge | null = null;
 export function setArtifactBridge(bridge: ArtifactBridge | null): void { artifactBridge = bridge; }
 
-export function sessionArgument(args: Record<string, unknown>): string {
-  const candidate = args.id ?? args.sessionId;
-  return typeof candidate === "string" || typeof candidate === "number" ? String(candidate).trim() : "";
-}
+export { sessionArgument };
 
 const LAYER_COUNT_DEFAULTS: Record<number, readonly string[]> = {
   0: [],

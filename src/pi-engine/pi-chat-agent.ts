@@ -961,9 +961,8 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if ((verb !== "getAura" && verb !== "setAura") || !/^page_(unavailable|timeout|send_failed)\b/.test(message)) throw error;
-      const requested = typeof args?.sessionId === "string" ? args.sessionId.trim() : "";
-      const chatId = requested || this.chatId();
-      const { auraWithoutTab } = await import("../aura-patch");
+      const { auraWithoutTab, sessionArgument } = await import("../aura-patch");
+      const chatId = sessionArgument(args ?? {}) || this.chatId();
       const { query, command } = await import("../rpc/contract");
       if (chatId === this.chatId()) return auraWithoutTab(verb, args ?? {}, chatId, this);
       const email = this.identity().email;
