@@ -34,5 +34,5 @@ test("unread state compares SQLite UTC and ISO timestamps and clears when active
   assert.equal(resolveRowSignal("idle", true, true), "delegated");
   assert.equal(resolveRowSignal("running", false, true), "running");
   assert.equal(resolveRowSignal("error", false, true), "error");
-  assert.equal(sessionSignalLabel("unread"), "Unread message");
+  assert.equal(sessionSignalLabel("unread"), "Waiting for you");
 });

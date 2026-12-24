@@ -52,6 +52,6 @@ export function sessionSignalLabel(signal: SessionSignal): string {
   if (signal === "error") return "Last turn failed";
   if (signal === "mission") return "Mission running";
   if (signal === "delegated") return "Child thread running";
-  if (signal === "unread") return "Unread message";
+  if (signal === "unread") return "Waiting for you";
   return "Idle";
 }

@@ -8,7 +8,7 @@ export const ACCENT_PREFERENCE_KEY = "accent";
 export const DEFAULT_ACCENT = "orange";
 
 /** Fixed "waiting for you" colour, mirrored by --color-await in app.css. */
-export const AWAIT_COLOR = { dark: "#4c9aff", light: "#1d4ed8" } as const;
+export const AWAIT_COLOR = { dark: "#facc15", light: "#eab308" } as const;
 
 const CANVAS = { dark: "#151413", light: "#f3f1ed" } as const;
 const MIN_TEXT_CONTRAST = 4.5;
@@ -18,6 +18,7 @@ export type AccentShades = { dark: string; light: string };
 /** Shades are per theme because the accent is used as text, not only as fill. */
 export const ACCENT_PRESETS: Record<string, AccentShades & { label: string }> = {
   orange: { label: "Orange", dark: "#f6821f", light: "#9a4310" },
+  blue: { label: "Blue", dark: "#4c9aff", light: "#1d4ed8" },
   blood: { label: "Blood", dark: "#e5483d", light: "#8f1d18" },
   olive: { label: "Olive", dark: "#a3b566", light: "#555a3a" },
   ochre: { label: "Ochre", dark: "#d49a29", light: "#7a5206" },
@@ -82,9 +83,9 @@ export function looksLikeAwait(value: unknown): boolean {
   const [r, g, b] = rgb(accentShades(value).dark).map((c) => c / 255);
   const max = Math.max(r, g, b);
   const delta = max - Math.min(r, g, b);
-  if (delta < 0.15 || max !== b) return false;
-  const hue = 60 * ((r - g) / delta + 4);
-  return hue >= 195 && hue <= 245;
+  if (delta < 0.15 || Math.min(r, g, b) !== b) return false;
+  const hue = max === r ? (60 * (g - b)) / delta : 60 * ((b - r) / delta + 2);
+  return hue >= 38 && hue <= 66;
 }
 
 function tokens(shade: string): string {
@@ -106,4 +107,14 @@ export function accentCss(value: unknown): string {
   const { dark, light } = accentShades(accent);
   return `html,html.dark{${tokens(dark)}}html.light{${tokens(light)}}`
     + `@media (prefers-color-scheme:light){html:root:not(.dark):not(.light){${tokens(light)}}}`;
+}
+
+/** Same override for standalone pages that have their own variable names and
+ *  follow the system theme instead of the app's. */
+export function accentVarsCss(value: unknown, names: readonly string[]): string {
+  const accent = normalizeAccent(value);
+  if (!accent || accent === DEFAULT_ACCENT) return "";
+  const { dark, light } = accentShades(accent);
+  const vars = (shade: string) => names.map((name) => `${name}:${shade}`).join(";");
+  return `:root{${vars(dark)}}@media (prefers-color-scheme:light){:root{${vars(light)}}}`;
 }

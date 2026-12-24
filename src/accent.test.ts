@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Hono } from "hono";
-import { ACCENT_PRESETS, accentCss, accentShades, AWAIT_COLOR, contrastRatio, looksLikeAwait, normalizeAccent, onAccent } from "./accent";
+import { ACCENT_PRESETS, accentCss, accentShades, accentVarsCss, AWAIT_COLOR, contrastRatio, looksLikeAwait, normalizeAccent, onAccent } from "./accent";
+import { answerTones } from "./answer-tone";
+import { decisionPage } from "./routes/decisions";
+import { renderReplyPromptCosmHtml } from "./ui/reply-prompt-cosm";
 import { accentForRender, readAccentCookie, registerAccentRoutes } from "./routes/accent";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -23,8 +26,6 @@ test("every accent is readable as text on both canvases, including extreme custo
     assert.ok(contrastRatio(light, "#f3f1ed") >= 4.5, `${value} light ${light}`);
     assert.ok(contrastRatio(onAccent(dark), dark) >= 3, `${value} text on fill`);
   }
-  assert.ok(contrastRatio(AWAIT_COLOR.dark, "#151413") >= 4.5);
-  assert.ok(contrastRatio(AWAIT_COLOR.light, "#f3f1ed") >= 4.5);
 });
 
 test("the default emits nothing and no accent can touch the waiting colour", () => {
@@ -35,21 +36,39 @@ test("the default emits nothing and no accent can touch the waiting colour", () 
     assert.doesNotMatch(accentCss(value), /await/);
   }
   assert.equal(looksLikeAwait(AWAIT_COLOR.dark), true);
-  assert.equal(looksLikeAwait("blood"), false);
+  for (const id of ["orange", "blue", "blood", "olive"]) assert.equal(looksLikeAwait(id), false, id);
 });
 
-test("waiting surfaces use --await, never --brand", () => {
+test("the sidebar waiting dot is fixed yellow and nothing else borrows it", () => {
   const css = read("./styles/app.css");
   assert.equal(css.match(new RegExp(`--color-await: ${AWAIT_COLOR.light}`, "g"))?.length, 2);
-  assert.ok(css.includes(`--color-await: ${AWAIT_COLOR.dark}`));
-  for (const line of css.split("\n").filter((l) => l.startsWith(".reply-prompt-strip"))) assert.doesNotMatch(line, /--brand/, line);
-  for (const file of ["Attention", "Desk"]) {
-    const pill = read(`./ui/${file}.svelte`).split("\n").find((l) => l.includes('.notif-pill[data-tone="attention"]'));
-    assert.match(pill ?? "", /--await/);
-    assert.doesNotMatch(pill ?? "", /--brand/);
-  }
-  assert.match(read("./ui/Chat.svelte"), /<strong class="text-await">Needs your input/);
+  assert.equal(css.match(new RegExp(`--color-await: ${AWAIT_COLOR.dark}`, "g"))?.length, 2);
+  assert.match(read("./ui/SessionSignal.svelte"), /data-signal="unread"\]\) \{ background: var\(--await\)/);
   assert.match(read("./ui/Seismograph.svelte"), /data-kind="wait"\] \{\s*fill: var\(--await/);
+  for (const file of ["Attention", "Desk", "DecisionWidget", "Chat"]) assert.doesNotMatch(read(`./ui/${file}.svelte`), /var\(--await|text-await/, file);
+  for (const line of css.split("\n").filter((l) => l.startsWith(".reply-prompt-strip"))) assert.doesNotMatch(line, /--await/, line);
+});
+
+test("the send button and notification badge follow the accent", () => {
+  assert.match(read("./ui/Chat.svelte"), /\.grok-composer__primary \{[^}]*background: var\(--brand\)/);
+  assert.match(read("./ui/Attention.svelte"), /rounded-full bg-brand/);
+  assert.match(accentCss("blue"), /--color-brand:#4c9aff/);
+});
+
+test("yes is green and no is red, only in a real yes/no question", () => {
+  assert.deepEqual(answerTones(["Approve", "Reject"]), ["yes", "no"]);
+  assert.deepEqual(answerTones(["Yes, ship it", "Not now", "No"]), ["yes", undefined, "no"]);
+  assert.deepEqual(answerTones(["No padding", "Wide"]), [undefined, undefined]);
+  const tones = (spec: Omit<Parameters<typeof renderReplyPromptCosmHtml>[0], "cosm">) =>
+    [...renderReplyPromptCosmHtml({ ...spec, cosm: "" }).matchAll(/data-tone="([a-z]+)" data-cosm-send/g)].map((m) => m[1]);
+  assert.deepEqual(tones({ kind: "review", prompt: "q", options: [{ label: "Approve", value: "a", tone: "primary" }, { label: "Reject", value: "b", tone: "danger" }] }), ["yes", "danger"]);
+  assert.deepEqual(tones({ kind: "confirm", prompt: "q", options: [{ label: "Yes", value: "a", tone: "primary" }, { label: "No", value: "b", tone: "ghost" }] }), ["yes", "danger"]);
+  assert.deepEqual(tones({ kind: "choice", prompt: "q", options: [{ label: "Plan A", value: "a", tone: "primary" }, { label: "Plan B", value: "b", tone: "ghost" }] }), ["primary", "ghost"]);
+});
+
+test("standalone pages follow the accent", () => {
+  assert.equal(accentVarsCss("orange", ["--ink"]), "");
+  assert.match(decisionPage("d", "q", ["Yes", "No"], null, "/", "n", "blue"), /--ink:#4c9aff;--mark:#4c9aff/);
 });
 
 function fakeDb(options: { hang?: boolean; fail?: boolean } = {}) {

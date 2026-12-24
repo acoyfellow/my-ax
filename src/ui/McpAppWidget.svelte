@@ -531,8 +531,8 @@
         {/if}
       </div>
       <div class="mcp-app__gate-actions">
-        <button type="button" class="mcp-app__btn mcp-app__btn--primary" onclick={approvePending}>Allow once</button>
-        <button type="button" class="mcp-app__btn" onclick={denyPending}>Deny</button>
+        <button type="button" class="mcp-app__btn mcp-app__btn--yes" onclick={approvePending}>Allow once</button>
+        <button type="button" class="mcp-app__btn mcp-app__btn--no" onclick={denyPending}>Deny</button>
       </div>
     </div>
   {/if}
@@ -556,7 +556,8 @@
   .mcp-app__actions { display: flex; gap: 6px; flex: none; }
   .mcp-app__btn { height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); font-size: 11.5px; font-weight: 600; cursor: pointer; }
   .mcp-app__btn:hover:not(:disabled) { border-color: var(--brand); }
-  .mcp-app__btn--primary { border-color: var(--brand); background: var(--brand); color: var(--on-brand, #1b0900); }
+  .mcp-app__btn--yes, .mcp-app__btn--yes:hover:not(:disabled) { border-color: var(--good); background: var(--good); color: var(--bg); }
+  .mcp-app__btn--no, .mcp-app__btn--no:hover:not(:disabled) { border-color: color-mix(in srgb, var(--bad) 45%, transparent); color: var(--bad); }
   .mcp-app__frame { display: block; width: 100%; border: 0; background: var(--bg); }
   .mcp-app[data-fullscreen="1"] .mcp-app__frame { flex: 1 1 0; min-height: 0; height: auto; }
   .mcp-app__exit { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px 0 10px; border-radius: 999px; border-color: var(--fg); background: var(--fg); color: var(--bg); font-size: 13px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }

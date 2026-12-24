@@ -491,7 +491,7 @@
     color: var(--fg-mut);
   }
   .notif-pill[data-tone="bad"] { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
-  .notif-pill[data-tone="attention"] { border-color: color-mix(in srgb, var(--await) 50%, var(--line)); color: var(--await); background: color-mix(in srgb, var(--await) 10%, transparent); }
+  .notif-pill[data-tone="attention"] { border-color: color-mix(in srgb, var(--brand) 50%, var(--line)); color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, transparent); }
   .notif-pill[data-tone="retrying"] { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
   .notif-pill[data-tone="ok"] { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); color: var(--good); background: color-mix(in srgb, var(--good) 10%, transparent); }
 

@@ -503,7 +503,7 @@ export const PAGE_VERBS: PageVerb[] = [
   },
   {
     name: "setAccent",
-    description: "Change the owner's accent color ({color: 'orange'|'blood'|'olive'|'ochre'|'#rrggbb'}). Saved per user. The blue waiting-for-you color never changes.",
+    description: "Change the owner's accent color ({color: 'orange'|'blue'|'blood'|'olive'|'ochre'|'#rrggbb'}). Saved per user. The yellow waiting-for-you dot never changes.",
     resolution: "receipt",
     run: async (args) => {
       const previous = currentAccent();

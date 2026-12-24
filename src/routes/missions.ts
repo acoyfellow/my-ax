@@ -1,3 +1,4 @@
+import { accentForRender } from "./accent";
 import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import {
@@ -236,7 +237,7 @@ export function registerMissionRoutes(app: Hono<AppEnv>) {
     const email = c.get("identity").email;
     const data = await getMissionWithTicks(c.env, email, c.req.param("id"));
     if (!data) return c.text("Mission not found", 404);
-    return new Response(renderMissionBoardHtml(data.mission, data.ticks, data.pendingDecision), {
+    return new Response(renderMissionBoardHtml(data.mission, data.ticks, data.pendingDecision, await accentForRender(c)), {
       status: 200,
       headers: {
         "content-type": "text/html; charset=utf-8",

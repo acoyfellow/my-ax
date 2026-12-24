@@ -1,7 +1,8 @@
-import type { ReplyPromptSpec } from "../reply-prompt";
+import type { ReplyPromptOption, ReplyPromptSpec } from "../reply-prompt";
 import { replyPromptStripCosm } from "../cosm-surfaces";
 import { htmlStringVocab, renderCosmHtml } from "../cosm-effect-ui";
 import { parseCosmTile } from "../cosm-tile";
+import { answerTones } from "../answer-tone";
 import { composerAuraAction } from "./composer-lock-aura";
 
 export interface ReplyPromptMountOptions {
@@ -78,8 +79,15 @@ export function renderReplyPromptCosmHtml(
     }).join("");
     body = `<div class="reply-prompt-strip__actions">${btns}${allBtn}<button type="button" class="reply-prompt-strip__btn" data-tone="primary" data-cosm-action="__checklist__" ${selected.length === 0 ? "disabled" : ""}>Send${selected.length > 0 ? ` (${selected.length})` : ""}</button><button type="button" class="reply-prompt-strip__btn" data-tone="ghost" data-cosm-action="__modify__">Other&#8230;</button></div>`;
   } else {
+    const answers = answerTones((spec.options ?? []).map((opt) => opt.label));
+    const toneFor = (opt: ReplyPromptOption, idx: number) => {
+      if (answers[idx] === "yes") return "yes";
+      if (answers[idx] === "no") return "danger";
+      // "Deploy it" / "Hold off": still a yes/no question, just worded as an action.
+      return spec.kind !== "choice" && opt.tone === "primary" ? "yes" : opt.tone ?? "ghost";
+    };
     const btns = (spec.options ?? []).map((opt, idx) =>
-      `<button type="button" class="reply-prompt-strip__btn" data-tone="${h(opt.tone ?? "ghost")}" data-cosm-send="${idx}">${h(opt.label)}</button>`
+      `<button type="button" class="reply-prompt-strip__btn" data-tone="${h(toneFor(opt, idx))}" data-cosm-send="${idx}">${h(opt.label)}</button>`
     ).join("");
     body = `<div class="reply-prompt-strip__actions">${btns}${allBtn}<button type="button" class="reply-prompt-strip__btn" data-tone="ghost" data-cosm-action="__modify__">Modify&#8230;</button></div>`;
   }

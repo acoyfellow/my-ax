@@ -1,3 +1,4 @@
+import { accentVarsCss } from "./accent";
 import type { AccessIdentity } from "./auth";
 import { getUserAgent } from "./agent-stub";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
@@ -1968,6 +1969,7 @@ export function renderMissionBoardHtml(
   mission: MissionView,
   ticks: MissionTickView[],
   pendingDecision: MissionPendingDecision | null = null,
+  accent?: string,
 ): string {
   const tickPct =
     mission.maxTicks !== null && mission.maxTicks > 0
@@ -2039,9 +2041,9 @@ export function renderMissionBoardHtml(
 <style>
   @font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/inter-latin-wght.woff2") format("woff2"); }
   @font-face { font-family: "Obel Mono"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/obel-mono-vf.woff2") format("woff2"); }
-  :root { color-scheme: light dark; --bg:#f3f1ed; --bg2:#fefefd; --fg:#1f1a17; --mut:#4d463f; --line:rgb(74 43 24 / 0.14); --accent:#f6821f; --await:#1d4ed8; --good:#136a34; --bad:#b3261e; --warn:#7a5206; --warn-bg:rgb(212 154 41 / 0.12); }
+  :root { color-scheme: light dark; --bg:#f3f1ed; --bg2:#fefefd; --fg:#1f1a17; --mut:#4d463f; --line:rgb(74 43 24 / 0.14); --accent:#f6821f; --good:#136a34; --bad:#b3261e; --warn:#7a5206; --warn-bg:rgb(212 154 41 / 0.12); }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#151413; --bg2:#1d1c1a; --fg:#f7f5f2; --mut:#b7b1a9; --line:rgb(226 215 195 / 0.11); --accent:#f6821f; --await:#4c9aff; --good:#4ade80; --bad:#f87171; --warn:#d49a29; --warn-bg:rgb(212 154 41 / 0.12); }
+    :root { --bg:#151413; --bg2:#1d1c1a; --fg:#f7f5f2; --mut:#b7b1a9; --line:rgb(226 215 195 / 0.11); --accent:#f6821f; --good:#4ade80; --bad:#f87171; --warn:#d49a29; --warn-bg:rgb(212 154 41 / 0.12); }
   }
   * { box-sizing: border-box; }
   html { height: 100%; }
@@ -2056,17 +2058,17 @@ export function renderMissionBoardHtml(
   @media (prefers-reduced-motion: no-preference) { .pill[data-status="running"]::before { animation: mission-spin 700ms linear infinite; } }
   @keyframes mission-spin { to { transform: rotate(360deg); } }
   .pill[data-status="done"], .pill[data-status="verified"] { border-color: #16a34a; color: var(--good); }
-  .pill[data-status="waiting_decision"] { border-color: var(--await); color: var(--await); }
+  .pill[data-status="waiting_decision"] { border-color: var(--warn); color: var(--warn); }
   .pill[data-status="halted"], .pill[data-status="failed"] { border-color: #f87171; color: var(--bad); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
   button, a.btn { appearance: none; border: 1px solid var(--line); background: var(--bg2); color: var(--fg); font: 500 13px/1 inherit; padding: 7px 12px; border-radius: 8px; cursor: pointer; text-decoration: none; }
   button:hover, a.btn:hover { border-color: var(--fg); }
-  a.btn-decision, button.btn-decision { border-color: var(--await); background: color-mix(in srgb, var(--await) 10%, transparent); color: var(--await); font-weight: 500; }
-  .decision-card { border: 1px solid var(--await); background: color-mix(in srgb, var(--await) 10%, transparent); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 8px; }
+  a.btn-decision, button.btn-decision { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); font-weight: 500; }
+  .decision-card { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 8px; }
   .decision-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .decision-q { white-space: pre-wrap; word-break: break-word; }
   .decision-opts { display: flex; flex-wrap: wrap; gap: 6px; }
-  button.btn-opt { background: var(--bg); border-color: var(--await); font-weight: 500; }
+  button.btn-opt { background: var(--bg); border-color: var(--warn); font-weight: 500; }
   button.btn-opt:disabled { opacity: 0.5; cursor: default; }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
   .card { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--bg2); }
@@ -2081,7 +2083,7 @@ export function renderMissionBoardHtml(
   .tick-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
   .tick-body { white-space: pre-wrap; overflow-wrap: anywhere; }
   pre.proof { margin: 6px 0 0; padding: 8px 10px; max-width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; font-size: 12px; }
-</style>
+${accentVarsCss(accent, ["--accent"])}</style>
 </head>
 <body>
   <header>

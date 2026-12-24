@@ -1423,9 +1423,9 @@
             <div class="settings-row settings-row--mobile-stack">
               <div class="min-w-0 flex-1">
                 <span class="block text-[13.5px] font-medium text-fg">Accent color</span>
-                <span class="settings-desc">Buttons, links and highlights. Anything waiting for you stays blue.</span>
+                <span class="settings-desc">Send button, notification badge, links and highlights. The waiting-for-you dot stays yellow.</span>
                 {#if accentError}<span class="settings-desc" role="alert">{accentError}</span>
-                {:else if looksLikeAwait(accent)}<span class="settings-desc">This is close to the waiting blue, so the two will be hard to tell apart.</span>{/if}
+                {:else if looksLikeAwait(accent)}<span class="settings-desc">This is close to the yellow waiting-for-you dot, so the two will be hard to tell apart.</span>{/if}
               </div>
               <div class="accent-picker" role="group" aria-label="Accent color">
                 {#each Object.entries(ACCENT_PRESETS) as [id, preset] (id)}

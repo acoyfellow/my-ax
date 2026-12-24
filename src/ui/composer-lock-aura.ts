@@ -1,5 +1,5 @@
 import { compileCosmicProgram, createCosmicPerimeterSampler, DEFAULT_COSMIC_SIGNALS, deriveCosmicClassifiers, hashCosmicProgram, type CosmicDrawFn, type CosmicPerimPoint, type CosmicSignals } from "./cosmic-program-runner";
-import { accentShades, AWAIT_COLOR, DEFAULT_ACCENT } from "../accent";
+import { accentShades, DEFAULT_ACCENT } from "../accent";
 import { currentAccent } from "./accent-client";
 import { createCosmicPageLayer, type CosmicPageLayerHandle } from "./cosmic-page-layer";
 import { defaultWardenPackBytes, parseWardenPack, stepFixedPoint, type WardenPack } from "../pi-engine/warden-engine";
@@ -112,10 +112,9 @@ function detectTheme(): "dark" | "light" {
   return "dark";
 }
 
-/** Built-in border colour: waiting is always blue, errors and success keep their
- *  meaning, everything else follows the user's accent. */
+/** Built-in border colour: errors and success keep their meaning, everything
+ *  else follows the user's accent. */
 export function auraAccentFor(mood: LockAuraMood, theme: "dark" | "light", accent: string): string | undefined {
-  if (mood === "approval") return AWAIT_COLOR[theme];
   if (mood === "error" || mood === "synced" || mood === "tool" || accent === DEFAULT_ACCENT) return undefined;
   return accentShades(accent)[theme];
 }

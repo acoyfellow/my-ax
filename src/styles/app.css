@@ -86,7 +86,7 @@
   --color-fg: #f7f5f2;
   --color-fg-mut: #b7b1a9;
   --color-brand: #f6821f;
-  --color-await: #4c9aff;
+  --color-await: #facc15;
   --color-good: #4ade80;
   --color-warn: #d49a29;
   --color-bad: #f87171;
@@ -113,13 +113,13 @@
   --safety-orange: #e65100;
 }
 
-/* --await is the fixed "waiting for you" colour. It never follows the per-user
- * accent (src/accent.ts), so a pending question always looks the same. */
+/* --await is the fixed yellow of the sidebar's "waiting for you" dot and tile
+ * bars. It never follows the per-user accent (src/accent.ts). Graphics only: it
+ * is too pale for text in light mode. */
 .dark {
   color-scheme: dark;
   --appbar-height: 57px;
   --s-canvas: #151413;
-  --on-await: #151413;
   --s-sidebar: #0e0e0d;
   --s-card: #1d1c1a;
   --s-track: #111110;
@@ -135,7 +135,7 @@
   --color-fg: #f7f5f2;
   --color-fg-mut: var(--s-muted);
   --color-brand: #f6821f;
-  --color-await: #4c9aff;
+  --color-await: #facc15;
   --color-good: #4ade80;
   --color-warn: #d49a29;
   --color-bad: #f87171;
@@ -169,7 +169,6 @@
 .light {
   color-scheme: light;
   --s-canvas: #f3f1ed;
-  --on-await: #ffffff;
   --s-sidebar: #eae8e3;
   --s-card: #fefefd;
   --s-track: #e6e4df;
@@ -185,7 +184,7 @@
   --color-fg: #1f1a17;
   --color-fg-mut: var(--s-muted);
   --color-brand: #9a4310;
-  --color-await: #1d4ed8;
+  --color-await: #eab308;
   --color-good: #136a34;
   --color-warn: #7a5206;
   --color-bad: #b3261e;
@@ -220,7 +219,6 @@
   :root:not(.dark):not(.light) {
     color-scheme: light;
     --s-canvas: #f3f1ed;
-    --on-await: #ffffff;
     --s-sidebar: #eae8e3;
     --s-card: #fefefd;
     --s-track: #e6e4df;
@@ -236,7 +234,7 @@
     --color-fg: #1f1a17;
     --color-fg-mut: var(--s-muted);
     --color-brand: #9a4310;
-    --color-await: #1d4ed8;
+    --color-await: #eab308;
     --color-good: #136a34;
     --color-warn: #7a5206;
     --color-bad: #b3261e;
@@ -1988,25 +1986,26 @@ body {
   background: var(--bad);
 }
 .reply-prompt-strip__head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.reply-prompt-strip__dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--await); }
-.reply-prompt-strip__dot[data-kind="review"] { background: var(--await); }
+.reply-prompt-strip__dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--brand); }
 .reply-prompt-strip__prompt { flex: 1; min-width: 0; font-size: 13px; line-height: 1.3; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reply-prompt-strip__close { flex: none; width: 24px; height: 24px; border-radius: 999px; border: 0; background: transparent; color: var(--fg-mut); font-size: 16px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .reply-prompt-strip__close:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .reply-prompt-strip__actions, .reply-prompt-strip__slider-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .reply-prompt-strip__btn { min-height: 34px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 500; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; white-space: nowrap; }
 .reply-prompt-strip__btn[data-tone="ghost"]:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 7%, transparent); }
-.reply-prompt-strip__btn[data-tone="primary"] { background: var(--await); border-color: var(--await); color: var(--on-await); font-weight: 600; }
-.reply-prompt-strip__btn[data-tone="primary"]:hover:not(:disabled) { background: color-mix(in srgb, var(--await) 86%, #000); border-color: color-mix(in srgb, var(--await) 86%, #000); color: var(--on-await); }
-.reply-prompt-strip__btn[data-tone="all"] { border-color: color-mix(in srgb, var(--await) 48%, var(--line)); background: color-mix(in srgb, var(--await) 10%, transparent); color: var(--fg); font-weight: 600; }
-.reply-prompt-strip__btn[data-tone="all"]:hover:not(:disabled) { background: color-mix(in srgb, var(--await) 18%, transparent); border-color: var(--await); color: var(--fg); }
+.reply-prompt-strip__btn[data-tone="primary"] { background: var(--brand); border-color: var(--brand); color: var(--on-brand, #fff); font-weight: 600; }
+.reply-prompt-strip__btn[data-tone="primary"]:hover:not(:disabled) { background: color-mix(in srgb, var(--brand) 86%, #000); border-color: color-mix(in srgb, var(--brand) 86%, #000); color: var(--on-brand, #fff); }
+.reply-prompt-strip__btn[data-tone="all"] { border-color: color-mix(in srgb, var(--brand) 48%, var(--line)); background: color-mix(in srgb, var(--brand) 10%, transparent); color: var(--fg); font-weight: 600; }
+.reply-prompt-strip__btn[data-tone="all"]:hover:not(:disabled) { background: color-mix(in srgb, var(--brand) 18%, transparent); border-color: var(--brand); color: var(--fg); }
 .reply-prompt-strip__btn[data-tone="danger"] { border-color: color-mix(in srgb, var(--bad) 45%, transparent); color: var(--bad); }
 .reply-prompt-strip__btn[data-tone="danger"]:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 10%, transparent); }
-.reply-prompt-strip__btn[data-tone="selected"] { border-color: var(--await); background: color-mix(in srgb, var(--await) 14%, transparent); color: var(--fg); }
-.reply-prompt-strip__btn[data-tone="selected"]:hover:not(:disabled) { background: color-mix(in srgb, var(--await) 22%, transparent); border-color: var(--await); color: var(--fg); }
-.reply-prompt-strip__btn:focus-visible { outline: 2px solid var(--await); outline-offset: 2px; }
+.reply-prompt-strip__btn[data-tone="yes"] { background: var(--good); border-color: var(--good); color: var(--bg); font-weight: 600; }
+.reply-prompt-strip__btn[data-tone="yes"]:hover:not(:disabled) { background: color-mix(in srgb, var(--good) 86%, #000); border-color: color-mix(in srgb, var(--good) 86%, #000); color: var(--bg); }
+.reply-prompt-strip__btn[data-tone="selected"] { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 14%, transparent); color: var(--fg); }
+.reply-prompt-strip__btn[data-tone="selected"]:hover:not(:disabled) { background: color-mix(in srgb, var(--brand) 22%, transparent); border-color: var(--brand); color: var(--fg); }
+.reply-prompt-strip__btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .reply-prompt-strip__btn:disabled { opacity: 0.45; cursor: default; }
-.reply-prompt-strip__range { flex: 1; min-width: 120px; accent-color: var(--await); }
+.reply-prompt-strip__range { flex: 1; min-width: 120px; accent-color: var(--brand); }
 .reply-prompt-strip__slider-val { font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--fg); min-width: 34px; text-align: right; }
 
 /* Cosmic Lock Layer overlay for HITL / nudger cards */

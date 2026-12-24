@@ -7,7 +7,7 @@ export const ARTIFACT_THEME_CSS = `
   --fg: #f7f5f2;
   --fg-mut: #b7b1a9;
   --brand: #f6821f;
-  --await: #4c9aff;
+  --await: #facc15;
   --good: #4ade80;
   --warn: #d49a29;
   --bad: #f87171;
@@ -26,7 +26,7 @@ export const ARTIFACT_THEME_CSS = `
   --fg: #1f1a17;
   --fg-mut: #4d463f;
   --brand: #9a4310;
-  --await: #1d4ed8;
+  --await: #eab308;
   --good: #136a34;
   --warn: #7a5206;
   --bad: #b3261e;
