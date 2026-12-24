@@ -23,6 +23,7 @@ import {
   type CosmicSignals,
   type CosmicStage,
 } from "./cosmic-program-runner";
+import { loadCosmicKeep, saveCosmicKeep } from "./cosmic-memory";
 
 export interface CosmicPageLayerUpdate {
   program: string | null;
@@ -46,6 +47,8 @@ export interface CosmicPageLayerUpdate {
   cosm?: { rev: number; values: Record<string, string | number | boolean>; lastPatch?: string } | null;
   /** Scratch space the composer and page programs both read and write. */
   shared?: Record<string, unknown>;
+  /** Chat this layer belongs to; `scratch.keep` is saved under it. */
+  memoryKey?: string | null;
   disabled?: boolean;
 }
 
@@ -124,6 +127,17 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
   let activeFn: CosmicDrawFn | null = null;
   let failedHash: string | null = null;
   let scratch: Record<string, unknown> = {};
+  let keepKey: string | null = null;
+  let keepSavedAt = 0;
+  const saveKeep = () => {
+    keepSavedAt = lastAt;
+    if (keepKey) saveCosmicKeep(keepKey, scratch.keep);
+  };
+  const freshScratch = (key: string | null): Record<string, unknown> => {
+    keepKey = key;
+    const keep = key ? loadCosmicKeep(key) : undefined;
+    return keep === undefined ? {} : { keep };
+  };
   let frameStep = 0;
   let startAt = 0;
   let lastAt = 0;
@@ -379,12 +393,14 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
       slowFrames = 0;
     }
 
+    if (now - keepSavedAt > 5_000) saveKeep();
     raf = requestAnimationFrame(tick);
   };
 
   const onVisibility = () => {
     if (typeof document === "undefined") return;
     if (document.hidden) {
+      if (activeFn) saveKeep();
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
     } else if (activeFn && !raf) {
       lastAt = 0;
@@ -399,7 +415,9 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     update(next: CosmicPageLayerUpdate) {
       latest = next;
       const src = next.disabled || !next.program ? null : next.program;
+      const key = next.memoryKey ?? null;
       if (!src) {
+        if (activeFn) saveKeep();
         activeSrc = null;
         activeHash = null;
         activeFn = null;
@@ -409,7 +427,13 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
         teardownCanvas();
         return;
       }
+      // Another chat can show the same program, but must not inherit or overwrite this one's memory.
+      if (src === activeSrc && key !== keepKey) {
+        saveKeep();
+        scratch = freshScratch(key);
+      }
       if (src !== activeSrc) {
+        if (activeFn) saveKeep();
         const h = hashCosmicProgram(src);
         if (h === failedHash) return;
         const compiled = compileCosmicProgram(src);
@@ -423,7 +447,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
         activeSrc = src;
         activeHash = h;
         activeFn = compiled.fn;
-        scratch = {};
+        scratch = freshScratch(key);
         frameStep = 0;
         slowFrames = 0;
         startAt = 0;
@@ -435,6 +459,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
       }
     },
     destroy() {
+      if (activeFn) saveKeep();
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibility);
       }

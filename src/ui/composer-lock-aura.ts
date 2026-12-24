@@ -299,6 +299,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       world: cachedWorld,
       cosm: cosmBridge.getState().cosm,
       shared: cosmicShared,
+      memoryKey: latest.sessionId ? `${latest.sessionId}:page` : null,
       disabled: cfg.mode === "off",
     });
   };
