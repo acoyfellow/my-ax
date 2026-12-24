@@ -9,6 +9,7 @@ import { recordObserveEvent } from "./observe-events";
 import { publishWorkspaceChange } from "./workspace-hub-client";
 import { bytesToBase64Chunked } from "./dropped-files";
 import { buildAssaySandboxEnv } from "./assay-relay";
+import { createSignetHandler, SIGNET_GITHUB_HOSTS, type SignetPolicy } from "./signet";
 import type { BackgroundProcessInfo, Env } from "./types";
 import { workspaceSandboxId, type WorkspaceScope } from "./workspace-policy";
 
@@ -29,6 +30,20 @@ function processRecord(process: { id: string; pid?: number; command: string; sta
 }
 
 export class WorkspaceObject extends DiskSandbox {
+  override interceptHttps = true;
+
+  static override outboundHandlers = {
+    signet: createSignetHandler(),
+  };
+
+  async configureSignet(policy: SignetPolicy): Promise<void> {
+    const hosts: Record<string, { method: string; params: SignetPolicy }> = {};
+    for (const host of SIGNET_GITHUB_HOSTS) {
+      hosts[host] = { method: "signet", params: policy };
+    }
+    await this.setOutboundByHosts(hosts);
+  }
+
   private lifecycle: WorkspaceLifecycle | undefined;
   private readonly saves = createSaveQueue();
   private bootOptions = { restoreLatest: true };

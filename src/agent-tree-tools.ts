@@ -1,7 +1,7 @@
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import type { ToolContext, ToolDef } from "./types";
 import { childAgentSettingsPatch, childTaskMessage, parseSpawnArgs, waitOutcome, waitSeconds } from "./agent-tree";
-import { inheritChildPolicyOnSpawn, parseChatToolMode, resolveInheritedChildModel } from "./chat-policy";
+import { capChildToolMode, inheritChildPolicyOnSpawn, parseChatToolMode, readChatPolicy, resolveInheritedChildModel } from "./chat-policy";
 import { resolveCreateParentId } from "./session-reparent";
 import { formatKilledByOwner } from "./killable-shell";
 
@@ -70,6 +70,13 @@ export const SPAWN_CHILD_TOOL: ToolDef = {
     );
     if (!resolved.ok) {
       return JSON.stringify({ ok: false, error: resolved.message });
+    }
+    if (resolved.parentId && explicitMode) {
+      const parentPolicy = await readChatPolicy(ctx.env.DB, resolved.ownerEmail, resolved.parentId);
+      const cap = capChildToolMode(parentPolicy.mode, explicitMode);
+      if (!cap.ok) {
+        return JSON.stringify({ ok: false, error: cap.error });
+      }
     }
     const policyParentId = resolved.parentId ?? ctx.sessionId;
     const inherited = await resolveInheritedChildModel(ctx.env.DB, email, policyParentId, request.model, request.reasoning);
