@@ -1,7 +1,7 @@
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import { normalizeTargetParentId, reparentSession, resolveCreateParentId } from "./session-reparent";
 import { childAgentSettingsPatch, childTaskMessage } from "./agent-tree";
-import { inheritChildPolicyOnSpawn, parseChatToolMode, resolveInheritedChildModel, writeChatPolicy } from "./chat-policy";
+import { capChildToolMode, inheritChildPolicyOnSpawn, parseChatToolMode, readChatPolicy, resolveInheritedChildModel, writeChatPolicy } from "./chat-policy";
 import { Effect } from "effect";
 import { deleteOwnedArtifact, listOwnedArtifacts, renameOwnedArtifact, updateOwnedArtifactSource } from "./artifacts";
 import { resolveBridgeOrigin } from "./bridge-origin";
@@ -202,6 +202,11 @@ export const MANAGE_CONVERSATIONS_TOOL: ToolDef = {
         { parentId: args.parentId, relation: args.relation },
       );
       if (!resolved.ok) return JSON.stringify({ ok: false, error: resolved.message, code: resolved.code });
+      if (resolved.parentId && explicitMode) {
+        const parentPolicy = await readChatPolicy(ctx.env.DB, resolved.ownerEmail, resolved.parentId);
+        const cap = capChildToolMode(parentPolicy.mode, explicitMode);
+        if (!cap.ok) return JSON.stringify({ ok: false, error: cap.error });
+      }
       const id = crypto.randomUUID();
       const rawTask = text(args.task).trim();
       const name = (text(args.name).replace(/\s+/g, " ").trim() || rawTask.replace(/\s+/g, " ") || `Session ${id.slice(0, 8)}`).slice(0, 200);

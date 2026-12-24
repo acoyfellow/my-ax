@@ -46,6 +46,7 @@ const PATTERN_RULES: readonly PatternRule[] = [
   { tag: "aws-key", pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, replacement: "[REDACTED:AWS_KEY]" },
   { tag: "bearer-header", pattern: /(Authorization:\s*Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/gi, replacement: "$1[REDACTED:BEARER]" },
   { tag: "jwt", pattern: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{10,}\b/g, replacement: "[REDACTED:JWT]" },
+  { tag: "assay-relay-token", pattern: /\bmar1\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g, replacement: "[REDACTED:ASSAY_RELAY_TOKEN]" },
 ];
 
 function replaceAllCount(input: string, needle: string, replacement: string): { text: string; count: number } {
