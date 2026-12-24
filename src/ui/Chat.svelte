@@ -6888,13 +6888,12 @@
     column-gap: 8px;
     row-gap: 0;
     min-height: 48px;
-    padding: 3px 6px;
+    /* Concentric corner math: outer radius 24px - border 1px - 40px button radius 20px = 3px. */
+    padding: 3px;
     border-radius: 24px;
     border: 1px solid var(--line);
     background: var(--s-card);
-    transition:
-      border-radius 180ms cubic-bezier(0.22, 1, 0.36, 1),
-      padding 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: border-radius 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .grok-composer__aura {
     position: absolute;
@@ -6949,9 +6948,13 @@
       "input input input"
       "left  .     right";
     align-items: end;
-    row-gap: 8px;
+    row-gap: 6px;
     border-radius: 24px;
-    padding: 12px 10px 8px;
+    /* Lock left/right/bottom identical to single-line so + and Send never jump. */
+    padding: 12px 3px 3px;
+  }
+  .grok-composer[data-composer-state="multiline"] .grok-composer__input {
+    padding-inline: 10px;
   }
   .grok-composer__left {
     grid-area: left;
