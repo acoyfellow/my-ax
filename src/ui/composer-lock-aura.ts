@@ -1,6 +1,7 @@
 import { compileCosmicProgram, createCosmicPerimeterSampler, DEFAULT_COSMIC_SIGNALS, deriveCosmicClassifiers, hashCosmicProgram, type CosmicDrawFn, type CosmicPerimPoint, type CosmicSignals } from "./cosmic-program-runner";
 import { accentShades, DEFAULT_ACCENT } from "../accent";
 import { currentAccent } from "./accent-client";
+import { createDefaultLayer, DEFAULT_LAYER_FPS, DEFAULT_LAYER_SOURCE, type DefaultLayer } from "./cosmic-default-layer";
 import { createCosmicPageLayer, type CosmicPageLayerHandle } from "./cosmic-page-layer";
 import { defaultWardenPackBytes, parseWardenPack, stepFixedPoint, type WardenPack } from "../pi-engine/warden-engine";
 import { createCosmAuraBridge, type CosmAuraBridge } from "./vendor/cosm-aura-bridge.js";
@@ -154,6 +155,16 @@ export function applyBleedInsets(canvas: HTMLCanvasElement, bleed: number, targe
 
 const MAX_PROGRAM_FPS = 120;
 
+/** What draws the composer: the chat's own program, else the built-in layers in auto mode. Null means the plain border. */
+export function composerProgramSource(cfg: AuraSettings, surface: "composer" | "hitl" | undefined): string | null {
+  if (cfg.mode === "off" || surface === "hitl") return null;
+  return cfg.program ?? (cfg.mode === "auto" ? DEFAULT_LAYER_SOURCE : null);
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 export function nextSlowerProgramFps(fps: number): number {
   if (fps > 60) return 60;
   if (fps > 30) return 30;
@@ -190,12 +201,27 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     lastStyledKey = "";
   };
 
+  let defaultLayer: DefaultLayer | null = null;
+  const dropDefaultLayer = () => {
+    defaultLayer?.dispose();
+    defaultLayer = null;
+  };
+
   const loadProgram = (src: string, sessionId?: string | null) => {
     activeProgramSrc = src;
+    dropDefaultLayer();
     resetKernelForProgram();
     progSlowFrames = 0;
     progStartAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     progLastAt = progStartAt;
+    if (src === DEFAULT_LAYER_SOURCE) {
+      defaultLayer = createDefaultLayer({ sessionId: () => latest.sessionId ?? null, accent: currentAccent, reducedMotion: prefersReducedMotion });
+      activeProgramFn = defaultLayer.draw;
+      targetFps = DEFAULT_LAYER_FPS;
+      if (!progRaf) progRaf = requestAnimationFrame(runProgramFrame);
+      return;
+    }
+    targetFps = MAX_PROGRAM_FPS;
     const compiled = compileCosmicProgram(src);
     if (compiled.ok) {
       activeProgramFn = compiled.fn;
@@ -536,7 +562,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     const vh = typeof window !== "undefined" ? window.innerHeight : 768;
     // Option A (dom-nested): never hoist composer canvas to document.body/position:fixed — iOS Safari visualViewport detaches on keyboard open.
     const useViewportStage = false;
-    const padX = vw < 480 ? Math.max(10, Math.min(16, cfg.bleed)) : Math.max(24, cfg.bleed);
+    const padX = vw < 480 ? (cfg.program ? Math.max(10, Math.min(16, cfg.bleed)) : 16) : Math.max(24, cfg.bleed);
     const padY = Math.max(54, cfg.bleed + 28);
     if (useViewportStage) attachToViewportStage();
     else restoreCanvasHome();
@@ -629,7 +655,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         shared: cosmicShared,
       });
       syncPageLayer(cfg, mergedSignals, warden);
-      if (latest.surface === "composer") {
+      if (latest.surface === "composer" && cfg.program) {
         // Tuck live FPS readout directly beside the top-center disco mirror ball
         fpsBadge = holdFpsBadge(fpsBadge, roundedFps, now);
         drawCosmicFpsBadge(ctx, g.rx + g.rw * 0.5 + 11, g.ry - 4, fpsBadge.value, theme);
@@ -661,7 +687,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     } else {
       progSlowFrames = 0;
       // three-cinematic-dof hysteresis: recover FPS only after >=7.5s of clean headroom (<2.5ms)
-      if (elapsedMs < 2.5 && targetFps < MAX_PROGRAM_FPS) {
+      if (elapsedMs < 2.5 && targetFps < (cfg.program ? MAX_PROGRAM_FPS : DEFAULT_LAYER_FPS)) {
         if (!healthySinceAt) healthySinceAt = finishedAt;
         else if (finishedAt - healthySinceAt >= 7500) {
           targetFps = nextFasterProgramFps(targetFps);
@@ -782,7 +808,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
 
     claimShared(cfg);
     syncPageLayer(cfg);
-    const progSrc = !hiddenForHitl && cfg.mode !== "off" && latest.surface !== "hitl" ? (cfg.program ?? null) : null;
+    const progSrc = composerProgramSource(cfg, latest.surface);
     if (progSrc) {
       stopWeird();
       syncWorldPoll(cfg.worldSlug ?? null);
@@ -804,6 +830,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     } else {
       activeProgramSrc = null;
       activeProgramFn = null;
+      dropDefaultLayer();
       stopWorldPoll();
       stopProgram();
       restoreCanvasHome();
@@ -853,7 +880,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     const cfg = readAuraSettings(params.sessionId);
     const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
     const bleed = effectiveAuraBleed(cfg.bleed, vw);
-    const willRunProgram = cfg.mode !== "off" && params.surface !== "hitl" && Boolean(cfg.program);
+    const willRunProgram = composerProgramSource(cfg, params.surface) !== null;
     if (willRunProgram && activeProgramFn && currentTarget === params.target) {
       pushState(cfg);
       return;
@@ -923,6 +950,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       if (pageLayer) { pageLayer.destroy(); pageLayer = null; }
       stopWorldPoll();
       stopProgram();
+      dropDefaultLayer();
       restoreCanvasHome();
       geoObserver?.disconnect();
       if (observedTarget) observedTarget.removeEventListener("transitionend", onTargetTransitionEnd);
