@@ -41,6 +41,18 @@ export function stepMeasuredFps(prevFps: number, gapMs: number): number {
   return prevFps > 0 ? prevFps * 0.85 + inst * 0.15 : inst;
 }
 
+export interface FpsBadgeReading {
+  value: number;
+  at: number;
+}
+
+/** The badge shows a reading held for a second. Redrawing the live value every
+ *  frame makes its digits shimmer. */
+export function holdFpsBadge(prev: FpsBadgeReading | null, fps: number, now: number): FpsBadgeReading {
+  if (prev && now - prev.at < 1000) return prev;
+  return { value: Math.round(fps), at: now };
+}
+
 export function fpsBadgeTone(fps: number): string {
   if (fps >= 24) return "#6E7F47"; // Deployed Olive
   if (fps >= 12) return "#D49A29"; // Ochre Mustard
@@ -51,12 +63,11 @@ function drawCosmicFpsBadge(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  fps: number,
-  targetFps: number,
+  shown: number,
   theme: "dark" | "light",
 ): void {
-  const shown = fps > 0 ? Math.round(fps) : Math.round(targetFps);
-  const label = shown + " fps";
+  // Always three characters wide so the pill never changes size.
+  const label = String(shown).padStart(3) + " fps";
   const tone = fpsBadgeTone(shown);
   ctx.save();
   ctx.font = "600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
@@ -219,6 +230,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let lastDrawnAt = 0;
   let healthySinceAt = 0;
   let measuredFps = 0;
+  let fpsBadge: FpsBadgeReading | null = null;
   let lastFrameMs = 0;
   let lastFpsAttrAt = 0;
   let cachedSamplerKey = "";
@@ -606,7 +618,8 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       syncPageLayer(cfg, mergedSignals, warden);
       if (latest.surface === "composer") {
         // Tuck live FPS readout directly beside the top-center disco mirror ball
-        drawCosmicFpsBadge(ctx, g.rx + g.rw * 0.5 + 11, g.ry - 4, measuredFps, targetFps, theme);
+        fpsBadge = holdFpsBadge(fpsBadge, roundedFps, now);
+        drawCosmicFpsBadge(ctx, g.rx + g.rw * 0.5 + 11, g.ry - 4, fpsBadge.value, theme);
       }
     } catch {
       fallbackToDefaultAura(ctx);

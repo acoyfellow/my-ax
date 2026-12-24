@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deriveComposerAuraMood, fpsBadgeTone, nextFasterProgramFps, nextSlowerProgramFps, stepMeasuredFps } from "./composer-lock-aura";
+import { deriveComposerAuraMood, fpsBadgeTone, holdFpsBadge, nextFasterProgramFps, nextSlowerProgramFps, stepMeasuredFps } from "./composer-lock-aura";
 import { LOCK_AURA_MOODS, normalizeLockAuraState, perimSample } from "./vendor/lock-aura.js";
 
 test("deriveComposerAuraMood prioritizes error > approval > voice > tool > streaming > thinking > idle", () => {
@@ -47,6 +47,17 @@ test("stepMeasuredFps smooths frame deltas and ignores hidden-tab gaps", () => {
   assert.equal(fpsBadgeTone(30), "#6E7F47");
   assert.equal(fpsBadgeTone(18), "#D49A29");
   assert.equal(fpsBadgeTone(8), "#B3261E");
+});
+
+test("FPS badge changes at most once per second even when every frame differs", () => {
+  let reading = null as ReturnType<typeof holdFpsBadge> | null;
+  let changes = 0;
+  for (let frame = 0; frame < 360; frame++) {
+    const next = holdFpsBadge(reading, frame % 2 ? 117 : 120, (frame * 1000) / 120);
+    if (reading && next !== reading) changes++;
+    reading = next;
+  }
+  assert.equal(changes, 2, `3 seconds of 120fps frames should refresh the badge twice, got ${changes}`);
 });
 
 test("adaptive FPS ladder steps smoothly across 120/60/30/24/12", () => {
