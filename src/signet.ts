@@ -633,10 +633,14 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
 
   return async function signetHandler(
     request: Request,
-    env: Record<string, unknown>,
-    ctx: { containerId?: string; className?: string; params?: SignetPolicy },
+    env: unknown,
+    ctx: { containerId?: string; className?: string; params?: unknown },
   ): Promise<Response> {
-    const policy: SignetPolicy = ctx?.params ?? { allowedRepos: [], mode: "readonly" };
+    const envRecord = (env && typeof env === "object" ? env : {}) as Record<string, unknown>;
+    const policy: SignetPolicy =
+      ctx?.params && typeof ctx.params === "object"
+        ? (ctx.params as SignetPolicy)
+        : { allowedRepos: [], mode: "readonly" };
     const sessionId = policy.sessionId ?? ctx?.containerId ?? "unknown";
     const method = request.method.toUpperCase();
     const url = new URL(request.url);
