@@ -3,6 +3,7 @@ import { accentShades, DEFAULT_ACCENT } from "../accent";
 import { currentAccent } from "./accent-client";
 import { createDefaultLayer, DEFAULT_LAYER_FPS, DEFAULT_LAYER_SOURCE, type DefaultLayer } from "./cosmic-default-layer";
 import { createCosmicPageLayer, type CosmicPageLayerHandle } from "./cosmic-page-layer";
+import { COSMIC_HEALTHY_MS, cosmicRestartDelay, fpsAfterStall, type CosmicStopReason } from "./cosmic-restart";
 import { defaultWardenPackBytes, parseWardenPack, stepFixedPoint, type WardenPack } from "../pi-engine/warden-engine";
 import { createCosmAuraBridge, type CosmAuraBridge } from "./vendor/cosm-aura-bridge.js";
 import { mountLockAura, type LockAuraHandle, type LockAuraMood } from "./vendor/lock-aura.js";
@@ -192,6 +193,13 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let progStartAt = 0;
   let progLastAt = 0;
 
+  let restartTimer: ReturnType<typeof setTimeout> | null = null;
+  let restarts = 0;
+  let resumedAt = 0;
+  const cancelRestart = () => {
+    if (restartTimer !== null) { clearTimeout(restartTimer); restartTimer = null; }
+  };
+
   const stopProgram = () => {
     if (progRaf) {
       cancelAnimationFrame(progRaf);
@@ -209,6 +217,10 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
 
   const loadProgram = (src: string, sessionId?: string | null) => {
     activeProgramSrc = src;
+    cancelRestart();
+    restarts = 0;
+    resumedAt = 0;
+    delete canvas.dataset.cosmicStopped;
     dropDefaultLayer();
     resetKernelForProgram();
     progSlowFrames = 0;
@@ -539,6 +551,31 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     }
   };
 
+  /** Shows the plain border for now and brings the same program back shortly, with its world intact. */
+  const pauseProgram = (reason: CosmicStopReason, ctx: CanvasRenderingContext2D) => {
+    const fn = activeProgramFn;
+    const src = activeProgramSrc;
+    fallbackToDefaultAura(ctx);
+    canvas.dataset.cosmicStopped = `${reason} x${restarts + 1}`;
+    cancelRestart();
+    const delay = cosmicRestartDelay(reason, restarts);
+    if (!fn || delay === null) return;
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (activeProgramSrc !== src || activeProgramFn) return;
+      restarts++;
+      resumedAt = 0;
+      progSlowFrames = 0;
+      progLastAt = 0;
+      lastDrawnAt = 0;
+      healthySinceAt = 0;
+      targetFps = 30;
+      activeProgramFn = fn;
+      delete canvas.dataset.cosmicStopped;
+      pushState(readAuraSettings(latest.sessionId));
+    }, delay);
+  };
+
   const paintProgramNow = (now: number) => {
     const cfg = readAuraSettings(latest.sessionId);
     const target = latest.target;
@@ -661,7 +698,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         drawCosmicFpsBadge(ctx, g.rx + g.rw * 0.5 + 11, g.ry - 4, fpsBadge.value, theme);
       }
     } catch {
-      fallbackToDefaultAura(ctx);
+      pauseProgram("error", ctx);
       return;
     }
     const finishedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -675,7 +712,12 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     if (elapsedMs > 16) {
       progSlowFrames++;
       healthySinceAt = 0;
-      if (progSlowFrames >= 3) { fallbackToDefaultAura(ctx); return; }
+      if (progSlowFrames >= 3) {
+        const slower = fpsAfterStall(targetFps, elapsedMs);
+        if (slower === null) { pauseProgram("slow", ctx); return; }
+        targetFps = slower;
+        progSlowFrames = 0;
+      }
     } else if (elapsedMs > 8) {
       progSlowFrames++;
       healthySinceAt = 0;
@@ -686,6 +728,10 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       if (progSlowFrames >= 4) { targetFps = nextSlowerProgramFps(targetFps); progSlowFrames = 0; }
     } else {
       progSlowFrames = 0;
+      if (restarts > 0) {
+        if (!resumedAt) resumedAt = finishedAt;
+        else if (finishedAt - resumedAt > COSMIC_HEALTHY_MS) restarts = 0;
+      }
       // three-cinematic-dof hysteresis: recover FPS only after >=7.5s of clean headroom (<2.5ms)
       if (elapsedMs < 2.5 && targetFps < (cfg.program ? MAX_PROGRAM_FPS : DEFAULT_LAYER_FPS)) {
         if (!healthySinceAt) healthySinceAt = finishedAt;
@@ -830,6 +876,8 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     } else {
       activeProgramSrc = null;
       activeProgramFn = null;
+      cancelRestart();
+      delete canvas.dataset.cosmicStopped;
       dropDefaultLayer();
       stopWorldPoll();
       stopProgram();
@@ -949,6 +997,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     destroy() {
       if (pageLayer) { pageLayer.destroy(); pageLayer = null; }
       stopWorldPoll();
+      cancelRestart();
       stopProgram();
       dropDefaultLayer();
       restoreCanvasHome();

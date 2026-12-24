@@ -11,6 +11,7 @@
  * / `state.events`) so all non-zone clicks and scrolls pass straight through.
  */
 
+import { COSMIC_HEALTHY_MS, cosmicRestartDelay, fpsAfterStall, type CosmicStopReason } from "./cosmic-restart";
 import {
   compileCosmicProgram,
   deriveCosmicClassifiers,
@@ -281,7 +282,42 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     ctx = null;
   };
 
+  let restartTimer: ReturnType<typeof setTimeout> | null = null;
+  let restarts = 0;
+  let resumedAt = 0;
+  let maxFps = 120;
+  let paused = false;
+  const resetRestarts = () => {
+    if (restartTimer !== null) { clearTimeout(restartTimer); restartTimer = null; }
+    restarts = 0;
+    resumedAt = 0;
+    maxFps = 120;
+    paused = false;
+  };
+
+  /** Clears the page for now and brings the same program back shortly, with its world intact. */
+  const pause = (reason: CosmicStopReason) => {
+    const delay = cosmicRestartDelay(reason, restarts);
+    if (delay === null) { shutoff(); return; }
+    paused = true;
+    teardownCanvas();
+    if (restartTimer !== null) clearTimeout(restartTimer);
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      paused = false;
+      if (!activeFn || !latest || latest.disabled) return;
+      restarts++;
+      resumedAt = 0;
+      slowFrames = 0;
+      lastAt = 0;
+      maxFps = 30;
+      ensureCanvas();
+      if (!raf) raf = requestAnimationFrame(tick);
+    }, delay);
+  };
+
   const shutoff = () => {
+    resetRestarts();
     if (activeHash) failedHash = activeHash;
     activeFn = null;
     activeSrc = null;
@@ -292,6 +328,10 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     raf = 0;
     if (!activeFn || !canvas || !ctx || !latest || latest.disabled) return;
     if (typeof document !== "undefined" && document.hidden) return;
+    if (lastAt > 0 && now - lastAt < 1000 / maxFps - 2) {
+      raf = requestAnimationFrame(tick);
+      return;
+    }
 
     const vv = typeof window !== "undefined" ? window.visualViewport : null;
     const vw = vv ? Math.max(1, Math.round(vv.width)) : (typeof window !== "undefined" ? window.innerWidth : 1024);
@@ -377,7 +417,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
         shared: latest.shared ?? {},
       });
     } catch {
-      shutoff();
+      pause("error");
       return;
     }
 
@@ -385,12 +425,19 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     lastFrameMs = lastFrameMs > 0 ? lastFrameMs * 0.8 + elapsed * 0.2 : elapsed;
     if (elapsed > 16) {
       slowFrames++;
+      resumedAt = 0;
       if (slowFrames >= 3) {
-        shutoff();
-        return;
+        const slower = fpsAfterStall(maxFps, elapsed);
+        if (slower === null) { pause("slow"); return; }
+        maxFps = slower;
+        slowFrames = 0;
       }
     } else {
       slowFrames = 0;
+      if (maxFps < 120 || restarts > 0) {
+        if (!resumedAt) resumedAt = now;
+        else if (now - resumedAt > COSMIC_HEALTHY_MS) { maxFps = 120; restarts = 0; resumedAt = 0; }
+      }
     }
 
     if (now - keepSavedAt > 5_000) saveKeep();
@@ -402,7 +449,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     if (document.hidden) {
       if (activeFn) saveKeep();
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    } else if (activeFn && !raf) {
+    } else if (activeFn && !raf && !paused) {
       lastAt = 0;
       raf = requestAnimationFrame(tick);
     }
@@ -418,6 +465,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
       const key = next.memoryKey ?? null;
       if (!src) {
         if (activeFn) saveKeep();
+        resetRestarts();
         activeSrc = null;
         activeHash = null;
         activeFn = null;
@@ -436,6 +484,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
         if (activeFn) saveKeep();
         const h = hashCosmicProgram(src);
         if (h === failedHash) return;
+        resetRestarts();
         const compiled = compileCosmicProgram(src);
         if (!compiled.ok) {
           failedHash = h;
@@ -453,12 +502,14 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
         startAt = 0;
         lastAt = 0;
       }
+      if (paused) return;
       ensureCanvas();
       if (activeFn && !raf) {
         raf = requestAnimationFrame(tick);
       }
     },
     destroy() {
+      resetRestarts();
       if (activeFn) saveKeep();
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibility);

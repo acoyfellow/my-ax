@@ -108,6 +108,13 @@ export function installPageDiagnosticsListener(): void {
   });
 }
 
+/** What the composer canvas is doing right now, so a stopped program can be told apart from a saved one. */
+function readComposerDrawing(): { fps: string | null; stopped: string | null } | null {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return null;
+  const canvas = document.querySelector("canvas[data-cosmic-fps], canvas[data-cosmic-stopped]") as HTMLCanvasElement | null;
+  return canvas ? { fps: canvas.dataset.cosmicFps ?? null, stopped: canvas.dataset.cosmicStopped ?? null } : null;
+}
+
 function activeSessionId(args?: Record<string, unknown>): string {
   const fromArgs = args ? sessionArgument(args) : "";
   if (fromArgs) return fromArgs;
@@ -533,6 +540,7 @@ export const PAGE_VERBS: PageVerb[] = [
           hasPageProgram: Boolean(settings.pageProgram),
           pageProgramLabel: settings.pageProgramLabel ?? null,
           sessionRead,
+          drawing: readComposerDrawing(),
           availableMoods: [...LOCK_AURA_MOODS],
         },
       };
