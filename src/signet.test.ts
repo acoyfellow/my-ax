@@ -6,6 +6,8 @@ import {
   createSignetHandler,
   generateSignetOverrideKeyPair,
   mintSignetOverride,
+  readSignetAuditLog,
+  recordSignetAudit,
   SIGNET_ASSAY_PLACEHOLDER_TOKEN,
   SIGNET_IFC_LABELS,
   SIGNET_OVERRIDE_HEADER,
@@ -414,4 +416,30 @@ test("Signet Gap 3 (Assay relay broker): sandbox gets placeholder only; Worker s
   );
   assert.equal(tainted.status, 403);
   assert.equal(tainted.headers.get("x-signet-rule"), "ifc-taint-blocked");
+});
+
+test("Signet dogfood: resolveSignetPolicyForChat propagates live Spore ifcMask & audit ring stores zero secrets", async () => {
+  const tainted = resolveSignetPolicyForChat(
+    { sessionId: "dogfood-s1", mode: "work", scope: ["acoyfellow/my-ax"] },
+    {},
+    { ifcMask: SIGNET_IFC_LABELS.UNTRUSTED },
+  );
+  assert.equal(tainted.ifcTainted, true);
+  assert.equal(tainted.ifcMask, SIGNET_IFC_LABELS.UNTRUSTED);
+
+  const handler = createSignetHandler({
+    onAudit: recordSignetAudit,
+    fetcher: async () => new Response("ok", { status: 200 }),
+  });
+  const res = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/my-ax/pulls", { method: "POST" }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_DOGFOOD_SECRET_123456" },
+    { containerId: "c-dogfood", params: tainted },
+  );
+  assert.equal(res.status, 403);
+  const log = readSignetAuditLog("dogfood-s1", 5);
+  assert.equal(log.length >= 1, true);
+  assert.equal(log[0]?.decision, "DENY");
+  assert.equal(log[0]?.rule, "ifc-taint-blocked");
+  assert.equal(JSON.stringify(log).includes("SYNTHETIC_DOGFOOD_SECRET"), false);
 });

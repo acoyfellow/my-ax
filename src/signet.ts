@@ -923,6 +923,7 @@ export function capChildToolMode(
 export function resolveSignetPolicyForChat(
   policy: { sessionId: string; mode: ChatToolModeLike; scope: readonly string[] },
   env: { GITHUB_ALLOWED_REPOS?: string; GITHUB_REPO?: string },
+  extra: { ifcMask?: number; ifcTainted?: boolean; overridePublicKeyJwk?: JsonWebKey } = {},
 ): SignetPolicy {
   const mode: SignetMode = policy.mode === "coordinate" ? "readonly" : policy.mode;
   const fromScope = extractAllowedReposFromScope(policy.scope);
@@ -933,11 +934,15 @@ export function resolveSignetPolicyForChat(
       .flatMap((v) => v.split(","));
     allowedRepos = extractAllowedReposFromScope(rawEnv);
   }
+  const ifcMask = typeof extra.ifcMask === "number" ? extra.ifcMask : 0;
+  const ifcTainted = extra.ifcTainted === true || ifcMask !== 0;
   return {
     allowedRepos,
     mode,
     allowRepoDeletion: false,
     sessionId: policy.sessionId,
+    ...(ifcTainted ? { ifcTainted: true, ifcMask } : {}),
+    ...(extra.overridePublicKeyJwk ? { overridePublicKeyJwk: extra.overridePublicKeyJwk } : {}),
   };
 }
 
@@ -1122,6 +1127,7 @@ export interface SignetAssayPolicy {
 export interface SignetAssayHandlerOptions {
   fetcher?: (req: Request) => Promise<Response>;
   mintToken: (env: Record<string, unknown>, policy: SignetAssayPolicy) => Promise<string | null>;
+  onAudit?: (entry: SignetAuditEntry) => void;
 }
 
 export function createSignetAssayHandler(options: SignetAssayHandlerOptions) {
@@ -1187,6 +1193,17 @@ export function createSignetAssayHandler(options: SignetAssayHandlerOptions) {
       redirect: "manual",
     });
     const upstreamRes = await runFetch(upstreamReq);
+    options.onAudit?.({
+      ts: Date.now(),
+      sessionId: policy.sessionId ?? ctx?.containerId ?? "unknown",
+      method: request.method.toUpperCase(),
+      host: reqUrl.hostname.toLowerCase(),
+      path: reqUrl.pathname,
+      repo: null,
+      decision: "ALLOW",
+      rule: "assay.relay",
+      status: upstreamRes.status,
+    });
     const outHeaders = new Headers(upstreamRes.headers);
     outHeaders.set("x-signet-decision", "ALLOW");
     outHeaders.set("x-signet-action", "assay.relay");
@@ -1202,4 +1219,34 @@ export function createSignetAssayHandler(options: SignetAssayHandlerOptions) {
     }
     return new Response(upstreamRes.body, { status: upstreamRes.status, statusText: upstreamRes.statusText, headers: outHeaders });
   };
+}
+
+// ---------------------------------------------------------------------------
+// In-isolate bounded audit ring buffer (metadata only, strictly zero secrets)
+// ---------------------------------------------------------------------------
+
+const SIGNET_AUDIT_RING_MAX = 100;
+const signetAuditRing: SignetAuditEntry[] = [];
+
+export function recordSignetAudit(entry: SignetAuditEntry): void {
+  signetAuditRing.push({
+    ts: entry.ts,
+    sessionId: entry.sessionId,
+    method: entry.method,
+    host: entry.host,
+    path: entry.path,
+    repo: entry.repo,
+    decision: entry.decision,
+    rule: entry.rule,
+    status: entry.status,
+  });
+  if (signetAuditRing.length > SIGNET_AUDIT_RING_MAX) {
+    signetAuditRing.splice(0, signetAuditRing.length - SIGNET_AUDIT_RING_MAX);
+  }
+}
+
+export function readSignetAuditLog(sessionId?: string, limit = 30): SignetAuditEntry[] {
+  const cap = Math.max(1, Math.min(SIGNET_AUDIT_RING_MAX, Math.floor(limit)));
+  const filtered = sessionId ? signetAuditRing.filter((e) => e.sessionId === sessionId) : signetAuditRing;
+  return filtered.slice(-cap).reverse();
 }

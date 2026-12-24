@@ -9,7 +9,7 @@ import { recordObserveEvent } from "./observe-events";
 import { publishWorkspaceChange } from "./workspace-hub-client";
 import { bytesToBase64Chunked } from "./dropped-files";
 import { buildAssayBrokeredSandboxEnv, mintAssayRelayToken, resolveAssayRelaySecret } from "./assay-relay";
-import { createSignetAssayHandler, createSignetHandler, SIGNET_GITHUB_HOSTS, type SignetAssayPolicy, type SignetPolicy } from "./signet";
+import { createSignetAssayHandler, createSignetHandler, readSignetAuditLog, recordSignetAudit, SIGNET_GITHUB_HOSTS, type SignetAssayPolicy, type SignetAuditEntry, type SignetPolicy } from "./signet";
 import type { BackgroundProcessInfo, Env } from "./types";
 import { workspaceSandboxId, type WorkspaceScope } from "./workspace-policy";
 
@@ -37,8 +37,9 @@ export class WorkspaceObject extends DiskSandbox {
   private signetAssayPolicy: SignetAssayPolicy | null = null;
 
   static override outboundHandlers = {
-    signet: createSignetHandler(),
+    signet: createSignetHandler({ onAudit: recordSignetAudit }),
     signetAssay: createSignetAssayHandler({
+      onAudit: recordSignetAudit,
       mintToken: async (envRecord, policy) => {
         const secret = resolveAssayRelaySecret(envRecord as Partial<Env>);
         if (!secret) return null;
@@ -65,6 +66,27 @@ export class WorkspaceObject extends DiskSandbox {
   async configureSignet(policy: SignetPolicy): Promise<void> {
     this.signetPolicy = policy;
     await this.syncSignetOutboundHosts();
+  }
+
+  async getSignetStatus(limit = 25): Promise<{
+    active: boolean;
+    mode: string;
+    allowedRepos: string[];
+    ifcTainted: boolean;
+    ifcMask: number;
+    assayBrokered: boolean;
+    recentDecisions: SignetAuditEntry[];
+  }> {
+    const p = this.signetPolicy;
+    return {
+      active: Boolean(p),
+      mode: p?.mode ?? "unconfigured",
+      allowedRepos: p?.allowedRepos ?? [],
+      ifcTainted: Boolean(p?.ifcTainted || (p?.ifcMask ?? 0) !== 0),
+      ifcMask: p?.ifcMask ?? 0,
+      assayBrokered: Boolean(this.signetAssayHost),
+      recentDecisions: readSignetAuditLog(p?.sessionId, limit),
+    };
   }
 
   private lifecycle: WorkspaceLifecycle | undefined;
