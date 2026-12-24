@@ -82,7 +82,7 @@ export type DecisionFetch = (input: string, init: RequestInit) => Promise<{ stat
 export async function dismissDecisionOnServer(decisionId: string, send: DecisionFetch): Promise<number> {
   if (!DECISION_ID_RE.test(decisionId)) return 400;
   try {
-    return (await send(`/api/decisions/${encodeURIComponent(decisionId)}/dismiss`, { method: "POST", credentials: "include" })).status;
+    return (await send(`/api/decisions/${encodeURIComponent(decisionId)}/dismiss`, { method: "POST", credentials: "include", keepalive: true })).status;
   } catch {
     return 0;
   }

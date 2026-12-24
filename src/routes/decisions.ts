@@ -151,6 +151,42 @@ async function supersedeDecision(env: DecisionDb, ownerEmail: string, staleId: s
     .bind(staleId, crypto.randomUUID(), ownerEmail, new Date().toISOString(), JSON.stringify({ id: "my-ax", kind: "agent", mode: "live" }), JSON.stringify({ replacedBy: replacementId })).run();
 }
 
+const APPROVAL_OPTIONS = JSON.stringify(["Allow once", "Deny"]);
+
+/**
+ * Close the older plain questions in a chat once the owner has dealt with a newer one.
+ * They were hidden behind it, so leaving them open made the banner come straight back.
+ * Questions that something else is waiting on (scripts, rigs, Amber, missions, approvals) stay open.
+ */
+export async function closeOlderQuestions(env: DecisionDb, ownerEmail: string, id: string): Promise<string[]> {
+  const rows = await env.DB.prepare(
+    `SELECT older.id AS id
+       FROM runs newer JOIN runs older
+         ON older.owner_email = newer.owner_email AND older.session_id = newer.session_id AND older.created_at < newer.created_at
+      WHERE newer.id = ? AND newer.owner_email = ?
+        AND older.status = 'open'
+        AND json_extract(older.bounds_json, '$.surface') = 'decision'
+        AND json_extract(older.bounds_json, '$.script') IS NULL
+        AND json_extract(older.bounds_json, '$.rigInstanceId') IS NULL
+        AND json_extract(older.bounds_json, '$.amberProgramId') IS NULL
+        AND json_extract(older.bounds_json, '$.missionId') IS NULL
+        AND json_extract(older.bounds_json, '$.parentSessionId') IS NULL
+        AND json_extract(older.bounds_json, '$.options') != ?
+      LIMIT 50`,
+  ).bind(id, ownerEmail, APPROVAL_OPTIONS).all<{ id: string }>();
+  const closed = (rows.results ?? []).map((row) => row.id);
+  for (const olderId of closed) await supersedeDecision(env, ownerEmail, olderId, id);
+  return closed;
+}
+
+async function closeOlderQuestionsQuietly(env: AppEnv["Bindings"], ownerEmail: string, id: string): Promise<void> {
+  try {
+    for (const olderId of await closeOlderQuestions(env, ownerEmail, id)) await settleDecisionNotifications(env, ownerEmail, olderId);
+  } catch (error) {
+    console.warn("decision_close_older_failed", { id, err: error instanceof Error ? error.message : String(error) });
+  }
+}
+
 export type DismissOutcome = "dismissed" | "already_closed" | "not_found";
 
 export async function dismissDecision(env: DecisionDb, ownerEmail: string, id: string): Promise<DismissOutcome> {
@@ -338,6 +374,7 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
     const email = c.get("identity").email.toLowerCase();
     const outcome = await dismissDecision(c.env, email, id);
     if (outcome === "not_found") return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "decision not found" }, next_actions: [] }, 404);
+    await closeOlderQuestionsQuietly(c.env, email, id);
     const settling = settleDecisionNotifications(c.env, email, id);
     try {
       c.executionCtx.waitUntil(settling);
@@ -560,6 +597,7 @@ function formatDecisionInjectSuffix(note: string, attachments: readonly Decision
       console.error("decision_inject_failed", { id, err: error instanceof Error ? error.message : String(error) });
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "DECISION_RESUME_FAILED", message: "The decision could not reach the conversation. Try again." }, next_actions: [] }, 503);
     }
+    await closeOlderQuestionsQuietly(c.env, email, id);
     const settling = settleDecisionNotifications(c.env, email, id);
     try {
       c.executionCtx.waitUntil(settling);

@@ -166,3 +166,35 @@ test("one owner cannot dismiss another owner's decision", async () => {
   assert.equal(response.status, 404);
   assert.equal(status(theirs.id), "open");
 });
+
+function ask(fixture: { env: unknown; db: DatabaseSync }, session: string, question: string, minute: number, extra?: Parameters<typeof createDecision>[5], options = ["Yes", "No"]) {
+  return createDecision(fixture.env as never, OWNER, session, question, options, extra).then((made) => {
+    fixture.db.prepare("UPDATE runs SET created_at = ? WHERE id = ?").run(`2026-12-24 17:${String(minute).padStart(2, "0")}:00`, made.id);
+    return made.id;
+  });
+}
+
+const pendingId = async (request: (path: string) => Response | Promise<Response>, session = "s1") =>
+  ((await (await request(`/api/decisions/pending?sessionId=${session}`)).json()) as { result: { decision: { id: string } | null } }).result.decision?.id ?? null;
+
+test("one tap on the x clears the banner even when older questions are stacked behind it", async () => {
+  const fixture = await routes();
+  const old = [await ask(fixture, "s1", "Deploy A?", 6), await ask(fixture, "s1", "Deploy B?", 15), await ask(fixture, "s1", "Deploy C?", 47)];
+  const newest = await ask(fixture, "s1", "Deploy D?", 48);
+  assert.equal(await pendingId(fixture.request), newest);
+  await fixture.request(`/api/decisions/${newest}/dismiss`, { method: "POST" });
+  assert.equal(await pendingId(fixture.request), null);
+  for (const id of old) assert.deepEqual(fixture.events(id).map((event) => event.type), ["decision.superseded"]);
+});
+
+test("dismissing leaves alone newer questions, other chats, and questions something is waiting on", async () => {
+  const fixture = await routes();
+  const script = await ask(fixture, "s1", "Write file?", 1, { script: { id: "as_1", token: "t" } });
+  const approval = await ask(fixture, "s1", "Run this tool?", 2, undefined, ["Allow once", "Deny"]);
+  const amber = await ask(fixture, "s1", "Amber?", 3, { amberProgramId: "p" });
+  const otherChat = await ask(fixture, "s2", "Elsewhere?", 4);
+  const middle = await ask(fixture, "s1", "Middle?", 5);
+  const newer = await ask(fixture, "s1", "Newer?", 6);
+  await fixture.request(`/api/decisions/${middle}/dismiss`, { method: "POST" });
+  for (const id of [script, approval, amber, otherChat, newer]) assert.equal(fixture.status(id), "open");
+});
