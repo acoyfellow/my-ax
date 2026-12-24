@@ -166,14 +166,27 @@ const FAST_ROUTE_MAX_WORDS = 28;
 const FAST_ROUTE_NOUL_THRESHOLD = 0.25;
 const ANALYTICAL_PROMPT_PATTERN =
   /\b(analy[sz]e|analysis|architect(?:ure)?|compare|comparison|contrast|critique|debug|design|diagnose|draft|essay|evaluate|explain\s+(?:in\s+detail|why|how)|implement|optimize|plan(?:ning)?|pros\s+and\s+cons|refactor|review|strategy|summarize|synthesis|synthesize|trade-?offs?|walk\s+through|why\s+does|why\s+is|write\s+(?:a|an|the|me))\b/i;
+const REPLY_LEAD_PATTERN =
+  /^(?:and|so|but|or|then|well|also|still|now|actually|wait|hold|hmm+|uh+|oh|ah|anyway|besides|instead|yes|yeah|yep|yup|no|nope|nah|ok|okay|sure|please)\b/i;
+const CONTEXT_REF_PATTERN =
+  /\b(?:i|i['’]?m|i['’]?ve|i['’]?d|i['’]?ll|me|my|mine|we|we['’]?re|we['’]?ve|we['’]?d|we['’]?ll|us|our|ours|you|you['’]?re|you['’]?ve|you['’]?d|you['’]?ll|your|yours|it|it['’]?s|its|that|that['’]?s|this|these|those|them|they|they['’]?re|they['’]?ve|they['’]?d|they['’]?ll|their|theirs|one|ones|both|either|neither|same|other|another|above|earlier|previous|prior|before|last|next|again|already|yet|still)\b/i;
+const WORK_ACTION_PATTERN =
+  /\b(?:yes|yeah|yep|yup|no|nope|nah|ok|okay|sure|fine|agree|agreed|approve|approved|confirm|confirmed|reject|cancel|abort|stop|wait|hold|pause|resume|continue|proceed|skip|retry|deploy|deployed|live|prod|production|staging|preview|branch|commit|pr|pull|push|merge|revert|rollback|ship|publish|release|build|fix|fixed|edit|change|changed|update|updated|delete|remove|run|ran|test|tests|check|verify|show|open|read|write|send|sent|tell|ask|queue|queued|layer|layers|model|models|widget|canvas|aura|session|chat|tab|worker|mac|machine|server|file|files|repo|bug|error)\b/i;
+const ARITHMETIC_QUESTION_PATTERN = /\d\s*[+\-*/^×÷]\s*\d/;
 
 export function isFastRouteEligiblePrompt(userText: string): boolean {
   const trimmed = userText.trim();
   if (!trimmed || trimmed.length > FAST_ROUTE_MAX_CHARS) return false;
   if (trimmed.includes("\n") || trimmed.includes("`")) return false;
-  if (trimmed.split(/\s+/).length > FAST_ROUTE_MAX_WORDS) return false;
+  const words = trimmed.split(/\s+/);
+  if (words.length > FAST_ROUTE_MAX_WORDS) return false;
+  if (!trimmed.endsWith("?")) return false;
   if ((trimmed.match(/\?/g) ?? []).length > 1) return false;
+  if (words.length < 3 && !ARITHMETIC_QUESTION_PATTERN.test(trimmed)) return false;
   if (ANALYTICAL_PROMPT_PATTERN.test(trimmed)) return false;
+  if (REPLY_LEAD_PATTERN.test(trimmed)) return false;
+  if (CONTEXT_REF_PATTERN.test(trimmed)) return false;
+  if (WORK_ACTION_PATTERN.test(trimmed)) return false;
   return true;
 }
 
@@ -236,8 +249,8 @@ export async function runClefJointRouter(
             type: "noul",
             instructions: "Does this request need tools, shell commands, reading files, web browsing, memory lookup, building code/widgets, writing, analysis, comparison, or deep reasoning?",
             criteria: {
-              true: "Needs tools, files, shell, computer, web, past chat context, code generation, analysis, comparison, explanations, planning, writing, trade-offs, multi-sentence prompts, or deep multi-step thinking.",
-              false: "A very short trivial self-contained question (simple definition, quick arithmetic, greeting) answerable in one brief sentence with zero tools, context, or deep reasoning.",
+              true: "Needs tools, files, shell, computer, web, past chat context, replying to/confirming/continuing the conversation (e.g. yes, ok, no, sure, thanks, go ahead, which one), code generation, analysis, comparison, explanations, planning, writing, trade-offs, multi-sentence prompts, or deep multi-step thinking.",
+              false: "ONLY a self-contained trivial factual or arithmetic question (e.g. What is 2+2?, Capital of France?) answerable in one brief sentence with zero conversation history, tools, or deep reasoning.",
             },
           },
         },

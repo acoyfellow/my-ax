@@ -119,6 +119,40 @@ test("runClefJointRouter keeps long and analytical no-tool prompts on the flagsh
   assert.equal(borderline.targetModel, "claude-opus-5-5");
 });
 
+test("short replies, confirmations, and context-dependent follow-ups stay on the chosen model", async () => {
+  const aiAlwaysFast: LayerAiBinding = {
+    async run() {
+      return { answers: { topic: { choice: "other" }, needs_worker: { noul: 0.01, value: false } } };
+    },
+  };
+  const replies = [
+    "yes",
+    "Yes, deploy it",
+    "ok",
+    "ok do it",
+    "go ahead",
+    "sounds good",
+    "hold off for now",
+    "thanks",
+    "option 2",
+    "1",
+    "why?",
+    "how?",
+    "did it work?",
+    "is that right?",
+    "can you check?",
+    "which version is live?",
+    "what about the other one?",
+    "should we deploy?",
+  ];
+  for (const text of replies) {
+    assert.equal(isFastRouteEligiblePrompt(text), false, `expected ineligible: ${text}`);
+    const route = await runClefJointRouter(aiAlwaysFast, text, "claude-opus-5-6", false);
+    assert.equal(route.route, "worker", `expected worker route for: ${text}`);
+    assert.equal(route.targetModel, "claude-opus-5-6", `expected chosen model for: ${text}`);
+  }
+});
+
 test("dedupeLayerIds drops redundant clef and clef-2 when clef-router or clef-2-router is active", () => {
   assert.deepEqual(dedupeLayerIds(["clef-2-router", "clef-2", "llama-3.1-8b"]), ["clef-2-router", "llama-3.1-8b"]);
   assert.deepEqual(dedupeLayerIds(["clef-2", "clef-2-router", "clairic-flash"]), ["clef-2-router", "clairic-flash"]);
