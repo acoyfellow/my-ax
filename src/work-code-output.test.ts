@@ -4,6 +4,7 @@ import {
   capWorkCodeCollection,
   capWorkCodeCollectionWithMetadata,
   capWorkCodeValue,
+  deliverWorkCodeResult,
   summarizeCmuxInventory,
   WORK_CODE_CALLS_MAX_BYTES,
   WORK_CODE_CALLS_MAX_ENTRIES,
@@ -72,4 +73,35 @@ test("work_code result cap handles circular values without propagating them to s
   const result: { self?: unknown } = {};
   result.self = result;
   assert.doesNotThrow(() => JSON.stringify(capWorkCodeValue(result, WORK_CODE_RESULT_MAX_BYTES)));
+});
+
+test("a result that fits comes back whole, however long one string in it is", async () => {
+  const listing = JSON.stringify({ total: 111, hits: Array.from({ length: 60 }, (_, i) => ({ id: `chat-${i}`, title: `Chat number ${i}` })) });
+  assert.ok(listing.length > 2_000);
+  assert.equal(capWorkCodeValue(listing, WORK_CODE_RESULT_MAX_BYTES), listing);
+  const rows = Array.from({ length: 200 }, (_, i) => ({ id: i, name: `row ${i}` }));
+  assert.deepEqual(capWorkCodeValue(rows, WORK_CODE_RESULT_MAX_BYTES), rows);
+  assert.deepEqual(await deliverWorkCodeResult(listing, async () => { throw new Error("must not save"); }), { result: listing });
+});
+
+test("a log line longer than a few words is kept", () => {
+  const line = "deploy finished: ".repeat(20);
+  assert.deepEqual(capWorkCodeCollection([line], WORK_CODE_LOGS_MAX_ENTRIES, WORK_CODE_LOGS_MAX_BYTES), [line]);
+});
+
+test("a result too big to show is saved whole and says where", async () => {
+  const big = "row of text\n".repeat(20_000);
+  let saved = "";
+  const delivered = await deliverWorkCodeResult(big, async (content) => { saved = content; return "/home/user/.my-ax/tool-output/x.txt"; });
+  assert.equal(saved, big);
+  assert.equal(delivered.fullResult?.path, "/home/user/.my-ax/tool-output/x.txt");
+  assert.equal(delivered.fullResult?.bytes, big.length);
+  assert.match(delivered.fullResult?.note ?? "", /INCOMPLETE RESULT/);
+  assert.ok(bytes(delivered.result) <= WORK_CODE_RESULT_MAX_BYTES);
+  assert.ok(String(delivered.result).length > 1_000);
+});
+
+test("when a big result cannot be saved it says so", async () => {
+  const delivered = await deliverWorkCodeResult("x".repeat(100_000), async () => { throw new Error("disk"); });
+  assert.match(delivered.fullResult?.note ?? "", /could not be saved/);
 });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { commandInput } from "./work-tools";
+import { clipOrSaveToolOutput } from "./pi-engine/workspace-tools";
 import { limitModelToolOutputWithSpill, TOOL_OUTPUT_SPILL_DIR } from "./tool-output-limit";
 
 test("short output passes through untouched and writes nothing", async () => {
@@ -43,4 +44,16 @@ test("the work_code argument layer turns a plain exec string into a command", as
   assert.deepEqual(normalizeWorkArguments("process_start", "npm ci"), { command: "npm ci" });
   assert.deepEqual(normalizeWorkArguments("exec", '{"command":"ls"}'), { command: "ls" });
   assert.throws(() => normalizeWorkArguments("read", "/home/user/a.txt"), /JSON object/);
+});
+
+test("exec, machine and MCP output over the limit is saved whole", async () => {
+  const full = "line\n".repeat(10_000);
+  const saved = new Map<string, string>();
+  const shown = await clipOrSaveToolOutput(full, "exec", async (path, content) => { saved.set(path, content); });
+  const [path, content] = [...saved.entries()][0];
+  assert.equal(content, full);
+  assert.ok(shown.includes(path));
+  assert.match(shown, /INCOMPLETE RESULT: 20000 more characters/);
+  assert.equal(await clipOrSaveToolOutput("short", "exec", async () => { throw new Error("must not save"); }), "short");
+  assert.match(await clipOrSaveToolOutput(full, "exec", async () => { throw new Error("disk"); }), /Saving the full output failed/);
 });

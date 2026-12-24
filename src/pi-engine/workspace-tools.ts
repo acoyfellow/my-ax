@@ -2,6 +2,7 @@ import { checkCredentialDumpCommand, scrubSecrets } from "../secret-scrubber";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { awaitWithContext } from "@earendil-works/chord/context";
+import { spillPath } from "../tool-output-limit";
 
 export type ChatWorkspace = {
   exec(command: string, timeoutMs: number, signal?: AbortSignal): Promise<{ stdout: string; stderr: string; exitCode: number; killedByOwner?: true; killMessage?: string }>;
@@ -24,6 +25,22 @@ export function clipToolOutput(text: string): string {
   return `${text.slice(0, OUTPUT_LIMIT_CHARS)}\n[INCOMPLETE RESULT: ${text.length - OUTPUT_LIMIT_CHARS} more characters not shown]`;
 }
 
+export type SaveToolOutput = (path: string, content: string) => Promise<void>;
+
+/** Return short output whole. Save long output whole to the chat's workspace and say where. */
+export async function clipOrSaveToolOutput(text: string, toolName: string, save: SaveToolOutput | undefined, full = text): Promise<string> {
+  if (text.length <= OUTPUT_LIMIT_CHARS) return text;
+  const hidden = text.length - OUTPUT_LIMIT_CHARS;
+  if (!save) return clipToolOutput(text);
+  const path = spillPath(toolName);
+  try {
+    await save(path, full);
+  } catch {
+    return `${clipToolOutput(text)}\n[Saving the full output failed.]`;
+  }
+  return `${text.slice(0, OUTPUT_LIMIT_CHARS)}\n[INCOMPLETE RESULT: ${hidden} more characters not shown here. The full output is saved at ${path} in this chat's workspace; read the rest with exec (sed -n, grep, cut) before reporting counts or "none found".]`;
+}
+
 function textResult(text: string) {
   return { output: [{ type: "text" as const, text: clipToolOutput(text) }] };
 }
@@ -33,6 +50,8 @@ export function chatWorkspaceExtension(
   instructions: string,
   scrub: (text: string) => string = (t) => scrubSecrets(t).text,
 ) {
+  const save: SaveToolOutput = async (path, content) => (await workspace()).writeFile(path, content);
+  const savedResult = async (text: string, toolName: string) => ({ output: [{ type: "text" as const, text: await clipOrSaveToolOutput(text, toolName, save) }] });
   const exec = defineTool({
     name: "exec",
     description: "Run a shell command in this chat's own Linux workspace (home /home/user). Returns stdout, stderr and the exit code.",
@@ -51,7 +70,7 @@ export function chatWorkspaceExtension(
         api.output(`${note}\n`);
         throw new DOMException(note, "AbortError");
       }
-      return textResult(scrub(`exit ${result.exitCode}\n--- stdout ---\n${result.stdout}\n--- stderr ---\n${result.stderr}`));
+      return savedResult(scrub(`exit ${result.exitCode}\n--- stdout ---\n${result.stdout}\n--- stderr ---\n${result.stderr}`), "exec");
     },
   });
   const read = defineTool({
@@ -59,7 +78,7 @@ export function chatWorkspaceExtension(
     description: "Read a text file from this chat's workspace.",
     parameters: obj({ path: str() }),
     replay: "safe",
-    execute: async (args) => textResult(scrub(await (await workspace()).readFile(args.path))),
+    execute: async (args) => savedResult(scrub(await (await workspace()).readFile(args.path)), "read_file"),
   });
   const write = defineTool({
     name: "write_file",
@@ -76,7 +95,7 @@ export function chatWorkspaceExtension(
     description: "List files under a folder in this chat's workspace.",
     parameters: obj({ path: str() }),
     replay: "safe",
-    execute: async (args) => textResult((await (await workspace()).listFiles(args.path)).join("\n")),
+    execute: async (args) => savedResult((await (await workspace()).listFiles(args.path)).join("\n"), "list_files"),
   });
   return defineExtension({ name: "myax.workspace", sections: [section("myax", () => instructions)], tools: [exec, read, write, list] });
 }

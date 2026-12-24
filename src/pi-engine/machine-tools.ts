@@ -2,7 +2,7 @@ import { scrubSecrets } from "../secret-scrubber";
 import { map, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { awaitWithContext } from "@earendil-works/chord/context";
-import { clipToolOutput } from "./workspace-tools";
+import { clipOrSaveToolOutput, type SaveToolOutput } from "./workspace-tools";
 
 /**
  * My Machine for Pi engine chats.
@@ -26,11 +26,21 @@ export const PI_MACHINE_INSTRUCTIONS = [
 
 const machineField = () => opt(str({ description: "Which machine to use, by name or title from Settings > Connections. Leave out when only one machine is online." }));
 
-function textResult(text: string) {
-  return { output: [{ type: "text" as const, text: clipToolOutput(text) }] };
+/** Machine replies wrap their text in one line of JSON; save the text itself so it can be read by line. */
+function readableMachineOutput(text: string): string {
+  try {
+    const parsed = JSON.parse(text) as { content?: unknown };
+    return typeof parsed?.content === "string" ? parsed.content : text;
+  } catch {
+    return text;
+  }
 }
 
-export function machineToolsExtension(runner: () => MachineToolRunner, scrub: (text: string) => string = (t) => scrubSecrets(t).text) {
+async function textResult(text: string, toolName: string, save: SaveToolOutput | undefined) {
+  return { output: [{ type: "text" as const, text: await clipOrSaveToolOutput(text, toolName, save, readableMachineOutput(text)) }] };
+}
+
+export function machineToolsExtension(runner: () => MachineToolRunner, scrub: (text: string) => string = (t) => scrubSecrets(t).text, save?: SaveToolOutput) {
   const call = defineTool({
     name: "machinectl_call",
     description: "Discover or directly invoke a tool on the user's connected machine. Use { tool: \"tools/list\" } first to see what is connected. Core tools are shell, screenshot, mouse, keyboard and input_sequence. When published, cmux_* tools list cmux workspaces, tail Pi terminals, and prompt, steer or abort a live Pi session.",
@@ -45,7 +55,7 @@ export function machineToolsExtension(runner: () => MachineToolRunner, scrub: (t
         api.output(`${out}\n`);
         throw new DOMException(out || "Killed by owner (machinectl_call)", "AbortError");
       }
-      return textResult(out);
+      return textResult(out, "machinectl_call", save);
     },
   });
   const code = defineTool({
@@ -61,7 +71,7 @@ export function machineToolsExtension(runner: () => MachineToolRunner, scrub: (t
         api.output(`${out}\n`);
         throw new DOMException(out || "Killed by owner (machinectl_code)", "AbortError");
       }
-      return textResult(out);
+      return textResult(out, "machinectl_code", save);
     },
   });
   return defineExtension({ name: "myax.machine", sections: [section("myax-machine", () => PI_MACHINE_INSTRUCTIONS)], tools: [call, code] });

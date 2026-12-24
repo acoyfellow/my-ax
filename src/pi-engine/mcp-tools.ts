@@ -2,7 +2,7 @@ import { unsafe } from "@earendil-works/pi-schema";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { awaitWithContext } from "@earendil-works/chord/context";
 import type { ConnectorRunner } from "./connector-tools";
-import { clipToolOutput } from "./workspace-tools";
+import { clipOrSaveToolOutput, type SaveToolOutput } from "./workspace-tools";
 import { buildMcpAppReceiptBlock, extractMcpAppFromToolExecution } from "../mcp-apps";
 
 export type CatalogTool = Awaited<ReturnType<ConnectorRunner["list"]>>[number];
@@ -49,11 +49,13 @@ export function catalogToolEntries(catalog: readonly CatalogTool[]): Array<{ nam
   return entries;
 }
 
-function textResult(text: string) {
-  return { output: [{ type: "text" as const, text: clipToolOutput(text) }] };
+async function textResult(text: string, toolName: string, save: SaveToolOutput | undefined) {
+  return { output: [{ type: "text" as const, text: await clipOrSaveToolOutput(text, toolName, save) }] };
 }
 
 export interface McpToolsExtensionOptions {
+  /** Saves output too long to show, so the rest can still be read. */
+  saveOutput?: SaveToolOutput;
   onBeforeToolCall?: (event: {
     serverId: string;
     serverName: string;
@@ -114,7 +116,7 @@ export function mcpToolsExtension(
           const parts = [rawResult];
           if (extraNote) parts.push(extraNote);
           if (mcpApp) parts.push(buildMcpAppReceiptBlock(mcpApp));
-          return textResult(parts.join("\n\n"));
+          return await textResult(parts.join("\n\n"), name, options?.saveOutput);
         } catch (error) {
           if (context.abortSignal?.aborted) {
             const note = `Killed by owner after ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${name}). Cancel sent to MCP server; verify side effects before retrying.`;

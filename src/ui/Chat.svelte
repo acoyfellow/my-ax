@@ -3,7 +3,7 @@
   import DecisionWidget from "./DecisionWidget.svelte";
   import { mountReplyPromptCosm, type ReplyPromptMountOptions } from "./reply-prompt-cosm";
   import { composerAuraAction, deriveComposerAuraMood } from "./composer-lock-aura";
-  import { buildAuraMoodSnippet, readAuraSettings, subscribeAuraSettings, writeAuraSettings, sampleClefAuraMood, wantsClefRead, type AuraSettings } from "./aura-settings";
+  import { buildAuraMoodSnippet, loadAuraSettingsFromServer, readAuraSettings, subscribeAuraSettings, writeAuraSettings, sampleClefAuraMood, wantsClefRead, type AuraSettings } from "./aura-settings";
   function replyPromptCosmAction(node: HTMLElement, opts: ReplyPromptMountOptions) {
     let cleanup = mountReplyPromptCosm(node, opts);
     return {
@@ -3275,6 +3275,10 @@
   function onPiFrame(frame: any): boolean {
     if (!piTranscript) return false;
     lastTurnFrameAt = Date.now();
+    if (frame.type === "pi_aura") {
+      if (frame.session === currentSessionId()) void loadAuraSettingsFromServer(frame.session, { force: true });
+      return true;
+    }
     if (frame.type === "pi_reply_status") {
       if (frame.session === currentSessionId()) {
         setReplyGenerating(frame.status === "generating");

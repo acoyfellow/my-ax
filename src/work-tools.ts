@@ -3,8 +3,10 @@ import { CODE_MODE_EXECUTION_TIMEOUT_MS, createCodemodeWorkRuntime, type Codemod
 import { createMachineWorkProvider } from "./routes/machinectl";
 import { codeUsesMachine, machineChoiceSummary, requestedMachine } from "./machine-choice";
 import { resolveWorkCodeExecutionState } from "./computer-work-budget";
-import { capWorkCodeCollection, capWorkCodeCollectionWithMetadata, capWorkCodeValue, instrumentWorkCodeFunctions, mergeWorkCodeLogs, raceWorkCodeExecution, WorkCodeLogMirror, WORK_CODE_TIMEOUT_GRACE_MS, WorkCodeCallCollector, WORK_CODE_CALLS_MAX_BYTES, WORK_CODE_CALLS_MAX_ENTRIES, WORK_CODE_LOGS_MAX_BYTES, WORK_CODE_LOGS_MAX_ENTRIES, WORK_CODE_RESULT_MAX_BYTES } from "./work-code-output";
+import { deliverWorkCodeResult, WORK_CODE_ENTRY_MAX_BYTES, capWorkCodeCollection, capWorkCodeCollectionWithMetadata, capWorkCodeValue, instrumentWorkCodeFunctions, mergeWorkCodeLogs, raceWorkCodeExecution, WorkCodeLogMirror, WORK_CODE_TIMEOUT_GRACE_MS, WorkCodeCallCollector, WORK_CODE_CALLS_MAX_BYTES, WORK_CODE_CALLS_MAX_ENTRIES, WORK_CODE_LOGS_MAX_BYTES, WORK_CODE_LOGS_MAX_ENTRIES } from "./work-code-output";
 import { isSandboxMutationWorkCodeCall } from "./workspace-snapshot-classification";
+import { spillPath } from "./tool-output-limit";
+import { scrubSecrets } from "./secret-scrubber";
 import type { ToolContext, ToolDef } from "./types";
 import { suggestRecipeName, suggestRecipeDescription, isPortable } from "./suggest-recipe-name";
 import { evaluateReusableToolCandidate, reusableToolNameFromMarker } from "./reusable-tool-candidate";
@@ -217,7 +219,7 @@ export async function executeWorkCode(code: string, ctx: ToolContext, machineNam
     ...(executionContext.callPage ? [{
       connector: {
         name: "page",
-        description: "My AX Page — the owner's LIVE browser UI for this conversation. Curated, capability-scoped verbs that drive the running app (read sessions/health/transcript, switch conversation, open panels). Only works while the owner has this conversation open in a browser; otherwise each verb errors page_unavailable.",
+        description: "My AX Page — the owner's LIVE browser UI for this conversation. Curated, capability-scoped verbs that drive the running app (read sessions/health/transcript, switch conversation, open panels). Only works while the owner has this conversation open in a browser; otherwise each verb errors page_unavailable, except getAura and setAura, which read and save the chat's look on the server and show it when the chat is next opened.",
         tools: pageMethods.map((method) => ({ name: method.name, description: method.description, execute: pageFns[method.name] })),
       },
       fns: pageFns,
@@ -297,8 +299,12 @@ export async function executeWorkCode(code: string, ctx: ToolContext, machineNam
     : await runPromise;
   const serializedCalls = capWorkCodeCollectionWithMetadata(calls.calls, WORK_CODE_CALLS_MAX_ENTRIES, WORK_CODE_CALLS_MAX_BYTES);
   const serializedLogs = capWorkCodeCollection([...mergeWorkCodeLogs(execution.logs, logMirror.logs)], WORK_CODE_LOGS_MAX_ENTRIES, WORK_CODE_LOGS_MAX_BYTES);
-  const serializedResult = capWorkCodeValue(execution.result, WORK_CODE_RESULT_MAX_BYTES);
-  const serializedError = execution.error === undefined ? undefined : capWorkCodeValue(execution.error, 1024);
+  const delivered = await deliverWorkCodeResult(execution.result, ctx.writeFile ? async (content) => {
+    const path = spillPath("work_code");
+    await ctx.writeFile(path, scrubSecrets(content).text);
+    return path;
+  } : undefined);
+  const serializedError = execution.error === undefined ? undefined : capWorkCodeValue(execution.error, WORK_CODE_ENTRY_MAX_BYTES);
   const inferredCapabilities = calls.inferredCapabilities;
   // Portability signal: portable when it needs no host namespace — its logic
   // runs in any harness. Surfaced so the owner can tell shelf-worthy (portable)
@@ -330,7 +336,8 @@ export async function executeWorkCode(code: string, ctx: ToolContext, machineNam
   );
   return {
     ok: !execution.error,
-    result: serializedResult,
+    result: delivered.result,
+    ...(delivered.fullResult ? { fullResult: delivered.fullResult } : {}),
     ...(execution.error ? { error: serializedError } : {}),
     ...(execution.timedOut ? { timedOut: true, partial: true } : {}),
     logs: serializedLogs,

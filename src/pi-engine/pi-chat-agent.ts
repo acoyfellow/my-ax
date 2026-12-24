@@ -1,5 +1,6 @@
 import { DEFAULT_ROOM_AURA_SETTINGS, sanitizeRoomAuraSettings, type RoomAuraSettings } from "../aura-room-settings";
 import { collectRuntimeSecrets, scrubSecrets } from "../secret-scrubber";
+import { requireOwnedSession } from "../session-ownership";
 import { UserEntry, AssistantEntry, LiveDoc } from '@earendil-works/pi-durable';
 import { contactReply } from '../voice-contact';
 import { ownedPartial } from "../voice-prefix";
@@ -247,7 +248,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       const scrub = (t: string) => scrubSecrets(t, collectRuntimeSecrets(this.env)).text;
       this.registry.install(chatWorkspaceExtension(() => this.chatWorkspace(), PI_ENGINE_INSTRUCTIONS, scrub));
       this.registry.install(siblingWorkspaceExtension(() => createWorkspaceDirectory(this.env, this.identity().email, { openChat: openPiChat, forkChat: forkPiChat, workspace: workspaceFor, publish: (change) => publishWorkspaceChange(this.env, this.identity().email, change) }), () => this.chatId()));
-      this.registry.install(machineToolsExtension(() => this.machineRunner(), scrub));
+      this.registry.install(machineToolsExtension(() => this.machineRunner(), scrub, async (path, content) => (await this.chatWorkspace()).writeFile(path, content)));
       this.registry.install(memoryToolsExtension(() => this.conversationMemory()));
       this.registry.install(imageExtension(this.env,()=>this.identity(),bytesToBase64));
       this.registry.install(sharedToolsExtension({ context: (signal) => this.sharedToolContext(signal), instructions: widgetWording(PUBLIC_SYSTEM), scrub }));
@@ -953,7 +954,29 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
 
   private pendingPageCalls = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
 
-  private callPage(verb: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }): Promise<unknown> {
+  /** Looks are saved per chat, so reading or changing one must not depend on an open tab. */
+  private async callPage(verb: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }): Promise<unknown> {
+    try {
+      return await this.callOpenPage(verb, args, opts);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if ((verb !== "getAura" && verb !== "setAura") || !/^page_(unavailable|timeout|send_failed)\b/.test(message)) throw error;
+      const requested = typeof args?.sessionId === "string" ? args.sessionId.trim() : "";
+      const chatId = requested || this.chatId();
+      const { auraWithoutTab } = await import("../aura-patch");
+      const { query, command } = await import("../rpc/contract");
+      if (chatId === this.chatId()) return auraWithoutTab(verb, args ?? {}, chatId, this);
+      const email = this.identity().email;
+      if (!(await requireOwnedSession(this.env, chatId, email))) throw new Error("session not found or not owned");
+      const chat = await openPiChat(this.env, email, chatId);
+      return auraWithoutTab(verb, args ?? {}, chatId, {
+        getAuraSettings: () => query("PiChat.getAuraSettings", async () => chat.getAuraSettings()),
+        setAuraSettings: (patch) => command("PiChat.setAuraSettings", async () => chat.setAuraSettings(patch)),
+      });
+    }
+  }
+
+  private callOpenPage(verb: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }): Promise<unknown> {
     const target = selectLivePageConnection([...this.getConnections<PageConnectionState>()]);
     if (!target) return Promise.reject(new Error("page_unavailable: no live Chat tab connected to this session"));
     const requestId = `page-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -1129,6 +1152,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       ]);
       this.registry.install(
         mcpToolsExtension(catalog, () => this.connectorRunner(), {
+          saveOutput: async (path, content) => (await this.chatWorkspace()).writeFile(path, scrubSecrets(content, collectRuntimeSecrets(this.env)).text),
           onBeforeToolCall: (event) => this.prepareMcpToolCall(event),
           onToolResult: (event) => this.handleMcpToolResult(event),
         }),
@@ -1179,6 +1203,10 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       prev,
     );
     this.ctx.storage.kv.put("aura-settings", merged);
+    // Every open tab picks up a new scene, not only the one that saved it.
+    if (merged.program !== prev.program || merged.pageProgram !== prev.pageProgram) {
+      this.broadcast(JSON.stringify({ type: "pi_aura", session: this.state?.chatId ?? null }));
+    }
     return merged;
   }
 

@@ -1,8 +1,9 @@
-import { COSMIC_PROGRAM_PRESETS, COSMIC_PROGRAM_PRESET_NAMES, validateCosmicProgram } from "./cosmic-program-runner";
-import { readAuraSettings, saveAuraSettingsToServer, writeAuraSettings, type AuraMode } from "./aura-settings";
+import { auraPatchFromArgs } from "../aura-patch";
+import { COSMIC_PROGRAM_PRESET_NAMES } from "./cosmic-program-runner";
+import { readAuraSettings, saveAuraSettingsToServer, writeAuraSettings } from "./aura-settings";
 import { ACCENT_PRESETS, accentShades, looksLikeAwait } from "../accent";
 import { currentAccent, saveAccent } from "./accent-client";
-import { LOCK_AURA_MOODS, type LockAuraMood } from "./vendor/lock-aura.js";
+import { LOCK_AURA_MOODS } from "./vendor/lock-aura.js";
 // page-registry.ts — the client half of the `page.*` codemode connector.
 //
 // The server-side agent (my.ax Durable Object) drives the LIVE browser UI over
@@ -551,77 +552,9 @@ export const PAGE_VERBS: PageVerb[] = [
     description: "Change the Cosmic Lock Layer ({surface?: 'composer'|'page', mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, pageProgram?: string|null, pageProgramLabel?: string|null, cornerK?: 1|2, worldSlug?: string|null, clefEnabled?, wrapHitl?, intensity?, bleed?}). In 'auto' mode a chat without a program shows the built-in layers: fills and borders picked from the chat's feelings. Composer surface stays locked to the input box; page surface mounts a separate full-viewport overlay exposing state.stage, state.classifiers, state.events, and state.setHitZones. Both programs share one state.shared object, and state.signals.feelings holds 0..1 scores. Programs may be up to 32000 characters. A page program can store plain JSON (up to 8000 characters) in state.kernel.scratch.keep; it is saved per chat on this device.",
     resolution: "receipt",
     run: async (args) => {
-      const patch: Record<string, unknown> = {};
-      if (args.mode === "auto" || args.mode === "pin" || args.mode === "weird" || args.mode === "off") {
-        patch.mode = args.mode as AuraMode;
-      }
-      if (typeof args.mood === "string" && (LOCK_AURA_MOODS as readonly string[]).includes(args.mood.trim().toLowerCase())) {
-        patch.pinnedMood = args.mood.trim().toLowerCase() as LockAuraMood;
-        if (!patch.mode) patch.mode = "pin";
-      }
-      if (typeof args.clefEnabled === "boolean") patch.clefEnabled = args.clefEnabled;
-      if (typeof args.wrapHitl === "boolean") patch.wrapHitl = args.wrapHitl;
-      if (typeof args.intensity === "number" && Number.isFinite(args.intensity)) patch.intensity = args.intensity;
-      if (typeof args.bleed === "number" && Number.isFinite(args.bleed)) patch.bleed = args.bleed;
-      if (typeof args.cornerK === "number" && Number.isFinite(args.cornerK)) patch.cornerK = args.cornerK;
-      if (args.worldSlug === null || args.worldSlug === "") {
-        patch.worldSlug = null;
-      } else if (typeof args.worldSlug === "string") {
-        const ws = args.worldSlug.trim().toLowerCase();
-        if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(ws)) return { result: { ok: false, error: "invalid worldSlug" } };
-        patch.worldSlug = ws;
-      }
-      const isPageSurface = args.surface === "page";
-      if (typeof args.preset === "string") {
-        const key = args.preset.trim().toLowerCase();
-        if (key === "clear" || key === "none") {
-          if (isPageSurface) {
-            patch.pageProgram = null;
-            patch.pageProgramLabel = null;
-          } else {
-            patch.program = null;
-            patch.programLabel = null;
-          }
-        } else if (COSMIC_PROGRAM_PRESETS[key]) {
-          if (isPageSurface) {
-            patch.pageProgram = COSMIC_PROGRAM_PRESETS[key];
-            patch.pageProgramLabel = key;
-          } else {
-            patch.program = COSMIC_PROGRAM_PRESETS[key];
-            patch.programLabel = key;
-          }
-          if (!patch.mode) patch.mode = "auto";
-        }
-      }
-      if (args.program === null || args.program === "") {
-        if (isPageSurface) {
-          patch.pageProgram = null;
-          patch.pageProgramLabel = null;
-        } else {
-          patch.program = null;
-          patch.programLabel = null;
-        }
-      } else if (typeof args.program === "string") {
-        const check = validateCosmicProgram(args.program);
-        if (!check.ok) return { result: { ok: false, error: check.error } };
-        const lbl = typeof args.programLabel === "string" && args.programLabel.trim() ? args.programLabel.trim().slice(0, 48) : "custom";
-        if (isPageSurface) {
-          patch.pageProgram = args.program;
-          patch.pageProgramLabel = lbl;
-        } else {
-          patch.program = args.program;
-          patch.programLabel = lbl;
-        }
-      }
-      if (args.pageProgram === null || args.pageProgram === "") {
-        patch.pageProgram = null;
-        patch.pageProgramLabel = null;
-      } else if (typeof args.pageProgram === "string") {
-        const check = validateCosmicProgram(args.pageProgram);
-        if (!check.ok) return { result: { ok: false, error: check.error } };
-        patch.pageProgram = args.pageProgram;
-        patch.pageProgramLabel = typeof args.pageProgramLabel === "string" && args.pageProgramLabel.trim() ? args.pageProgramLabel.trim().slice(0, 48) : "custom-page";
-      }
+      const parsed = auraPatchFromArgs(args);
+      if (!parsed.ok) return { result: { ok: false, error: parsed.error } };
+      const patch = parsed.patch;
       const sessionId = activeSessionId(args);
       const local = writeAuraSettings(patch, sessionId, { skipRemote: Boolean(sessionId) });
       const saved = sessionId ? await saveAuraSettingsToServer(sessionId, patch) : null;

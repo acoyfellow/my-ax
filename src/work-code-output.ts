@@ -2,7 +2,8 @@ export const WORK_CODE_CALLS_MAX_ENTRIES = 128;
 export const WORK_CODE_CALLS_MAX_BYTES = 8 * 1024;
 export const WORK_CODE_LOGS_MAX_ENTRIES = 64;
 export const WORK_CODE_LOGS_MAX_BYTES = 8 * 1024;
-export const WORK_CODE_RESULT_MAX_BYTES = 12 * 1024;
+export const WORK_CODE_ENTRY_MAX_BYTES = 4 * 1024;
+export const WORK_CODE_RESULT_MAX_BYTES = 16 * 1024;
 
 const encoder = new TextEncoder();
 
@@ -28,7 +29,7 @@ function truncateUtf8(value: string, maxBytes: number): string {
 }
 
 function consumeText(value: string, budget: Budget): string {
-  const allowance = Math.max(0, Math.floor(budget.remaining / 8));
+  const allowance = Math.max(0, Math.floor(budget.remaining / 2));
   const output = truncateUtf8(value, allowance);
   budget.remaining = Math.max(0, budget.remaining - byteLength(output));
   return output;
@@ -109,7 +110,8 @@ export function capWorkCodeValue(value: unknown, maxBytes: number): unknown {
   const summarized = summarizeCmuxInventory(value);
   try {
     const summarizedJson = JSON.stringify(summarized);
-    if (summarized !== value && byteLength(summarizedJson) <= maxBytes) return summarized;
+    // Anything that fits is returned whole. Only a value that is too big is cut.
+    if (summarizedJson === undefined || byteLength(summarizedJson) <= maxBytes) return summarized;
   } catch {
     void 0;
   }
@@ -125,6 +127,37 @@ export function capWorkCodeValue(value: unknown, maxBytes: number): unknown {
   return {
     truncated: true,
     preview: truncateUtf8(serialized, Math.max(64, Math.floor(maxBytes / 8))),
+  };
+}
+
+export type SavedWorkCodeResult = { path: string; bytes: number; note: string };
+
+/** Keep a small result inline. Save a big one whole to the chat's workspace and say where. */
+export async function deliverWorkCodeResult(
+  value: unknown,
+  save: ((content: string) => Promise<string>) | undefined,
+  maxBytes = WORK_CODE_RESULT_MAX_BYTES,
+): Promise<{ result: unknown; fullResult?: SavedWorkCodeResult }> {
+  const result = capWorkCodeValue(value, maxBytes);
+  if (result === value) return { result };
+  let full: string | undefined;
+  try {
+    full = typeof value === "string" ? value : JSON.stringify(value, null, 1);
+  } catch {
+    full = undefined;
+  }
+  if (full === undefined || byteLength(full) <= maxBytes) return { result };
+  const bytes = byteLength(full);
+  const path = save ? await save(full).catch(() => "") : "";
+  return {
+    result,
+    fullResult: {
+      path,
+      bytes,
+      note: path
+        ? "INCOMPLETE RESULT: result above is a preview. The whole result is saved at path in this chat's workspace; read or grep that file for the rest."
+        : "INCOMPLETE RESULT: result above is a preview and the whole result could not be saved. Return less, or write it to a file.",
+    },
   };
 }
 
@@ -261,7 +294,7 @@ export function capWorkCodeCollectionWithMetadata(values: readonly unknown[], ma
       truncated = true;
       break;
     }
-    let capped = capWorkCodeValue(value, 1024);
+    let capped = capWorkCodeValue(value, WORK_CODE_ENTRY_MAX_BYTES);
     let serialized = JSON.stringify(capped);
     let bytes = byteLength(serialized);
     if (bytes > remaining) {
