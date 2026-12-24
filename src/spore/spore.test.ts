@@ -10,7 +10,7 @@ import { classifyVfsPath } from "./vfs-path";
 import { IFC_LABELS, ifcLabelNames, ifcSinkMatrix } from "./vendor/ifc-lattice.mjs";
 import { detectPreviewEntrypoint, serveBoxLivePreview } from "./vendor/box-preview.mjs";
 import { handleGitInfoRefs } from "./vendor/git-smart-http.mjs";
-import { validateBrowserUrl } from "./vendor/browser-engine.mjs";
+import { runCdpBrowserAction, validateBrowserUrl } from "./vendor/browser-engine.mjs";
 
 describe("spore integration in my-ax", () => {
   it("normalizes safe workspace paths and rejects traversal", () => {
@@ -132,5 +132,43 @@ describe("spore integration in my-ax", () => {
     const body = (await res.json()) as { ok: boolean; error: string };
     assert.equal(body.ok, false);
     assert.match(body.error, /not permitted to access the internet/);
+  });
+
+  it("routes spore browser goto through Kitesurf quickAction with flat params (regression: Unknown browser action)", async () => {
+    const calls: Array<{ action: string; options: Record<string, unknown> }> = [];
+    const res = await runCdpBrowserAction({
+      env: {
+        BROWSER: {
+          async quickAction(action: string, options: Record<string, unknown>) {
+            calls.push({ action, options });
+            return new Response(
+              JSON.stringify({ success: true, result: "<html><head><title>Cloudterm</title></head><body><h1>Hello Spore</h1></body></html>" }),
+              { headers: { "content-type": "application/json" } },
+            );
+          },
+          async acquire() {
+            throw new Error("must not launch Chromium when Kitesurf handles goto");
+          },
+        },
+      },
+      action: "goto",
+      url: "https://spore.customer0.dev/acoyfellow/cloudterm",
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.engine, "kitesurf");
+    assert.equal(res.title, "Cloudterm");
+    assert.match(String(res.text ?? ""), /Hello Spore/);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].action, "content");
+    assert.equal(calls[0].options.browser, "kitesurf");
+  });
+
+  it("rejects non-string nested action objects cleanly", async () => {
+    const res = await runCdpBrowserAction({
+      env: {},
+      action: { action: "goto", url: "https://example.com" } as unknown as string,
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.error, "Unknown browser action.");
   });
 });

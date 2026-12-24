@@ -49,3 +49,22 @@ test("recording href maps an internal replay to the recordings API", () => {
   assert.equal(browserReplayRecordingHref("https://evil.example/replay/abc123"), undefined);
   assert.equal(browserReplayRecordingHref(undefined), undefined);
 });
+test("browser-run widget preserves engine, elapsedMs, and strictly allowlists live.browser.run URLs", () => {
+  const safe = resolveToolResultWidget(browserRun({
+    engine: "kitesurf",
+    elapsedMs: 412,
+    liveViewUrl: "https://live.browser.run/?mode=tab&wss=abc",
+    screenshotSrc: "/api/artifacts/00000000-0000-4000-8000-000000000000",
+  }), "browser_open");
+  assert.equal(safe.kind, "browser-run");
+  assert.equal(safe.engine, "kitesurf");
+  assert.equal(safe.elapsedMs, 412);
+  assert.equal(safe.liveViewUrl, "https://live.browser.run/?mode=tab&wss=abc");
+
+  const unsafe = resolveToolResultWidget(browserRun({
+    engine: "chromium",
+    liveViewUrl: "https://evil.example/?mode=tab",
+  }), "browser_open");
+  assert.equal(unsafe.kind, "browser-run");
+  assert.equal(unsafe.liveViewUrl, undefined);
+});

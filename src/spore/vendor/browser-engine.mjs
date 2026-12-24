@@ -222,13 +222,31 @@ function openWebSocketSession(socket) {
 }
 
 async function acquireSession(browser) {
+  let sessionId = null;
+  // Prefer the current typed BrowserRun binding API (acquire + connectSession).
+  if (typeof browser.acquire === "function" && typeof browser.connectSession === "function") {
+    const acquired = await browser.acquire({ keepAlive: 60000 });
+    sessionId = acquired?.sessionId ?? null;
+    if (!sessionId) {throw new Error("Browser acquire returned no sessionId");}
+    try {
+      const conn = await browser.connectSession(sessionId);
+      const wsRes = await conn.webSocket.fetch(FAKE_HOST + "/", { headers: { Upgrade: "websocket" } });
+      if (!wsRes.webSocket) {throw new Error("Browser connectSession socket unavailable");}
+      const cdp = openWebSocketSession(wsRes.webSocket);
+      await cdp.attachPageTarget();
+      return { sessionId, cdp };
+    } catch (error) {
+      await releaseSession(browser, sessionId);
+      throw error;
+    }
+  }
   let acquired = await browser.fetch(FAKE_HOST + "/v1/acquire");
   if (acquired.status === 405) {
     acquired = await browser.fetch(FAKE_HOST + "/v1/acquire", { method: "POST" });
   }
   if (!acquired.ok) {throw new Error("Browser acquire failed: " + acquired.status);}
   const body = await acquired.json();
-  const sessionId = body.sessionId;
+  sessionId = body.sessionId;
   if (!sessionId) {throw new Error("Browser acquire returned no sessionId");}
   try {
     if (Object.hasOwn(browser, "runCdp") && typeof browser.runCdp === "function") {
@@ -257,12 +275,84 @@ async function acquireSession(browser) {
 
 async function releaseSession(browser, sessionId) {
   try {
+    if (typeof browser.closeSession === "function") {
+      await browser.closeSession(sessionId);
+      return;
+    }
     await browser.fetch(FAKE_HOST + "/v1/release?browser_session=" + encodeURIComponent(sessionId), {
       method: "POST",
     });
   } catch {
     return;
   }
+}
+
+function bytesToBase64(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+async function runKitesurfQuickAction(browser, request) {
+  const { action, url, viewport } = request;
+  if (!url || typeof browser.quickAction !== "function") {return null;}
+  if (action === "goto") {
+    const res = await browser.quickAction("content", { url, browser: "kitesurf" });
+    if (!res.ok) {return null;}
+    const json = await res.json().catch(() => null);
+    const html = typeof json?.result === "string" ? json.result : "";
+    if (!html) {return null;}
+    return {
+      title: extractTitle(html),
+      text: stripHtmlToText(html).slice(0, MAX_TEXT_OUT),
+      url,
+      screenshotBase64: null,
+      a11y: extractLinks(html, url),
+      evalValue: undefined,
+    };
+  }
+  if (action === "screenshot") {
+    const res = await browser.quickAction("screenshot", {
+      url,
+      browser: "kitesurf",
+      viewport: { width: viewport.width, height: viewport.height },
+    });
+    if (!res.ok) {return null;}
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return {
+      title: "",
+      text: "",
+      url,
+      screenshotBase64: bytesToBase64(buf),
+      a11y: [],
+      evalValue: undefined,
+    };
+  }
+  if (action === "a11y") {
+    const res = await browser.quickAction("accessibilityTree", { url, browser: "kitesurf" });
+    if (!res.ok) {return null;}
+    const json = await res.json().catch(() => null);
+    const rawTree = json?.result?.accessibilityTree;
+    const flat = [];
+    const walk = (node) => {
+      if (!node || flat.length >= 200) {return;}
+      if (node.role) {flat.push({ role: String(node.role), name: String(node.name ?? "") });}
+      if (Array.isArray(node.children)) {for (const c of node.children) {walk(c);}}
+    };
+    walk(rawTree);
+    return {
+      title: String(rawTree?.name ?? ""),
+      text: "",
+      url,
+      screenshotBase64: null,
+      a11y: flat,
+      evalValue: undefined,
+    };
+  }
+  return null;
 }
 
 async function evaluateValue(cdp, expression) {
@@ -374,6 +464,7 @@ export async function runCdpBrowserAction({
   viewport,
   lattice,
   allowHttp,
+  preferKitesurf = true,
 }) {
   const started = Date.now();
   const checked = validateBrowserAction({ action, url, selector, text, expression, viewport, allowHttp });
@@ -381,7 +472,25 @@ export async function runCdpBrowserAction({
   const request = checked.value;
   if (lattice) {lattice.join(IFC_LABELS.UNTRUSTED_WEB, "browser:" + request.action);}
   const base = { action: request.action, tainted: true, zeroContainers: true };
-  if (env?.BROWSER?.fetch) {
+  // Tier 1: Kitesurf stateless Worker browser (zero containers, zero Chromium cold wake).
+  if (preferKitesurf && env?.BROWSER?.quickAction && request.url && (request.action === "goto" || request.action === "screenshot" || request.action === "a11y")) {
+    try {
+      const ks = await runKitesurfQuickAction(env.BROWSER, request);
+      if (ks) {
+        return {
+          ok: true,
+          engine: "kitesurf",
+          ...base,
+          ...ks,
+          consoleLogs: [],
+          ms: Date.now() - started,
+        };
+      }
+    } catch {
+      // Fall through cleanly to Browser Run Chromium (e.g. WebGL, bot challenge, wrangler dev).
+    }
+  }
+  if (env?.BROWSER?.acquire || env?.BROWSER?.fetch) {
     let session;
     try {
       session = await acquireSession(env.BROWSER);

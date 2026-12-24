@@ -200,7 +200,10 @@ export const SPORE_TOOL: ToolDef = {
       if (!validated.ok) {
         return JSON.stringify({ ok: false, error: validated.error });
       }
-      const result = await runCdpBrowserAction({ browserBinding, action: validated.value });
+      const result = await runCdpBrowserAction({
+        env: { BROWSER: browserBinding },
+        ...validated.value,
+      });
       await appendSporeReceipt(env.DB, identity.email, sessionId, {
         action: `browser.${String(validated.value.action ?? "run")}`,
         target: String(validated.value.url ?? validated.value.selector ?? "page"),

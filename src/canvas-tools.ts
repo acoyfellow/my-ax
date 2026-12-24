@@ -1,3 +1,4 @@
+import { asBrowserRunRuntime } from "./browser-run-runtime";
 import { createSvelteArtifact } from "./artifacts";
 import { recordComputer } from "./computer-records";
 import { getUserAgent } from "./agent-stub";
@@ -237,6 +238,24 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
             kind: "browser",
             title: explicitTitle ?? "Browser replay",
             recordingId,
+            ...(url ? { url } : {}),
+            size,
+          };
+        } else if (!requestedComputer && asBrowserRunRuntime(ctx.env.BROWSER)?.acquire) {
+          // Tier 2 default: zero-container Browser Run Live View (no Ubuntu cold wake).
+          const runtime = asBrowserRunRuntime(ctx.env.BROWSER)!;
+          const acquired = await runtime.acquire!({ keepAlive: 600_000 });
+          const liveSessionId = acquired.sessionId;
+          if (url && runtime.devtools?.newTarget) {
+            try {
+              await runtime.devtools.newTarget(liveSessionId, url);
+            } catch {}
+          }
+          card = {
+            id: `browser:live:${liveSessionId.slice(0, 12)}`,
+            kind: "browser",
+            title: explicitTitle ?? (url || "Live Browser"),
+            liveSessionId,
             ...(url ? { url } : {}),
             size,
           };

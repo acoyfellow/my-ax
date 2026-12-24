@@ -66,11 +66,14 @@ export type ToolResultWidget =
       kind: "browser-run";
       status: "done" | "error";
       heading: string;
+      engine?: "kitesurf" | "chromium";
+      elapsedMs?: number;
       title?: string;
       url?: string;
       text?: string;
       screenshotSrc?: string;
       replaySrc?: string;
+      liveViewUrl?: string;
       recordingHref?: string;
     }
   | { kind: "inline-raster-image"; src: string; alt: string; caption?: string }
@@ -389,15 +392,31 @@ function browserRunWidget(value: unknown): ToolResultWidget | null {
   const screenshot = boundedText(result.screenshotSrc, 500);
   const screenshotSrc = screenshot && INTERNAL_RASTER_ARTIFACT_RE.test(screenshot) ? screenshot : undefined;
 
+  const engine = result.engine === "kitesurf" || result.engine === "chromium" ? result.engine : undefined;
+  const elapsedMs = typeof result.elapsedMs === "number" && Number.isFinite(result.elapsedMs) && result.elapsedMs >= 0
+    ? Math.round(result.elapsedMs)
+    : undefined;
+  const rawLiveView = boundedText(result.liveViewUrl, 2_000);
+  let liveViewUrl: string | undefined;
+  if (rawLiveView) {
+    try {
+      const lv = new URL(rawLiveView);
+      if (lv.protocol === "https:" && lv.hostname === "live.browser.run") liveViewUrl = lv.toString();
+    } catch {}
+  }
+
   return {
     kind: "browser-run",
     status,
     heading: status === "done" ? "Browser run completed" : "Browser run failed",
+    ...(engine ? { engine } : {}),
+    ...(elapsedMs !== undefined ? { elapsedMs } : {}),
     title: boundedText(result.title, 300),
     url: boundedText(result.url, 1_000),
     text: boundedText(result.textPreview ?? result.error),
     screenshotSrc,
     replaySrc,
+    ...(liveViewUrl ? { liveViewUrl } : {}),
     recordingHref: browserReplayRecordingHref(replaySrc),
   };
 }

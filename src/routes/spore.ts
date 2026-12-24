@@ -263,7 +263,7 @@ export function registerSporeRoutes(app: Hono<AppEnv>) {
       if (!validated.ok) {
         return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BROWSER_ACTION_INVALID", message: validated.error }, next_actions: [] }, 400);
       }
-      const result = await runCdpBrowserAction({ browserBinding, action: validated.value });
+      const result = await runCdpBrowserAction({ env: { BROWSER: browserBinding }, ...validated.value });
       await appendSporeReceipt(c.env.DB, c.get("identity").email, sessionId, {
         action: `browser.${String(validated.value.action ?? "run")}`,
         target: String(validated.value.url ?? validated.value.selector ?? "page"),

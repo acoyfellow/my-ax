@@ -215,7 +215,21 @@
   </section>
 {:else if widget.kind === "browser-run"}
   <div class="tool-call__result tool-call__browser-summary" data-tool-widget="browser-run">
-    <strong>{widget.heading}</strong>
+    <div class="flex flex-wrap items-center gap-2">
+      <strong>{widget.heading}</strong>
+      {#if widget.engine}
+        <span class="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-fg-mut">{widget.engine}{widget.elapsedMs !== undefined ? ` · ${widget.elapsedMs < 1000 ? `${widget.elapsedMs}ms` : `${(widget.elapsedMs / 1000).toFixed(1)}s`}` : ""}</span>
+      {/if}
+      {#if widget.liveViewUrl}
+        <a
+          class="ml-auto inline-flex items-center rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg hover:border-brand/60"
+          href={widget.liveViewUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-tool-widget="browser-run-live-view"
+        >Open Live View</a>
+      {/if}
+    </div>
     {#if widget.title}<span>{widget.title}</span>{/if}
     {#if widget.url}<span>{widget.url}</span>{/if}
     {#if widget.text}<span>{widget.text}</span>{/if}

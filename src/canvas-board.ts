@@ -39,6 +39,7 @@ export type CanvasCard = {
   readonly artifactId?: string;
   readonly computerId?: string;
   readonly recordingId?: string;
+  readonly liveSessionId?: string;
   readonly url?: string;
   readonly screenshotSrc?: string;
 };
@@ -90,6 +91,7 @@ export function sanitizeCanvasCard(raw: unknown): CanvasCard | null {
   const artifactId = cleanString(o.artifactId, 128);
   const computerId = cleanString(o.computerId, 80);
   const recordingId = cleanString(o.recordingId, 128);
+  const liveSessionId = cleanString(o.liveSessionId, 128);
   const rawUrl = cleanString(o.url, 2000);
   const url = kind === "mcp_app" ? (isSafeMcpAppRenderUrl(rawUrl) ? rawUrl : undefined) : kind === "embed" ? (isSafeEmbedUrl(rawUrl) ? rawUrl : undefined) : rawUrl;
   const screenshotSrc = cleanString(o.screenshotSrc, 2000);
@@ -106,6 +108,7 @@ export function sanitizeCanvasCard(raw: unknown): CanvasCard | null {
     ...(artifactId ? { artifactId } : {}),
     ...(computerId ? { computerId } : {}),
     ...(recordingId ? { recordingId } : {}),
+    ...(liveSessionId ? { liveSessionId } : {}),
     ...(url ? { url } : {}),
     ...(screenshotSrc ? { screenshotSrc } : {}),
   };

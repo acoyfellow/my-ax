@@ -1,9 +1,16 @@
-export function validateBrowserUrl(raw: string, options?: { allowHttp?: boolean }): { ok: true; url: string } | { ok: false; error: string };
-export function validateBrowserAction(input: Record<string, unknown>): { ok: true; value: Record<string, unknown> } | { ok: false; error: string };
-export function runCdpBrowserAction(options: {
-  browserBinding: unknown;
-  action: Record<string, unknown>;
-  lastUrl?: string;
+export declare function validateBrowserUrl(raw: unknown, opts?: { allowHttp?: boolean }): { ok: true; url: string } | { ok: false; error: string };
+export declare function clampViewport(viewport: unknown): { width: number; height: number };
+export declare function validateBrowserAction(input: unknown): { ok: true; value: { action: string; url?: string; selector?: string; text?: string; expression?: string; viewport: { width: number; height: number } } } | { ok: false; error: string };
+export declare function runCdpBrowserAction(input: {
+  env: { BROWSER?: unknown };
+  action: string;
+  url?: string;
+  selector?: string;
+  text?: string;
+  expression?: string;
+  viewport?: { width?: number; height?: number };
+  lattice?: { join(label: number, reason: string): void };
   allowHttp?: boolean;
+  preferKitesurf?: boolean;
 }): Promise<Record<string, unknown>>;
-export function buildPlan9BrowserFiles(snapshot: Record<string, unknown> | null): Record<string, string>;
+export declare function buildPlan9BrowserFiles(snapshot: unknown): Record<string, string>;

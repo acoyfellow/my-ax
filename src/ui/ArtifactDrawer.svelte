@@ -179,6 +179,67 @@
   let browserBusy = $state<Record<string, boolean>>({});
   let browserErrors = $state<Record<string, string | null>>({});
   let browserPendingBoot = $state<Record<string, boolean>>({});
+  let liveViewUrls = $state<Record<string, string>>({});
+  let liveViewLoading = $state<Record<string, boolean>>({});
+
+  async function ensureLiveViewUrl(card: CanvasCard, force = false) {
+    if (!card.liveSessionId) return;
+    if (!force && (liveViewUrls[card.id] || liveViewLoading[card.id])) return;
+    liveViewLoading = { ...liveViewLoading, [card.id]: true };
+    browserErrors = { ...browserErrors, [card.id]: null };
+    try {
+      const res = await fetch(`/api/browser/sessions/${encodeURIComponent(card.liveSessionId)}/live-view?mode=tab`, {
+        credentials: "include",
+      });
+      const body = (await res.json().catch(() => null)) as { ok?: boolean; result?: { liveViewUrl?: string; url?: string }; error?: { message?: string } } | null;
+      if (!res.ok || !body?.ok || !body.result?.liveViewUrl) {
+        browserErrors = { ...browserErrors, [card.id]: body?.error?.message || `Live View unavailable (HTTP ${res.status})` };
+        return;
+      }
+      liveViewUrls = { ...liveViewUrls, [card.id]: body.result.liveViewUrl };
+      if (body.result.url && !browserUrlDrafts[card.id]) {
+        browserUrlDrafts = { ...browserUrlDrafts, [card.id]: body.result.url };
+      }
+    } catch (err) {
+      browserErrors = { ...browserErrors, [card.id]: err instanceof Error ? err.message : String(err) };
+    } finally {
+      liveViewLoading = { ...liveViewLoading, [card.id]: false };
+    }
+  }
+
+  async function navigateLiveSession(card: CanvasCard, targetUrl: string) {
+    if (!card.liveSessionId || !targetUrl.trim()) return;
+    browserBusy = { ...browserBusy, [card.id]: true };
+    browserErrors = { ...browserErrors, [card.id]: null };
+    try {
+      const url = /^https?:\/\//i.test(targetUrl.trim()) ? targetUrl.trim() : `https://${targetUrl.trim()}`;
+      const res = await fetch(`/api/browser/sessions/${encodeURIComponent(card.liveSessionId)}/navigate`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      const body = (await res.json().catch(() => null)) as { ok?: boolean; error?: { message?: string } } | null;
+      if (!res.ok || !body?.ok) {
+        browserErrors = { ...browserErrors, [card.id]: body?.error?.message || `Navigate failed (HTTP ${res.status})` };
+        return;
+      }
+      browserUrlDrafts = { ...browserUrlDrafts, [card.id]: url };
+      if (!liveViewUrls[card.id]) void ensureLiveViewUrl(card, true);
+    } catch (err) {
+      browserErrors = { ...browserErrors, [card.id]: err instanceof Error ? err.message : String(err) };
+    } finally {
+      browserBusy = { ...browserBusy, [card.id]: false };
+    }
+  }
+
+  $effect(() => {
+    for (const c of cards) {
+      if (c.kind === "browser" && c.liveSessionId && !c.collapsed && !liveViewUrls[c.id] && !liveViewLoading[c.id] && !browserErrors[c.id]) {
+        void ensureLiveViewUrl(c);
+      }
+    }
+  });
   let frameState = $state<Record<string, "loading" | "loaded" | "slow">>({});
   let frameNonce = $state<Record<string, number>>({});
   const frameTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -570,6 +631,9 @@
   function removeCard(card: CanvasCard) {
     if (!activeSessionId) return;
     if (fullscreenCardId === card.id) fullscreenCardId = null;
+    if (card.kind === "browser" && card.liveSessionId) {
+      void fetch(`/api/browser/sessions/${encodeURIComponent(card.liveSessionId)}`, { method: "DELETE", credentials: "include" }).catch(() => {});
+    }
     void commitCards(activeSessionId, removeCanvasCard({ cards }, card.id).state.cards);
   }
 
@@ -956,7 +1020,63 @@
       allow="clipboard-read; clipboard-write"
     ></iframe>
   {:else if card.kind === "browser"}
-    {#if card.computerId}
+    {#if card.liveSessionId}
+      <div class="artifact-browser" data-live-view-browser={card.liveSessionId}>
+        <div class="artifact-browser__bar">
+          <button
+            type="button"
+            class="artifact-browser__btn"
+            title="Refresh Live View"
+            aria-label="Refresh Live View"
+            disabled={Boolean(liveViewLoading[card.id])}
+            onclick={() => void ensureLiveViewUrl(card, true)}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <form
+            class="artifact-browser__form"
+            onsubmit={(e) => {
+              e.preventDefault();
+              const target = (browserUrlDrafts[card.id] ?? card.url ?? "").trim();
+              if (target) void navigateLiveSession(card, target);
+            }}
+          >
+            <input
+              type="text"
+              class="artifact-browser__url"
+              value={browserUrlDrafts[card.id] ?? card.url ?? ""}
+              oninput={(e) => {
+                browserUrlDrafts = { ...browserUrlDrafts, [card.id]: (e.currentTarget as HTMLInputElement).value };
+              }}
+              placeholder="https://..."
+              aria-label="Live browser address"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </form>
+          {#if liveViewUrls[card.id]}
+            <a href={liveViewUrls[card.id]} target="_blank" rel="noopener noreferrer" class="artifact-browser__btn" title="Open Live View" aria-label="Open Live View">↗</a>
+          {/if}
+        </div>
+        {#if browserErrors[card.id]}
+          <div class="artifact-browser__err">{browserErrors[card.id]}</div>
+        {/if}
+        {#if liveViewUrls[card.id]}
+          <iframe
+            class="artifact-card__frame"
+            data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+            src={liveViewUrls[card.id]}
+            title={card.title}
+            loading="lazy"
+            allow="clipboard-read; clipboard-write"
+            referrerpolicy="no-referrer"
+            onload={() => trackFrameLoaded(card.id)}
+          ></iframe>
+        {:else}
+          <div class="artifact-card__fallback">{liveViewLoading[card.id] ? "Connecting Browser Run Live View…" : "Live View ready"}</div>
+        {/if}
+      </div>
+    {:else if card.computerId}
       <div class="artifact-browser" data-live-browser={card.computerId}>
         <div class="artifact-browser__bar">
           <button
