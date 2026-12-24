@@ -21,6 +21,8 @@ export interface AuraSettings {
   bleed: number;
   program?: string | null;
   programLabel?: string | null;
+  pageProgram?: string | null;
+  pageProgramLabel?: string | null;
   cornerK?: number;
   worldSlug?: string | null;
   lastRead: AuraLastRead | null;
@@ -76,6 +78,8 @@ export const DEFAULT_AURA_SETTINGS: AuraSettings = {
   bleed: 6,
   program: null,
   programLabel: null,
+  pageProgram: null,
+  pageProgramLabel: null,
   cornerK: 1,
   worldSlug: null,
   lastRead: null,
@@ -133,6 +137,8 @@ export function normalizeAuraSettings(raw: unknown): AuraSettings {
     bleed: Math.round(clamp(r.bleed, 2, 24, DEFAULT_AURA_SETTINGS.bleed)),
     program: r.program === null ? null : (typeof r.program === "string" && r.program.trim() ? r.program.slice(0, 16_000) : null),
     programLabel: r.programLabel === null ? null : (typeof r.programLabel === "string" && r.programLabel.trim() ? r.programLabel.trim().slice(0, 48) : null),
+    pageProgram: r.pageProgram === null ? null : (typeof r.pageProgram === "string" && r.pageProgram.trim() ? r.pageProgram.slice(0, 16_000) : null),
+    pageProgramLabel: r.pageProgramLabel === null ? null : (typeof r.pageProgramLabel === "string" && r.pageProgramLabel.trim() ? r.pageProgramLabel.trim().slice(0, 48) : null),
     cornerK: clamp(r.cornerK, 1, 3, 1),
     worldSlug: r.worldSlug === undefined ? null : normalizeWorldSlug(r.worldSlug),
     lastRead: normalizeLastRead(r.lastRead),
@@ -200,6 +206,8 @@ export function writeAuraSettings(patch: Partial<AuraSettings>, sessionId?: stri
     if (patch.bleed !== undefined) roomPatch.bleed = patch.bleed;
     if (patch.program !== undefined) roomPatch.program = patch.program;
     if (patch.programLabel !== undefined) roomPatch.programLabel = patch.programLabel;
+    if (patch.pageProgram !== undefined) roomPatch.pageProgram = patch.pageProgram;
+    if (patch.pageProgramLabel !== undefined) roomPatch.pageProgramLabel = patch.pageProgramLabel;
     if (patch.cornerK !== undefined) roomPatch.cornerK = patch.cornerK;
     if (patch.worldSlug !== undefined) roomPatch.worldSlug = patch.worldSlug;
     if (Object.keys(roomPatch).length > 0) {

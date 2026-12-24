@@ -59,12 +59,114 @@ export const DEFAULT_COSMIC_SIGNALS: CosmicSignals = {
   errorCount: 0,
 };
 
+export interface CosmicRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  r: number;
+}
+
+export interface CosmicStage {
+  viewport: { width: number; height: number };
+  composer: CosmicRect | null;
+  activeMessage: CosmicRect | null;
+  drawer: CosmicRect | null;
+  scrollY: number;
+  scrollVelocity: number;
+}
+
+export interface CosmicClassifiers {
+  phase: string;
+  risk: "low" | "multi" | "warden";
+  momentum: "streak" | "neutral" | "retry";
+  wardenAction: string;
+  wardenEnergy: number;
+  clefMood: string | null;
+  activeTools: number;
+  errorCount: number;
+}
+
+export interface CosmicHitZone {
+  id: string;
+  x: number;
+  y: number;
+  r: number;
+}
+
+export interface CosmicPointerEvent {
+  type: "tap" | "drag" | "flick";
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
+
+export function deriveCosmicClassifiers(
+  signals: CosmicSignals,
+  warden?: { action?: string; energy?: number } | null,
+): CosmicClassifiers {
+  const wardenAction = String(warden?.action ?? "ALLOW");
+  const wardenFlagged = Boolean(wardenAction && wardenAction !== "ALLOW" && wardenAction !== "OK" && wardenAction !== "PASS");
+  const risk: "low" | "multi" | "warden" =
+    wardenFlagged || signals.safetyLevel === "critical" || signals.safetyAlerts > 0
+      ? "warden"
+      : signals.safetyLevel === "warn" || signals.activeTools >= 2
+        ? "multi"
+        : "low";
+  const momentum: "streak" | "neutral" | "retry" =
+    signals.errorCount > 0
+      ? "retry"
+      : signals.running || signals.streaming || signals.messageCount >= 4
+        ? "streak"
+        : "neutral";
+  const phase =
+    signals.mood === "error" || (signals.errorCount > 0 && signals.running)
+      ? "error"
+      : signals.streaming
+        ? "streaming"
+        : signals.activeTools > 0 || signals.mood === "tool"
+          ? "tool"
+          : signals.running || signals.mood === "thinking"
+            ? "thinking"
+            : "idle";
+  return {
+    phase,
+    risk,
+    momentum,
+    wardenAction,
+    wardenEnergy: Number.isFinite(warden?.energy) ? Number(warden?.energy) : 0,
+    clefMood: signals.clefMood ?? null,
+    activeTools: signals.activeTools || 0,
+    errorCount: signals.errorCount || 0,
+  };
+}
+
+export function sanitizeCosmicHitZones(raw: unknown, vw: number, vh: number): CosmicHitZone[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CosmicHitZone[] = [];
+  for (let i = 0; i < raw.length && out.length < 32; i++) {
+    const z = raw[i] as Record<string, unknown> | null;
+    if (!z || typeof z !== "object") continue;
+    const id = typeof z.id === "string" ? z.id.trim().slice(0, 48) : "";
+    const x = Number(z.x);
+    const y = Number(z.y);
+    const r = Number(z.r);
+    if (!id || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(r)) continue;
+    const cr = Math.max(8, Math.min(88, r));
+    if (x < -cr || x > vw + cr || y < -cr || y > vh + cr) continue;
+    out.push({ id, x, y, r: cr });
+  }
+  return out;
+}
+
 export type CosmicDrawFn = (
   ctx: CanvasRenderingContext2D,
   g: CosmicGeometry,
   t: number,
   dt: number,
-  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals; anchors?: Record<string, { x: number; y: number; w: number; h: number; r: number }>; kernel?: { warden: { action: string; guardLabel: string; routeLabel: string; generation: number; latencyUs: number; vec: number[]; energy: number; steps: number }; step: number; scratch: Record<string, unknown> }; world?: Record<string, unknown> | null; cosm?: { rev: number; values: Record<string, string | number | boolean>; lastPatch?: string } | null },
+  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals; anchors?: Record<string, { x: number; y: number; w: number; h: number; r: number }>; kernel?: { warden: { action: string; guardLabel: string; routeLabel: string; generation: number; latencyUs: number; vec: number[]; energy: number; steps: number }; step: number; scratch: Record<string, unknown> }; world?: Record<string, unknown> | null; cosm?: { rev: number; values: Record<string, string | number | boolean>; lastPatch?: string } | null; stage?: CosmicStage; classifiers?: CosmicClassifiers; events?: CosmicPointerEvent[]; setHitZones?: (zones: CosmicHitZone[]) => void },
 ) => void;
 
 const BLOCKED_PROGRAM_TOKENS: readonly RegExp[] = [

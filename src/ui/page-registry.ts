@@ -507,6 +507,10 @@ export const PAGE_VERBS: PageVerb[] = [
           wrapHitl: settings.wrapHitl,
           intensity: settings.intensity,
           bleed: settings.bleed,
+          hasProgram: Boolean(settings.program),
+          programLabel: settings.programLabel ?? null,
+          hasPageProgram: Boolean(settings.pageProgram),
+          pageProgramLabel: settings.pageProgramLabel ?? null,
           sessionRead,
           availableMoods: [...LOCK_AURA_MOODS],
         },
@@ -515,7 +519,7 @@ export const PAGE_VERBS: PageVerb[] = [
   },
   {
     name: "setAura",
-    description: "Change the Cosmic Lock Layer border aura ({mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, cornerK?: 1|2, worldSlug?: string|null, clefEnabled?, wrapHitl?, intensity?, bleed?}). Programs receive state.signals ({ mood, clefMood, safetyLevel, safetyAlerts, contextPct, activeTools, running, streaming, pendingHitl, voiceActive, voiceLevel, wsStatus, messageCount, errorCount }).",
+    description: "Change the Cosmic Lock Layer ({surface?: 'composer'|'page', mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, pageProgram?: string|null, pageProgramLabel?: string|null, cornerK?: 1|2, worldSlug?: string|null, clefEnabled?, wrapHitl?, intensity?, bleed?}). Composer surface stays locked to the input box; page surface mounts a separate full-viewport overlay exposing state.stage, state.classifiers, state.events, and state.setHitZones.",
     resolution: "receipt",
     run: async (args) => {
       const patch: Record<string, unknown> = {};
@@ -538,25 +542,56 @@ export const PAGE_VERBS: PageVerb[] = [
         if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(ws)) return { result: { ok: false, error: "invalid worldSlug" } };
         patch.worldSlug = ws;
       }
+      const isPageSurface = args.surface === "page";
       if (typeof args.preset === "string") {
         const key = args.preset.trim().toLowerCase();
         if (key === "clear" || key === "none") {
-          patch.program = null;
-          patch.programLabel = null;
+          if (isPageSurface) {
+            patch.pageProgram = null;
+            patch.pageProgramLabel = null;
+          } else {
+            patch.program = null;
+            patch.programLabel = null;
+          }
         } else if (COSMIC_PROGRAM_PRESETS[key]) {
-          patch.program = COSMIC_PROGRAM_PRESETS[key];
-          patch.programLabel = key;
+          if (isPageSurface) {
+            patch.pageProgram = COSMIC_PROGRAM_PRESETS[key];
+            patch.pageProgramLabel = key;
+          } else {
+            patch.program = COSMIC_PROGRAM_PRESETS[key];
+            patch.programLabel = key;
+          }
           if (!patch.mode) patch.mode = "auto";
         }
       }
       if (args.program === null || args.program === "") {
-        patch.program = null;
-        patch.programLabel = null;
+        if (isPageSurface) {
+          patch.pageProgram = null;
+          patch.pageProgramLabel = null;
+        } else {
+          patch.program = null;
+          patch.programLabel = null;
+        }
       } else if (typeof args.program === "string") {
         const check = validateCosmicProgram(args.program);
         if (!check.ok) return { result: { ok: false, error: check.error } };
-        patch.program = args.program;
-        patch.programLabel = typeof args.programLabel === "string" && args.programLabel.trim() ? args.programLabel.trim().slice(0, 48) : "custom";
+        const lbl = typeof args.programLabel === "string" && args.programLabel.trim() ? args.programLabel.trim().slice(0, 48) : "custom";
+        if (isPageSurface) {
+          patch.pageProgram = args.program;
+          patch.pageProgramLabel = lbl;
+        } else {
+          patch.program = args.program;
+          patch.programLabel = lbl;
+        }
+      }
+      if (args.pageProgram === null || args.pageProgram === "") {
+        patch.pageProgram = null;
+        patch.pageProgramLabel = null;
+      } else if (typeof args.pageProgram === "string") {
+        const check = validateCosmicProgram(args.pageProgram);
+        if (!check.ok) return { result: { ok: false, error: check.error } };
+        patch.pageProgram = args.pageProgram;
+        patch.pageProgramLabel = typeof args.pageProgramLabel === "string" && args.pageProgramLabel.trim() ? args.pageProgramLabel.trim().slice(0, 48) : "custom-page";
       }
       const sessionId = activeSessionId(args);
       const local = writeAuraSettings(patch, sessionId, { skipRemote: Boolean(sessionId) });
@@ -577,6 +612,8 @@ export const PAGE_VERBS: PageVerb[] = [
           programLabel: next.programLabel ?? null,
           worldSlug: next.worldSlug ?? null,
           hasProgram: Boolean(next.program),
+          pageProgramLabel: next.pageProgramLabel ?? null,
+          hasPageProgram: Boolean(next.pageProgram),
         },
       };
     },

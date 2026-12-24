@@ -1,4 +1,5 @@
-import { compileCosmicProgram, createCosmicPerimeterSampler, DEFAULT_COSMIC_SIGNALS, hashCosmicProgram, type CosmicDrawFn, type CosmicPerimPoint, type CosmicSignals } from "./cosmic-program-runner";
+import { compileCosmicProgram, createCosmicPerimeterSampler, DEFAULT_COSMIC_SIGNALS, deriveCosmicClassifiers, hashCosmicProgram, type CosmicDrawFn, type CosmicPerimPoint, type CosmicSignals } from "./cosmic-program-runner";
+import { createCosmicPageLayer, type CosmicPageLayerHandle } from "./cosmic-page-layer";
 import { defaultWardenPackBytes, parseWardenPack, stepFixedPoint, type WardenPack } from "../pi-engine/warden-engine";
 import { createCosmAuraBridge, type CosmAuraBridge } from "./vendor/cosm-aura-bridge.js";
 import { mountLockAura, type LockAuraHandle, type LockAuraMood } from "./vendor/lock-aura.js";
@@ -240,6 +241,36 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   // Generic read-only same-origin Personal App world snapshot (/p/<slug>/live/api/state)
   let activeWorldSlug: string | null = null;
   let cachedWorld: Record<string, unknown> | null = null;
+  let pageLayer: CosmicPageLayerHandle | null = null;
+  const syncPageLayer = (cfg: AuraSettings, signals?: CosmicSignals, warden?: ReturnType<typeof stepWardenKernel>) => {
+    if (latest.surface !== "composer") return;
+    const pageSrc = cfg.mode !== "off" ? (cfg.pageProgram ?? null) : null;
+    if (!pageSrc) {
+      if (pageLayer) { pageLayer.destroy(); pageLayer = null; }
+      return;
+    }
+    if (!pageLayer) pageLayer = createCosmicPageLayer();
+    const roomRead = latest.sessionId ? (cfg.lastReadBySession[latest.sessionId] ?? null) : cfg.lastRead;
+    const merged: CosmicSignals = signals ?? {
+      ...DEFAULT_COSMIC_SIGNALS,
+      mood: latest.mood,
+      clefMood: roomRead?.mood ?? null,
+      ...(latest.signals ?? {}),
+    };
+    pageLayer.update({
+      program: pageSrc,
+      composerEl: latest.target,
+      signals: merged,
+      intensity: latest.intensity ?? cfg.intensity,
+      bleed: cfg.bleed,
+      cornerK: cfg.cornerK ?? 1,
+      theme: detectTheme(),
+      warden: warden ?? wardenSnapshot,
+      world: cachedWorld,
+      cosm: cosmBridge.getState().cosm,
+      disabled: cfg.mode === "off",
+    });
+  };
   const cosmBridge: CosmAuraBridge = createCosmAuraBridge();
   let worldTimer: ReturnType<typeof setInterval> | null = null;
   let worldAbort: AbortController | null = null;
@@ -558,9 +589,11 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
           step: kernelFrameStep++,
           scratch: kernelScratch,
         },
+        classifiers: deriveCosmicClassifiers(mergedSignals, warden),
         world: cachedWorld,
         cosm: cosmBridge.getState().cosm,
       });
+      syncPageLayer(cfg, mergedSignals, warden);
       if (latest.surface === "composer") {
         // Tuck live FPS readout directly beside the top-center disco mirror ball
         drawCosmicFpsBadge(ctx, g.rx + g.rw * 0.5 + 11, g.ry - 4, measuredFps, targetFps, theme);
@@ -711,6 +744,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         ? { mood: latest.mood, reducedMotion: false, intensity: Math.max(0.55, cfg.intensity) }
         : resolveAuraState(cfg, latest.mood, latest.sessionId);
 
+    syncPageLayer(cfg);
     const progSrc = !hiddenForHitl && cfg.mode !== "off" && latest.surface !== "hitl" ? (cfg.program ?? null) : null;
     if (progSrc) {
       stopWeird();
@@ -733,6 +767,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     } else {
       activeProgramSrc = null;
       activeProgramFn = null;
+      if (pageLayer) { pageLayer.destroy(); pageLayer = null; }
       stopWorldPoll();
       stopProgram();
       restoreCanvasHome();

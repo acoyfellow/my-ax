@@ -32,6 +32,8 @@ export interface RoomAuraSettings {
   bleed: number;
   program?: string | null;
   programLabel?: string | null;
+  pageProgram?: string | null;
+  pageProgramLabel?: string | null;
   cornerK?: number;
   worldSlug?: string | null;
 }
@@ -45,6 +47,8 @@ export const DEFAULT_ROOM_AURA_SETTINGS: RoomAuraSettings = {
   bleed: 6,
   program: null,
   programLabel: null,
+  pageProgram: null,
+  pageProgramLabel: null,
   cornerK: 1,
   worldSlug: null,
 };
@@ -85,6 +89,8 @@ export function sanitizeRoomAuraSettings(
     bleed: Math.round(clamp(r.bleed, 2, 24, fallback.bleed)),
     program: r.program === null ? null : (typeof r.program === "string" ? (r.program.trim().length > 0 ? r.program.slice(0, 16_000) : null) : fallback.program ?? null),
     programLabel: r.programLabel === null ? null : (typeof r.programLabel === "string" ? (r.programLabel.trim().slice(0, 48) || null) : fallback.programLabel ?? null),
+    pageProgram: r.pageProgram === null ? null : (typeof r.pageProgram === "string" ? (r.pageProgram.trim().length > 0 ? r.pageProgram.slice(0, 16_000) : null) : fallback.pageProgram ?? null),
+    pageProgramLabel: r.pageProgramLabel === null ? null : (typeof r.pageProgramLabel === "string" ? (r.pageProgramLabel.trim().slice(0, 48) || null) : fallback.pageProgramLabel ?? null),
     cornerK: clamp(r.cornerK, 1, 3, fallback.cornerK ?? 1),
     worldSlug: r.worldSlug === undefined ? (fallback.worldSlug ?? null) : normalizeWorldSlug(r.worldSlug),
   };
