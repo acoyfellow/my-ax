@@ -5440,7 +5440,21 @@
     };
     const onStartersRefresh = () => { void loadStarters(); };
     const onDecisionAnswered = (event: Event) => {
-      if (pendingDecision && (event as CustomEvent<{ decisionId?: string }>).detail?.decisionId === pendingDecision.id) pendingDecision = null;
+      const detail = (event as CustomEvent<{ decisionId?: string; optimistic?: boolean }>).detail;
+      if (!pendingDecision || detail?.decisionId !== pendingDecision.id) return;
+      if (detail?.optimistic) {
+        // Hide immediately on tap while keeping pendingDecision intact for rollback if POST fails.
+        dismissedDecisionId = pendingDecision.id;
+      } else {
+        if (dismissedDecisionId === pendingDecision.id) dismissedDecisionId = null;
+        pendingDecision = null;
+      }
+    };
+    const onDecisionReopen = (event: Event) => {
+      const detail = (event as CustomEvent<{ decisionId?: string }>).detail;
+      if (detail?.decisionId && dismissedDecisionId === detail.decisionId) {
+        dismissedDecisionId = null;
+      }
     };
     // Artifact -> chat bridge. An interactive Svelte artifact runs in a
     // sandbox="allow-scripts" iframe (no same-origin), so its only channel back
@@ -5548,6 +5562,7 @@
       window.addEventListener("my-ax:terminal-open", onTerminalOpen);
       window.addEventListener("my-ax:starters-refresh", onStartersRefresh);
       window.addEventListener("my-ax:decision-answered", onDecisionAnswered);
+    window.addEventListener("my-ax:decision-reopen", onDecisionReopen);
       navigator.serviceWorker?.addEventListener("message", onServiceWorkerMessage);
     }
     const onPageHideFlush = () => savedSnapshots.flushPending();
@@ -5568,6 +5583,7 @@
       window.removeEventListener("my-ax:deploy-update", onDeployUpdate);
       window.removeEventListener("my-ax:starters-refresh", onStartersRefresh);
       window.removeEventListener("my-ax:decision-answered", onDecisionAnswered);
+      window.removeEventListener("my-ax:decision-reopen", onDecisionReopen);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("my-ax:switch-session", onSwitch as EventListener);
       window.removeEventListener("my-ax:prefetch-session", onPrefetch as EventListener);

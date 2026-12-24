@@ -94,7 +94,10 @@
     const options = view.options;
     const trimmedNote = note.trim();
     const attached = attachments.map(({ key, name, contentType, size }) => ({ key, name, contentType, ...(size !== undefined ? { size } : {}) }));
+    // Optimistic frame-0 hide & feedback: banner clears the instant you tap
+    // (matching the outgoing message speed instead of lagging behind the POST).
     view = { phase: "sending", question, options, choice };
+    window.dispatchEvent(new CustomEvent("my-ax:decision-answered", { detail: { decisionId, optimistic: true } }));
     try {
       const response = await fetch(`/api/decisions/${encodeURIComponent(decisionId)}/respond`, {
         method: "POST",
@@ -108,22 +111,36 @@
       });
       const body = await response.json().catch(() => null);
       view = viewAfterAnswer({ phase: "open", question, options }, choice, response.status, body?.error?.message ?? null);
-      if (view.phase === "answered") window.dispatchEvent(new CustomEvent("my-ax:decision-answered", { detail: { decisionId } }));
-      if (response.status === 409) await load();
+      if (view.phase === "answered") {
+        window.dispatchEvent(new CustomEvent("my-ax:decision-answered", { detail: { decisionId } }));
+      } else if (response.status === 409) {
+        await load();
+      } else {
+        window.dispatchEvent(new CustomEvent("my-ax:decision-reopen", { detail: { decisionId } }));
+      }
     } catch {
       view = viewAfterAnswer({ phase: "open", question, options }, choice, 0, null);
+      window.dispatchEvent(new CustomEvent("my-ax:decision-reopen", { detail: { decisionId } }));
     }
   }
 
   async function dismiss() {
     if (!canDismiss(view)) return;
     const before = view;
+    view = { phase: "dismissed" };
+    window.dispatchEvent(new CustomEvent("my-ax:decision-answered", { detail: { decisionId, optimistic: true } }));
     try {
-      view = viewAfterDismiss(before, await dismissDecisionOnServer(decisionId, fetch));
-      if (view.phase === "dismissed") window.dispatchEvent(new CustomEvent("my-ax:decision-answered", { detail: { decisionId } }));
-      else await load();
+      const next = viewAfterDismiss(before, await dismissDecisionOnServer(decisionId, fetch));
+      view = next;
+      if (next.phase === "dismissed") {
+        window.dispatchEvent(new CustomEvent("my-ax:decision-answered", { detail: { decisionId } }));
+      } else {
+        window.dispatchEvent(new CustomEvent("my-ax:decision-reopen", { detail: { decisionId } }));
+        await load();
+      }
     } catch {
       view = before;
+      window.dispatchEvent(new CustomEvent("my-ax:decision-reopen", { detail: { decisionId } }));
     }
   }
 
@@ -164,7 +181,7 @@
             data-selected={view.phase === "sending" && view.choice === option ? "1" : undefined}
             disabled={view.phase === "sending" || uploading > 0}
             onclick={() => choose(option)}
-          >{option}</button>
+          >{view.phase === "sending" && view.choice === option ? `✓ ${option}` : option}</button>
         {/each}
       </div>
       <div class="decision__extras" data-decision-extras="1">
@@ -236,7 +253,7 @@
   .decision__option { min-height: 44px; max-width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); font-size: 14px; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
   .decision__option:hover:not(:disabled) { border-color: var(--brand); }
   .decision__option:disabled { opacity: 0.6; cursor: default; }
-  .decision__option[data-selected="1"] { border-color: var(--brand); }
+  .decision__option[data-selected="1"] { opacity: 1; border-color: var(--brand); background: color-mix(in srgb, var(--brand) 16%, var(--bg)); color: var(--fg); }
   .decision__option--frozen { cursor: default; opacity: 0.55; display: inline-flex; align-items: center; }
   .decision__option--frozen[data-chosen="1"] { opacity: 1; border-color: var(--brand); background: color-mix(in srgb, var(--brand) 12%, var(--bg)); }
   .decision__note { margin: 0; font-size: 13px; color: var(--fg-mut); }
