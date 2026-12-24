@@ -4,6 +4,7 @@ import {
   DEFAULT_COSMIC_SIGNALS,
   deriveCosmicClassifiers,
   sanitizeCosmicHitZones,
+  validateCosmicProgram,
 } from "./cosmic-program-runner";
 import {
   DEFAULT_ROOM_AURA_SETTINGS,
@@ -60,4 +61,11 @@ test("sanitizeRoomAuraSettings persists pageProgram and pageProgramLabel indepen
   assert.equal(cleared.programLabel, "border-v1");
   assert.equal(cleared.pageProgram, null);
   assert.equal(cleared.pageProgramLabel, null);
+});
+
+test("rooms keep programs up to the shared 32,000 character limit", () => {
+  const long = "//" + "x".repeat(31_998);
+  assert.equal(validateCosmicProgram(long).ok, true);
+  assert.equal(sanitizeRoomAuraSettings({ program: long, pageProgram: long }).pageProgram?.length, 32_000);
+  assert.equal(validateCosmicProgram(long + "x").ok, false);
 });

@@ -1,10 +1,13 @@
-import { normalizeWorldSlug, sanitizeRoomAuraSettings, type RoomAuraSettings } from "../aura-room-settings";
+import { normalizeWorldSlug, sanitizeRoomAuraSettings, type RoomAuraSettings, MAX_COSMIC_PROGRAM_CHARS } from "../aura-room-settings";
+import { normalizeCosmicFeelings, type CosmicFeelings } from "../cosmic-feelings";
 import { LOCK_AURA_MOODS, type LockAuraMood } from "./vendor/lock-aura.js";
 
 export type AuraMode = "auto" | "pin" | "weird" | "off";
 
 export interface AuraLastRead {
   mood: LockAuraMood;
+  /** 0..1 score per feeling, when the classifier returned them. */
+  feelings?: CosmicFeelings | null;
   label: string;
   confidence: number;
   model: string;
@@ -99,8 +102,10 @@ function normalizeLastRead(raw: unknown): AuraLastRead | null {
   if (!raw || typeof raw !== "object") return null;
   const lr = raw as Record<string, unknown>;
   if (!isMood(lr.mood)) return null;
+  const feelings = normalizeCosmicFeelings(lr.feelings);
   return {
     mood: lr.mood,
+    ...(feelings ? { feelings } : {}),
     label: typeof lr.label === "string" ? lr.label : lr.mood,
     confidence: clamp(lr.confidence, 0, 1, 0.5),
     model: typeof lr.model === "string" ? lr.model : "clef-2",
@@ -135,9 +140,9 @@ export function normalizeAuraSettings(raw: unknown): AuraSettings {
     wrapHitl: typeof r.wrapHitl === "boolean" ? r.wrapHitl : DEFAULT_AURA_SETTINGS.wrapHitl,
     intensity: clamp(r.intensity, 0.15, 1, DEFAULT_AURA_SETTINGS.intensity),
     bleed: Math.round(clamp(r.bleed, 2, 24, DEFAULT_AURA_SETTINGS.bleed)),
-    program: r.program === null ? null : (typeof r.program === "string" && r.program.trim() ? r.program.slice(0, 16_000) : null),
+    program: r.program === null ? null : (typeof r.program === "string" && r.program.trim() ? r.program.slice(0, MAX_COSMIC_PROGRAM_CHARS) : null),
     programLabel: r.programLabel === null ? null : (typeof r.programLabel === "string" && r.programLabel.trim() ? r.programLabel.trim().slice(0, 48) : null),
-    pageProgram: r.pageProgram === null ? null : (typeof r.pageProgram === "string" && r.pageProgram.trim() ? r.pageProgram.slice(0, 16_000) : null),
+    pageProgram: r.pageProgram === null ? null : (typeof r.pageProgram === "string" && r.pageProgram.trim() ? r.pageProgram.slice(0, MAX_COSMIC_PROGRAM_CHARS) : null),
     pageProgramLabel: r.pageProgramLabel === null ? null : (typeof r.pageProgramLabel === "string" && r.pageProgramLabel.trim() ? r.pageProgramLabel.trim().slice(0, 48) : null),
     cornerK: clamp(r.cornerK, 1, 3, 1),
     worldSlug: r.worldSlug === undefined ? null : normalizeWorldSlug(r.worldSlug),
@@ -382,10 +387,13 @@ export async function sampleClefAuraMood(
       confidence?: number;
       model?: string;
       ms?: number;
+      feelings?: unknown;
     };
     if (!data?.ok || !isMood(data.mood)) return null;
+    const feelings = normalizeCosmicFeelings(data.feelings);
     const read: AuraLastRead = {
       mood: data.mood,
+      ...(feelings ? { feelings } : {}),
       label: typeof data.label === "string" ? data.label : data.mood,
       confidence: clamp(data.confidence, 0, 1, 0.5),
       model: typeof data.model === "string" ? data.model : "clef-2",

@@ -44,6 +44,8 @@ export interface CosmicPageLayerUpdate {
   };
   world?: Record<string, unknown> | null;
   cosm?: { rev: number; values: Record<string, string | number | boolean>; lastPatch?: string } | null;
+  /** Scratch space the composer and page programs both read and write. */
+  shared?: Record<string, unknown>;
   disabled?: boolean;
 }
 
@@ -358,6 +360,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
             },
         world: latest.world ?? null,
         cosm: latest.cosm ?? null,
+        shared: latest.shared ?? {},
       });
     } catch {
       shutoff();

@@ -25,3 +25,19 @@ test("classifyAuraMood calls @cf/cloudflare/clef-2 and respects deterministic ov
   assert.equal(det.mood, "error");
   assert.equal(det.model, "deterministic");
 });
+
+test("classifyAuraMood returns the feeling scores from the same call and drops bad ones", async () => {
+  let calls = 0;
+  const fakeAi = {
+    async run(_model: string, input: { questions: Record<string, { type: string }> }) {
+      calls++;
+      assert.equal(input.questions.urgency.type, "noul");
+      assert.equal(input.questions.aura.type, "choice");
+      return { answers: { aura: { choice: "error", confidence: 0.8 }, urgency: { noul: 0.93 }, tension: { noul: 1.4 }, play: { noul: Number.NaN } } };
+    },
+  };
+  const r = await classifyAuraMood(fakeAi as never, "The build failed again.");
+  assert.equal(calls, 1);
+  assert.equal(r.mood, "error");
+  assert.deepEqual(r.feelings, { urgency: 0.93, tension: 1 });
+});

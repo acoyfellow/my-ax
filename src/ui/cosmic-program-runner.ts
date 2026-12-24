@@ -4,6 +4,9 @@
  * b/2-inset, concentric-radius, optional superellipse perimeter geometry.
  */
 
+import { MAX_COSMIC_PROGRAM_CHARS } from "../aura-room-settings";
+import type { CosmicFeelings } from "../cosmic-feelings";
+
 export interface CosmicPerimPoint {
   x: number;
   y: number;
@@ -28,6 +31,8 @@ export interface CosmicGeometry {
 export interface CosmicSignals {
   mood: string;
   clefMood: string | null;
+  /** Latest 0..1 feeling scores for this chat, or null before the first read. */
+  feelings?: CosmicFeelings | null;
   safetyLevel: "ok" | "warn" | "critical";
   safetyAlerts: number;
   contextPct: number;
@@ -45,6 +50,7 @@ export interface CosmicSignals {
 export const DEFAULT_COSMIC_SIGNALS: CosmicSignals = {
   mood: "idle",
   clefMood: null,
+  feelings: null,
   safetyLevel: "ok",
   safetyAlerts: 0,
   contextPct: 0,
@@ -166,7 +172,7 @@ export type CosmicDrawFn = (
   g: CosmicGeometry,
   t: number,
   dt: number,
-  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals; anchors?: Record<string, { x: number; y: number; w: number; h: number; r: number }>; kernel?: { warden: { action: string; guardLabel: string; routeLabel: string; generation: number; latencyUs: number; vec: number[]; energy: number; steps: number }; step: number; scratch: Record<string, unknown> }; world?: Record<string, unknown> | null; cosm?: { rev: number; values: Record<string, string | number | boolean>; lastPatch?: string } | null; stage?: CosmicStage; classifiers?: CosmicClassifiers; events?: CosmicPointerEvent[]; setHitZones?: (zones: CosmicHitZone[]) => void },
+  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals; anchors?: Record<string, { x: number; y: number; w: number; h: number; r: number }>; kernel?: { warden: { action: string; guardLabel: string; routeLabel: string; generation: number; latencyUs: number; vec: number[]; energy: number; steps: number }; step: number; scratch: Record<string, unknown> }; world?: Record<string, unknown> | null; cosm?: { rev: number; values: Record<string, string | number | boolean>; lastPatch?: string } | null; stage?: CosmicStage; classifiers?: CosmicClassifiers; events?: CosmicPointerEvent[]; setHitZones?: (zones: CosmicHitZone[]) => void; shared?: Record<string, unknown> },
 ) => void;
 
 const BLOCKED_PROGRAM_TOKENS: readonly RegExp[] = [
@@ -190,7 +196,7 @@ const BLOCKED_PROGRAM_TOKENS: readonly RegExp[] = [
 export function validateCosmicProgram(source: string): { ok: true } | { ok: false; error: string } {
   const src = String(source ?? "").trim();
   if (!src) return { ok: false, error: "empty program" };
-  if (src.length > 16_000) return { ok: false, error: "program exceeds 16KB limit" };
+  if (src.length > MAX_COSMIC_PROGRAM_CHARS) return { ok: false, error: `program exceeds ${MAX_COSMIC_PROGRAM_CHARS} character limit` };
   for (const re of BLOCKED_PROGRAM_TOKENS) {
     if (re.test(src)) return { ok: false, error: `disallowed token matching ${re.source}` };
   }

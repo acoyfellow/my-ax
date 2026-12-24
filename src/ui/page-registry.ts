@@ -540,7 +540,7 @@ export const PAGE_VERBS: PageVerb[] = [
   },
   {
     name: "setAura",
-    description: "Change the Cosmic Lock Layer ({surface?: 'composer'|'page', mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, pageProgram?: string|null, pageProgramLabel?: string|null, cornerK?: 1|2, worldSlug?: string|null, clefEnabled?, wrapHitl?, intensity?, bleed?}). Composer surface stays locked to the input box; page surface mounts a separate full-viewport overlay exposing state.stage, state.classifiers, state.events, and state.setHitZones.",
+    description: "Change the Cosmic Lock Layer ({surface?: 'composer'|'page', mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, pageProgram?: string|null, pageProgramLabel?: string|null, cornerK?: 1|2, worldSlug?: string|null, clefEnabled?, wrapHitl?, intensity?, bleed?}). Composer surface stays locked to the input box; page surface mounts a separate full-viewport overlay exposing state.stage, state.classifiers, state.events, and state.setHitZones. Both programs share one state.shared object, and state.signals.feelings holds 0..1 scores. Programs may be up to 32000 characters.",
     resolution: "receipt",
     run: async (args) => {
       const patch: Record<string, unknown> = {};

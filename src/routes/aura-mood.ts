@@ -2,10 +2,15 @@ import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import { accessMiddleware } from "../auth";
 import { CLEF_2_MODEL, runClefModel } from "../clef-model";
+import { COSMIC_FEELINGS, normalizeCosmicFeelings, type CosmicFeelings } from "../cosmic-feelings";
 import type { LayerAiBinding } from "../pi-engine/model-layers-runner";
 
 export const AURA_MOOD_PATH = "/api/aura-mood";
 const CLEF_MOOD_TIMEOUT_MS = 1_500;
+
+const FEELING_QUESTIONS = Object.fromEntries(
+  Object.entries(COSMIC_FEELINGS).map(([key, [instructions, yes, no]]) => [key, { type: "noul", instructions, criteria: { true: yes, false: no } }]),
+);
 
 export type ClassifiedAuraLabel =
   | "calm"
@@ -47,6 +52,7 @@ export async function classifyAuraMood(
   label: ClassifiedAuraLabel;
   confidence: number;
   model: string;
+  feelings?: CosmicFeelings;
   fellBackFrom?: string;
   ms: number;
 }> {
@@ -67,6 +73,7 @@ export async function classifyAuraMood(
       runClefModel(ai, CLEF_2_MODEL, {
         state: snippet,
         questions: {
+          ...FEELING_QUESTIONS,
           aura: {
             type: "choice",
             instructions: "Pick the single ambient mood-ring state that best matches this latest assistant update for a quiet UI border aura.",
@@ -88,7 +95,11 @@ export async function classifyAuraMood(
         timer = setTimeout(() => resolve(null), CLEF_MOOD_TIMEOUT_MS);
       }),
     ]);
-    const ans = result?.reply?.answers?.aura;
+    const answers = result?.reply?.answers;
+    const ans = answers?.aura;
+    const feelings = answers
+      ? normalizeCosmicFeelings(Object.fromEntries(Object.keys(COSMIC_FEELINGS).map((key) => [key, answers[key]?.noul])))
+      : null;
     const mapped = mapClefChoiceToAura(ans?.choice);
     const conf = typeof ans?.confidence === "number" && Number.isFinite(ans.confidence)
       ? Math.max(0, Math.min(1, ans.confidence))
@@ -98,6 +109,7 @@ export async function classifyAuraMood(
       label: mapped.label,
       confidence: Number(conf.toFixed(2)),
       model: result?.modelUsed ?? CLEF_2_MODEL,
+      ...(feelings ? { feelings } : {}),
       ...(result?.fellBackFrom ? { fellBackFrom: result.fellBackFrom } : {}),
       ms: Date.now() - started,
     };

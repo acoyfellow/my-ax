@@ -263,6 +263,14 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let activeWorldSlug: string | null = null;
   let cachedWorld: Record<string, unknown> | null = null;
   let pageLayer: CosmicPageLayerHandle | null = null;
+  // One object both programs can write to, so characters can cross between the box and the page.
+  // Starts empty again whenever either program or the chat changes.
+  let cosmicShared: Record<string, unknown> = {};
+  let sharedOwner = "";
+  const claimShared = (cfg: AuraSettings) => {
+    const owner = [latest.sessionId ?? "", hashCosmicProgram(cfg.program ?? ""), hashCosmicProgram(cfg.pageProgram ?? "")].join("|");
+    if (owner !== sharedOwner) { sharedOwner = owner; cosmicShared = {}; }
+  };
   const syncPageLayer = (cfg: AuraSettings, signals?: CosmicSignals, warden?: ReturnType<typeof stepWardenKernel>) => {
     if (latest.surface !== "composer") return;
     const pageSrc = cfg.mode !== "off" ? (cfg.pageProgram ?? null) : null;
@@ -276,6 +284,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       ...DEFAULT_COSMIC_SIGNALS,
       mood: latest.mood,
       clefMood: roomRead?.mood ?? null,
+      feelings: roomRead?.feelings ?? null,
       ...(latest.signals ?? {}),
     };
     pageLayer.update({
@@ -289,6 +298,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       warden: warden ?? wardenSnapshot,
       world: cachedWorld,
       cosm: cosmBridge.getState().cosm,
+      shared: cosmicShared,
       disabled: cfg.mode === "off",
     });
   };
@@ -590,6 +600,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         ...DEFAULT_COSMIC_SIGNALS,
         mood: latest.mood,
         clefMood: roomRead?.mood ?? null,
+        feelings: roomRead?.feelings ?? null,
         ...(latest.signals ?? {}),
       };
       const theme = detectTheme();
@@ -614,6 +625,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         classifiers: deriveCosmicClassifiers(mergedSignals, warden),
         world: cachedWorld,
         cosm: cosmBridge.getState().cosm,
+        shared: cosmicShared,
       });
       syncPageLayer(cfg, mergedSignals, warden);
       if (latest.surface === "composer") {
@@ -767,6 +779,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         ? { mood: latest.mood, reducedMotion: false, intensity: Math.max(0.55, cfg.intensity) }
         : resolveAuraState(cfg, latest.mood, latest.sessionId);
 
+    claimShared(cfg);
     syncPageLayer(cfg);
     const progSrc = !hiddenForHitl && cfg.mode !== "off" && latest.surface !== "hitl" ? (cfg.program ?? null) : null;
     if (progSrc) {
