@@ -52,7 +52,8 @@ export function parentMessage(childId: string, childName: string, line: string):
 
 export type WaitOutcome = { done: boolean; answer: string };
 
-export function waitOutcome(childName: string, running: boolean, lastAnswer: string, seconds: number): WaitOutcome {
+export function waitOutcome(childName: string, running: boolean, lastAnswer: string, seconds: number, failure: string | null = null): WaitOutcome {
+  if (!running && failure) return { done: true, answer: `${childName} stopped with an error: ${failure}` };
   if (!running && lastAnswer) return { done: true, answer: lastAnswer };
   if (!running) return { done: true, answer: `${childName} finished with no answer` };
   return { done: false, answer: `${childName} is still working after ${seconds}s; call wait_child again later.` };

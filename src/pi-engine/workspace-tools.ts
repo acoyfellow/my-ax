@@ -2,7 +2,7 @@ import { checkCredentialDumpCommand, scrubSecrets } from "../secret-scrubber";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { awaitWithContext } from "@earendil-works/chord/context";
-import { spillPath } from "../tool-output-limit";
+import { headWithin, spillPath } from "../tool-output-limit";
 
 export type ChatWorkspace = {
   exec(command: string, timeoutMs: number, signal?: AbortSignal): Promise<{ stdout: string; stderr: string; exitCode: number; killedByOwner?: true; killMessage?: string }>;
@@ -21,16 +21,18 @@ export function boundedExecTimeout(requested: number | undefined): number {
 }
 
 export function clipToolOutput(text: string): string {
-  if (text.length <= OUTPUT_LIMIT_CHARS) return text;
-  return `${text.slice(0, OUTPUT_LIMIT_CHARS)}\n[INCOMPLETE RESULT: ${text.length - OUTPUT_LIMIT_CHARS} more characters not shown]`;
+  const head = headWithin(text, { chars: OUTPUT_LIMIT_CHARS });
+  if (head === text) return text;
+  return `${head}\n[INCOMPLETE RESULT: ${text.length - head.length} more characters not shown]`;
 }
 
 export type SaveToolOutput = (path: string, content: string) => Promise<void>;
 
 /** Return short output whole. Save long output whole to the chat's workspace and say where. */
 export async function clipOrSaveToolOutput(text: string, toolName: string, save: SaveToolOutput | undefined, full = text): Promise<string> {
-  if (text.length <= OUTPUT_LIMIT_CHARS) return text;
-  const hidden = text.length - OUTPUT_LIMIT_CHARS;
+  const head = headWithin(text, { chars: OUTPUT_LIMIT_CHARS });
+  if (head === text) return text;
+  const hidden = text.length - head.length;
   if (!save) return clipToolOutput(text);
   const path = spillPath(toolName);
   try {
@@ -38,7 +40,7 @@ export async function clipOrSaveToolOutput(text: string, toolName: string, save:
   } catch {
     return `${clipToolOutput(text)}\n[Saving the full output failed.]`;
   }
-  return `${text.slice(0, OUTPUT_LIMIT_CHARS)}\n[INCOMPLETE RESULT: ${hidden} more characters not shown here. The full output is saved at ${path} in this chat's workspace; read the rest with exec (sed -n, grep, cut) before reporting counts or "none found".]`;
+  return `${head}\n[INCOMPLETE RESULT: ${hidden} more characters not shown here. The full output is saved at ${path} in this chat's workspace; read the rest with exec (sed -n, grep, cut) before reporting counts or "none found".]`;
 }
 
 function textResult(text: string) {

@@ -1,14 +1,16 @@
 import { num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { awaitWithContext } from "@earendil-works/chord/context";
-import { clipToolOutput } from "./workspace-tools";
+import { clipOrSaveToolOutput, clipToolOutput, type SaveToolOutput } from "./workspace-tools";
 import { PI_MEMORY_INSTRUCTIONS, type ConversationMemory } from "./conversation-index";
 
 function textResult(text: string) {
   return { output: [{ type: "text" as const, text: clipToolOutput(text) }] };
 }
 
-export function memoryToolsExtension(memory: () => ConversationMemory) {
+export function memoryToolsExtension(memory: () => ConversationMemory, save?: SaveToolOutput) {
+  const savedResult = async (value: unknown, toolName: string) =>
+    ({ output: [{ type: "text" as const, text: await clipOrSaveToolOutput(JSON.stringify(value), toolName, save, JSON.stringify(value, null, 1)) }] });
   const search = defineTool({
     name: "search_conversations",
     description: "Full-text search across all of the owner's past conversations, on both engines. Returns sessionId, timestamp, role and a snippet.",
@@ -20,7 +22,7 @@ export function memoryToolsExtension(memory: () => ConversationMemory) {
       until: opt(str({ description: "ISO date/time upper bound" })),
     }),
     replay: "safe",
-    execute: async (args, _api, context) => textResult(JSON.stringify(await awaitWithContext(memory().search(args.query, args), context))),
+    execute: async (args, _api, context) => savedResult(await awaitWithContext(memory().search(args.query, args), context), "search_conversations"),
   });
   const read = defineTool({
     name: "read_conversation",
@@ -30,7 +32,7 @@ export function memoryToolsExtension(memory: () => ConversationMemory) {
       limit: opt(num({ description: "Most recent entries to return, default 100, max 400" })),
     }),
     replay: "safe",
-    execute: async (args, _api, context) => textResult(JSON.stringify(await awaitWithContext(memory().read(args.sessionId, Math.min(Math.max(args.limit ?? 100, 1), 400)), context))),
+    execute: async (args, _api, context) => savedResult(await awaitWithContext(memory().read(args.sessionId, Math.min(Math.max(args.limit ?? 100, 1), 400)), context), "read_conversation"),
   });
   return defineExtension({ name: "myax.memory", sections: [section("myax-memory", () => PI_MEMORY_INSTRUCTIONS)], tools: [search, read] });
 }

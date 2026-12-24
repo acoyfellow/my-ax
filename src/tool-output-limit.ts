@@ -28,6 +28,30 @@ export function limitModelToolOutput(
   return `${prefix}\n\n[truncated: original ${bytes.byteLength} bytes, retained ${retainedBytes} bytes]`;
 }
 
+/** The Pi engine drops everything past 2,000 lines or 50 KB, including our own notes, so stay under both. */
+export const ENGINE_SAFE_LINES = 1_900;
+export const ENGINE_SAFE_BYTES = 48 * 1024;
+
+/** The longest start of `text` within the limits; `text` itself when it fits. */
+export function headWithin(text: string, limits: { chars?: number; bytes?: number; lines?: number } = {}): string {
+  const { chars = Infinity, bytes = ENGINE_SAFE_BYTES, lines = ENGINE_SAFE_LINES } = limits;
+  let end = Math.min(text.length, chars);
+  let from = 0;
+  for (let line = 0; line < lines; line += 1) {
+    const next = text.indexOf("\n", from);
+    if (next < 0 || next >= end) { from = -1; break; }
+    from = next + 1;
+  }
+  if (from >= 0) end = Math.min(end, from);
+  const head = end === text.length ? text : text.slice(0, end);
+  return encoder.encode(head).byteLength <= bytes ? head : wholeCharacters(head, bytes);
+}
+
+function wholeCharacters(text: string, bytes: number): string {
+  const room = new Uint8Array(bytes);
+  return text.slice(0, encoder.encodeInto(text, room).read);
+}
+
 export type SpillWriter = (path: string, content: string) => Promise<void>;
 
 export const TOOL_OUTPUT_SPILL_DIR = "/home/user/.my-ax/tool-output";
@@ -44,17 +68,18 @@ export async function limitModelToolOutputWithSpill(
   limitBytes = MODEL_TOOL_OUTPUT_LIMIT_BYTES,
 ): Promise<string> {
   const totalBytes = encoder.encode(output).byteLength;
-  if (totalBytes <= limitBytes) return output;
+  const head = headWithin(output, { bytes: limitBytes });
+  if (head === output) return output;
   const notice = (detail: string) => `\n[INCOMPLETE RESULT: this output was cut off. ${detail} Do not report counts, totals, or "none found" from this partial view.]`;
-  if (!writeSpill) return limitModelToolOutput(output, limitBytes) + notice("The full output was not saved.");
+  if (!writeSpill) return head + notice("The full output was not saved.");
   const path = spillPath(toolName);
   try {
     await writeSpill(path, output);
   } catch {
-    return limitModelToolOutput(output, limitBytes) + notice("Saving the full output failed.");
+    return head + notice("Saving the full output failed.");
   }
   const footer = notice(`The full ${totalBytes}-byte output is saved at ${path}; read or grep that file for the rest.`);
-  return limitModelToolOutput(output, Math.max(1024, limitBytes - encoder.encode(footer).byteLength)) + footer;
+  return headWithin(output, { bytes: Math.max(1024, limitBytes - encoder.encode(footer).byteLength) }) + footer;
 }
 
 /** Cap one tool result value (string capped directly; oversized non-strings

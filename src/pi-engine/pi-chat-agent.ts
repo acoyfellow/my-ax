@@ -28,7 +28,7 @@ import { detectBaroLoop, extractBaroToolSamples } from "../baro-loop";
 import { createSporeCheckpoint, loadSporeFileMap } from "../spore/cell";
 import { exchangeInput, intentDraft } from "../reply-intent";
 import { CLEF_MODEL, runClefModel } from "../clef-model";
-import { agentModel, inboxLength, isCompacting, liveDoc, viewEvents, type ViewEvent, type WatchedView } from "./view-events";
+import { agentModel, inboxLength, isCompacting, liveDoc, runFailureText, viewEvents, type ViewEvent, type WatchedView } from "./view-events";
 import { FAST_ROUTED_MODEL_ID, sanitizeLayerIds } from "../model-layers";
 import { combineInstructions, defaultAgentSettings, resolveEffectiveSettings, sanitizeAgentSettings, type AgentSettings } from "../agent-settings";
 import { MAX_CLASSIFIER_LOG, MAX_CLASSIFIER_WEIGHT_BYTES, sanitizeCustomClassifierConfig, type ClassifierStatus, type ClassifierVerdict } from "../custom-classifier";
@@ -247,9 +247,9 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       installGatewayModels(models, this.env, { persistentReasoning: this.persistentReasoning });
       const scrub = (t: string) => scrubSecrets(t, collectRuntimeSecrets(this.env)).text;
       this.registry.install(chatWorkspaceExtension(() => this.chatWorkspace(), PI_ENGINE_INSTRUCTIONS, scrub));
-      this.registry.install(siblingWorkspaceExtension(() => createWorkspaceDirectory(this.env, this.identity().email, { openChat: openPiChat, forkChat: forkPiChat, workspace: workspaceFor, publish: (change) => publishWorkspaceChange(this.env, this.identity().email, change) }), () => this.chatId()));
+      this.registry.install(siblingWorkspaceExtension(() => createWorkspaceDirectory(this.env, this.identity().email, { openChat: openPiChat, forkChat: forkPiChat, workspace: workspaceFor, publish: (change) => publishWorkspaceChange(this.env, this.identity().email, change) }), () => this.chatId(), async (path, content) => (await this.chatWorkspace()).writeFile(path, content)));
       this.registry.install(machineToolsExtension(() => this.machineRunner(), scrub, async (path, content) => (await this.chatWorkspace()).writeFile(path, content)));
-      this.registry.install(memoryToolsExtension(() => this.conversationMemory()));
+      this.registry.install(memoryToolsExtension(() => this.conversationMemory(), async (path, content) => (await this.chatWorkspace()).writeFile(path, content)));
       this.registry.install(imageExtension(this.env,()=>this.identity(),bytesToBase64));
       this.registry.install(sharedToolsExtension({ context: (signal) => this.sharedToolContext(signal), instructions: widgetWording(PUBLIC_SYSTEM), scrub }));
       this.registry.install(ownerInstructionsExtension(() => this.ownerInstructions()));
@@ -290,12 +290,16 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.rawHarness = opened;
       return opened;
     },
-    defaults: hasGatewayModels(this.env) || hasFederatedAnthropic(this.env)
+    defaults: this.agentDefaults(),
+  });
+
+  private agentDefaults(): { model: { provider: string; id: string }; thinkingLevel: ThinkingLevel } {
+    return hasGatewayModels(this.env) || hasFederatedAnthropic(this.env)
       ? { model: { provider: PI_GATEWAY_PROVIDER_ID, id: PI_ENGINE_GATEWAY_DEFAULT_MODEL }, thinkingLevel: "medium" }
       : hasFederatedOpenAI(this.env)
         ? { model: { provider: PI_OPENAI_GATEWAY_PROVIDER_ID, id: "gpt-6.3-astra" }, thinkingLevel: "medium" }
-        : { model: this.ai(PI_ENGINE_DEFAULT_MODEL), thinkingLevel: "low" },
-  });
+        : { model: this.ai(PI_ENGINE_DEFAULT_MODEL), thinkingLevel: "low" };
+  }
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -899,6 +903,10 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   private async ensureAvailableModel(): Promise<void> {
+    if (!agentModel(await this.currentView())) {
+      const { model } = this.agentDefaults();
+      await this.setModel(model.provider, model.id);
+    }
     if (hasGatewayModels(this.env)) return;
     const live = await this.live();
     const currentChoice = live.model ? resolvePiModelChoice(live.model) : undefined;
@@ -1385,12 +1393,14 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return token ? { ...home, GH_TOKEN: token, GITHUB_TOKEN: token } : home;
   }
 
+  /** Creates a new chat with its default model. The engine's own `root()` creates one that has no model and cannot run. */
+  private rootConversation() {
+    return this.harness.conversation("1");
+  }
+
   async applyThinkingLevel(level: ThinkingLevel | undefined): Promise<void> {
     if (!level || this.ctx.storage.kv.get<string>("thinking-level") === level) return;
-    await this.harness.session();
-    const raw = await this.rawHarness;
-    if (!raw) return;
-    const conversation = await raw.root(BACKGROUND_CONTEXT);
+    const conversation = await this.rootConversation();
     await conversation.configure({ thinkingLevel: level }, BACKGROUND_CONTEXT);
     this.ctx.storage.kv.put("thinking-level", level);
   }
@@ -1456,10 +1466,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   async getContextSnapshot(): Promise<ContextSnapshot> {
-    await this.harness.session();
-    const raw = await this.rawHarness;
-    if (!raw) throw new Error("harness unavailable");
-    const conversation = await raw.root(BACKGROUND_CONTEXT);
+    const conversation = await this.rootConversation();
     const [contextView, entries, view] = await Promise.all([conversation.context(BACKGROUND_CONTEXT), this.harness.messages(), this.currentView()]);
     const modelId = agentModel(view);
     const contextWindow = PI_MODEL_WINDOWS.find((model) => model.id === modelId)?.contextWindow ?? 200_000;
@@ -1468,18 +1475,14 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   async compactNow(instructions?: string): Promise<{ taskId: string }> {
-    const raw = await this.rawHarness ?? (await this.harness.session(), await this.rawHarness);
-    if (!raw) throw new Error("harness unavailable");
-    const conversation = await raw.root(BACKGROUND_CONTEXT);
+    const conversation = await this.rootConversation();
     const taskId = await conversation.compact(instructions?.trim() || undefined, BACKGROUND_CONTEXT);
     return { taskId: String(taskId) };
   }
 
   async resetContext(handoff?: string): Promise<{ ok: true }> {
     if (await this.isBusy()) throw new Error("TURN_RUNNING");
-    const raw = await this.rawHarness ?? (await this.harness.session(), await this.rawHarness);
-    if (!raw) throw new Error("harness unavailable");
-    const conversation = await raw.root(BACKGROUND_CONTEXT);
+    const conversation = await this.rootConversation();
     await conversation.reset(handoff?.trim() || undefined, BACKGROUND_CONTEXT);
     this.persistentReasoning.clearHistory();
     return { ok: true };
@@ -1533,7 +1536,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (!reply || await this.isBusy()) return null;
     const raw=await this.rawHarness;
     if (!raw) return null;
-    const root=await raw.root(BACKGROUND_CONTEXT);
+    const root=await this.rootConversation();
     return root.commit(async tx=>{
       const live=await tx.doc(LiveDoc,root.id);
       if(live.run || live.compactions?.length) return null;
@@ -1571,6 +1574,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       entries: entries.filter((entry) => entry.id > sinceEntryId).map((entry) => ({ id: entry.id, model: entry.model })),
       partial: view.partial,
     };
+  }
+
+  /** Why the last turn stopped without finishing, or null. */
+  async lastFailure(): Promise<string | null> {
+    return runFailureText(liveDoc(await this.currentView()).runFailure);
   }
 
   async isBusy(): Promise<boolean> {

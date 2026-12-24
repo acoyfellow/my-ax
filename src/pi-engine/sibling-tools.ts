@@ -1,12 +1,13 @@
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import type { WorkspaceDirectory } from "../workspace-directory";
+import { clipOrSaveToolOutput, type SaveToolOutput } from "./workspace-tools";
 
 function textResult(value: unknown) {
   return { output: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] };
 }
 
-export function siblingWorkspaceExtension(directory: () => WorkspaceDirectory, selfId: () => string) {
+export function siblingWorkspaceExtension(directory: () => WorkspaceDirectory, selfId: () => string, save?: SaveToolOutput) {
   const list = defineTool({
     name: "workspace_list",
     description: "List the owner's other workspaces (chats and the owner workspace) that this chat can message or share files with.",
@@ -25,7 +26,7 @@ export function siblingWorkspaceExtension(directory: () => WorkspaceDirectory, s
     description: "Read a text file under /home/user in another workspace owned by the same person.",
     parameters: obj({ workspace: str(), path: str() }),
     replay: "safe",
-    execute: async (args) => textResult(await directory().readFile(args.workspace, args.path)),
+    execute: async (args) => textResult(await clipOrSaveToolOutput(await directory().readFile(args.workspace, args.path), "workspace_read_file", save)),
   });
   const write = defineTool({
     name: "workspace_write_file",

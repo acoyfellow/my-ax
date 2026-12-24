@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxProvider, fauxText } from '@earendil-works/pi
 import { createRegistry, Harness, MemoryStorage } from '@earendil-works/pi-durable';
 import { PiChatAgent } from './pi-chat-agent';
 import { PiTranscript } from '../ui/pi-transcript';
-import { viewEvents, type WatchedView } from './view-events';
+import { agentModel, viewEvents, type WatchedView } from './view-events';
 import { VoicePrefix } from '../voice-prefix';
 
 test('live Pi submission identity binds speech to visible text across queued keyboard work', {timeout:12000}, async()=>{
@@ -70,7 +70,7 @@ test('contact replies commit one matching visible pair without a second model tu
  const m=faux.getModel();const root=await raw.root(ctx,{agent:{model:{provider:m.provider,modelId:m.id}}});
  const watch=await root.watch(ctx);let current=watch.value as unknown as WatchedView;
  const ui=new PiTranscript();watch.start(async call=>{if(call.kind==='value'){const next=call.value as unknown as WatchedView;ui.applyEvents(viewEvents(current,next,call.ops));current=next;}});
- const state={rawHarness:Promise.resolve(raw),isBusy:async()=>false};
+ const state={rawHarness:Promise.resolve(raw),rootConversation:async()=>root,isBusy:async()=>false};
  const answer=(input:string)=>PiChatAgent.prototype.voiceContact.call(state as unknown as PiChatAgent,input,`voice-${crypto.randomUUID()}`);
  try{
    assert.equal(await answer('Hey. What\'s up?'),'I’m here. What’s up?');
@@ -102,4 +102,37 @@ test('speech uses configured Pi front layer before receipt; retry does not start
  assert.deepEqual(early,['Checking your files now.']);assert.equal(admitted,1);release();
  assert.equal((await first).accepted,true);assert.equal((await again).accepted,false);
  await assert.rejects(agent.submitVoice('Different words',id),/Conflicting/);
+});
+
+test('setting the reasoning level on a brand-new chat keeps a model, so the chat can run',async()=>{
+ const faux=fauxProvider();const models=createModels();models.setProvider(faux.provider);
+ const raw=await Harness.open(new MemoryStorage(),{models,registry:createRegistry()},ctx);
+ const m=faux.getModel();const kv=new Map<string,unknown>();
+ const agent=Object.create(PiChatAgent.prototype);
+ Object.defineProperties(agent,{
+  rawHarness:{value:Promise.resolve(raw)},
+  harness:{value:{session:()=>({}),conversation:()=>raw.root(ctx,{agent:{model:{provider:m.provider,modelId:m.id}}})}},
+  ctx:{value:{storage:{kv:{get:(k:string)=>kv.get(k),put:(k:string,v:unknown)=>kv.set(k,v)}}}},
+ });
+ try{
+  await agent.applyThinkingLevel('low');
+  const watch=await (await raw.root(ctx)).watch(ctx);
+  assert.equal(agentModel(watch.value as unknown as WatchedView),m.id);
+  await watch.stop();
+  assert.equal(kv.get('thinking-level'),'low');
+ }finally{await raw.close(ctx)}
+});
+
+test('a chat that was already created without a model gets the default before its next turn',async()=>{
+ const set:string[]=[];
+ const agent=Object.create(PiChatAgent.prototype);
+ Object.defineProperties(agent,{
+  env:{value:{}},
+  currentView:{value:async()=>({entries:[],docs:{},live:{}})},
+  agentDefaults:{value:()=>({model:{provider:'p',id:'default-model'},thinkingLevel:'medium'})},
+  setModel:{value:async(provider:string,id:string)=>{set.push(provider+'/'+id)}},
+  live:{value:async()=>({model:'default-model'})},
+ });
+ await agent.ensureAvailableModel();
+ assert.deepEqual(set,['p/default-model']);
 });

@@ -56,6 +56,7 @@ test("the parent sees who the message is from", () => {
 test("wait reports done, empty, or still working", () => {
   assert.deepEqual(waitOutcome("kid", false, "DONE: ok", 30), { done: true, answer: "DONE: ok" });
   assert.equal(waitOutcome("kid", false, "", 30).answer, "kid finished with no answer");
+  assert.equal(waitOutcome("kid", false, "older answer", 30, "No model").answer, "kid stopped with an error: No model");
   const pending = waitOutcome("kid", true, "", 30);
   assert.equal(pending.done, false);
   assert.match(pending.answer, /still working after 30s/);

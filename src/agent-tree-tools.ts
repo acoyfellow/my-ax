@@ -143,7 +143,8 @@ export const WAIT_CHILD_TOOL: ToolDef = {
     if (ctx.signal?.aborted) {
       return formatKilledByOwner({ tool: "wait_child", elapsedMs: Date.now() - startedAt, terminated: true });
     }
-    const outcome = waitOutcome(child.name, running, await lastAssistantText(ctx, childId), seconds);
+    const failure = running ? null : await control.failure().catch(() => null);
+    const outcome = waitOutcome(child.name, running, await lastAssistantText(ctx, childId), seconds, failure);
     return JSON.stringify({ ok: true, childId, ...outcome });
   },
 };

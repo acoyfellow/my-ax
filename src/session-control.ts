@@ -9,6 +9,7 @@ export type SessionControl = {
   inject(content: string, clientMsgId: string): Promise<void>;
   abort(): Promise<{ aborted: boolean }>;
   state(): Promise<{ sessionStatus: string; requestId: string | null }>;
+  failure(): Promise<string | null>;
 };
 
 export async function sessionEngineOf(env: Env, ownerEmail: string, sessionId: string): Promise<SessionEngine> {
@@ -26,6 +27,7 @@ export async function sessionControl(env: Env, identity: AccessIdentity, session
       inject: async (content, clientMsgId) => { await chat.submitInput(content, [], clientMsgId); },
       abort: async () => { await chat.abortAll(); return { aborted: true }; },
       state: async () => ({ sessionStatus: (await chat.isBusy()) ? "running" : "active", requestId: null }),
+      failure: () => chat.lastFailure(),
     };
   }
   throw new Error("This conversation uses the retired think engine and can no longer run turns.");
