@@ -1,3 +1,4 @@
+import { SIGNET_ASSAY_PLACEHOLDER_TOKEN } from "./signet";
 import type { Env } from "./types";
 
 const ASSAY_RELAY_SCOPE = "assay-relay";
@@ -140,5 +141,33 @@ export async function buildAssaySandboxEnv(
   return {
     ASSAY_UPSTREAM_URL: `${baseUrl}/api/assay/relay`,
     ASSAY_RELAY_TOKEN: token,
+  };
+}
+
+/**
+ * Zero-secret sandbox env for Assay when Signet outbound brokering is active.
+ * The container never receives a real mar1.* token; Signet stamps a fresh short-lived
+ * token inside the Worker ContainerProxy only on requests to the exact relay origin/path.
+ */
+export function buildAssayBrokeredSandboxEnv(
+  env: Partial<Env>,
+  ownerEmail: string,
+): { env: Record<string, string>; origin: string; host: string } | null {
+  const secret = resolveAssayRelaySecret(env);
+  const baseUrl = (env.BRIDGE_BASE_URL ?? "").trim().replace(/\/+$/, "");
+  if (!secret || !baseUrl || !ownerEmail.trim()) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    return null;
+  }
+  return {
+    origin: parsed.origin,
+    host: parsed.host.toLowerCase(),
+    env: {
+      ASSAY_UPSTREAM_URL: `${baseUrl}/api/assay/relay`,
+      ASSAY_RELAY_TOKEN: SIGNET_ASSAY_PLACEHOLDER_TOKEN,
+    },
   };
 }
