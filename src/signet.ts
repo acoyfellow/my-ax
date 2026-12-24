@@ -692,7 +692,7 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
       );
     }
 
-    const realToken = resolveToken(env, policy);
+    const realToken = resolveToken(envRecord, policy);
     if (!realToken) {
       return Response.json(
         { ok: false, broker: "signet", rule: "missing-broker-token", error: "Signet token not configured." },
