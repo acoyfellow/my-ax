@@ -470,9 +470,10 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
 
     const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
     const vh = typeof window !== "undefined" ? window.innerHeight : 768;
-    const useViewportStage = latest.surface === "composer" && typeof document !== "undefined" && !!document.body;
+    // Option A (dom-nested): never hoist composer canvas to document.body/position:fixed — iOS Safari visualViewport detaches on keyboard open.
+    const useViewportStage = false;
     const padX = vw < 480 ? Math.max(10, Math.min(16, cfg.bleed)) : Math.max(24, cfg.bleed);
-    const padY = Math.max(30, cfg.bleed + 8);
+    const padY = Math.max(54, cfg.bleed + 28);
     if (useViewportStage) attachToViewportStage();
     else restoreCanvasHome();
 
