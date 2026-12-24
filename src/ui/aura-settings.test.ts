@@ -11,6 +11,8 @@ import {
   resolveAuraState,
   flushAuraSettings,
   writeAuraSettings,
+  sampleClefAuraMood,
+  wantsClefRead,
 } from "./aura-settings";
 
 test("effectiveAuraBleed clamps cleanly on narrow mobile viewports", () => {
@@ -110,5 +112,28 @@ test("rapid writeAuraSettings calls coalesce into one localStorage write", () =>
     _resetAuraSettingsCache();
     if (prevStorage === undefined) delete (globalThis as { localStorage?: Storage }).localStorage;
     else (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+  }
+});
+
+test("Clef reads pinned chats that show a custom program, and keeps feelings through reads without scores", async () => {
+  _resetAuraSettingsCache();
+  const base = normalizeAuraSettings({ mode: "pin", clefEnabled: true });
+  assert.equal(wantsClefRead(base), false);
+  assert.equal(wantsClefRead({ ...base, program: "ctx.save()" }), true);
+  assert.equal(wantsClefRead({ ...base, pageProgram: "ctx.save()" }), true);
+  assert.equal(wantsClefRead({ ...base, program: "ctx.save()", clefEnabled: false }), false);
+  assert.equal(wantsClefRead({ ...base, program: "ctx.save()", mode: "off" }), false);
+  assert.equal(wantsClefRead({ ...base, mode: "auto" }), true);
+
+  const realFetch = globalThis.fetch;
+  const replies = [{ ok: true, mood: "fireworks", feelings: { energy: 0.9 } }, { ok: true, mood: "approval" }];
+  globalThis.fetch = (async () => Response.json(replies.shift())) as typeof fetch;
+  try {
+    await sampleClefAuraMood("hi", { force: true, sessionId: "feel-1" });
+    const second = await sampleClefAuraMood("hi", { force: true, sessionId: "feel-1" });
+    assert.equal(second?.mood, "approval");
+    assert.deepEqual(second?.feelings, { energy: 0.9 });
+  } finally {
+    globalThis.fetch = realFetch;
   }
 });

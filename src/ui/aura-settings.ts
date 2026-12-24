@@ -351,6 +351,12 @@ export function resolveAuraState(
 let inFlightAbort: AbortController | null = null;
 let lastSampleAt = 0;
 
+/** Clef reads the chat for the built-in aura in auto mode, and for any custom program that is showing. */
+export function wantsClefRead(cfg: AuraSettings): boolean {
+  if (!cfg.clefEnabled || cfg.mode === "off") return false;
+  return cfg.mode === "auto" || Boolean(cfg.program || cfg.pageProgram);
+}
+
 /** Call /api/aura-mood (backed by @cf/cloudflare/clef-2) and persist per-session vibe. */
 export async function sampleClefAuraMood(
   snippet: string,
@@ -390,7 +396,10 @@ export async function sampleClefAuraMood(
       feelings?: unknown;
     };
     if (!data?.ok || !isMood(data.mood)) return null;
-    const feelings = normalizeCosmicFeelings(data.feelings);
+    const sid = (hints?.sessionId ?? "").trim();
+    // Reads that skip Clef (a pending question, an error) carry no scores, so keep the last ones.
+    const base = readAuraSettings();
+    const feelings = normalizeCosmicFeelings(data.feelings) ?? (sid ? base.lastReadBySession[sid] : base.lastRead)?.feelings;
     const read: AuraLastRead = {
       mood: data.mood,
       ...(feelings ? { feelings } : {}),
@@ -400,7 +409,6 @@ export async function sampleClefAuraMood(
       ms: clamp(data.ms, 0, 60_000, 0),
       at: Date.now(),
     };
-    const sid = (hints?.sessionId ?? "").trim();
     if (sid) {
       writeAuraSettings({ lastRead: read, lastReadBySession: { [sid]: read } });
     } else {

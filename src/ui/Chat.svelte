@@ -3,7 +3,7 @@
   import DecisionWidget from "./DecisionWidget.svelte";
   import { mountReplyPromptCosm, type ReplyPromptMountOptions } from "./reply-prompt-cosm";
   import { composerAuraAction, deriveComposerAuraMood } from "./composer-lock-aura";
-  import { buildAuraMoodSnippet, readAuraSettings, subscribeAuraSettings, writeAuraSettings, sampleClefAuraMood, type AuraSettings } from "./aura-settings";
+  import { buildAuraMoodSnippet, readAuraSettings, subscribeAuraSettings, writeAuraSettings, sampleClefAuraMood, wantsClefRead, type AuraSettings } from "./aura-settings";
   function replyPromptCosmAction(node: HTMLElement, opts: ReplyPromptMountOptions) {
     let cleanup = mountReplyPromptCosm(node, opts);
     return {
@@ -1756,8 +1756,9 @@
   $effect(() => {
     const last = messages[messages.length - 1];
     if (!last || last.role !== "assistant" || last.streaming || last.id === "pi-partial") return;
-    if (auraSettings.mode !== "auto" || !auraSettings.clefEnabled) return;
     const sid = readTabSession() || "";
+    void auraSettings;
+    if (!wantsClefRead(readAuraSettings(sid || null))) return;
     const key = `${sid || "none"}:${last.id}:${messages.length}:${(last.content || "").length}`;
     if (!last.content || key === lastClefSampleKey) return;
     lastClefSampleKey = key;
