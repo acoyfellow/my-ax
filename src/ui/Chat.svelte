@@ -1858,6 +1858,7 @@
   import { replyAction, suggestReply } from "../reply-suggestion";
   import { cleanPrediction } from "../predictive-reply";
   import { classifyReplyPromptFallback, type ReplyPromptSpec } from "../reply-prompt";
+  import { replyPromptAnchor } from "./reply-prompt-anchor";
   import type { BaroLoopAlert } from "../baro-loop";
   import { intentDraft } from "../reply-intent";
   let semanticReply = $state<{session: string; entry: number; text: string} | null>(null);
@@ -1888,6 +1889,8 @@
     try { sessionStorage.removeItem("ax-reply:" + currentSessionId()); } catch {}
   }
   const replyKey = $derived(JSON.stringify([currentSessionId(), messages.at(-1)?.id]));
+  // Quick replies belong to one agent reply. The user answering it ends them at once.
+  const promptKey = $derived(replyPromptAnchor(currentSessionId(), messages));
   const lastAssistantPromptText = $derived.by(() => {
     const last = messages.at(-1);
     if (!last || last.role !== "assistant" || last.streaming || last.id === "pi-partial") return "";
@@ -1909,7 +1912,8 @@
       voiceStarting ||
       agentIsBusy() ||
       queuedMessages.length ||
-      dismissedPrompt === replyKey ||
+      !promptKey ||
+      dismissedPrompt === promptKey ||
       agentSettings?.replyStyle === "off"
     ) {
       return null;
@@ -1924,14 +1928,14 @@
   async function sendPromptChoice(value: string) {
     const text = value.trim();
     if (!text) return;
-    dismissedPrompt = replyKey;
+    dismissedPrompt = promptKey;
     composerText = text;
     await tick();
     autoGrow();
     formEl?.requestSubmit();
   }
   function modifyPromptChoice() {
-    dismissedPrompt = replyKey;
+    dismissedPrompt = promptKey;
     inputEl?.focus();
   }
   import { replayReplies } from "../reply-replay";
@@ -6459,7 +6463,7 @@
               spec: activeReplyPrompt,
               onSend: sendPromptChoice,
               onModify: modifyPromptChoice,
-              onDismiss: () => { dismissedPrompt = replyKey; },
+              onDismiss: () => { dismissedPrompt = promptKey; },
             }}
           ></div>
         {/if}
