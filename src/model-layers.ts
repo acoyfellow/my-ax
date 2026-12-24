@@ -5,6 +5,8 @@ export const MAX_MODEL_LAYERS = 3;
 export const LAYER_OPENER_DEADLINE_MS = 1_200;
 export const LAYER_MODEL_DEADLINE_MS = 12_000;
 export const LAYER_ROUTER_DEADLINE_MS = 600;
+/** How long a layer waits to hear the one before it. */
+export const LAYER_HANDOFF_MS = 1_200;
 export const FALLBACK_LAYER_OPENER = "On it.";
 export const MODEL_LAYERS_STORAGE_KEY = "my-ax-model-layers";
 export const FAST_ROUTED_MODEL_ID = "gemini-4-hydrogen";
@@ -161,6 +163,16 @@ export const MYAX_OPENER_TOPICS: Readonly<Record<string, string>> = {
   other: "On it, looking now.",
 };
 
+export const MYAX_TOPIC_CRITERIA: Readonly<Record<string, string>> = {
+  files: "Reading, changing or fixing code, files, a repo, an app feature or a bug",
+  computer: "The user's own machine: its speed, apps, terminal, windows or processes",
+  web: "Finding something online: news, papers, prices, a website or public facts",
+  widgets: "Making or changing a visual: a widget, dashboard, chart, animation or page layout",
+  schedule: "Calendar, meetings, reminders or recurring jobs",
+  memory: "Something said, decided or saved in an earlier conversation",
+  other: "Anything else, including a short reply such as yes, a greeting, or a general question",
+};
+
 export const MYAX_TOPIC_REACTIONS: Readonly<Record<string, string>> = {
   files: "📁",
   computer: "💻",
@@ -280,7 +292,24 @@ export function isSafeOpenerText(text: string): boolean {
   return !UNSAFE_OPENER_PATTERN.test(trimmed);
 }
 
-export function sanitizeOpenerText(raw: string): string {
+const FILLER_WORDS = new Set("a an and are at by detail for from how i if in into is it its me my now of on or our right that the this to up what when which why with you your".split(" "));
+
+function subjectWords(line: string): string[] {
+  const words = line.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}][\p{L}\p{N}.'-]*/gu) ?? [];
+  return words
+    .filter((word, index) => !(index === 0 && word.endsWith("ing")))
+    .map((word) => word.replace(/[.'-]+$/, "").replace(/'s$/, "").replace(/([^s])s$/, "$1"))
+    .filter((word) => word && !FILLER_WORDS.has(word) && word !== "looking");
+}
+
+/** True when a line names something the earlier lines did not. */
+export function addsToEarlierLines(line: string, earlier: readonly string[]): boolean {
+  if (!earlier.length) return true;
+  const known = new Set(earlier.flatMap(subjectWords));
+  return subjectWords(line).some((word) => !known.has(word));
+}
+
+export function sanitizeOpenerText(raw: string, maxWords = 8): string {
   const stripped = raw
     .replace(/<think>[\s\S]*?<\/think>/gi, " ")
     .replace(/<\/?think>/gi, " ")
@@ -292,7 +321,7 @@ export function sanitizeOpenerText(raw: string): string {
   if (!line) return "";
   const compact = line.replace(/\s+/g, " ").trim();
   const words = compact.split(" ");
-  const clipped = words.length > 8 ? `${words.slice(0, 8).join(" ").replace(/[.,;:!?-]+$/, "")}.` : compact;
+  const clipped = words.length > maxWords ? `${words.slice(0, maxWords).join(" ").replace(/[.,;:!?-]+$/, "")}.` : compact;
   return clipped.slice(0, 72).trim();
 }
 

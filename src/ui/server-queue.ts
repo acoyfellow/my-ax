@@ -182,6 +182,15 @@ export function queuedLabel(message: QueuedMessage): string {
   return [message.display.trim(), note].filter(Boolean).join("\n");
 }
 
-export function shouldRecallQueue(input: { key: string; composerText: string; queued: number; modifier: boolean }): boolean {
-  return input.key === "ArrowUp" && !input.modifier && input.queued > 0 && input.composerText.trim() === "";
+type RecallKey = { key: string; composerText: string; queued: number; modifier: boolean };
+
+const isRecallKey = (input: RecallKey) => input.key === "ArrowUp" && !input.modifier && input.composerText.trim() === "";
+
+export function shouldRecallQueue(input: RecallKey): boolean {
+  return isRecallKey(input) && input.queued > 0;
+}
+
+/** With nothing queued, the same key brings back the last message that was sent. */
+export function shouldRecallLastMessage(input: RecallKey): boolean {
+  return isRecallKey(input) && input.queued === 0;
 }

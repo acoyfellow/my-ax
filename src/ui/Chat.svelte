@@ -177,7 +177,7 @@
     type ReactionIconName,
     type TurnLayerMetrics,
   } from "../model-layers";
-  import { queuedLabel, ServerQueue, shouldRecallQueue, type QueuedMessage } from "./server-queue";
+  import { queuedLabel, ServerQueue, shouldRecallLastMessage, shouldRecallQueue, type QueuedMessage } from "./server-queue";
   import { resolvePiSubmitModel } from "../agent-tree";
   import { PI_ENGINE_MODEL_CHOICES } from "../pi-engine/pi-model-choices";
   import SlashMenu from "./SlashMenu.svelte";
@@ -4620,6 +4620,14 @@
       e.preventDefault();
       void recallQueueForEditing();
       return;
+    }
+    if (!e.isComposing && shouldRecallLastMessage({ key: e.key, composerText, queued: queuedMessages.length, modifier: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
+      const last = messages.findLast((message) => message.role === "user" && message.content.trim() && !isScheduledJobRunMessage(message.content));
+      if (last) {
+        e.preventDefault();
+        editUserMessage(last);
+        return;
+      }
     }
     if (e.key === "Escape") {
       if (composerOwnsEscape(e) && agentIsBusy()) {

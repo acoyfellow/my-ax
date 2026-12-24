@@ -223,3 +223,26 @@ test("a message the server refuses goes back to the chat it was typed in", { tim
     await app.close();
   }
 });
+
+test("up arrow in an empty composer brings back the last message sent in this chat", { timeout: 30_000 }, async () => {
+  const app = openApp();
+  try {
+    await app.until(() => app.target.textContent.includes("answer a") && app.box(), "chat A to load");
+    app.type("half typed");
+    app.key("ArrowUp");
+    assert.equal(app.box().value, "half typed", "typed text is left alone");
+    app.type("");
+    app.key("ArrowUp");
+    await app.until(() => app.box().value === "question a", "the last message to return");
+    assert.deepEqual(app.requests, [], "nothing is taken from the queue");
+    assert.deepEqual(app.submits(), [], "nothing is sent");
+
+    app.type("");
+    app.open(B);
+    await app.until(() => app.target.textContent.includes("answer b") && !app.target.textContent.includes("answer a"), "chat B to load");
+    app.key("ArrowUp");
+    await app.until(() => app.box().value === "question b", "chat B's own last message");
+  } finally {
+    await app.close();
+  }
+});

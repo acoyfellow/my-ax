@@ -1,4 +1,5 @@
 import {
+  addsToEarlierLines,
   CLAIRIC_OPENER_ACTIONS,
   dedupeLayerIds,
   FALLBACK_LAYER_OPENER,
@@ -6,10 +7,12 @@ import {
   findModelLayerOption,
   isSafeOpenerText,
   isSlowFlagshipModel,
+  LAYER_HANDOFF_MS,
   LAYER_MODEL_DEADLINE_MS,
   LAYER_OPENER_DEADLINE_MS,
   LAYER_ROUTER_DEADLINE_MS,
   MYAX_OPENER_TOPICS,
+  MYAX_TOPIC_CRITERIA,
   MYAX_TOPIC_REACTIONS,
   reactionForTool,
   sanitizeOpenerText,
@@ -125,6 +128,25 @@ type ClairicReply = { readonly answers?: Record<string, { readonly value?: unkno
 const OPENER_SYSTEM_PROMPT =
   "You are the fast spoken opener for a personal assistant that just started working on the user's request. Say what you are about to do in present progressive first person, in one line under 8 words. Never claim you finished, never use past tense, and never state any fact or number. Examples: Checking your files now. Looking into that now.";
 
+const NEXT_LINE_SYSTEM_PROMPT = `You write the next short status line while an assistant starts on a request. The user has already seen the lines under "Already said". Your line must add something new to them.
+Name the specific thing in the request being worked on, using the user's own words. If that is already named, say the first concrete thing that will be checked or changed instead. If an earlier line is about the wrong thing, name the right one.
+One line, under 8 words, starting with an -ing verb. Never repeat what was already said. Never claim anything is finished, and never state a result, a cause or a number.
+When the request does not name a specific thing, such as "yes", "ok", "do it", "go ahead" or "thanks", you cannot know what it is about: reply with exactly SKIP.`;
+
+const NEXT_LINE_MAX_WORDS = 12;
+
+function openerPrompt(userText: string, said: readonly string[]): { system: string; user: string } {
+  const request = userText.slice(0, 600);
+  if (!said.length) return { system: OPENER_SYSTEM_PROMPT, user: request };
+  return { system: NEXT_LINE_SYSTEM_PROMPT, user: `Request:\n${request}\n\nAlready said:\n${said.map((line) => `- ${line}`).join("\n")}` };
+}
+
+/** Fixed and Clef lines come from a short list, so they never follow a line that names the real subject. */
+function lineDetail(kind: ModelLayerKind | undefined): 0 | 1 | 2 {
+  if (kind === "fixed") return 0;
+  return kind === "clef" || kind === "clef-router" ? 1 : 2;
+}
+
 function chatContentOf(reply: ChatReply): string {
   return (reply.response ?? reply.choices?.[0]?.message?.content ?? "").trim();
 }
@@ -208,7 +230,7 @@ export async function runClefJointRouter(
           topic: {
             type: "choice",
             instructions: "What is this assistant request mainly about?",
-            criteria: Object.fromEntries(Object.keys(MYAX_OPENER_TOPICS).map((topic) => [topic, `The request is mainly about ${topic}`])),
+            criteria: MYAX_TOPIC_CRITERIA,
           },
           needs_worker: {
             type: "noul",
@@ -259,11 +281,13 @@ async function callLayerOption(
   option: ModelLayerOption,
   userText: string,
   completeModel?: LayerModelCompleter,
+  said: readonly string[] = [],
 ): Promise<{ text: string; reaction?: string; topic?: string; slots?: { action: string; thing: string } }> {
   if (option.kind === "fixed") return { text: MYAX_OPENER_TOPICS.other, reaction: "👀" };
+  const prompt = openerPrompt(userText, said);
   if (option.kind === "model") {
     if (!completeModel) return { text: "" };
-    const text = await completeModel(option.providerModel, OPENER_SYSTEM_PROMPT, userText.slice(0, 600), option.maxTokens ?? 48);
+    const text = await completeModel(option.providerModel, prompt.system, prompt.user, option.maxTokens ?? 48);
     return { text: String(text ?? "").trim() };
   }
   if (!ai) return { text: "" };
@@ -274,7 +298,7 @@ async function callLayerOption(
         topic: {
           type: "choice",
           instructions: "What is this assistant request mainly about?",
-          criteria: Object.fromEntries(Object.keys(MYAX_OPENER_TOPICS).map((topic) => [topic, `The request is mainly about ${topic}`])),
+          criteria: MYAX_TOPIC_CRITERIA,
         },
       },
     });
@@ -287,7 +311,7 @@ async function callLayerOption(
       state: userText.slice(0, 600),
       fields: {
         action: { type: "enum", enum: CLAIRIC_OPENER_ACTIONS, nullable: false, instructions: "What the user wants done" },
-        thing: { type: "text", nullable: false, instructions: "Short object of the request, 1 to 3 lowercase words, e.g. sidebar layout, tests, notes" },
+        thing: { type: "text", nullable: false, instructions: `Short object of the request, 1 to 3 lowercase words, e.g. sidebar layout, tests, notes${said.length ? `. More specific than what was already said: ${said.join(" ")}` : ""}` },
       },
     })) as ClairicReply;
     const action = String(reply?.answers?.action?.value ?? "").trim();
@@ -296,8 +320,8 @@ async function callLayerOption(
   }
   const reply = (await ai.run(option.providerModel, {
     messages: [
-      { role: "system", content: OPENER_SYSTEM_PROMPT },
-      { role: "user", content: userText.slice(0, 600) },
+      { role: "system", content: prompt.system },
+      { role: "user", content: prompt.user },
     ],
     max_tokens: option.maxTokens ?? 32,
     ...workersAiNoReasoningInput(option.providerModel),
@@ -310,7 +334,7 @@ export async function runFrontLayerOpener(
   ai: LayerAiBinding | undefined,
   layerId: string,
   userText: string,
-  options?: { deadlineMs?: number; now?: () => number; completeModel?: LayerModelCompleter },
+  options?: { deadlineMs?: number; now?: () => number; completeModel?: LayerModelCompleter; said?: readonly string[] },
 ): Promise<{
   text: string;
   reaction?: string;
@@ -319,6 +343,8 @@ export async function runFrontLayerOpener(
   layerKind?: ModelLayerKind;
   ms: number;
   fellBack: boolean;
+  /** The layer had nothing to add to the earlier lines. */
+  passed?: boolean;
   layerId: string;
 }> {
   const now = options?.now ?? Date.now;
@@ -328,19 +354,23 @@ export async function runFrontLayerOpener(
   if (option.kind === "fixed") {
     return { text: MYAX_OPENER_TOPICS.other, reaction: "👀", layerKind: "fixed", ms: Math.max(0, now() - started), fellBack: false, layerId };
   }
+  const said = options?.said ?? [];
   const defaultDeadline = option.kind === "model" ? LAYER_MODEL_DEADLINE_MS : LAYER_OPENER_DEADLINE_MS;
   const deadlineMs = options?.deadlineMs ?? defaultDeadline;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const raw: { text: string; reaction?: string; topic?: string; slots?: { action: string; thing: string } } = await Promise.race([
-      callLayerOption(ai, option, userText, options?.completeModel).catch((): { text: string; reaction?: string } => ({ text: "" })),
+      callLayerOption(ai, option, userText, options?.completeModel, said).catch((): { text: string; reaction?: string } => ({ text: "" })),
       new Promise<{ text: string; reaction?: string }>((resolve) => {
         timer = setTimeout(() => resolve({ text: "" }), deadlineMs);
       }),
     ]);
-    const sanitized = sanitizeOpenerText(raw.text);
-    const safe = option.kind === "chat" || option.kind === "model" ? isSafeOpenerText(sanitized) : sanitized.length > 0;
+    const writes = option.kind === "chat" || option.kind === "model";
+    const follows = writes && said.length > 0;
+    const sanitized = follows ? capitalizeSentence(sanitizeOpenerText(raw.text, NEXT_LINE_MAX_WORDS)) : sanitizeOpenerText(raw.text);
+    const safe = writes ? isSafeOpenerText(sanitized) : sanitized.length > 0;
     const ms = Math.max(0, now() - started);
+    if (follows && /^skip\.$/i.test(sanitized)) return { text: "", layerKind: option.kind, ms, fellBack: false, passed: true, layerId };
     if (!safe) return { text: FALLBACK_LAYER_OPENER, reaction: raw.reaction, layerKind: option.kind, ms, fellBack: true, layerId };
     return {
       text: sanitized,
@@ -374,7 +404,8 @@ export class LayerTurnController {
   private readonly chatId?: string;
   private workerResponded = false;
   private stopped = false;
-  private highestEmittedLayer = 0;
+  private readonly said: string[] = [];
+  private saidDetail = -1;
   private seenToolCalls = new Set<string>();
   private turnErrored = false;
   readonly metrics: TurnLayerMetrics;
@@ -403,7 +434,7 @@ export class LayerTurnController {
 
   private recordOpenerSpan(
     layerId: string,
-    phase: "emitted" | "fallback" | "suppressed_worker" | "suppressed_fallback",
+    phase: "emitted" | "fallback" | "suppressed_worker" | "suppressed_fallback" | "suppressed_repeat" | "passed",
     startedMs: number,
     durMs: number,
     fellBack: boolean,
@@ -439,6 +470,11 @@ export class LayerTurnController {
     this.stopped = true;
   }
 
+  private remember(layerId: string, text: string): void {
+    this.said.push(text);
+    this.saidDetail = Math.max(this.saidDetail, lineDetail(findModelLayerOption(layerId)?.kind));
+  }
+
   recordPrecomputedOpener(
     layerIndex: number,
     layerId: string,
@@ -454,7 +490,7 @@ export class LayerTurnController {
       this.recordOpenerSpan(layerId, "suppressed_worker", startedMs, ms, fellBack);
       return;
     }
-    this.highestEmittedLayer = Math.max(this.highestEmittedLayer, layerIndex);
+    this.remember(layerId, text);
     if (this.metrics.firstResponseMs === null) this.metrics.firstResponseMs = this.elapsed();
     this.recordOpenerSpan(layerId, fellBack ? "fallback" : "emitted", startedMs, ms, fellBack);
     const opt = findModelLayerOption(layerId);
@@ -481,40 +517,66 @@ export class LayerTurnController {
     skipIndexes?: ReadonlySet<number>,
     completeModel?: LayerModelCompleter,
   ): Promise<void> {
-    if (!this.layers.length) return;
-    await Promise.all(
-      this.layers.map(async (layerId, index) => {
-        const layerIndex = index + 1;
-        if (skipIndexes?.has(layerIndex)) return;
-        const openerStarted = this.clock();
-        const result = await runFrontLayerOpener(ai, layerId, userText, { deadlineMs, now: this.clock, completeModel });
-        if (this.stopped || this.workerResponded) {
-          this.recordOpenerSpan(layerId, "suppressed_worker", openerStarted, result.ms, result.fellBack);
-          return;
-        }
-        if (result.fellBack && this.highestEmittedLayer > 0) {
-          this.recordOpenerSpan(layerId, "suppressed_fallback", openerStarted, result.ms, true);
-          return;
-        }
-        this.highestEmittedLayer = Math.max(this.highestEmittedLayer, layerIndex);
-        if (this.metrics.firstResponseMs === null) this.metrics.firstResponseMs = this.elapsed();
-        this.recordOpenerSpan(layerId, result.fellBack ? "fallback" : "emitted", openerStarted, result.ms, result.fellBack);
-        emit({
-          type: "pi_layer",
-          kind: "opener",
-          turnId: this.turnId,
-          layerIndex,
-          layerId,
-          ...(result.layerKind ? { layerKind: result.layerKind } : {}),
-          ...(result.topic ? { topic: result.topic } : {}),
-          ...(result.slots ? { slots: result.slots } : {}),
-          text: result.text,
-          ...(result.reaction ? { reaction: result.reaction } : {}),
-          ms: result.ms,
-          fellBack: result.fellBack,
-        });
-      }),
-    );
+    const running: Promise<void>[] = [];
+    for (const [index, layerId] of this.layers.entries()) {
+      const layerIndex = index + 1;
+      if (skipIndexes?.has(layerIndex)) continue;
+      const previous = running.at(-1);
+      if (previous) await this.waitForHandoff(previous);
+      running.push(this.speak(layerIndex, layerId, ai, userText, emit, deadlineMs, completeModel));
+    }
+    await Promise.all(running);
+  }
+
+  private async waitForHandoff(previous: Promise<void>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([previous, new Promise<void>((resolve) => { timer = setTimeout(resolve, LAYER_HANDOFF_MS); })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async speak(
+    layerIndex: number,
+    layerId: string,
+    ai: LayerAiBinding | undefined,
+    userText: string,
+    emit: (frame: LayerFrame) => void,
+    deadlineMs?: number,
+    completeModel?: LayerModelCompleter,
+  ): Promise<void> {
+    const openerStarted = this.clock();
+    const detail = lineDetail(findModelLayerOption(layerId)?.kind);
+    const tooGeneral = () => detail < 2 && detail <= this.saidDetail;
+    if (this.stopped || this.workerResponded || tooGeneral()) {
+      this.recordOpenerSpan(layerId, tooGeneral() ? "suppressed_repeat" : "suppressed_worker", openerStarted, 0, false);
+      return;
+    }
+    const result = await runFrontLayerOpener(ai, layerId, userText, { deadlineMs, now: this.clock, completeModel, said: [...this.said] });
+    const silent = (phase: "suppressed_worker" | "suppressed_fallback" | "suppressed_repeat" | "passed") =>
+      this.recordOpenerSpan(layerId, phase, openerStarted, result.ms, result.fellBack);
+    if (this.stopped || this.workerResponded) return silent("suppressed_worker");
+    if (result.passed) return silent("passed");
+    if (result.fellBack && this.said.length) return silent("suppressed_fallback");
+    if (tooGeneral() || !addsToEarlierLines(result.text, this.said)) return silent("suppressed_repeat");
+    this.remember(layerId, result.text);
+    if (this.metrics.firstResponseMs === null) this.metrics.firstResponseMs = this.elapsed();
+    this.recordOpenerSpan(layerId, result.fellBack ? "fallback" : "emitted", openerStarted, result.ms, result.fellBack);
+    emit({
+      type: "pi_layer",
+      kind: "opener",
+      turnId: this.turnId,
+      layerIndex,
+      layerId,
+      ...(result.layerKind ? { layerKind: result.layerKind } : {}),
+      ...(result.topic ? { topic: result.topic } : {}),
+      ...(result.slots ? { slots: result.slots } : {}),
+      text: result.text,
+      ...(result.reaction ? { reaction: result.reaction } : {}),
+      ms: result.ms,
+      fellBack: result.fellBack,
+    });
   }
 
   onViewEvents(events: readonly ViewEvent[], emit: (frame: LayerFrame) => void): boolean {

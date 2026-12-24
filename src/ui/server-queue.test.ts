@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MessageQueue } from "../pi-engine/message-queue";
-import { queuedLabel, ServerQueue, shouldRecallQueue, type OutgoingQueuedMessage } from "./server-queue";
+import { queuedLabel, ServerQueue, shouldRecallLastMessage, shouldRecallQueue, type OutgoingQueuedMessage } from "./server-queue";
 
 const CHAT = "chat-0001";
 const message = (id: string, text = id): OutgoingQueuedMessage => ({ id: `queued-${id}`, display: text, text, attachments: [] });
@@ -167,4 +167,8 @@ test("up arrow recalls only when the composer is empty and something is queued",
   assert.equal(shouldRecallQueue({ ...base, queued: 0 }), false);
   assert.equal(shouldRecallQueue({ ...base, modifier: true }), false);
   assert.equal(shouldRecallQueue({ ...base, key: "ArrowDown" }), false);
+  assert.equal(shouldRecallLastMessage(base), false);
+  assert.equal(shouldRecallLastMessage({ ...base, queued: 0 }), true);
+  assert.equal(shouldRecallLastMessage({ ...base, queued: 0, composerText: "typing" }), false);
+  assert.equal(shouldRecallLastMessage({ ...base, queued: 0, modifier: true }), false);
 });

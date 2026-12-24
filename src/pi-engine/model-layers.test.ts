@@ -4,6 +4,7 @@ import {
   activeLayerIds,
   FALLBACK_LAYER_OPENER,
   formatTurnLayerMetrics,
+  LAYER_HANDOFF_MS,
   MAX_MODEL_LAYERS,
   sanitizeLayerIds,
   sanitizeModelLayersConfig,
@@ -127,4 +128,64 @@ test("front layers stay silent once the worker has already started answering", a
   release({ answers: { topic: { choice: "files" } } });
   await running;
   assert.equal(frames.length, 0);
+});
+
+function chain(layers: string[], lines: Record<string, string>) {
+  const asked: Array<{ model: string; user: string }> = [];
+  const phases: string[] = [];
+  const said: string[] = [];
+  const controller = new LayerTurnController("op-chain", layers, { chatId: "chat", onSpan: (span) => phases.push(`${span.attrs["tool.name"]}:${span.attrs.phase}`) });
+  const complete = async (model: string, _system: string, user: string) => {
+    asked.push({ model, user });
+    return lines[model] ?? "";
+  };
+  const emit = (frame: LayerFrame) => { if (frame.kind === "opener") said.push(frame.text); };
+  return { asked, phases, said, controller, run: (text: string, skip?: Set<number>) => controller.start(undefined, text, emit, undefined, skip, complete), emit };
+}
+
+const FAST = "gemini-4-hydrogen";
+const HAIKU = "claude-haiku-5-5";
+
+test("each layer is told what the layers before it said", async () => {
+  const c = chain(["fixed", FAST, HAIKU], { [FAST]: "Tracing the canvas save", [HAIKU]: "Comparing the saved card order" });
+  await c.run("the canvas forgets my cards");
+  assert.deepEqual(c.said, ["On it, looking now.", "Tracing the canvas save.", "Comparing the saved card order."]);
+  assert.match(c.asked[0].user, /the canvas forgets my cards[^]*Already said:\n- On it, looking now\.$/);
+  assert.match(c.asked[1].user, /Already said:\n- On it, looking now\.\n- Tracing the canvas save\.$/);
+});
+
+test("the router's line reaches the other layers, and the fixed line does not repeat it", async () => {
+  const c = chain(["fixed", FAST, "clef-2-router"], { [FAST]: "Tracing the canvas save" });
+  c.controller.recordPrecomputedOpener(3, "clef-2-router", "Checking your files now.", "", 70, false, c.emit, "files");
+  await c.run("the canvas forgets my cards", new Set([3]));
+  assert.deepEqual(c.said, ["Checking your files now.", "Tracing the canvas save."]);
+  assert.match(c.asked[0].user, /Already said:\n- Checking your files now\.$/);
+  assert.ok(c.phases.includes("fixed:suppressed_repeat"));
+});
+
+test("a layer with nothing new to say stays silent", async () => {
+  const c = chain([FAST, HAIKU, "fixed"], { [FAST]: "Tracing the canvas save", [HAIKU]: "Checking the canvas saves now." });
+  await c.run("the canvas forgets my cards");
+  assert.deepEqual(c.said, ["Tracing the canvas save"]);
+  assert.deepEqual(c.phases, [`${FAST}:emitted`, `${HAIKU}:suppressed_repeat`, "fixed:suppressed_repeat"]);
+
+  const vague = chain(["fixed", FAST], { [FAST]: "SKIP" });
+  await vague.run("yes");
+  assert.deepEqual(vague.said, ["On it, looking now."]);
+  assert.deepEqual(vague.phases, ["fixed:emitted", `${FAST}:passed`]);
+});
+
+test("a slow layer does not hold up the next one for long", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = chain([FAST, HAIKU], {});
+  let finishSlow!: (line: string) => void;
+  const said: string[] = [];
+  const running = c.controller.start(undefined, "the canvas forgets my cards", (frame) => { if (frame.kind === "opener") said.push(frame.text); }, undefined, undefined,
+    (model) => model === FAST ? new Promise((resolve) => { finishSlow = resolve; }) : Promise.resolve("Tracing the canvas save"));
+  t.mock.timers.tick(LAYER_HANDOFF_MS);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(said, ["Tracing the canvas save"]);
+  finishSlow("Checking the canvas save");
+  await running;
+  assert.deepEqual(said, ["Tracing the canvas save"], "the late line repeats it, so it is dropped");
 });
