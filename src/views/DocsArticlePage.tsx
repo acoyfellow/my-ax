@@ -8,7 +8,7 @@ interface Props {
   page: DocPage;
   identityEmail?: string | null;
   buildId?: string;
-  theme?: ThemePref;
+  theme?: ThemePref; accent?: string;
   appOrigin?: string;
 }
 
@@ -31,7 +31,7 @@ function internalizeLinks(html: string): string {
 export const DocsArticlePage: FC<Props> = (props) => {
   const html = internalizeLinks(md.parse(props.page.markdown, { async: false }) as string);
   return (
-    <Layout title={`${props.page.title} · my · ax`} identityEmail={props.identityEmail} buildId={props.buildId} theme={props.theme} appOrigin={props.appOrigin} ownViewport={false} bodyClass="min-h-dvh bg-bg text-fg">
+    <Layout title={`${props.page.title} · my · ax`} identityEmail={props.identityEmail} buildId={props.buildId} theme={props.theme} accent={props.accent} appOrigin={props.appOrigin} ownViewport={false} bodyClass="min-h-dvh bg-bg text-fg">
       <main class="mx-auto max-w-3xl px-4 py-10 sm:px-6">
         <nav class="mb-8 flex flex-wrap items-center gap-2 text-sm text-fg-mut">
           <a class="inline-flex min-h-6 items-center text-brand hover:underline" href="/docs">Docs</a>

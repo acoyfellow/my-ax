@@ -5,7 +5,7 @@ import type { ThemePref } from "../routes/theme";
 interface Props {
   identityEmail?: string | null;
   buildId?: string;
-  theme?: ThemePref;
+  theme?: ThemePref; accent?: string;
   appOrigin?: string;
 }
 
@@ -171,7 +171,7 @@ const Steps: FC<{ steps: string[] }> = (p) => (
 
 export const DocsPage: FC<Props> = (props) => {
   return (
-    <Layout title="Docs · my · ax" identityEmail={props.identityEmail} buildId={props.buildId} theme={props.theme} appOrigin={props.appOrigin} ownViewport={false} bodyClass="min-h-dvh bg-bg text-fg">
+    <Layout title="Docs · my · ax" identityEmail={props.identityEmail} buildId={props.buildId} theme={props.theme} accent={props.accent} appOrigin={props.appOrigin} ownViewport={false} bodyClass="min-h-dvh bg-bg text-fg">
       <main class="mx-auto max-w-3xl px-4 py-10 sm:px-6">
         <header>
           <div class="flex items-center gap-3 text-brand">

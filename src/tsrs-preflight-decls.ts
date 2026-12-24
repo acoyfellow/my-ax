@@ -51,6 +51,8 @@ declare namespace MyAx {
     updateAgentSettings(input?: PageInput): Promise<any>;
     getVoiceSettings(input?: PageInput): Promise<any>;
     setVoiceSettings(input?: PageInput): Promise<any>;
+    getAccent(input?: PageInput): Promise<any>;
+    setAccent(input?: PageInput): Promise<any>;
     getAura(input?: PageInput): Promise<any>;
     setAura(input?: PageInput): Promise<any>;
     readDiagnostics(input?: PageInput): Promise<any>;

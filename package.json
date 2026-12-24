@@ -145,7 +145,7 @@
     "test:assistant-backfill": "tsx --test src/assistant-backfill.test.ts",
     "test:conversation-starters": "tsx --test src/conversation-starters.test.ts",
     "test:starters-ui": "node src/ui/starters-ui-smoke.mjs",
-    "test:attention-affordance": "tsx --test src/ui/attention-item-affordance.test.ts",
+    "test:attention-affordance": "tsx --test src/ui/attention-item-affordance.test.ts src/accent.test.ts",
     "test:notification-stream": "tsx --test src/ui/notification-stream.test.ts",
     "test:pinned-reorder": "tsx --test src/ui/pinned-reorder.test.ts",
     "test:pinned-ui": "node src/ui/pinned-ui-smoke.mjs",

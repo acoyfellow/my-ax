@@ -5714,9 +5714,9 @@
   {#if pendingDecision && dismissedDecisionId !== pendingDecision.id}
     <div class="decision-banner relative" data-decision-banner>
     <button type="button" class="decision-banner__close" aria-label="Dismiss question" data-decision-banner-close onclick={() => { if (!pendingDecision) return; const id = pendingDecision.id; dismissedDecisionId = id; pendingDecision = null; void dismissDecisionOnServer(id, fetch); }}>×</button>
-    <a bind:this={decisionAuraTargetEl} href={pendingDecision.href} onclick={(event) => { if (!pendingDecision) return; const href = pendingDecision.href; event.preventDefault(); dismissedDecisionId = pendingDecision.id; void focusDecision(pendingDecision.id, decisionFocusEnv()).then((found) => { if (!found && href.startsWith("/")) location.assign(href); }); }} class="decision-aura-card relative mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-3 rounded-lg border border-brand/35 bg-brand/10 px-3 py-2 text-sm text-fg hover:bg-brand/15" aria-label="Reopen pending decision"><canvas class="lock-aura-overlay" aria-hidden="true" use:composerAuraAction={{ target: decisionAuraTargetEl, mood: "approval", surface: "hitl", sessionId: readTabSession() || null }}></canvas>
-      <span class="min-w-0"><strong class="text-brand">Needs your input</strong><span class="ml-2 text-fg-mut">{pendingDecision.question}</span></span>
-      <span class="flex-none text-brand font-semibold pr-6">Go to decision</span>
+    <a bind:this={decisionAuraTargetEl} href={pendingDecision.href} onclick={(event) => { if (!pendingDecision) return; const href = pendingDecision.href; event.preventDefault(); dismissedDecisionId = pendingDecision.id; void focusDecision(pendingDecision.id, decisionFocusEnv()).then((found) => { if (!found && href.startsWith("/")) location.assign(href); }); }} class="decision-aura-card relative mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-3 rounded-lg border border-await/40 bg-await/10 px-3 py-2 text-sm text-fg hover:bg-await/15" aria-label="Reopen pending decision"><canvas class="lock-aura-overlay" aria-hidden="true" use:composerAuraAction={{ target: decisionAuraTargetEl, mood: "approval", surface: "hitl", sessionId: readTabSession() || null }}></canvas>
+      <span class="min-w-0"><strong class="text-await">Needs your input</strong><span class="ml-2 text-fg-mut">{pendingDecision.question}</span></span>
+      <span class="flex-none text-await font-semibold pr-6">Go to decision</span>
     </a>
     {#if pendingDecision.inline && Array.isArray(pendingDecision.options) && pendingDecision.options.length > 0}
       <div class="mx-3 sm:mx-4 mt-2" data-mission-inline-decision={pendingDecision.id}>
@@ -7307,7 +7307,7 @@
     justify-content: center;
     touch-action: manipulation;
     background: var(--brand);
-    color: #ffffff;
+    color: var(--on-brand, #ffffff);
     cursor: pointer;
     transition:
       background-color 150ms ease,

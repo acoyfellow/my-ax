@@ -8,6 +8,7 @@
   // Served at /beta (additive, behind the same Access). Prod / is untouched.
   //
   import { onMount, tick, type Component } from "svelte";
+  import { installAccentSync } from "./accent-client";
   import { fetchJsonShared } from "./session-list-cache";
   import AppShell from "./AppShell.svelte";
   import Chat from "./Chat.svelte";
@@ -77,6 +78,7 @@
   let syncViewportDebug: (on: boolean) => void = () => {};
   onMount(() => {
     if (typeof window === "undefined") return;
+    const stopAccentSync = installAccentSync();
     const stopWidgetHost = installWidgetRuntimeHost(window);
     const stopEdgeSwipe = installIosEdgeSwipeBack(window, () => {
       triggerIosHaptic(webFeatures.iosHaptics);
@@ -189,6 +191,7 @@
       if (id) clearInterval(id);
       window.removeEventListener("resize", measure);
       window.removeEventListener("my-ax:vpdebug", onToggle);
+      stopAccentSync();
       stopWidgetHost();
       stopEdgeSwipe();
       window.removeEventListener("my-ax:haptic", onHaptic);

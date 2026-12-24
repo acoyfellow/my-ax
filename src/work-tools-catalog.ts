@@ -29,6 +29,8 @@ export const PAGE_WORK_METHODS = [
   { name: "getAgentSettings", description: "Read the active conversation's Agent Settings (model, reasoning, persistentReasoning (Astra boolean), layers, showMetrics, classifier, context, instructions) plus available layer/classifier options. Optional {sessionId}." },
   { name: "updateAgentSettings", description: "Update the active conversation's Agent Settings directly like clicking toggles in the UI (model, reasoning, persistentReasoning (Astra boolean), layers or layerCount 0..3, showMetrics, classifier, context, instructions). Syncs live UI and voice layers immediately." },
   { name: "getVoiceSettings", description: "Read live voice call status, current TTS model/speaker, and available swappable TTS models (@cf/deepgram/aura-2-en, openai/gpt-4o-mini-tts, openai/tts-1, @cf/myshell-ai/melotts, aura-2-es, aura-1)." },
+  { name: "getAccent", description: "Read the owner's accent color and available presets." },
+  { name: "setAccent", description: "Change the owner's accent color for the whole UI ({color: 'orange'|'blood'|'olive'|'ochre'|'#rrggbb'}). Saved per user; the blue waiting-for-you color stays fixed." },
   { name: "getAura", description: "Read the Cosmic Lock Layer border aura settings, active conversation Clef-2 mood reading, and available moods." },
   { name: "setAura", description: "Update the Cosmic Lock Layer border aura ({mode?: 'auto'|'pin'|'off', mood?, clefEnabled?, wrapHitl?, intensity?, bleed?})." },
   { name: "setVoiceSettings", description: "Switch the live voice TTS model and/or speaker ({model?, speaker?, sessionId?}) and sync both the active voice call and UI immediately." },

@@ -543,13 +543,13 @@
     font-size: 12px;
     font-weight: 500;
     color: var(--brand);
-    background: rgba(246, 130, 31, 0.10);
+    background: color-mix(in srgb, var(--s-brand) 10%, transparent);
     text-decoration: none;
     white-space: nowrap;
     border: none;
     cursor: pointer;
   }
   :global(.user-mcp-authorize:hover) {
-    background: rgba(246, 130, 31, 0.18);
+    background: color-mix(in srgb, var(--s-brand) 18%, transparent);
   }
 </style>

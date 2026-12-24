@@ -19,6 +19,7 @@
 // renders correctly in both themes without per-utility `dark:` prefixes.
 
 import type { FC, PropsWithChildren } from "hono/jsx";
+import { accentCss, DEFAULT_ACCENT } from "../accent";
 import { svelteHeadTags } from "../ui/embed";
 
 const SvelteHonoHead: FC<{ buildId?: string }> = ({ buildId }) => {
@@ -51,6 +52,8 @@ interface LayoutProps {
   /** Server-resolved theme preference. Drives the class on <html> and the
    *  anti-flash script. Defaults to "system" if the cookie is missing. */
   theme?: ThemePref;
+  /** Per-user accent (preset name or #rrggbb), painted on first render. */
+  accent?: string;
   /** Public origin of this deployment (for manifest + social metadata). */
   appOrigin?: string;
   /** The chat app owns the viewport: position:fixed, inset:0, no document
@@ -165,7 +168,7 @@ export const Layout: FC<PropsWithChildren<LayoutProps>> = (props) => {
   const htmlClass = htmlClassFor(theme);
 
   return (
-    <html lang="en" class={htmlClass} data-theme-pref={theme}>
+    <html lang="en" class={htmlClass} data-theme-pref={theme} data-accent={props.accent || DEFAULT_ACCENT}>
       <head>
         <meta charset="UTF-8" />
         <meta
@@ -258,6 +261,7 @@ export const Layout: FC<PropsWithChildren<LayoutProps>> = (props) => {
               npm run build:css
             Source: src/styles/app.css */}
         <link rel="stylesheet" href={`/static/styles.css?v=${v}`} />
+        <style id="myax-accent" dangerouslySetInnerHTML={{ __html: accentCss(props.accent) }} />
 
         {/* svelte-hono shared runtime: importmap + modulepreload. Empty
             string when no Svelte components are mounted on the worker. */}

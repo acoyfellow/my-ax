@@ -6,6 +6,7 @@ import type { ApiResponse } from "../types";
 import type { AppEnv } from "../app-env";
 import { appendOwnedRunEvent, runEventId, RunReceiptNotFoundError, RunReceiptTerminalError, type RunActor } from "../run-receipts";
 import { readThemeCookie } from "./theme";
+import { accentForRender } from "./accent";
 
 type RunStatus = "open" | "running" | "completed" | "failed" | "aborted";
 
@@ -279,7 +280,7 @@ export function registerRunRoutes(app: Hono<AppEnv>) {
   app.get("/runs", async (c) => {
     const identity = c.get("identity");
     const { limit, status, invalidStatus } = parseRunListQuery(new URL(c.req.url));
-    if (invalidStatus) return c.html(<Layout title="Runs · My Agent Experience" identityEmail={identity.email} buildId={c.env.CF_VERSION_METADATA?.id ?? undefined} theme={readThemeCookie(c)}><main class="min-h-dvh grid place-items-center p-6" data-runs-page><section class="max-w-xl rounded-2xl border border-line bg-bg-alt p-6"><h1 class="text-xl font-semibold text-fg">Unsupported run filter</h1><p class="mt-2 text-sm text-fg-mut">Status filter `{invalidStatus}` is not supported.</p><nav class="mt-4 flex flex-wrap gap-2" data-runs-next-actions><a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href="/">Back to Check-in</a><a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href="/runs">View all runs</a><a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href="/api/runs" data-runs-api-receipt-href="/api/runs">API receipt</a></nav></section></main></Layout>, 400);
+    if (invalidStatus) return c.html(<Layout title="Runs · My Agent Experience" identityEmail={identity.email} buildId={c.env.CF_VERSION_METADATA?.id ?? undefined} theme={readThemeCookie(c)} accent={await accentForRender(c)}><main class="min-h-dvh grid place-items-center p-6" data-runs-page><section class="max-w-xl rounded-2xl border border-line bg-bg-alt p-6"><h1 class="text-xl font-semibold text-fg">Unsupported run filter</h1><p class="mt-2 text-sm text-fg-mut">Status filter `{invalidStatus}` is not supported.</p><nav class="mt-4 flex flex-wrap gap-2" data-runs-next-actions><a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href="/">Back to Check-in</a><a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href="/runs">View all runs</a><a class="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-fg hover:border-brand hover:text-brand" href="/api/runs" data-runs-api-receipt-href="/api/runs">API receipt</a></nav></section></main></Layout>, 400);
     const [rows, countRows] = await Promise.all([
       status
         ? c.env.DB.prepare("SELECT id, status, title, task_summary, created_at, updated_at FROM runs WHERE owner_email = ? AND status = ? ORDER BY updated_at DESC LIMIT ?").bind(identity.email, status, limit).all<Pick<RunRow, "id" | "status" | "title" | "task_summary" | "created_at" | "updated_at">>()
@@ -291,7 +292,7 @@ export function registerRunRoutes(app: Hono<AppEnv>) {
     const statusCounts: Record<RunStatus, number> = { open: 0, running: 0, completed: 0, failed: 0, aborted: 0 };
     for (const row of countRows.results ?? []) if ((RUN_STATUSES as readonly string[]).includes(row.status)) statusCounts[row.status] = Number(row.count ?? 0);
     return c.html(
-      <Layout title="Runs · My Agent Experience" identityEmail={identity.email} buildId={c.env.CF_VERSION_METADATA?.id ?? undefined} theme={readThemeCookie(c)}>
+      <Layout title="Runs · My Agent Experience" identityEmail={identity.email} buildId={c.env.CF_VERSION_METADATA?.id ?? undefined} theme={readThemeCookie(c)} accent={await accentForRender(c)}>
         <main class="min-h-dvh bg-bg text-fg" data-runs-page>
           <section class="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-6 sm:px-6 lg:px-8">
             <header class="rounded-xl border border-line bg-bg-alt p-5">
@@ -346,7 +347,7 @@ export function registerRunRoutes(app: Hono<AppEnv>) {
     const run = await c.env.DB.prepare(
       "SELECT * FROM runs WHERE id = ? AND owner_email = ?",
     ).bind(runId, identity.email).first<RunRow>();
-    if (!run) return c.html(<Layout title="Run not found · My Agent Experience" identityEmail={identity.email} buildId={c.env.CF_VERSION_METADATA?.id ?? undefined} theme={readThemeCookie(c)}><main class="min-h-dvh grid place-items-center p-6"><section class="max-w-xl rounded-2xl border border-line bg-bg-alt p-6"><h1 class="text-xl font-semibold text-fg">Run not found</h1><p class="mt-2 text-sm text-fg-mut">This receipt does not exist, or it is not owned by this Access identity.</p><a class="mt-4 inline-block text-brand" href="/">Back to Check-in</a></section></main></Layout>, 404);
+    if (!run) return c.html(<Layout title="Run not found · My Agent Experience" identityEmail={identity.email} buildId={c.env.CF_VERSION_METADATA?.id ?? undefined} theme={readThemeCookie(c)} accent={await accentForRender(c)}><main class="min-h-dvh grid place-items-center p-6"><section class="max-w-xl rounded-2xl border border-line bg-bg-alt p-6"><h1 class="text-xl font-semibold text-fg">Run not found</h1><p class="mt-2 text-sm text-fg-mut">This receipt does not exist, or it is not owned by this Access identity.</p><a class="mt-4 inline-block text-brand" href="/">Back to Check-in</a></section></main></Layout>, 404);
 
     const rows = await c.env.DB.prepare(
       "SELECT * FROM run_events WHERE run_id = ? AND owner_email = ? ORDER BY ts ASC",
@@ -356,7 +357,7 @@ export function registerRunRoutes(app: Hono<AppEnv>) {
     const actors = Array.from(new Map(events.map((event) => [event.actor?.id ?? "unknown", event.actor])).entries()).filter(([, actor]) => actor);
 
     return c.html(
-      <Layout title={`Run Receipt · ${runId}`} identityEmail={identity.email} buildId={c.env.CF_VERSION_METADATA?.id ?? undefined} theme={readThemeCookie(c)}>
+      <Layout title={`Run Receipt · ${runId}`} identityEmail={identity.email} buildId={c.env.CF_VERSION_METADATA?.id ?? undefined} theme={readThemeCookie(c)} accent={await accentForRender(c)}>
         <main class="min-h-dvh bg-bg text-fg">
           <section class="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
             <header class="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-end sm:justify-between">

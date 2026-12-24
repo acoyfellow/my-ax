@@ -164,8 +164,8 @@
   .seismo-tip__dot[data-kind="box"] { background: var(--seismo-box); }
   .seismo-tip__dot[data-kind="mac"] { background: var(--seismo-mac); }
   .seismo-tip__dot[data-kind="web"] { background: var(--seismo-web); }
-  .seismo-tip__dot[data-kind="err"],
-  .seismo-tip__dot[data-kind="wait"] { background: var(--seismo-alert, var(--bad)); }
+  .seismo-tip__dot[data-kind="err"] { background: var(--seismo-alert, var(--bad)); }
+  .seismo-tip__dot[data-kind="wait"] { background: var(--await); }
   .seismo-tip__text {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -194,7 +194,7 @@
     stroke-width: 1;
   }
   .seismo__crack {
-    stroke: var(--seismo-alert, var(--bad));
+    stroke: var(--await);
     stroke-width: 1.25;
     stroke-dasharray: 3 2.5;
     opacity: 0.85;
@@ -225,9 +225,12 @@
   .seismo__bar[data-kind="web"] {
     fill: var(--seismo-web);
   }
-  .seismo__bar[data-kind="err"],
-  .seismo__bar[data-kind="wait"] {
+  .seismo__bar[data-kind="err"] {
     fill: var(--seismo-alert, var(--bad));
+    opacity: 0.94;
+  }
+  .seismo__bar[data-kind="wait"] {
+    fill: var(--await);
     opacity: 0.94;
   }
   .seismo--running .seismo__bar {

@@ -147,7 +147,7 @@
     color: inherit;
     cursor: pointer;
   }
-  .term-btn:hover { border-color: #f6821f; }
+  .term-btn:hover { border-color: var(--s-brand, #f6821f); }
   .term-detail {
     margin: 0;
     padding: 0.3rem 0.65rem;

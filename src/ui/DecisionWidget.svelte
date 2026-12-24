@@ -242,7 +242,7 @@
 </section>
 
 <style>
-  .decision { display: grid; gap: 10px; margin: 8px 0 4px; padding: 14px; border: 1px solid color-mix(in srgb, var(--brand) 40%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--brand) 6%, var(--bg-alt)); box-shadow: var(--edge-light); outline: 1px solid color-mix(in srgb, var(--burnt-amber) 22%, transparent); outline-offset: -5px; min-width: 0; max-width: 100%; }
+  .decision { display: grid; gap: 10px; margin: 8px 0 4px; padding: 14px; border: 1px solid color-mix(in srgb, var(--await) 40%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--await) 6%, var(--bg-alt)); box-shadow: var(--edge-light); outline: 1px solid color-mix(in srgb, var(--await) 22%, transparent); outline-offset: -5px; min-width: 0; max-width: 100%; }
   .decision__head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
   .decision__head .decision__question { flex: 1; min-width: 0; }
   .decision__dismiss { flex: none; width: 28px; height: 28px; margin: -4px -4px 0 0; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; color: var(--fg-mut); font-size: 18px; line-height: 1; cursor: pointer; }
@@ -251,24 +251,24 @@
   .decision__question { margin: 0; font-weight: 600; color: var(--fg); line-height: 1.4; overflow-wrap: anywhere; }
   .decision__options { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
   .decision__option { min-height: 44px; max-width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); font-size: 14px; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
-  .decision__option:hover:not(:disabled) { border-color: var(--brand); }
+  .decision__option:hover:not(:disabled) { border-color: var(--await); }
   .decision__option:disabled { opacity: 0.6; cursor: default; }
-  .decision__option[data-selected="1"] { opacity: 1; border-color: var(--brand); background: color-mix(in srgb, var(--brand) 16%, var(--bg)); color: var(--fg); }
+  .decision__option[data-selected="1"] { opacity: 1; border-color: var(--await); background: color-mix(in srgb, var(--await) 16%, var(--bg)); color: var(--fg); }
   .decision__option--frozen { cursor: default; opacity: 0.55; display: inline-flex; align-items: center; }
   .decision__option--frozen[data-chosen="1"] { opacity: 1; border-color: var(--brand); background: color-mix(in srgb, var(--brand) 12%, var(--bg)); }
   .decision__note { margin: 0; font-size: 13px; color: var(--fg-mut); }
   .decision__note--bad { color: var(--bad, #d33); }
   .decision__extras { display: flex; gap: 6px; align-items: center; min-width: 0; }
   .decision__note-input { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: 12.5px; }
-  .decision__note-input:focus { outline: none; border-color: var(--brand); }
+  .decision__note-input:focus { outline: none; border-color: var(--await); }
   .decision__attach-btn { flex: none; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg-mut); font-size: 12px; font-weight: 600; cursor: pointer; }
-  .decision__attach-btn:hover:not(:disabled) { color: var(--fg); border-color: var(--brand); }
+  .decision__attach-btn:hover:not(:disabled) { color: var(--fg); border-color: var(--await); }
   .decision__chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .decision__chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); font-size: 11.5px; color: var(--fg); max-width: 100%; }
   .decision__chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
   .decision__chip-remove { border: 0; background: transparent; color: var(--fg-mut); cursor: pointer; font-size: 13px; line-height: 1; padding: 0 2px; }
   .decision__chip-remove:hover { color: var(--fg); }
   :global(.decision-focus) { animation: decision-focus 1.6s ease-out 1; }
-  @keyframes decision-focus { 0% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 60%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+  @keyframes decision-focus { 0% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--await) 60%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
   @media (prefers-reduced-motion: reduce) { :global(.decision-focus) { animation: none; } }
 </style>

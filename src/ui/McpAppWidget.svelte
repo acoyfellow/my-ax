@@ -556,11 +556,11 @@
   .mcp-app__actions { display: flex; gap: 6px; flex: none; }
   .mcp-app__btn { height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); font-size: 11.5px; font-weight: 600; cursor: pointer; }
   .mcp-app__btn:hover:not(:disabled) { border-color: var(--brand); }
-  .mcp-app__btn--primary { border-color: var(--brand); background: var(--brand); color: #1b0900; }
+  .mcp-app__btn--primary { border-color: var(--brand); background: var(--brand); color: var(--on-brand, #1b0900); }
   .mcp-app__frame { display: block; width: 100%; border: 0; background: var(--bg); }
   .mcp-app[data-fullscreen="1"] .mcp-app__frame { flex: 1 1 0; min-height: 0; height: auto; }
   .mcp-app__exit { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px 0 10px; border-radius: 999px; border-color: var(--fg); background: var(--fg); color: var(--bg); font-size: 13px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-  .mcp-app__exit:hover:not(:disabled) { border-color: var(--brand); background: var(--brand); color: #fff; }
+  .mcp-app__exit:hover:not(:disabled) { border-color: var(--brand); background: var(--brand); color: var(--on-brand, #fff); }
   @media (pointer: coarse), (max-width: 640px) {
     .mcp-app[data-fullscreen="1"] .mcp-app__meta { display: none; }
     .mcp-app__exit { min-height: 44px; padding: 0 16px 0 12px; }

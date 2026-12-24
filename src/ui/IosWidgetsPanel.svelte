@@ -177,7 +177,7 @@
       <div class="flex flex-wrap gap-1.5">
         <button
           type="button"
-          class="inline-flex min-h-8 items-center rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
+          class="inline-flex min-h-8 items-center rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-[var(--on-brand,#fff)] hover:opacity-90"
           onclick={copyScriptable}
         >
           Copy Scriptable widget

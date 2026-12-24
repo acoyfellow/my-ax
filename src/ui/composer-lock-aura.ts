@@ -1,4 +1,6 @@
 import { compileCosmicProgram, createCosmicPerimeterSampler, DEFAULT_COSMIC_SIGNALS, deriveCosmicClassifiers, hashCosmicProgram, type CosmicDrawFn, type CosmicPerimPoint, type CosmicSignals } from "./cosmic-program-runner";
+import { accentShades, AWAIT_COLOR, DEFAULT_ACCENT } from "../accent";
+import { currentAccent } from "./accent-client";
 import { createCosmicPageLayer, type CosmicPageLayerHandle } from "./cosmic-page-layer";
 import { defaultWardenPackBytes, parseWardenPack, stepFixedPoint, type WardenPack } from "../pi-engine/warden-engine";
 import { createCosmAuraBridge, type CosmAuraBridge } from "./vendor/cosm-aura-bridge.js";
@@ -108,6 +110,14 @@ function detectTheme(): "dark" | "light" {
     return matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
   }
   return "dark";
+}
+
+/** Built-in border colour: waiting is always blue, errors and success keep their
+ *  meaning, everything else follows the user's accent. */
+export function auraAccentFor(mood: LockAuraMood, theme: "dark" | "light", accent: string): string | undefined {
+  if (mood === "approval") return AWAIT_COLOR[theme];
+  if (mood === "error" || mood === "synced" || mood === "tool" || accent === DEFAULT_ACCENT) return undefined;
+  return accentShades(accent)[theme];
 }
 
 export interface ComposerAuraActionParams {
@@ -468,6 +478,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         canvas,
         {
           mood: resolved.mood,
+          accent: auraAccentFor(resolved.mood, detectTheme(), currentAccent()),
           intensity: latest.intensity ?? resolved.intensity,
           reducedMotion: resolved.reducedMotion,
           theme: detectTheme(),
@@ -767,7 +778,6 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     } else {
       activeProgramSrc = null;
       activeProgramFn = null;
-      if (pageLayer) { pageLayer.destroy(); pageLayer = null; }
       stopWorldPoll();
       stopProgram();
       restoreCanvasHome();
@@ -778,6 +788,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
           canvas,
           {
             mood: resolved.mood,
+            accent: auraAccentFor(resolved.mood, detectTheme(), currentAccent()),
             intensity: latest.intensity ?? resolved.intensity,
             reducedMotion: resolved.reducedMotion,
             theme: detectTheme(),
@@ -796,7 +807,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     if (handle) {
       handle.setState({
         mood: resolved.mood,
-        accent: undefined,
+        accent: auraAccentFor(resolved.mood, detectTheme(), currentAccent()),
         intensity: latest.intensity ?? resolved.intensity,
         reducedMotion: resolved.reducedMotion,
         theme: detectTheme(),
@@ -851,7 +862,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let themeObserver: MutationObserver | null = null;
   if (typeof MutationObserver === "function" && typeof document !== "undefined") {
     themeObserver = new MutationObserver(() => pushState(readAuraSettings(latest.sessionId)));
-    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "data-accent"] });
   }
   const onResize = () => pushState(readAuraSettings(latest.sessionId));
   const onVisibility = () => {
@@ -883,6 +894,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       ensureMounted(next);
     },
     destroy() {
+      if (pageLayer) { pageLayer.destroy(); pageLayer = null; }
       stopWorldPoll();
       stopProgram();
       restoreCanvasHome();

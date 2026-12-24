@@ -191,7 +191,7 @@ export const COSM_TOKEN_CSS = `
 .cosm-tone-bad { color: var(--s-bad, #b3261e); }
 .cosm-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; border: 1px solid var(--s-border, rgb(0 0 0 / 0.14)); background: var(--s-track, #e6e4df); }
 .cosm-btn { min-height: 34px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 500; border: 1px solid var(--s-border, rgb(0 0 0 / 0.14)); background: transparent; color: var(--s-fg, #1f1a17); cursor: pointer; }
-.cosm-btn-primary { background: var(--s-brand, #f6821f); border-color: var(--s-brand, #f6821f); color: #fff; font-weight: 600; }
+.cosm-btn-primary { background: var(--s-brand, #f6821f); border-color: var(--s-brand, #f6821f); color: var(--on-brand, #fff); font-weight: 600; }
 .cosm-btn-danger { border-color: color-mix(in srgb, var(--s-bad, #b3261e) 55%, transparent); color: var(--s-bad, #b3261e); }
 .cosm-metric { display: inline-flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
 .cosm-metric__label { font-size: 12px; color: var(--s-muted, #4d463f); }

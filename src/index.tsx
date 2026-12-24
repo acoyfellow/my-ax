@@ -50,6 +50,7 @@ import { registerMcpsCrudRoutes } from "./routes/mcps";
 import { registerMcpExploreRoutes } from "./routes/mcp-explore";
 import { registerCommandRoutes } from "./routes/commands";
 import { registerThemeRoutes } from "./routes/theme";
+import { accentForRender, registerAccentRoutes } from "./routes/accent";
 import { registerStarterRoutes } from "./routes/starters";
 import { registerMorningPickRoutes } from "./routes/morning-pick";
 import { registerMachinectlRoutes } from "./routes/machinectl";
@@ -367,6 +368,7 @@ registerMcpEventRoutes(app);
 registerMcpsCrudRoutes(app);
 registerCommandRoutes(app);
 registerThemeRoutes(app);
+registerAccentRoutes(app);
 registerStarterRoutes(app);
 registerMorningPickRoutes(app);
 registerMachinectlRoutes(app);
@@ -583,10 +585,11 @@ app.all("/agents/*", async (c) => {
 // Root now serves the single-root BetaApp frontend (promoted from /beta after
 // proven 1:1 parity). The legacy 6-mount ChatPage is retired. /beta stays as a
 // one-release alias so stale bookmarks / PWA caches still resolve.
-const renderApp = (c: Context<AppEnv>) => {
+const renderApp = async (c: Context<AppEnv>) => {
   const identity = c.get("identity");
   const buildId = c.env.CF_VERSION_METADATA?.id ?? undefined;
   const theme = readThemeCookie(c);
+  const accent = await accentForRender(c);
   c.header("Cache-Control", "private, no-cache, must-revalidate");
   return c.html(
     <BetaPage
@@ -594,6 +597,7 @@ const renderApp = (c: Context<AppEnv>) => {
       buildId={buildId}
       buildTimestamp={c.env.CF_VERSION_METADATA?.timestamp ?? undefined}
       theme={theme}
+      accent={accent}
       appOrigin={c.env.BRIDGE_BASE_URL || new URL(c.req.url).origin}
     />,
   );
@@ -617,45 +621,51 @@ app.get("/s/:id", (c) => {
 // /beta — one-release alias of / during cutover. Remove in a later release.
 app.get("/beta", (c) => renderApp(c));
 
-app.get("/capabilities", (c) => {
+app.get("/capabilities", async (c) => {
   const identity = c.get("identity");
   const buildId = c.env.CF_VERSION_METADATA?.id ?? undefined;
   const theme = readThemeCookie(c);
+  const accent = await accentForRender(c);
   return c.html(
     <CapabilitiesPage
       identityEmail={identity?.email ?? null}
       buildId={buildId}
       theme={theme}
+      accent={accent}
       appOrigin={c.env.BRIDGE_BASE_URL || new URL(c.req.url).origin}
       sourceHosts={parseInternalSourceHosts(c.env.INTERNAL_SOURCE_HOSTS_JSON)}
     />,
   );
 });
-app.get("/docs", (c) => {
+app.get("/docs", async (c) => {
   const identity = c.get("identity");
   const buildId = c.env.CF_VERSION_METADATA?.id ?? undefined;
   const theme = readThemeCookie(c);
+  const accent = await accentForRender(c);
   return c.html(
     <DocsPage
       identityEmail={identity?.email ?? null}
       buildId={buildId}
       theme={theme}
+      accent={accent}
       appOrigin={c.env.BRIDGE_BASE_URL || new URL(c.req.url).origin}
     />,
   );
 });
-app.get("/docs/:slug", (c) => {
+app.get("/docs/:slug", async (c) => {
   const page = DOC_PAGE_BY_SLUG[c.req.param("slug")];
   if (!page) return c.notFound();
   const identity = c.get("identity");
   const buildId = c.env.CF_VERSION_METADATA?.id ?? undefined;
   const theme = readThemeCookie(c);
+  const accent = await accentForRender(c);
   return c.html(
     <DocsArticlePage
       page={page}
       identityEmail={identity?.email ?? null}
       buildId={buildId}
       theme={theme}
+      accent={accent}
       appOrigin={c.env.BRIDGE_BASE_URL || new URL(c.req.url).origin}
     />,
   );

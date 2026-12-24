@@ -10,7 +10,7 @@ interface BetaPageProps {
   identityEmail?: string | null;
   buildId?: string;
   buildTimestamp?: string;
-  theme?: ThemePref;
+  theme?: ThemePref; accent?: string;
   appOrigin?: string;
 }
 
@@ -22,7 +22,7 @@ export const BetaPage: FC<BetaPageProps> = (props) => {
       bodyClass="overflow-hidden"
       buildId={props.buildId}
       buildTimestamp={props.buildTimestamp}
-      theme={props.theme}
+      theme={props.theme} accent={props.accent}
       appOrigin={props.appOrigin}
     >
       <SvelteEmbed

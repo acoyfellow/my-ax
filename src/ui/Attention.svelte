@@ -287,7 +287,7 @@
 <div class="relative h-10 w-10 flex-shrink-0" data-attention-root>
   <NavIconButton label={unread ? `${unread} unread notifications` : "Notifications"} title="Notifications" class="relative" onclick={toggle} aria-haspopup="dialog" aria-expanded={open}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-    {#if unread > 0}<span class="absolute top-0.5 right-0.5 min-w-3 h-3 px-0.5 rounded-full bg-brand text-white text-[8px] leading-3 text-center">{unread > 9 ? "9+" : unread}</span>{/if}
+    {#if unread > 0}<span class="absolute top-0.5 right-0.5 min-w-3 h-3 px-0.5 rounded-full bg-brand text-[var(--on-brand,#fff)] text-[8px] leading-3 text-center">{unread > 9 ? "9+" : unread}</span>{/if}
   </NavIconButton>
   <button use:portal type="button" class="notif-scrim" data-open={open ? "1" : "0"} tabindex="-1" aria-label="Close notifications" aria-hidden={!open} onclick={closePanel}></button>
   <aside use:portal class="notif-rail" role="dialog" aria-modal="true" data-attention-owner-panel="" data-open={open ? "1" : "0"} aria-label="Notifications" aria-hidden={!open} inert={!open}>
@@ -491,7 +491,7 @@
     color: var(--fg-mut);
   }
   .notif-pill[data-tone="bad"] { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
-  .notif-pill[data-tone="attention"] { border-color: color-mix(in srgb, var(--brand) 50%, var(--line)); color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, transparent); }
+  .notif-pill[data-tone="attention"] { border-color: color-mix(in srgb, var(--await) 50%, var(--line)); color: var(--await); background: color-mix(in srgb, var(--await) 10%, transparent); }
   .notif-pill[data-tone="retrying"] { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
   .notif-pill[data-tone="ok"] { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); color: var(--good); background: color-mix(in srgb, var(--good) 10%, transparent); }
 

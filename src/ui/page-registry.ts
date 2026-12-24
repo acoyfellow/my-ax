@@ -1,5 +1,7 @@
 import { COSMIC_PROGRAM_PRESETS, COSMIC_PROGRAM_PRESET_NAMES, validateCosmicProgram } from "./cosmic-program-runner";
 import { readAuraSettings, saveAuraSettingsToServer, writeAuraSettings, type AuraMode } from "./aura-settings";
+import { ACCENT_PRESETS, accentShades, looksLikeAwait } from "../accent";
+import { currentAccent, saveAccent } from "./accent-client";
 import { LOCK_AURA_MOODS, type LockAuraMood } from "./vendor/lock-aura.js";
 // page-registry.ts — the client half of the `page.*` codemode connector.
 //
@@ -488,6 +490,25 @@ export const PAGE_VERBS: PageVerb[] = [
         if (!response.ok) throw new Error(`POST /api/voice/tts -> ${response.status}`);
       }
       return { result: { ok: true, sessionId: sessionId || null, tts: next } };
+    },
+  },
+  {
+    name: "getAccent",
+    description: "Read the owner's accent color and the available presets.",
+    resolution: "receipt",
+    run: async () => {
+      const accent = currentAccent();
+      return { result: { accent, shades: accentShades(accent), presets: Object.keys(ACCENT_PRESETS) } };
+    },
+  },
+  {
+    name: "setAccent",
+    description: "Change the owner's accent color ({color: 'orange'|'blood'|'olive'|'ochre'|'#rrggbb'}). Saved per user. The blue waiting-for-you color never changes.",
+    resolution: "receipt",
+    run: async (args) => {
+      const previous = currentAccent();
+      const accent = await saveAccent(args.color);
+      return { result: { ok: true, accent, previous, shades: accentShades(accent), resemblesWaitingColor: looksLikeAwait(accent) } };
     },
   },
   {

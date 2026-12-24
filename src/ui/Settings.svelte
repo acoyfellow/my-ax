@@ -28,6 +28,8 @@
     writeTabSession,
   } from "@my-ax/store";
   import { MODELS } from "../../src/models";
+  import { ACCENT_PRESETS, accentShades, DEFAULT_ACCENT, looksLikeAwait, normalizeAccent } from "../accent";
+  import { ACCENT_EVENT, applyAccent, currentAccent, saveAccent } from "./accent-client";
   import { classifyJobHealth, jobResultAttr } from "./job-health";
 
   interface Props {
@@ -43,7 +45,32 @@
     const html = document.documentElement;
     const pref = (html.dataset.themePref as "system" | "light" | "dark") || initialTheme;
     themeState.pref = pref;
+    const syncAccent = () => { accent = currentAccent(); accentHex = accent.startsWith("#") ? accent : accentShades(accent).dark; };
+    syncAccent();
+    window.addEventListener(ACCENT_EVENT, syncAccent);
+    return () => window.removeEventListener(ACCENT_EVENT, syncAccent);
   });
+
+  // ── accent ──────────────────────────────────────────────────────────
+  let accent = $state(DEFAULT_ACCENT);
+  let accentHex = $state(accentShades(DEFAULT_ACCENT).dark);
+  let accentError = $state("");
+  let accentBeforeDrag: string | null = null;
+  function previewAccent(value: string) {
+    accentBeforeDrag ??= currentAccent();
+    applyAccent(value);
+  }
+  async function chooseAccent(value: string) {
+    const previous = accentBeforeDrag ?? currentAccent();
+    accentBeforeDrag = null;
+    accentError = "";
+    if (!normalizeAccent(value)) {
+      accentError = "Use a hex color such as #d9382e.";
+      return;
+    }
+    try { await saveAccent(value, previous); }
+    catch { accentError = "Could not save the accent color."; }
+  }
 
   // ── open/close ──────────────────────────────────────────────────────
   let open = $state(false);
@@ -1393,6 +1420,45 @@
                 {/each}
               </div>
             </div>
+            <div class="settings-row settings-row--mobile-stack">
+              <div class="min-w-0 flex-1">
+                <span class="block text-[13.5px] font-medium text-fg">Accent color</span>
+                <span class="settings-desc">Buttons, links and highlights. Anything waiting for you stays blue.</span>
+                {#if accentError}<span class="settings-desc" role="alert">{accentError}</span>
+                {:else if looksLikeAwait(accent)}<span class="settings-desc">This is close to the waiting blue, so the two will be hard to tell apart.</span>{/if}
+              </div>
+              <div class="accent-picker" role="group" aria-label="Accent color">
+                {#each Object.entries(ACCENT_PRESETS) as [id, preset] (id)}
+                  <button
+                    type="button"
+                    class="accent-swatch"
+                    style={`--swatch-dark:${preset.dark};--swatch-light:${preset.light}`}
+                    aria-label={preset.label}
+                    title={preset.label}
+                    aria-pressed={accent === id}
+                    onclick={() => chooseAccent(id)}
+                  ></button>
+                {/each}
+                <input
+                  type="color"
+                  class="accent-color"
+                  aria-label="Pick a custom accent color"
+                  value={accentHex}
+                  oninput={(event) => previewAccent(event.currentTarget.value)}
+                  onchange={(event) => chooseAccent(event.currentTarget.value)}
+                />
+                <input
+                  type="text"
+                  class="accent-hex"
+                  aria-label="Accent hex color"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  maxlength="7"
+                  value={accentHex}
+                  onchange={(event) => chooseAccent(event.currentTarget.value)}
+                />
+              </div>
+            </div>
           </div>
         </section>
 
@@ -2470,6 +2536,28 @@
   .settings-row:last-child { border-bottom: 0; }
   .settings-row--stack { flex-direction: column; align-items: stretch; gap: 8px; }
 
+  .accent-picker { display: flex; align-items: center; gap: 2px; flex: none; }
+  .accent-swatch {
+    position: relative;
+    width: 40px;
+    height: 44px;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+  .accent-swatch::before {
+    content: "";
+    position: absolute;
+    inset: 9px 7px;
+    border-radius: 999px;
+    background: var(--swatch-dark);
+  }
+  :global(.light) .accent-swatch::before { background: var(--swatch-light); }
+  .accent-swatch[aria-pressed="true"]::before { box-shadow: 0 0 0 2px var(--bg-alt), 0 0 0 4px var(--fg); }
+  .accent-color { width: 40px; height: 34px; margin-left: 6px; padding: 3px; border: 1px solid var(--s-border-strong); border-radius: 8px; background: var(--bg); cursor: pointer; }
+  .accent-hex { width: 86px; height: 34px; margin-left: 6px; padding: 0 8px; border: 1px solid var(--s-border-strong); border-radius: 8px; background: var(--bg); color: var(--fg); font-family: var(--font-mono); font-size: 12.5px; }
+  @media (max-width: 639px) { .accent-hex { flex: 1; min-width: 0; font-size: 16px; } }
+
   .settings-segmented {
     display: inline-grid;
     grid-auto-flow: column;
@@ -2707,10 +2795,10 @@
   :global(.settings-command .job-action-button.reusable-tool-approve) {
     border-color: var(--brand);
     background: var(--brand);
-    color: white;
+    color: var(--on-brand, #ffffff);
   }
 
-  :global(.settings-command .job-action-button.reusable-tool-approve:hover) { background: var(--burnt-amber); }
+  :global(.settings-command .job-action-button.reusable-tool-approve:hover) { background: var(--brand-deep, var(--burnt-amber)); }
 
   :global(.settings-command .job-action-button:focus-visible) {
     outline: 2px solid color-mix(in srgb, var(--brand) 75%, transparent);

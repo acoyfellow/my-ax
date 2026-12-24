@@ -169,7 +169,7 @@
           class="min-w-0 flex-1 rounded border border-line bg-bg px-2 py-1.5 text-sm outline-none"
           aria-label="Message"
         />
-        <button type="submit" disabled={!canSend(draft) || sending} class="rounded bg-brand px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40">Send</button>
+        <button type="submit" disabled={!canSend(draft) || sending} class="rounded bg-brand px-3 py-1.5 text-sm font-medium text-[var(--on-brand,#fff)] disabled:opacity-40">Send</button>
       </form>
       {#if error}<p class="mt-2 text-xs text-bad">{error}</p>{/if}
       <p class="mt-2 text-xs text-fg-mut">{pipLabel(turn)} · {sessions.length} sessions · ⌥M toggles this pill</p>

@@ -38,6 +38,15 @@ export const ARTIFACT_RUNTIME_JS = `(function(){
       try { stateListeners[i](state); } catch (e) {}
     }
   });
+  function applyBrand(b){
+    var ok=/^#[0-9a-f]{6}$/;
+    var on=!!(b&&ok.test(b.dark)&&ok.test(b.light));
+    var el=document.getElementById("myax-accent");
+    if(!el){el=document.createElement("style");el.id="myax-accent";document.head.appendChild(el);}
+    el.textContent=on?"html:root{--brand:"+b.dark+";--seismo-mac:"+b.dark+"}html:root[data-theme=light],html:root.light{--brand:"+b.light+";--seismo-mac:"+b.light+"}":"";
+  }
+  window.addEventListener("message",function(ev){if(ev&&ev.data&&ev.data.type==="my-ax:accent")applyBrand(ev.data.brand);});
+  try{window.parent.postMessage({type:"my-ax:accent-request"},"*");}catch(e){}
   window.myax = {
     invoke: invoke,
     listSessions: function(limit){ return invoke("listSessions", limit ? { limit: limit } : {}); },

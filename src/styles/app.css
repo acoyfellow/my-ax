@@ -86,6 +86,7 @@
   --color-fg: #f7f5f2;
   --color-fg-mut: #b7b1a9;
   --color-brand: #f6821f;
+  --color-await: #4c9aff;
   --color-good: #4ade80;
   --color-warn: #d49a29;
   --color-bad: #f87171;
@@ -112,10 +113,13 @@
   --safety-orange: #e65100;
 }
 
+/* --await is the fixed "waiting for you" colour. It never follows the per-user
+ * accent (src/accent.ts), so a pending question always looks the same. */
 .dark {
   color-scheme: dark;
   --appbar-height: 57px;
   --s-canvas: #151413;
+  --on-await: #151413;
   --s-sidebar: #0e0e0d;
   --s-card: #1d1c1a;
   --s-track: #111110;
@@ -131,6 +135,7 @@
   --color-fg: #f7f5f2;
   --color-fg-mut: var(--s-muted);
   --color-brand: #f6821f;
+  --color-await: #4c9aff;
   --color-good: #4ade80;
   --color-warn: #d49a29;
   --color-bad: #f87171;
@@ -144,6 +149,7 @@
   --fg: var(--color-fg);
   --fg-mut: var(--color-fg-mut);
   --brand: var(--color-brand);
+  --await: var(--color-await);
   --good: var(--color-good);
   --warn: var(--color-warn);
   --bad: var(--color-bad);
@@ -155,7 +161,7 @@
   --seismo-alert: var(--color-bad);
   --verified: #a9b184;
   --fork-line: color-mix(in srgb, var(--concrete-grey) 55%, transparent);
-  --fork-active: var(--burnt-amber);
+  --fork-active: var(--brand-deep, var(--burnt-amber));
   --edge-light: inset 0 1px 0 rgb(226 215 195 / 0.06);
   --grain-opacity: 0.025;
 }
@@ -163,6 +169,7 @@
 .light {
   color-scheme: light;
   --s-canvas: #f3f1ed;
+  --on-await: #ffffff;
   --s-sidebar: #eae8e3;
   --s-card: #fefefd;
   --s-track: #e6e4df;
@@ -178,6 +185,7 @@
   --color-fg: #1f1a17;
   --color-fg-mut: var(--s-muted);
   --color-brand: #9a4310;
+  --color-await: #1d4ed8;
   --color-good: #136a34;
   --color-warn: #7a5206;
   --color-bad: #b3261e;
@@ -191,6 +199,7 @@
   --fg: var(--color-fg);
   --fg-mut: var(--color-fg-mut);
   --brand: var(--color-brand);
+  --await: var(--color-await);
   --good: var(--color-good);
   --warn: var(--color-warn);
   --bad: var(--color-bad);
@@ -202,7 +211,7 @@
   --seismo-alert: var(--color-bad);
   --verified: var(--avocado-olive);
   --fork-line: color-mix(in srgb, var(--concrete-grey) 60%, transparent);
-  --fork-active: var(--burnt-amber);
+  --fork-active: var(--brand-deep, var(--burnt-amber));
   --edge-light: inset 0 1px 0 rgb(255 252 247 / 0.7);
   --grain-opacity: 0.02;
 }
@@ -211,6 +220,7 @@
   :root:not(.dark):not(.light) {
     color-scheme: light;
     --s-canvas: #f3f1ed;
+    --on-await: #ffffff;
     --s-sidebar: #eae8e3;
     --s-card: #fefefd;
     --s-track: #e6e4df;
@@ -226,6 +236,7 @@
     --color-fg: #1f1a17;
     --color-fg-mut: var(--s-muted);
     --color-brand: #9a4310;
+    --color-await: #1d4ed8;
     --color-good: #136a34;
     --color-warn: #7a5206;
     --color-bad: #b3261e;
@@ -238,6 +249,7 @@
     --fg: var(--color-fg);
     --fg-mut: var(--color-fg-mut);
     --brand: var(--color-brand);
+    --await: var(--color-await);
     --good: var(--color-good);
     --warn: var(--color-warn);
     --bad: var(--color-bad);
@@ -249,7 +261,7 @@
     --seismo-alert: var(--color-bad);
     --verified: var(--avocado-olive);
     --fork-line: color-mix(in srgb, var(--concrete-grey) 60%, transparent);
-    --fork-active: var(--burnt-amber);
+    --fork-active: var(--brand-deep, var(--burnt-amber));
     --edge-light: inset 0 1px 0 rgb(255 252 247 / 0.7);
     --grain-opacity: 0.02;
   }
@@ -961,7 +973,7 @@
     -webkit-font-smoothing: antialiased;
   }
   ::selection {
-    background: rgba(246, 130, 31, 0.35);
+    background: color-mix(in srgb, var(--s-brand) 35%, transparent);
     color: var(--color-fg);
   }
   :focus-visible {
@@ -1178,9 +1190,9 @@ html {
   }
   @media (min-width: 640px) { .prompt-card { padding: 14px 16px; gap: 4px; } }
   @media (hover: hover) {
-    .prompt-card:hover { background: var(--color-surface-1); border-color: rgba(246,130,31,0.4); }
+    .prompt-card:hover { background: var(--color-surface-1); border-color: color-mix(in srgb, var(--s-brand) 40%, transparent); }
   }
-  .prompt-card:active { background: var(--color-surface-2); border-color: rgba(246,130,31,0.4); }
+  .prompt-card:active { background: var(--color-surface-2); border-color: color-mix(in srgb, var(--s-brand) 40%, transparent); }
   .prompt-card__title { color: var(--fg); font-weight: 600; font-size: 14px; }
   .prompt-card__hint { color: var(--fg-mut); font-size: 14px; line-height: 1.4; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .prompt-card__title { display: block; }
@@ -1527,7 +1539,7 @@ html {
   .personal-app-card__btn--primary {
     background: var(--brand);
     border-color: var(--brand);
-    color: #ffffff;
+    color: var(--on-brand, #ffffff);
   }
   .personal-app-card__btn--primary:hover {
     filter: brightness(1.06);
@@ -1976,25 +1988,25 @@ body {
   background: var(--bad);
 }
 .reply-prompt-strip__head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.reply-prompt-strip__dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--brand); }
-.reply-prompt-strip__dot[data-kind="review"] { background: var(--warn, var(--brand)); }
+.reply-prompt-strip__dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--await); }
+.reply-prompt-strip__dot[data-kind="review"] { background: var(--await); }
 .reply-prompt-strip__prompt { flex: 1; min-width: 0; font-size: 13px; line-height: 1.3; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reply-prompt-strip__close { flex: none; width: 24px; height: 24px; border-radius: 999px; border: 0; background: transparent; color: var(--fg-mut); font-size: 16px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .reply-prompt-strip__close:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .reply-prompt-strip__actions, .reply-prompt-strip__slider-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .reply-prompt-strip__btn { min-height: 34px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 500; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; white-space: nowrap; }
 .reply-prompt-strip__btn[data-tone="ghost"]:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 7%, transparent); }
-.reply-prompt-strip__btn[data-tone="primary"] { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; }
-.reply-prompt-strip__btn[data-tone="primary"]:hover:not(:disabled) { background: color-mix(in srgb, var(--brand) 86%, #000); border-color: color-mix(in srgb, var(--brand) 86%, #000); color: #fff; }
-.reply-prompt-strip__btn[data-tone="all"] { border-color: color-mix(in srgb, var(--brand) 48%, var(--line)); background: color-mix(in srgb, var(--brand) 10%, transparent); color: var(--fg); font-weight: 600; }
-.reply-prompt-strip__btn[data-tone="all"]:hover:not(:disabled) { background: color-mix(in srgb, var(--brand) 18%, transparent); border-color: var(--brand); color: var(--fg); }
+.reply-prompt-strip__btn[data-tone="primary"] { background: var(--await); border-color: var(--await); color: var(--on-await); font-weight: 600; }
+.reply-prompt-strip__btn[data-tone="primary"]:hover:not(:disabled) { background: color-mix(in srgb, var(--await) 86%, #000); border-color: color-mix(in srgb, var(--await) 86%, #000); color: var(--on-await); }
+.reply-prompt-strip__btn[data-tone="all"] { border-color: color-mix(in srgb, var(--await) 48%, var(--line)); background: color-mix(in srgb, var(--await) 10%, transparent); color: var(--fg); font-weight: 600; }
+.reply-prompt-strip__btn[data-tone="all"]:hover:not(:disabled) { background: color-mix(in srgb, var(--await) 18%, transparent); border-color: var(--await); color: var(--fg); }
 .reply-prompt-strip__btn[data-tone="danger"] { border-color: color-mix(in srgb, var(--bad) 45%, transparent); color: var(--bad); }
 .reply-prompt-strip__btn[data-tone="danger"]:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 10%, transparent); }
-.reply-prompt-strip__btn[data-tone="selected"] { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 14%, transparent); color: var(--fg); }
-.reply-prompt-strip__btn[data-tone="selected"]:hover:not(:disabled) { background: color-mix(in srgb, var(--brand) 22%, transparent); border-color: var(--brand); color: var(--fg); }
-.reply-prompt-strip__btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.reply-prompt-strip__btn[data-tone="selected"] { border-color: var(--await); background: color-mix(in srgb, var(--await) 14%, transparent); color: var(--fg); }
+.reply-prompt-strip__btn[data-tone="selected"]:hover:not(:disabled) { background: color-mix(in srgb, var(--await) 22%, transparent); border-color: var(--await); color: var(--fg); }
+.reply-prompt-strip__btn:focus-visible { outline: 2px solid var(--await); outline-offset: 2px; }
 .reply-prompt-strip__btn:disabled { opacity: 0.45; cursor: default; }
-.reply-prompt-strip__range { flex: 1; min-width: 120px; accent-color: var(--brand); }
+.reply-prompt-strip__range { flex: 1; min-width: 120px; accent-color: var(--await); }
 .reply-prompt-strip__slider-val { font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--fg); min-width: 34px; text-align: right; }
 
 /* Cosmic Lock Layer overlay for HITL / nudger cards */
