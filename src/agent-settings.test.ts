@@ -72,7 +72,7 @@ test("modal is wired into Sessions and Chat", () => {
   assert.match(chat, /<AgentSettingsModal \{compareReplies\} \/>/);
   assert.ok(modal.includes("compareReplies?.(sessionId)"));
   assert.match(chat, /resolvePiSubmitModel\(/);
-  assert.match(chat, /\.\.\.\(submitModel \? \{ model: submitModel \} : \{\}\) \}\)\);/);
+  assert.match(chat, /type: "pi_submit", [^;]*\.\.\.piTurnSettings\(\) \}\)\);/);
 });
 
 test("showMetrics sanitizes to a boolean defaulting to false", () => {

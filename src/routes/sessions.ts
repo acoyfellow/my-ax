@@ -1115,6 +1115,10 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
       await deleteSessionArtifacts(c.env, c.get("identity"), id);
       await deleteSessionAudioMessages(c.env, c.get("identity"), id);
       await c.env.DB.prepare("DELETE FROM chat_policies WHERE session_id = ? AND owner_email = ?").bind(id, email.toLowerCase()).run().catch(() => undefined);
+      const { openPiChat, PI_CHAT_ID_PATTERN } = await import("../pi-engine/routes");
+      if (PI_CHAT_ID_PATTERN.test(id)) {
+        await openPiChat(c.env, email, id).then((chat) => chat.clearMessageQueue()).catch((error: unknown) => console.error("pi_message_queue_clear_failed", { err: String(error) }));
+      }
       await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S02_DELETE, [id, email]);
     } catch (error) {
       return c.json<ApiResponse>({

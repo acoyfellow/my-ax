@@ -1,3 +1,4 @@
+import type { MessageQueueView } from "../pi-engine/message-queue";
 const SAVED_ENTRY_LIMIT = 80;
 
 export type PiToolState = "pending" | "done" | "error";
@@ -40,6 +41,7 @@ export type PiSnapshot = {
   partial: ModelMessage | null;
   tools: Array<{ callId: string; output?: string }>;
   queued: number;
+  messageQueue?: MessageQueueView;
   entryTimes?: Record<string, number>;
   olderCount?: number;
 };

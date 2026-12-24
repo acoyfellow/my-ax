@@ -39,6 +39,7 @@ import { sanitizeThinkingLevel, type ThinkingLevel } from "./thinking-level";
 import { workersAiNoReasoningInput, wrapCloudflareProvider } from "./workers-ai-compat";
 import { createLayerModelCompleter, LayerTurnController, runClefJointRouter, type LayerAiBinding, type LayerFrame } from "./model-layers-runner";
 import { imageReferences, imageExtension } from "./image-references";
+import { MessageQueue, MessageQueueRelease, type MessageQueueView, type QueuedMessageInput } from "./message-queue";
 import { judgeTurn, turnLimitsFromEnv, nextProgressSample, STUCK_TURN_NOTE, TURN_WATCHDOG_INTERVAL_SECONDS, type ProgressSample } from "../turn-watchdog";
 import type { Attachment } from "../types";
 import { PiHarness } from "agents-pi/harness/pi";
@@ -138,7 +139,8 @@ export type PiChatLiveView = {
   persistentReasoning?: PersistentReasoningPublicStatus;
 };
 
-export type PiChatSlimView = PiChatLiveView & { olderCount: number };
+type CachedSlimView = PiChatLiveView & { olderCount: number };
+export type PiChatSlimView = CachedSlimView & { messageQueue: MessageQueueView };
 
 function hasGatewayModels(env: Env): boolean {
   return Boolean((env as unknown as { LLM_GATEWAY_URL?: string }).LLM_GATEWAY_URL?.trim());
@@ -300,7 +302,62 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   async onStart(): Promise<void> {
-    if ([...this.getConnections()].length) await this.ensureEventStream();
+    if ([...this.getConnections()].length || this.messageQueue.size) await this.ensureEventStream();
+    this.releaseMessageQueue();
+  }
+
+  private readonly messageQueue = new MessageQueue(this.ctx.storage.kv);
+  private stopping = 0;
+  private readonly messageQueueRelease = this.createMessageQueueRelease();
+
+  private createMessageQueueRelease(): MessageQueueRelease {
+    return new MessageQueueRelease(this.messageQueue, {
+      busy: async () => {
+        if (this.stopping) return true;
+        await this.ensureEventStream();
+        return liveDoc(await this.currentView()).run !== undefined || this.stopping > 0;
+      },
+      submit: (turn) => this.submitWithLayers(turn),
+      changed: () => this.broadcastMessageQueue(),
+      failed: (turn, message) => {
+        this.activeLayerTurn?.stop();
+        this.activeLayerTurn = null;
+        this.broadcast(JSON.stringify({ type: "pi_error", operationId: turn.operationId, message }));
+      },
+    });
+  }
+
+  private releaseMessageQueue(options: { retry?: boolean } = {}): void {
+    if (!this.messageQueue.size) return;
+    this.ctx.waitUntil(this.keepAliveWhile(() => this.messageQueueRelease.run(options)));
+  }
+
+  private broadcastMessageQueue(): void {
+    this.broadcast(JSON.stringify({ type: "pi_queue", session: this.state?.chatId, queue: this.messageQueue.view() }));
+  }
+
+  /** Hold a message until the current turn ends. The release runs here, so no tab has to stay open. */
+  async queueMessage(input: QueuedMessageInput): Promise<{ queue: MessageQueueView; rejected: string | null }> {
+    try {
+      imageReferences(input.attachments ?? [], this.identity());
+      this.messageQueue.add(input);
+    } catch (error) {
+      return { queue: this.messageQueue.view(), rejected: error instanceof Error ? error.message : String(error) };
+    }
+    this.broadcastMessageQueue();
+    await this.armTurnWatchdog();
+    this.releaseMessageQueue({ retry: true });
+    return { queue: this.messageQueue.view(), rejected: null };
+  }
+
+  async unqueueMessages(ids: string[]): Promise<{ sent: string[]; queue: MessageQueueView }> {
+    const { sent } = this.messageQueue.remove(ids);
+    this.broadcastMessageQueue();
+    return { sent, queue: this.messageQueue.view() };
+  }
+
+  async clearMessageQueue(): Promise<void> {
+    this.messageQueue.clear();
   }
 
   private eventStream: ConversationWatch | null = null;
@@ -587,6 +644,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
             const sid = this.state?.chatId;
             if (sid) this.broadcast(JSON.stringify({ type: "pi_baro_loop", session: sid, alert: null }));
           }
+          this.releaseMessageQueue({ retry: true });
           this.ctx.waitUntil(this.offerReply(next).catch(() => undefined));
           this.ctx.waitUntil(this.checkpointSporeTurn(next).catch(() => undefined));
           this.ctx.waitUntil(this.generateReplyPrompt(next).catch(() => undefined));
@@ -629,6 +687,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     this.notifyUserAgentSocket(true);
     const view = await this.slimLive();
     connection.send(JSON.stringify({ type: "pi_snapshot", view }));
+    this.releaseMessageQueue();
     if (!view.busy) {
       const session = this.state?.chatId;
       const settings = this.readAgentSettings();
@@ -1496,17 +1555,21 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return this.slimLive();
   }
 
-  private cachedSlimView: PiChatSlimView | null = null;
-  private slimLiveInFlight: Promise<PiChatSlimView> | null = null;
+  private cachedSlimView: CachedSlimView | null = null;
+  private slimLiveInFlight: Promise<CachedSlimView> | null = null;
 
   async slimLive(): Promise<PiChatSlimView> {
+    return { ...(await this.slimTranscript()), messageQueue: this.messageQueue.view() };
+  }
+
+  private async slimTranscript(): Promise<CachedSlimView> {
     await this.ensureEventStream();
     if (this.cachedSlimView && this.eventStream) {
       this.ctx.waitUntil(this.publishCurrentRunStatus());
       return this.cachedSlimView;
     }
     if (this.slimLiveInFlight) return this.slimLiveInFlight;
-    const building = (async (): Promise<PiChatSlimView> => {
+    const building = (async (): Promise<CachedSlimView> => {
       const [view, allTimes] = await Promise.all([this.currentView(), Promise.resolve(this.entryTimes())]);
       const windowed = await latestTranscriptWindow(
         async (limit) => {
@@ -1519,7 +1582,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.ctx.waitUntil(this.publishCurrentRunStatus(windowed.entries));
       const live = liveDoc(view);
       const settings = this.readAgentSettings();
-      const slimView: PiChatSlimView = {
+      const slimView: CachedSlimView = {
         busy: live.run !== undefined,
         compacting: isCompacting(view),
         model: agentModel(view),
@@ -1606,6 +1669,16 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   async abortAll(): Promise<void> {
+    this.stopping += 1;
+    try {
+      await this.stopTurn();
+    } finally {
+      this.stopping -= 1;
+    }
+    this.releaseMessageQueue({ retry: true });
+  }
+
+  private async stopTurn(): Promise<void> {
     const stoppedAt = Date.now();
     const tailEntries = this.watchedView?.entries ?? [];
     const tailIsStopped = tailEntries.length > 0 && tailEntries[tailEntries.length - 1]?.kind === "pi.stopped";
@@ -1621,7 +1694,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     ]);
     if (abortResult === "timeout") {
       console.warn("pi_abort_timeout_forcing_do_reset", { chatId: this.state.chatId });
-      await this.disarmTurnWatchdog().catch(() => undefined);
+      if (!this.messageQueue.size) await this.disarmTurnWatchdog().catch(() => undefined);
       this.progressSample = undefined;
       this.broadcast(JSON.stringify({ type: "pi_aborted", stoppedAt }));
       this.ctx.abort("abortAll timed out waiting for hung tool");
@@ -1691,6 +1764,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.progressSample = undefined;
       this.publishedRunning = true;
       await this.publishRunStatus(false, view.entries);
+      this.releaseMessageQueue();
       return;
     }
     console.error("pi_turn_stuck_ended", { chatId: this.state.chatId, tools: view.tools.length });

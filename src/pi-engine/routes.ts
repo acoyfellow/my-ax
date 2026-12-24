@@ -1,6 +1,7 @@
 import { cloneSporeStateAtTurn } from "../spore/cell";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "../domain/Session/Session.store";
 import type { Hono } from "hono";
+import { readQueuedMessage } from "./message-queue";
 import { readTransfer, TRANSFER_MAX_BYTES, type ChatTransfer, type TransferEntry } from "./chat-transfer";
 import { getAgentByName } from "agents-pi";
 import * as rpc from "../rpc/contract";
@@ -280,6 +281,26 @@ export function registerPiEngineRoutes(app: Hono<AppEnv>) {
     if (!stub) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);
     const state = await workspaceDiskState(c.env, c.get("identity"), { kind: "chat", chatId });
     return c.json({ ok: true, result: state });
+  });
+
+  // A failed lookup must stay a 500 here: the tab retries those, but treats "not found" as final.
+  app.post("/api/pi/chats/:id/queue", async (c) => {
+    const stub = await ownedPiChat(c, c.req.param("id"));
+    if (!stub) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);
+    const message = readQueuedMessage(await c.req.json().catch(() => null));
+    if (!message) return c.json({ ok: false, error: { code: "INVALID", message: "a queued message needs an id and text or an image" } }, 400);
+    const result = await rpc.command("PiChat.queueMessage", () => stub.queueMessage(message));
+    if (result.rejected) return c.json({ ok: false, error: { code: "REJECTED", message: result.rejected } }, 422);
+    return c.json({ ok: true, result: JSON.parse(JSON.stringify(result)) } as Record<string, unknown>);
+  });
+
+  app.delete("/api/pi/chats/:id/queue", async (c) => {
+    const stub = await ownedPiChat(c, c.req.param("id"));
+    if (!stub) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);
+    const body = await c.req.json<{ ids?: unknown }>().catch(() => null);
+    const ids = Array.isArray(body?.ids) ? body.ids.filter((id): id is string => typeof id === "string") : [];
+    const result = await rpc.command("PiChat.unqueueMessages", () => stub.unqueueMessages(ids));
+    return c.json({ ok: true, result: JSON.parse(JSON.stringify(result)) } as Record<string, unknown>);
   });
 
   app.post("/api/pi/chats/:id/abort", async (c) => {

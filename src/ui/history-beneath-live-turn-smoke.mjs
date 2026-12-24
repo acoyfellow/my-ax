@@ -12,7 +12,8 @@ assert.match(chat, /rememberActiveTurn\(m\.id, "remote-client"\);\s*dispatchTurn
 assert.match(chat, /activeRequestId = requestId;\s*dispatchTurn\(\{ type: "server-resumable", requestId \}\)/);
 assert.match(chat, /if \(progressEligible\(turnState\) \|\| piBusy \|\| sessionTurnLocksComposer\(remoteTurn\)\) showThinking\(\)/);
 console.log("thinking state follows turns from other tabs ok");
-assert.match(chat, /if \(agentIsBusy\(\) && ws\) \{\s*if \(composerText\.trim\(\)\) queueComposerText\(\);/);
-assert.match(chat, /aria-label="Queued messages"/);
+assert.match(chat, /if \(agentIsBusy\(\) && ws\) \{\s*queueComposer\(\);/);
+assert.doesNotMatch(chat, /sendQueueIfIdle|takeForSending/, "the server releases the queue, never the tab");
+assert.match(chat, /aria-label="Queued message"/);
 assert.match(chat, /shouldRecallQueue\(\{ key: e\.key/);
-console.log("local queue wiring ok");
+console.log("server queue wiring ok");

@@ -177,7 +177,7 @@
     type ReactionIconName,
     type TurnLayerMetrics,
   } from "../model-layers";
-  import { LocalMessageQueue, shouldRecallQueue, type QueuedMessage } from "./local-queue";
+  import { queuedLabel, ServerQueue, shouldRecallQueue, type QueuedMessage } from "./server-queue";
   import { resolvePiSubmitModel } from "../agent-tree";
   import { PI_ENGINE_MODEL_CHOICES } from "../pi-engine/pi-model-choices";
   import SlashMenu from "./SlashMenu.svelte";
@@ -612,6 +612,7 @@
   function applyEarlySnapshot(sessionId: string, pending: Promise<PiSnapshot | null>) {
     const transcript = piTranscript;
     void pending.then((view) => {
+      serverQueue.apply(sessionId, view?.messageQueue);
       if (
         !view
         || !transcript
@@ -2061,6 +2062,7 @@
   function onVisibilityChange() {
     void syncWakeLock();
     sendVisibility();
+    if (document.visibilityState === "visible") serverQueue.resume();
     // Mobile/PWA tabs can miss stream completion while backgrounded without a
     // useful close event. Ask Think to replay the active request when the user
     // returns so a durably completed reply replaces the stale loading state.
@@ -2956,33 +2958,103 @@
       }
     }
   }
-  const localQueue = new LocalMessageQueue(() => `queued-${crypto.randomUUID()}`);
   let queuedMessages = $state<readonly QueuedMessage[]>([]);
-  let flushingQueue = false;
+  const serverQueue = new ServerQueue({
+    fetch: (path, init) => fetch(path, init),
+    storage: typeof localStorage === "undefined" ? null : localStorage,
+    changed: syncQueuedMessages,
+    later: (task, delayMs) => window.setTimeout(task, delayMs),
+    refused: (sessionId, message, reason) => {
+      returnToComposer(sessionId, message);
+      pushError(`Could not queue your message: ${reason}`);
+    },
+  });
+  /** Put a message that will never be sent back where it was typed, even if another chat is open now. */
+  function returnToComposer(sessionId: string, message: QueuedMessage) {
+    const join = (text: string | undefined) => [message.display, text?.trim()].filter(Boolean).join("\n\n");
+    if (sessionId === currentSessionId()) {
+      composerText = join(composerText);
+      pendingAttachments = [...message.attachments, ...pendingAttachments];
+      void tick().then(() => autoGrow());
+      return;
+    }
+    const key = DRAFT_KEY_PREFIX + sessionId;
+    try {
+      const draft = JSON.parse(localStorage.getItem(key) ?? "{}") as { text?: string; attachments?: Attachment[] };
+      localDraft.queue(key, JSON.stringify({ at: Date.now(), text: join(draft.text), attachments: [...message.attachments, ...(draft.attachments ?? [])] }), true);
+    } catch {}
+  }
   function syncQueuedMessages() {
-    queuedMessages = localQueue.messages;
+    const next = serverQueue.messages(currentSessionId());
+    if (next.length || queuedMessages.length) queuedMessages = next;
   }
   function agentIsBusy(): boolean {
     return piTranscript ? piBusy : wsState.status !== "idle" && wsState.status !== "done";
   }
-  function queueComposerText() {
-    const text = withAttachedFilesNote(composerText, pendingFiles.map((file) => file.path));
-    localQueue.add(text);
+  function attachmentProblem(): string | null {
+    if (pendingAttachments.length>32 || pendingAttachments.reduce((sum,a)=>sum+(a.visionBytes??0),0)>12*1024*1024) {
+      return 'Send up to 32 images and 12 MiB of optimized images per message. Remove some and send them separately.';
+    }
+    return uploadingCount > 0 ? "Wait for the attachments to finish uploading" : null;
+  }
+  function withPastes(text: string, pastes = pendingLargePastes): string {
+    const pasteBlocks = pastes.map((p) => `--- ${p.name} (${formatByteSize(p.bytes)}) ---\n${p.text}`);
+    return pasteBlocks.length > 0 ? [text.trim(), ...pasteBlocks].filter(Boolean).join("\n\n") : text;
+  }
+  function queueComposer() {
+    const sessionId = currentSessionId();
+    if (!sessionId) return;
+    const raw = composerText;
+    const attachments = pendingAttachments;
+    if (!raw.trim() && !attachments.length && !pendingFiles.length && !pendingLargePastes.length) return;
+    const problem = attachmentProblem();
+    if (problem) { pushError(problem); return; }
+    const files = pendingFiles.map((file) => file.path);
+    const pastes = pendingLargePastes;
+    const assemble = (text: string, more: readonly string[] = []) => withAttachedFilesNote(withPastes(text, pastes), [...files, ...more]).trim();
+    const display = assemble(raw);
+    const expand = async () => {
+      const expanded = await expandComposerText(raw);
+      return expanded && assemble(expanded.text, expanded.files);
+    };
+    MENTION_PATTERN.lastIndex = 0;
+    const expands = parseSlashInput(raw) !== null || MENTION_PATTERN.test(raw);
+    MENTION_PATTERN.lastIndex = 0;
+    pendingAttachments = [];
     pendingFiles = [];
-    syncQueuedMessages();
+    pendingLargePastes = [];
     composerText = "";
     pinToLatest(450);
     void tick().then(() => autoGrow());
+    const message = { id: `queued-${crypto.randomUUID()}`, display, text: display, attachments, ...piTurnSettings() };
+    void serverQueue.add(sessionId, message, expands ? expand : undefined);
   }
-  function recallQueueForEditing() {
-    composerText = localQueue.takeForEditing();
-    syncQueuedMessages();
+  /** Move the queue back into the composer. Text the agent already took is removed again. */
+  async function recallQueueForEditing() {
+    const sessionId = currentSessionId();
+    if (!sessionId || !queuedMessages.length) return;
+    const recalled = queuedMessages;
+    const textOf = (items: readonly QueuedMessage[]) => items.map((item) => item.display).filter(Boolean).join("\n\n");
+    const recalledText = textOf(recalled);
+    const earlier = pendingAttachments;
+    composerText = recalledText;
+    pendingAttachments = [...recalled.flatMap((item) => item.attachments), ...earlier];
     void tick().then(() => {
       autoGrow();
       inputEl?.focus();
     });
+    const { sent, failed } = await serverQueue.takeBack(sessionId, recalled.map((item) => item.id));
+    if (!failed && !sent.length) return;
+    if (currentSessionId() === sessionId && composerText === recalledText) {
+      const kept = failed ? [] : recalled.filter((item) => !sent.includes(item.id));
+      composerText = textOf(kept);
+      pendingAttachments = [...kept.flatMap((item) => item.attachments), ...earlier];
+      void tick().then(() => autoGrow());
+    }
+    if (failed) pushError("Could not reach the server, so your message is still queued.");
+    else window.dispatchEvent(new CustomEvent("my-ax:toast", { detail: { text: "That message was already sent.", kind: "info" } }));
   }
-  const mergedQueuedText = $derived(queuedMessages.map((item) => item.text).join("\n\n"));
+  const mergedQueuedText = $derived(queuedMessages.map(queuedLabel).join("\n\n"));
   let queuedScrollEl = $state<HTMLDivElement | null>(null);
   let queuedThumb = $state<{ show: boolean; topPct: number; heightPct: number }>({
     show: false,
@@ -3014,25 +3086,11 @@
     ro.observe(el);
     return () => ro.disconnect();
   });
-  function removeQueued(id: string) {
-    localQueue.remove(id);
-    syncQueuedMessages();
-  }
-  function clearQueued() {
-    localQueue.clear();
-    syncQueuedMessages();
-  }
-  function sendQueueIfIdle() {
-    if (flushingQueue || agentIsBusy() || localQueue.size === 0 || wsState.conn !== "live" || composerText.trim()) return;
-    const combined = localQueue.takeForSending();
-    syncQueuedMessages();
-    if (!combined) return;
-    flushingQueue = true;
-    composerText = combined;
-    queueMicrotask(() => {
-      formEl?.requestSubmit();
-      flushingQueue = false;
-    });
+  async function clearQueued() {
+    const sessionId = currentSessionId();
+    if (!sessionId) return;
+    const { failed } = await serverQueue.takeBack(sessionId, queuedMessages.map((item) => item.id));
+    if (failed) pushError("Could not reach the server, so your message is still queued.");
   }
   const piToolStarts = new Map<string, number>();
   const piToolEnds = new Map<string, number>();
@@ -3269,6 +3327,7 @@
       setThreadSyncing(false);
       whenIdle(() => void prefetchRecentChats());
       const view = frame.view as PiSnapshot;
+      serverQueue.apply(sessionId, view?.messageQueue);
       piSessionModel = typeof view?.model === "string" && view.model ? view.model : null;
       applyAgentSettings(frame.view?.agentSettings);
       const fp = piSnapshotFingerprint(view);
@@ -3282,6 +3341,10 @@
       piTranscript.applySnapshot(view);
       lastRenderedSnapshot = { sessionId, fingerprint: fp };
       renderPiTranscript(true);
+      return true;
+    }
+    if (frame.type === "pi_queue") {
+      if (typeof frame.session === "string") serverQueue.apply(frame.session, frame.queue);
       return true;
     }
     if (frame.type === "pi_events") {
@@ -3355,6 +3418,11 @@
     }
     return frame.type === "pi_receipt" || frame.type === "pi_pong" || frame.type === "my_ax_pong";
   }
+  function piTurnSettings(): { layers?: string[]; reasoning: string; model?: string } {
+    const layers = effectiveConfiguredLayers;
+    const model = resolvePiSubmitModel({ isChild: Boolean(sessionState.parentId), pinnedModel: agentSettings?.model, liveModel: piSessionModel, globalModel: modelState.current });
+    return { ...(layers.length ? { layers: [...layers] } : {}), reasoning: modelState.reasoning, ...(model ? { model } : {}) };
+  }
   function sendPiMessage(text: string, attachments: Attachment[], clientMsgId: string) {
     const layers = effectiveConfiguredLayers;
     liveLayerBeats = [];
@@ -3365,8 +3433,7 @@
     layerBeatSeq = 0;
     activeTurnMetric = { startedAt: Date.now(), layers: [...layers], firstResponseMs: null, firstReasoningMs: null, approvalMs: null, finishMs: null };
     scheduleInitialReaction(text, attachments.length > 0);
-    const submitModel = resolvePiSubmitModel({ isChild: Boolean(sessionState.parentId), pinnedModel: agentSettings?.model, liveModel: piSessionModel, globalModel: modelState.current });
-    ws!.send(JSON.stringify({ type: "pi_submit", text, attachments, operationId: clientMsgId, ...(layers.length ? { layers } : {}), reasoning: modelState.reasoning, ...(submitModel ? { model: submitModel } : {}) }));
+    ws!.send(JSON.stringify({ type: "pi_submit", text, attachments, operationId: clientMsgId, ...piTurnSettings() }));
   }
   let activeRequestId: string | null = null;
   let thinkMessages: any[] = [];
@@ -3526,7 +3593,6 @@
     pendingSwitchSeq += 1;
     sessionGeneration.activate(sessionId);
     pendingSends.clear();
-    localQueue.setSession(sessionId);
     syncQueuedMessages();
     onboardingHidden = true;
     resumingExistingSession = false;
@@ -3546,7 +3612,6 @@
     pendingLoadPin = true;
     scrollFollower?.pin({ settleMs: 600 });
     pendingSends.clear();
-    localQueue.setSession(sessionId);
     syncQueuedMessages();
     if (!sessionId) {
       setConn("live");
@@ -3602,8 +3667,6 @@
     pendingSends.clear();
     pendingFirstReady = false;
     savingSnapshots = false;
-    localQueue.setSession(id);
-    syncQueuedMessages();
     try { ws?.close(); } catch {}
     ws = null;
     activeRequestId = null;
@@ -3626,6 +3689,7 @@
     sessionResumeVisible = !hasSaved;
     forgetActiveTurn();
     writeTabSession(id);
+    syncQueuedMessages();
     const cleanTitle = typeof knownTitle === "string" && knownTitle.trim() ? knownTitle.trim() : undefined;
     setActiveSession(id, cleanTitle);
     voiceActivation.clear();
@@ -4552,9 +4616,9 @@
       if (action === "dismiss") dismissSuggestion();
       return;
     }
-    if (shouldRecallQueue({ key: e.key, composerText, queued: localQueue.size, modifier: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
+    if (shouldRecallQueue({ key: e.key, composerText, queued: queuedMessages.length, modifier: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
       e.preventDefault();
-      recallQueueForEditing();
+      void recallQueueForEditing();
       return;
     }
     if (e.key === "Escape") {
@@ -4577,7 +4641,7 @@
     if (decision !== "send") return;
     e.preventDefault();
     if (agentIsBusy()) {
-      queueComposerText();
+      queueComposer();
       return;
     }
     formEl?.requestSubmit();
@@ -4834,22 +4898,12 @@
       return;
     }
     if (agentIsBusy() && ws) {
-      if (composerText.trim()) queueComposerText();
-      else if (pendingFiles.length > 0) {
-        localQueue.add(withAttachedFilesNote("", pendingFiles.map((file) => file.path)));
-        pendingFiles = [];
-        syncQueuedMessages();
-        pinToLatest(450);
-        autoGrow();
-      }
+      queueComposer();
       return;
     }
-    if (pendingAttachments.length>32 || pendingAttachments.reduce((sum,a)=>sum+(a.visionBytes??0),0)>12*1024*1024) {
-      pushError('Send up to 32 images and 12 MiB of optimized images per message. Remove some and send them separately.');
-      return;
-    }
-    if (uploadingCount > 0) {
-      pushError("Wait for the attachments to finish uploading");
+    const problem = attachmentProblem();
+    if (problem) {
+      pushError(problem);
       return;
     }
     const submitSessionId = currentSessionId();
@@ -4869,10 +4923,7 @@
           generationCurrent: generationStillCurrent,
         })
       ) return;
-      const pasteBlocks = pendingLargePastes.map((p) => `--- ${p.name} (${formatByteSize(p.bytes)}) ---\n${p.text}`);
-      const combinedText = pasteBlocks.length > 0
-        ? [expanded.text.trim(), ...pasteBlocks].filter(Boolean).join("\n\n")
-        : expanded.text;
+      const combinedText = withPastes(expanded.text);
       const text = withAttachedFilesNote(combinedText, [...pendingFiles.map((file) => file.path), ...expanded.files]);
       if (!text.trim() && pendingAttachments.length === 0) return;
       if (ws !== submitSocket) return;
@@ -4940,11 +4991,7 @@
   }
 
   $effect(() => {
-    void wsState.status;
-    void wsState.conn;
-    void piBusy;
-    void queuedMessages;
-    sendQueueIfIdle();
+    if (wsState.conn === "live") untrack(() => serverQueue.resume());
   });
 
   // One-shot first-send replay after session creation reload. This effect is
@@ -6355,7 +6402,7 @@
                     type="button"
                     class="queued-message-row__text w-full text-left whitespace-pre-wrap break-words text-fg leading-relaxed"
                     title="Click or press ↑ to edit"
-                    onclick={recallQueueForEditing}
+                    onclick={() => void recallQueueForEditing()}
                   >{mergedQueuedText}</button>
                 </div>
                 {#if queuedThumb.show}
@@ -6370,7 +6417,7 @@
                   type="button"
                   class="queued-message-row__close text-fg-mut hover:text-fg inline-flex items-center justify-center rounded-full"
                   aria-label="Clear queued message"
-                  onclick={clearQueued}
+                  onclick={() => void clearQueued()}
                 >×</button>
               </div>
             </div>

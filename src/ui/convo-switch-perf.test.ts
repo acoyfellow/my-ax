@@ -132,5 +132,5 @@ test("Chat.svelte and PiChatAgent enforce deduplicated snapshots, bounded prefet
   assert.match(chat, /lastRenderedSnapshot\?\.sessionId === sessionId && lastRenderedSnapshot\.fingerprint === fp/);
   assert.match(chat, /if \(!targetIsPi\) \{\s*void refreshAgentSettings\(id\);\s*void refreshRemoteTurn\(id\);/);
   assert.match(agent, /private eventStreamInFlight: Promise<void> \| null = null;/);
-  assert.match(agent, /private slimLiveInFlight: Promise<PiChatSlimView> \| null = null;/);
+  assert.match(agent, /private slimLiveInFlight: Promise<CachedSlimView> \| null = null;/);
 });
