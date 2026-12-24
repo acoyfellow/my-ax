@@ -176,6 +176,36 @@ for (const [sel, span] of [['.safe-area-appbar {', 480], ['.safe-area-composer {
   }
 }
 
+// 4) + and Send must not move when the composer wraps. They differ in size, so
+//    both slots share one row height equal to Send and center inside it.
+{
+  const rule = (selector, from = 0) => {
+    const at = chat.indexOf(`${selector} {`, from);
+    if (at < 0) throw new Error(`missing composer rule: ${selector}`);
+    return chat.slice(at, chat.indexOf("}", at));
+  };
+  for (const slot of ["left", "right"]) {
+    const block = rule(`\n  .grok-composer__${slot}`);
+    if (!block.includes("min-height: var(--composer-action-row);") || !block.includes("align-items: center;")) {
+      throw new Error(`REGRESSION: .grok-composer__${slot} must center in --composer-action-row or the button shifts when the composer wraps`);
+    }
+  }
+  const px = (block, prop) => Number(block.match(new RegExp(`(?:^|[\\s;{])${prop}:\\s*(\\d+)px`))?.[1]);
+  const pairs = [
+    ["base", "\n  .grok-composer", "\n  .grok-composer__primary"],
+    ["touch", "\n    .grok-composer", "\n    .grok-composer__primary"],
+    ["voice", '\n  .grok-composer[data-voice-live="1"]', '\n  .grok-composer[data-voice-live="1"] .grok-composer__primary'],
+    ["voice touch", '\n    .grok-composer[data-voice-live="1"]', '\n    .grok-composer[data-voice-live="1"] .grok-composer__primary'],
+  ];
+  for (const [name, row, button] of pairs) {
+    const rowPx = px(rule(row), "--composer-action-row");
+    const buttonPx = px(rule(button), "height");
+    if (!rowPx || rowPx !== buttonPx) {
+      throw new Error(`REGRESSION: ${name} --composer-action-row (${rowPx}px) must equal the Send button height (${buttonPx}px)`);
+    }
+  }
+}
+
 console.log("✓ chat composer smoke: fixed frame, filling chat mount, device-adaptive composer padding");
 assertIncludes(chat, "if (progressEligible(turnState) || piBusy || sessionTurnLocksComposer(remoteTurn)) showThinking();", "an old-engine chat reopened mid-turn shows the thinking spinner from the server's turn state");
 assertIncludes(chat, "const isLoadPin = Boolean(options.forcePinBottom || pendingLoadPin || bootstrapPending || resumingExistingSession || sessionResumeVisible);", "new-engine updates detect initial load and session switch pins");

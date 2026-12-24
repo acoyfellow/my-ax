@@ -6896,6 +6896,9 @@
     .ctx-chat-note, .ctx-chat-banner { padding: 7px 9px; font-size: 12px; }
   }
   .grok-composer {
+    /* Height of the +/Send row. Always equals the Send button, so the smaller +
+       stays on Send's center line in every composer state. */
+    --composer-action-row: 42px;
     position: relative;
     display: grid;
     grid-template-columns: 40px minmax(0, 1fr) auto;
@@ -6930,6 +6933,7 @@
     border-color: color-mix(in srgb, var(--brand) 52%, var(--line));
   }
   .grok-composer[data-voice-live="1"] {
+    --composer-action-row: 44px;
     grid-template-columns: auto minmax(0, 1fr) auto;
     column-gap: 10px;
     min-height: 60px;
@@ -6949,7 +6953,11 @@
     height: 44px;
   }
   @media (pointer: coarse), (max-width: 639px) {
+    .grok-composer {
+      --composer-action-row: 48px;
+    }
     .grok-composer[data-voice-live="1"] {
+      --composer-action-row: 46px;
       column-gap: 8px;
       padding: 7px 8px;
     }
@@ -6969,6 +6977,14 @@
     /* Lock left/right/bottom identical to single-line so + and Send never jump. */
     padding: 12px 3px 3px;
   }
+  .grok-composer[data-voice-live="1"][data-composer-state="multiline"] {
+    padding: 12px 10px 8px;
+  }
+  @media (pointer: coarse), (max-width: 639px) {
+    .grok-composer[data-voice-live="1"][data-composer-state="multiline"] {
+      padding: 12px 8px 7px;
+    }
+  }
   .grok-composer[data-composer-state="multiline"] .grok-composer__input {
     padding-inline: 10px;
   }
@@ -6976,6 +6992,7 @@
     grid-area: left;
     display: flex;
     align-items: center;
+    min-height: var(--composer-action-row);
   }
   .grok-composer__input {
     grid-area: input;
@@ -7163,6 +7180,7 @@
     grid-area: right;
     display: flex;
     align-items: center;
+    min-height: var(--composer-action-row);
     gap: 6px;
     padding-left: 4px;
   }
@@ -7400,7 +7418,7 @@
   }
   @media (max-width: 280px), (max-height: 260px) {
     :global(.safe-area-composer) { padding: 4px 6px !important; }
-    .grok-composer { min-height: 40px; padding: 4px 6px; border-radius: 20px; grid-template-columns: 30px minmax(0, 1fr) auto; }
+    .grok-composer { --composer-action-row: 30px !important; min-height: 40px; padding: 4px 6px; border-radius: 20px; grid-template-columns: 30px minmax(0, 1fr) auto; }
     :global(.safe-area-composer .voice-mode-button) { display: none !important; }
     .grok-composer__textarea { min-height: 28px !important; padding: 3px 4px !important; font-size: 12.5px !important; line-height: 20px !important; }
     .grok-composer__circle, .grok-composer__primary { width: 30px !important; height: 30px !important; }
