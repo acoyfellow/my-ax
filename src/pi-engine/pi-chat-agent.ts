@@ -1,6 +1,7 @@
 import { DEFAULT_ROOM_AURA_SETTINGS, sanitizeRoomAuraSettings, type RoomAuraSettings } from "../aura-room-settings";
 import { collectRuntimeSecrets, scrubSecrets } from "../secret-scrubber";
 import { SIGNET_PLACEHOLDER_TOKEN } from "../signet";
+import { currentSporeIfcState } from "../spore/cell";
 import { UserEntry, AssistantEntry, LiveDoc } from '@earendil-works/pi-durable';
 import { contactReply } from '../voice-contact';
 import { ownedPartial } from "../voice-prefix";
@@ -1282,7 +1283,8 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       exec: async (command, timeoutMs, signal) => {
         const ws = await this.chatWorkspaceObject();
         const chatPolicy = await readChatPolicy(this.env.DB, this.identity().email, this.chatId());
-        await ws.configureSignet(resolveSignetPolicyForChat(chatPolicy, this.env));
+        const ifc = await currentSporeIfcState(this.env.DB, this.identity().email, this.chatId()).catch(() => ({ mask: 0 }));
+        await ws.configureSignet(resolveSignetPolicyForChat(chatPolicy, this.env, { ifcMask: ifc.mask, ifcTainted: ifc.mask !== 0 }));
         if (signal) return runKillableWorkspaceShell(ws, command, { cwd: WORKSPACE_HOME, timeoutMs, env: this.toolEnv(), signal });
         const result = await ws.shell(command, { cwd: WORKSPACE_HOME, timeout: timeoutMs, env: this.toolEnv() });
         return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode };
