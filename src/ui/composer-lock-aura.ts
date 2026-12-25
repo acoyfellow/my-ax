@@ -5,7 +5,7 @@ import { createDefaultLayer, DEFAULT_LAYER_FPS, DEFAULT_LAYER_SOURCE, type Defau
 import { createCosmicPageLayer, type CosmicPageLayerHandle } from "./cosmic-page-layer";
 import { COSMIC_HEALTHY_MS, cosmicRestartDelay, fpsAfterStall, type CosmicStopReason } from "./cosmic-restart";
 import { defaultWardenPackBytes, parseWardenPack, stepFixedPoint, type WardenPack } from "../pi-engine/warden-engine";
-import { createCosmAuraBridge, type CosmAuraBridge } from "./vendor/cosm-aura-bridge.js";
+import { cosmLiveFeed, type CosmReflexAlert } from "./cosm-live-feed";
 import { mountLockAura, type LockAuraHandle, type LockAuraMood } from "./vendor/lock-aura.js";
 import {
   effectiveAuraBleed,
@@ -130,6 +130,19 @@ function detectTheme(): "dark" | "light" {
 export function auraAccentFor(mood: LockAuraMood, theme: "dark" | "light", accent: string): string | undefined {
   if (mood === "error" || mood === "synced" || mood === "tool" || accent === DEFAULT_ACCENT) return undefined;
   return accentShades(accent)[theme];
+}
+
+/** The plain border during an alarm: its hue, speed and reach take over, and everything returns when it ends. */
+export function withReflex<T extends { accent?: string; intensity: number; bleed: number }>(state: T, alert: CosmReflexAlert | null, viewportWidth: number): T & { hue?: number; tempo?: number } {
+  if (!alert) return { ...state, hue: undefined, tempo: undefined };
+  return {
+    ...state,
+    accent: undefined,
+    hue: alert.hue,
+    tempo: alert.tempo,
+    intensity: alert.intensity ?? state.intensity,
+    bleed: alert.bleed === undefined ? state.bleed : effectiveAuraBleed(alert.bleed, viewportWidth),
+  };
 }
 
 export interface ComposerAuraActionParams {
@@ -335,13 +348,13 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       theme: detectTheme(),
       warden: warden ?? wardenSnapshot,
       world: cachedWorld,
-      cosm: cosmBridge.getState().cosm,
+      cosm: cosmLiveFeed.cosm(),
+      reflex: cosmLiveFeed.alert(),
       shared: cosmicShared,
       memoryKey: latest.sessionId ? `${latest.sessionId}:page` : null,
       disabled: cfg.mode === "off",
     });
   };
-  const cosmBridge: CosmAuraBridge = createCosmAuraBridge();
   let worldTimer: ReturnType<typeof setInterval> | null = null;
   let worldAbort: AbortController | null = null;
 
@@ -688,7 +701,8 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         },
         classifiers: deriveCosmicClassifiers(mergedSignals, warden),
         world: cachedWorld,
-        cosm: cosmBridge.getState().cosm,
+        cosm: cosmLiveFeed.cosm(),
+        reflex: cosmLiveFeed.alert(),
         shared: cosmicShared,
       });
       syncPageLayer(cfg, mergedSignals, warden);
@@ -899,22 +913,21 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         );
       }
     }
-    applyBleedInsets(canvas, bleed, latest.target);
+    const border = withReflex({
+      mood: resolved.mood,
+      accent: auraAccentFor(resolved.mood, detectTheme(), currentAccent()),
+      intensity: latest.intensity ?? resolved.intensity,
+      reducedMotion: resolved.reducedMotion,
+      theme: detectTheme(),
+      bleed,
+    }, isHitl || cfg.mode === "off" ? null : cosmLiveFeed.alert(), vw);
+    applyBleedInsets(canvas, border.bleed, latest.target);
     if (cfg.mode === "weird" && !hiddenForHitl) {
       if (weirdTimer === null) stepWeird();
       return;
     }
     stopWeird();
-    if (handle) {
-      handle.setState({
-        mood: resolved.mood,
-        accent: auraAccentFor(resolved.mood, detectTheme(), currentAccent()),
-        intensity: latest.intensity ?? resolved.intensity,
-        reducedMotion: resolved.reducedMotion,
-        theme: detectTheme(),
-        bleed,
-      });
-    }
+    handle?.setState(border);
   };
 
   let syncedSessionId: string | null = null;
@@ -960,6 +973,14 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   ensureMounted(initial);
 
   const unsub = subscribeAuraSettings(() => pushState(readAuraSettings(latest.sessionId)));
+  // Programs read the feed on every frame; only the plain border needs telling.
+  const unsubFeed = initial.surface === "composer" ? cosmLiveFeed.subscribe(() => {
+    const alert = cosmLiveFeed.alert();
+    canvas.dataset.cosmFrames = String(cosmLiveFeed.frames());
+    if (alert) canvas.dataset.cosmReflex = `${alert.kind} ${alert.reason}`;
+    else delete canvas.dataset.cosmReflex;
+    if (handle && latest.target) pushState(readAuraSettings(latest.sessionId));
+  }) : () => {};
   let themeObserver: MutationObserver | null = null;
   if (typeof MutationObserver === "function" && typeof document !== "undefined") {
     themeObserver = new MutationObserver(() => pushState(readAuraSettings(latest.sessionId)));
@@ -1005,6 +1026,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       if (observedTarget) observedTarget.removeEventListener("transitionend", onTargetTransitionEnd);
       stopWeird();
       unsub();
+      unsubFeed();
       themeObserver?.disconnect();
       if (typeof window !== "undefined") window.removeEventListener("resize", onResize);
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);

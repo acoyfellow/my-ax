@@ -70,13 +70,16 @@ function clipToolOutput(text: string): { text: string; clipped: boolean } {
   return clip(text);
 }
 
+const CARD_ARGUMENT_LIMIT = 2_048;
+
 function slimArguments(args: unknown): { value: unknown; clipped: boolean } {
   if (!args || typeof args !== "object" || Array.isArray(args)) return { value: args, clipped: false };
   let clipped = false;
   const value: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(args as Record<string, unknown>)) {
     if (typeof field === "string") {
-      const result = clip(field);
+      // The open tab reads live cards from here, and half a card cannot be read.
+      const result = key === "cosm" && field.length <= CARD_ARGUMENT_LIMIT ? { text: field, clipped: false } : clip(field);
       clipped ||= result.clipped;
       value[key] = result.text;
     } else value[key] = field;

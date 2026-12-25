@@ -41,6 +41,7 @@ export interface LockAuraHandle {
 
 export const LOCK_AURA_MOODS: readonly LockAuraMood[];
 export const LOCK_AURA_PALETTE: Record<string, string>;
+export function tintPalette(palette: Record<string, string>, hue: number): Record<string, string>;
 export function normalizeLockAuraState(input?: LockAuraState): Required<Pick<LockAuraState, "mood" | "intensity" | "theme" | "reducedMotion" | "bleed">> & {
   accent?: string;
   radius?: number;

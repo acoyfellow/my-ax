@@ -107,10 +107,10 @@ export function installPageDiagnosticsListener(): void {
 }
 
 /** What the composer canvas is doing right now, so a stopped program can be told apart from a saved one. */
-function readComposerDrawing(): { fps: string | null; stopped: string | null } | null {
+function readComposerDrawing(): { fps: string | null; stopped: string | null; cards: number; reflex: string | null } | null {
   if (typeof document === "undefined" || typeof document.querySelector !== "function") return null;
-  const canvas = document.querySelector("canvas[data-cosmic-fps], canvas[data-cosmic-stopped]") as HTMLCanvasElement | null;
-  return canvas ? { fps: canvas.dataset.cosmicFps ?? null, stopped: canvas.dataset.cosmicStopped ?? null } : null;
+  const canvas = document.querySelector("canvas[data-cosmic-fps], canvas[data-cosmic-stopped], canvas[data-cosm-frames]") as HTMLCanvasElement | null;
+  return canvas ? { fps: canvas.dataset.cosmicFps ?? null, stopped: canvas.dataset.cosmicStopped ?? null, cards: Number(canvas.dataset.cosmFrames ?? 0), reflex: canvas.dataset.cosmReflex ?? null } : null;
 }
 
 function activeSessionId(args?: Record<string, unknown>): string {
@@ -546,7 +546,7 @@ export const PAGE_VERBS: PageVerb[] = [
   },
   {
     name: "setAura",
-    description: "Change the Cosmic Lock Layer ({surface?: 'composer'|'page', mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, pageProgram?: string|null, pageProgramLabel?: string|null, cornerK?: 1|2, worldSlug?: string|null, clefEnabled?, wrapHitl?, intensity?, bleed?}). In 'auto' mode a chat without a program shows the built-in layers: fills and borders picked from the chat's feelings. Composer surface stays locked to the input box; page surface mounts a separate full-viewport overlay exposing state.stage, state.classifiers, state.events, and state.setHitZones. Both programs share one state.shared object, and state.signals.feelings holds 0..1 scores. Programs may be up to 32000 characters. A page program can store plain JSON (up to 8000 characters) in state.kernel.scratch.keep; it is saved per chat on this device.",
+    description: "Change the Cosmic Lock Layer ({surface?: 'composer'|'page', mode?: 'auto'|'pin'|'weird'|'off', mood?: LockAuraMood, preset?: 'swarm'|'robot'|'disco'|'weird'|'clear', program?: string|null, programLabel?: string|null, pageProgram?: string|null, pageProgramLabel?: string|null, cornerK?: 1|2, worldSlug?: string|null, clefEnabled?, wrapHitl?, intensity?, bleed?}). In 'auto' mode a chat without a program shows the built-in layers: fills and borders picked from the chat's feelings. Composer surface stays locked to the input box; page surface mounts a separate full-viewport overlay exposing state.stage, state.classifiers, state.events, and state.setHitZones. Both programs share one state.shared object, and state.signals.feelings holds 0..1 scores. state.cosm holds the newest live card (tool calls and tile cards) and state.reflex is null, or {kind, reason, hue, intensity, tempo, bleed} for a few seconds when the agent loops, keeps failing, or a card looks hostile. Programs may be up to 32000 characters. A page program can store plain JSON (up to 8000 characters) in state.kernel.scratch.keep; it is saved per chat on this device.",
     resolution: "receipt",
     run: async (args) => {
       const parsed = auraPatchFromArgs(args);

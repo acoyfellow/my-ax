@@ -1,3 +1,5 @@
+import type { ReflexReading } from "./cosm-reflex.js";
+
 export declare const MAX_WIRE_BYTES: number;
 export declare const MAX_PATCH_BYTES: number;
 
@@ -41,6 +43,9 @@ export interface CosmAuraBridge {
 
 export declare function createCosmAuraBridge(opts?: {
   onUpdate?: (state: CosmAuraBridgeState) => void;
+  /** Check every card with cosm-reflex before it is applied. */
+  reflex?: boolean;
+  onReflex?: (reading: ReflexReading) => void;
   WebSocket?: typeof WebSocket;
   fetch?: typeof fetch;
 }): CosmAuraBridge;

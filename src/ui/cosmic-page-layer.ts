@@ -25,6 +25,7 @@ import {
   type CosmicStage,
 } from "./cosmic-program-runner";
 import { loadCosmicKeep, saveCosmicKeep } from "./cosmic-memory";
+import type { CosmReflexAlert } from "./cosm-live-feed";
 
 export interface CosmicPageLayerUpdate {
   program: string | null;
@@ -46,6 +47,7 @@ export interface CosmicPageLayerUpdate {
   };
   world?: Record<string, unknown> | null;
   cosm?: { rev: number; values: Record<string, string | number | boolean>; lastPatch?: string } | null;
+  reflex?: CosmReflexAlert | null;
   /** Scratch space the composer and page programs both read and write. */
   shared?: Record<string, unknown>;
   /** Chat this layer belongs to; `scratch.keep` is saved under it. */
@@ -414,6 +416,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
             },
         world: latest.world ?? null,
         cosm: latest.cosm ?? null,
+        reflex: latest.reflex ?? null,
         shared: latest.shared ?? {},
       });
     } catch {

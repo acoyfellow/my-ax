@@ -1,4 +1,6 @@
 import { accentShades, DEFAULT_ACCENT } from "../accent";
+import type { CosmReflexAlert } from "./cosm-live-feed";
+import { LOCK_AURA_PALETTE, tintPalette } from "./vendor/lock-aura.js";
 import { FEELINGS, INKS, makeCosmic, makePainter, USUAL, type CosmicLayer, type CosmicPainter } from "./cosmic-layer-engine.js";
 import type { CosmicDrawFn, CosmicSignals } from "./cosmic-program-runner";
 
@@ -44,6 +46,15 @@ export function layerInks(accent: string): number[][] {
   return [rgb(shades.light), rgb(shades.dark), ...INKS.slice(2)];
 }
 
+const rgbOf = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+
+/** Every ink leans toward the alarm's hue. `mix` 0 keeps the chat's own colours, 1 is all alarm. */
+export function reflexInks(inks: number[][], hue: number, mix: number): number[][] {
+  const p = tintPalette(LOCK_AURA_PALETTE, hue);
+  const to = [p.orange, p.amber, p.ochre, p.safety, p.deployed, p.crimson].map(rgbOf);
+  return inks.map((ink, i) => ink.map((v, k) => v + (to[i % to.length][k] - v) * mix));
+}
+
 export interface DefaultLayer {
   draw: CosmicDrawFn;
   dispose(): void;
@@ -60,6 +71,9 @@ export function createDefaultLayer(env: { sessionId(): string | null; accent(): 
   let owner: string | null | undefined;
   let seen = 0;
   let accent = "";
+  let ownInks: number[][] = INKS;
+  let alarm: CosmReflexAlert | null = null;
+  let mix = 0;
 
   const start = () => {
     canvas = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(8, 8) : document.createElement("canvas");
@@ -84,18 +98,25 @@ export function createDefaultLayer(env: { sessionId(): string | null; accent(): 
         layer = makeCosmic(layerSeed(id));
         seen = state.signals.messageCount;
         accent = "";
+        mix = 0;
       }
       const now = env.accent();
-      if (now !== accent) { accent = now; layer.inks = layerInks(now); }
+      if (now !== accent) { accent = now; ownInks = layerInks(now); layer.inks = ownInks; }
+      // Alarms fade in and out over about half a second, so the colour never jumps.
+      if (state.reflex) alarm = state.reflex;
+      const was = mix;
+      mix = Math.max(0, Math.min(1, mix + (state.reflex ? dt : -dt) * 2.2));
+      if (mix !== was) layer.inks = mix > 0 && alarm?.hue !== undefined ? reflexInks(ownInks, alarm.hue, mix) : ownInks;
       layer.feel = layerFeelings(state.signals);
       layer.signal = layerSignal(state.signals);
       layer.still = env.reducedMotion();
       layer.strength = Math.max(0, Math.min(1, 0.55 + (state.intensity - 0.65) * 1.25));
+      layer.strength += (Math.max(layer.strength, alarm?.intensity ?? 0) - layer.strength) * mix;
       // A new message drops one ripple. Loading a whole conversation does not.
       const count = state.signals.messageCount;
       if (count > seen && count - seen <= 2 && seen > 0) layer.splash(g.rw * 0.5, g.rh * 0.5);
       seen = count;
-      layer.step(dt);
+      layer.step(dt * (1 + ((alarm?.tempo ?? 1) - 1) * mix));
       if (warm < WARM_UP_FRAMES) { warm++; return; }
       if (warm === WARM_UP_FRAMES) { warm++; paint.ready(); }
       const W = ctx.canvas.width;

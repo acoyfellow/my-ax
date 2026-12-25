@@ -141,6 +141,29 @@ function fromCompact(n: Cosm2Node): CosmTileNode {
   }
 }
 
+/** The same card in compact brackets. Badges become text and progress bars become numbers, which is all brackets have. */
+export function toCompactCosm(root: CosmTileNode): string {
+  let made = 0;
+  const quote = (v: unknown) => `"${String(v ?? "").replace(/[\r\n]+/g, " ").replace(/["\\]/g, "\\$&")}"`;
+  const write = (n: CosmTileNode): string => {
+    const id = n.id && /^[A-Za-z_]/.test(n.id) ? ` #${n.id}` : "";
+    const needsId = () => id || ` #x${++made}`;
+    switch (n.type) {
+      case "col":
+      case "row": return `${n.type === "col" ? "c" : "r"}${id}[${(n.children ?? []).map(write).filter(Boolean).join(";")}]`;
+      case "heading": return `h${id} ${quote(n.text ?? n.label)}`;
+      case "badge": if (n.on !== undefined) return `tgl${needsId()} ${quote(n.label)} ${n.on ? "on" : "off"}`;
+      // falls through
+      case "text": return `t${id} ${quote(n.text ?? n.label)}`;
+      case "button": return `btn${needsId()} ${quote(n.label)}${n.variant === "primary" || n.variant === "ghost" || n.variant === "danger" ? ` ${n.variant}` : ""}`;
+      case "metric":
+      case "progress": return `m${id} ${quote(n.label)} ${quote(`${n.value ?? ""}${n.unit ?? ""}`)}`;
+      case "divider": return "";
+    }
+  };
+  return write(root.children ? root : { type: "col", children: [root] });
+}
+
 function drawsSomething(node: CosmTileNode): boolean {
   return node.children ? node.children.some(drawsSomething) : true;
 }

@@ -3,6 +3,7 @@
   import DecisionWidget from "./DecisionWidget.svelte";
   import { mountReplyPromptCosm, type ReplyPromptMountOptions } from "./reply-prompt-cosm";
   import { composerAuraAction, deriveComposerAuraMood } from "./composer-lock-aura";
+  import { cosmLiveFeed } from "./cosm-live-feed";
   import { buildAuraMoodSnippet, loadAuraSettingsFromServer, readAuraSettings, subscribeAuraSettings, writeAuraSettings, sampleClefAuraMood, wantsClefRead, type AuraSettings } from "./aura-settings";
   function replyPromptCosmAction(node: HTMLElement, opts: ReplyPromptMountOptions) {
     let cleanup = mountReplyPromptCosm(node, opts);
@@ -1752,6 +1753,7 @@
   let decisionAuraTargetEl = $state<HTMLAnchorElement | null>(null);
   let auraSettings = $state<AuraSettings>(readAuraSettings());
   onDestroy(subscribeAuraSettings((next) => { auraSettings = next; }));
+  $effect(() => { cosmLiveFeed.observe(readTabSession() || "", messages); });
   let lastClefSampleKey = "";
   $effect(() => {
     const last = messages[messages.length - 1];

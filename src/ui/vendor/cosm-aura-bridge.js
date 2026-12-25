@@ -1,4 +1,5 @@
 import { parseCOSM } from './cosm2-parser.js';
+import { createReflexBridge } from './cosm-reflex.js';
 
 export const MAX_WIRE_BYTES = 2048;
 export const MAX_PATCH_BYTES = 512;
@@ -54,6 +55,12 @@ function parseAssignments(rhs) {
 
 export function createCosmAuraBridge(opts = {}) {
   let lastRev = -1, rejected = 0, state = { cosm: null };
+  // `base` is what the wire says; `aura` is the reflex overlay, merged on publish so an alert never overwrites the wire's own values
+  let base = null, aura = null;
+  const publish = (cosm) => {
+    state = { ...state, cosm: cosm && { ...cosm, values: aura ? Object.assign(Object.create(null), base, aura) : base } };
+    if (opts.onUpdate) opts.onUpdate(state);
+  };
   const reject = (reason) => { rejected++; return { ok: false, reason, state }; };
 
   function applySync({ rev, wire, state: extra } = {}) {
@@ -70,19 +77,19 @@ export function createCosmAuraBridge(opts = {}) {
       }
     }
     lastRev = rev;
-    state = { ...state, cosm: { rev, wire, ast, values } };
-    if (opts.onUpdate) opts.onUpdate(state);
+    base = values;
+    publish({ rev, wire, ast });
     return { ok: true, rev, state };
   }
 
   function applyPatch({ rev, patch } = {}) {
     if (!Number.isInteger(rev) || rev <= lastRev) return reject('stale_rev');
-    if (!state.cosm) return reject('no_base');
+    if (!state.cosm || !state.cosm.ast) return reject('no_base');
     if (typeof patch !== 'string' || !patch.trim() || bytes(patch) > MAX_PATCH_BYTES) return reject('oversize_patch');
     const lines = patch.split(/[\r\n;]+/).map((s) => s.trim()).filter(Boolean);
     if (!lines.length) return reject('empty_patch');
     const ast = JSON.parse(JSON.stringify(state.cosm.ast));
-    const values = Object.assign(Object.create(null), state.cosm.values);
+    const values = Object.assign(Object.create(null), base);
     for (const line of lines) {
       const m = /^set\s+#([A-Za-z_][A-Za-z0-9_-]*)\s+(.+)$/.exec(line);
       if (!m) return reject('bad_patch');
@@ -99,9 +106,21 @@ export function createCosmAuraBridge(opts = {}) {
       }
     }
     lastRev = rev;
-    state = { ...state, cosm: { ...state.cosm, rev, ast, values, lastPatch: patch } };
-    if (opts.onUpdate) opts.onUpdate(state);
+    base = values;
+    publish({ ...state.cosm, rev, ast, lastPatch: patch });
     return { ok: true, rev, state };
+  }
+
+  // Local overlay from cosm-reflex: outside the rev stream, limited to the four aura keys. null clears it.
+  let auraPatch = null;
+  function setAura(patch) {
+    if (patch === auraPatch) return;
+    const m = patch && /^set #aura (.+)$/.exec(patch);
+    const pairs = m && parseAssignments(m[1]);
+    if (patch && !Array.isArray(pairs)) return;
+    auraPatch = patch;
+    aura = pairs ? Object.fromEntries(pairs.filter(([k, v]) => /^(hue|intensity|tempo|bleed)$/.test(k) && typeof v === 'number')) : null;
+    if (aura || state.cosm) publish(state.cosm && state.cosm.ast ? state.cosm : aura && { rev: lastRev, wire: '', ast: null });
   }
 
   function connectTransfusionRoom(wsUrl, stateUrl) {
@@ -110,8 +129,8 @@ export function createCosmAuraBridge(opts = {}) {
     if (stateUrl && typeof fx === 'function') {
       Promise.resolve(fx(stateUrl)).then((r) => (r && r.ok ? r.json() : null)).then((d) => {
         if (!d) return;
-        if (typeof d.patch === 'string') applyPatch({ rev: d.rev, patch: d.patch });
-        else if (typeof (d.wire ?? d.cosm) === 'string') applySync({ rev: d.rev, wire: d.wire ?? d.cosm, state: d.state });
+        if (typeof d.patch === 'string') api.applyPatch({ rev: d.rev, patch: d.patch });
+        else if (typeof (d.wire ?? d.cosm) === 'string') api.applySync({ rev: d.rev, wire: d.wire ?? d.cosm, state: d.state });
       }).catch(() => {});
     }
     const ws = wsUrl && typeof WS === 'function' ? new WS(wsUrl) : null;
@@ -120,15 +139,16 @@ export function createCosmAuraBridge(opts = {}) {
         try {
           const d = JSON.parse(typeof ev.data === 'string' ? ev.data : new TextDecoder().decode(ev.data));
           if (!d || typeof d !== 'object') return;
-          if (d.type === 'patch' || typeof d.patch === 'string') applyPatch({ rev: d.rev, patch: d.patch });
-          else if (d.type === 'sync' || typeof (d.wire ?? d.cosm) === 'string') applySync({ rev: d.rev, wire: d.wire ?? d.cosm, state: d.state });
+          if (d.type === 'patch' || typeof d.patch === 'string') api.applyPatch({ rev: d.rev, patch: d.patch });
+          else if (d.type === 'sync' || typeof (d.wire ?? d.cosm) === 'string') api.applySync({ rev: d.rev, wire: d.wire ?? d.cosm, state: d.state });
         } catch { rejected++; }
       };
       if (typeof ws.addEventListener === 'function') ws.addEventListener('message', onMsg);
       else ws.onmessage = onMsg;
     }
-    return { close: () => { try { ws && ws.close(); } catch {} }, getState: () => state, getStats: () => ({ lastRev, rejected }) };
+    return { close: () => { try { ws && ws.close(); } catch {} }, getState: () => state, getStats: () => api.getStats() };
   }
 
-  return { applySync, applyPatch, connectTransfusionRoom, getState: () => state, getStats: () => ({ lastRev, rejected }) };
+  const api = { applySync, applyPatch, setAura, connectTransfusionRoom, getState: () => state, getStats: () => ({ lastRev, rejected }) };
+  return opts.reflex ? createReflexBridge(api, { onReflex: opts.onReflex }) : api;
 }
