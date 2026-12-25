@@ -79,6 +79,19 @@ function readElRect(el: Element | null): CosmicRect | null {
   };
 }
 
+export interface CosmicPageFrame { x: number; y: number; w: number; h: number }
+
+/**
+ * Where the layer really is, in the same coordinates as every other element on the page.
+ * With its keyboard open, iOS keeps a fixed layer at full height and slides it up, so neither
+ * the visible height nor the top of the screen can be assumed.
+ */
+export function readPageFrame(el: Element | null, vw: number, vh: number): CosmicPageFrame {
+  const rect = el && typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+  if (!rect || !(rect.width > 2 && rect.height > 2)) return { x: 0, y: 0, w: vw, h: vh };
+  return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
+}
+
 function sampleScrollState(prev: { y: number; at: number; vel: number }): { y: number; vel: number; at: number } {
   const now = typeof performance !== "undefined" ? performance.now() : Date.now();
   let y = 0;
@@ -153,6 +166,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
   let scrollState = { y: 0, vel: 0, at: 0 };
   let stageCache: CosmicStage | null = null;
   let stageSampledAt = 0;
+  let frame: CosmicPageFrame | null = null;
 
   let activeDrag: {
     id: string;
@@ -277,6 +291,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     hitZones = [];
     pendingEvents = [];
     stageCache = null;
+    frame = null;
     if (canvas) {
       canvas.remove();
       canvas = null;
@@ -339,13 +354,6 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     const vh = vv ? Math.max(1, Math.round(vv.height)) : (typeof window !== "undefined" ? window.innerHeight : 768);
     const dprCap = vw < 480 ? 1.5 : 2;
     const dpr = Math.min(dprCap, typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
-    const pw = Math.round(vw * dpr);
-    const ph = Math.round(vh * dpr);
-    if (canvas.width !== pw || canvas.height !== ph) {
-      canvas.width = pw;
-      canvas.height = ph;
-    }
-
     if (!startAt) startAt = now;
     const dt = lastAt > 0 ? Math.min(0.05, Math.max(0.004, (now - lastAt) / 1000)) : 1 / 60;
     if (lastAt > 0) {
@@ -356,14 +364,22 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     const t = (now - startAt) / 1000;
 
     // Throttle stage DOM reads to ~20Hz so scroll/streaming stays jank-free
-    if (!stageCache || now - stageSampledAt >= 48) {
+    if (!stageCache || !frame || now - stageSampledAt >= 48) {
       stageSampledAt = now;
+      frame = readPageFrame(canvas, vw, vh);
       scrollState = sampleScrollState(scrollState);
       stageCache = collectStage(latest.composerEl, scrollState);
     }
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, vw, vh);
+    const pw = Math.round(frame.w * dpr);
+    const ph = Math.round(frame.h * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, pw, ph);
+    ctx.setTransform(dpr, 0, 0, dpr, -frame.x * dpr, -frame.y * dpr);
 
     const events = pendingEvents.length > 0 ? pendingEvents.splice(0, pendingEvents.length) : [];
     const comp = stageCache.composer;

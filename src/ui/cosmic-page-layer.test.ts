@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createCosmicPageLayer } from "./cosmic-page-layer";
 import {
   DEFAULT_COSMIC_SIGNALS,
   deriveCosmicClassifiers,
@@ -68,4 +69,43 @@ test("rooms keep programs up to the shared 32,000 character limit", () => {
   assert.equal(validateCosmicProgram(long).ok, true);
   assert.equal(sanitizeRoomAuraSettings({ program: long, pageProgram: long }).pageProgram?.length, 32_000);
   assert.equal(validateCosmicProgram(long + "x").ok, false);
+});
+
+test("the page layer is never stretched when the keyboard slides it up", () => {
+  const saved = { HTMLElement: globalThis.HTMLElement, document: globalThis.document, window: globalThis.window, raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame };
+  const frames: Array<(now: number) => void> = [];
+  const transforms: number[][] = [];
+  const box = { left: 0, top: 0, width: 402, height: 874 };
+  const ctx = new Proxy({}, { get: (_, key) => (key === "setTransform" ? (...m: number[]) => { transforms.push(m); } : () => {}) });
+  const canvas = { style: {}, width: 0, height: 0, setAttribute() {}, getContext: () => ctx, getBoundingClientRect: () => box, remove() {} };
+  const viewport = { width: 402, height: 874 };
+  Object.assign(globalThis, {
+    HTMLElement: class {},
+    document: { hidden: false, body: { appendChild() {} }, createElement: () => canvas, addEventListener() {}, removeEventListener() {}, querySelector: () => null, querySelectorAll: () => [] },
+    window: { visualViewport: viewport, innerWidth: 402, innerHeight: 874 },
+    requestAnimationFrame: (task: (now: number) => void) => frames.push(task),
+    cancelAnimationFrame() {},
+  });
+  try {
+    const layer = createCosmicPageLayer();
+    const draw = (now: number) => frames.splice(0).forEach((task) => task(now));
+    layer.update({ program: "ctx.fillRect(0,0,1,1)", composerEl: null, signals: DEFAULT_COSMIC_SIGNALS, intensity: 1, bleed: 0, cornerK: 1, theme: "dark" });
+    draw(1000);
+    const check = () => {
+      const [sx, , , sy, x, y] = transforms.at(-1)!;
+      // One page pixel must cover one screen pixel both ways, wherever the layer sits.
+      assert.ok(Math.abs((sx * box.width) / canvas.width - 1) < 0.01);
+      assert.ok(Math.abs((sy * box.height) / canvas.height - 1) < 0.01);
+      assert.ok(Math.abs(x + box.left * sx) < 0.01 && Math.abs(y + box.top * sy) < 0.01);
+    };
+    check();
+    viewport.height = 495;
+    box.top = -379;
+    draw(1100);
+    check();
+    assert.equal(canvas.height, 874);
+    layer.destroy();
+  } finally {
+    Object.assign(globalThis, { HTMLElement: saved.HTMLElement, document: saved.document, window: saved.window, requestAnimationFrame: saved.raf, cancelAnimationFrame: saved.caf });
+  }
 });
