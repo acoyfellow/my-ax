@@ -28,6 +28,7 @@
   const { binding = tabSessionBinding(), onStatus, composerHidden = false, onSender }: Props = $props();
   const instanceId = $props.id();
   const composerShortcutId = `composer-shortcut-${instanceId}`;
+  const composerInputId = `composer-message-${instanceId}`;
   let imageFileEl: HTMLInputElement | null = $state(null);
   const readTabSession = () => binding.read();
   const readLastUsedSession = () => binding.lastUsed();
@@ -6668,7 +6669,11 @@
                   </div>
                 {/if}
                 <div class="grok-composer__textarea-wrap">
+                  <!-- Safari guesses an unlabelled field's type from the text around it, so a chat about names or addresses offered the owner's contact card. It ignores aria-label and autocomplete="off". -->
+                  <label for={composerInputId} class="sr-only" aria-hidden="true">Message</label>
                   <textarea
+                    id={composerInputId}
+                    autocomplete="off"
                     bind:this={inputEl}
                     bind:value={composerText}
                     oninput={onInputInput}
