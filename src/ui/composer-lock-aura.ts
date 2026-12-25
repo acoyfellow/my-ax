@@ -3,7 +3,8 @@ import { accentShades, DEFAULT_ACCENT } from "../accent";
 import { currentAccent } from "./accent-client";
 import { createDefaultLayer, DEFAULT_LAYER_FPS, DEFAULT_LAYER_SOURCE, type DefaultLayer } from "./cosmic-default-layer";
 import { createCosmicPageLayer, type CosmicPageLayerHandle } from "./cosmic-page-layer";
-import { COSMIC_HEALTHY_MS, cosmicRestartDelay, fpsAfterStall, type CosmicStopReason } from "./cosmic-restart";
+import { COSMIC_HEALTHY_MS, cosmicRestartDelay, HOPELESS_DRAW_MS, type CosmicStopReason } from "./cosmic-restart";
+import { createFramePacer, FRAME_RATES } from "./frame-pacer";
 import { defaultWardenPackBytes, parseWardenPack, stepFixedPoint, type WardenPack } from "../pi-engine/warden-engine";
 import { cosmLiveFeed, type CosmReflexAlert } from "./cosm-live-feed";
 import { mountLockAura, type LockAuraHandle, type LockAuraMood } from "./vendor/lock-aura.js";
@@ -179,20 +180,6 @@ function prefersReducedMotion(): boolean {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-export function nextSlowerProgramFps(fps: number): number {
-  if (fps > 60) return 60;
-  if (fps > 30) return 30;
-  if (fps > 24) return 24;
-  return 12;
-}
-
-export function nextFasterProgramFps(fps: number): number {
-  if (fps < 24) return 24;
-  if (fps < 30) return 30;
-  if (fps < 60) return 60;
-  return MAX_PROGRAM_FPS;
-}
-
 export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerAuraActionParams) {
   let handle: LockAuraHandle | null = null;
   let currentTarget: HTMLElement | null = null;
@@ -202,7 +189,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let progRaf = 0;
   let activeProgramSrc: string | null = null;
   let activeProgramFn: CosmicDrawFn | null = null;
-  let progSlowFrames = 0;
+  let pacer = createFramePacer({ max: MAX_PROGRAM_FPS, start: MAX_PROGRAM_FPS });
   let progStartAt = 0;
   let progLastAt = 0;
 
@@ -218,7 +205,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       cancelAnimationFrame(progRaf);
       progRaf = 0;
     }
-    targetFps = MAX_PROGRAM_FPS;
+    pacer.reset();
     lastStyledKey = "";
   };
 
@@ -236,17 +223,16 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     delete canvas.dataset.cosmicStopped;
     dropDefaultLayer();
     resetKernelForProgram();
-    progSlowFrames = 0;
     progStartAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     progLastAt = progStartAt;
     if (src === DEFAULT_LAYER_SOURCE) {
       defaultLayer = createDefaultLayer({ sessionId: () => latest.sessionId ?? null, accent: currentAccent, reducedMotion: prefersReducedMotion });
       activeProgramFn = defaultLayer.draw;
-      targetFps = DEFAULT_LAYER_FPS;
+      pacer = createFramePacer({ max: DEFAULT_LAYER_FPS, start: DEFAULT_LAYER_FPS });
       if (!progRaf) progRaf = requestAnimationFrame(runProgramFrame);
       return;
     }
-    targetFps = MAX_PROGRAM_FPS;
+    pacer = createFramePacer({ max: MAX_PROGRAM_FPS, start: MAX_PROGRAM_FPS });
     const compiled = compileCosmicProgram(src);
     if (compiled.ok) {
       activeProgramFn = compiled.fn;
@@ -277,9 +263,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       refreshCachedGeo(observedTarget);
     }
   };
-  let targetFps = MAX_PROGRAM_FPS;
   let lastDrawnAt = 0;
-  let healthySinceAt = 0;
   let measuredFps = 0;
   let fpsBadge: FpsBadgeReading | null = null;
   let lastFrameMs = 0;
@@ -578,11 +562,9 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       if (activeProgramSrc !== src || activeProgramFn) return;
       restarts++;
       resumedAt = 0;
-      progSlowFrames = 0;
       progLastAt = 0;
       lastDrawnAt = 0;
-      healthySinceAt = 0;
-      targetFps = 30;
+      pacer.reset(30);
       activeProgramFn = fn;
       delete canvas.dataset.cosmicStopped;
       pushState(readAuraSettings(latest.sessionId));
@@ -681,7 +663,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         ...(latest.signals ?? {}),
       };
       const theme = detectTheme();
-      const roundedFps = measuredFps > 0 ? Math.round(measuredFps) : targetFps;
+      const roundedFps = measuredFps > 0 ? Math.round(measuredFps) : pacer.target;
       const frameMsVal = Number(lastFrameMs.toFixed(1));
       const warden = stepWardenKernel(mergedSignals, roundedFps, frameMsVal, now);
       activeProgramFn(ctx, g, t, dt, {
@@ -690,7 +672,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         cornerK,
         theme,
         fps: roundedFps,
-        targetFps,
+        targetFps: pacer.target,
         frameMs: frameMsVal,
         signals: mergedSignals,
         anchors,
@@ -720,42 +702,15 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     lastFrameMs = lastFrameMs > 0 ? lastFrameMs * 0.8 + elapsedMs * 0.2 : elapsedMs;
     if (finishedAt - lastFpsAttrAt >= 1000) {
       lastFpsAttrAt = finishedAt;
-      const shown = measuredFps > 0 ? Math.round(measuredFps) : targetFps;
-      canvas.dataset.cosmicFps = shown + "/" + targetFps + " " + lastFrameMs.toFixed(1) + "ms";
+      const shown = measuredFps > 0 ? Math.round(measuredFps) : pacer.target;
+      canvas.dataset.cosmicFps = shown + "/" + pacer.target + " " + lastFrameMs.toFixed(1) + "ms";
     }
-    if (elapsedMs > 16) {
-      progSlowFrames++;
-      healthySinceAt = 0;
-      if (progSlowFrames >= 3) {
-        const slower = fpsAfterStall(targetFps, elapsedMs);
-        if (slower === null) { pauseProgram("slow", ctx); return; }
-        targetFps = slower;
-        progSlowFrames = 0;
-      }
-    } else if (elapsedMs > 8) {
-      progSlowFrames++;
-      healthySinceAt = 0;
-      if (progSlowFrames >= 3) { targetFps = 12; progSlowFrames = 0; }
-    } else if (elapsedMs > 4 && targetFps > 24) {
-      progSlowFrames++;
-      healthySinceAt = 0;
-      if (progSlowFrames >= 4) { targetFps = nextSlowerProgramFps(targetFps); progSlowFrames = 0; }
-    } else {
-      progSlowFrames = 0;
-      if (restarts > 0) {
-        if (!resumedAt) resumedAt = finishedAt;
-        else if (finishedAt - resumedAt > COSMIC_HEALTHY_MS) restarts = 0;
-      }
-      // three-cinematic-dof hysteresis: recover FPS only after >=7.5s of clean headroom (<2.5ms)
-      if (elapsedMs < 2.5 && targetFps < (cfg.program ? MAX_PROGRAM_FPS : DEFAULT_LAYER_FPS)) {
-        if (!healthySinceAt) healthySinceAt = finishedAt;
-        else if (finishedAt - healthySinceAt >= 7500) {
-          targetFps = nextFasterProgramFps(targetFps);
-          healthySinceAt = finishedAt;
-        }
-      } else {
-        healthySinceAt = 0;
-      }
+    pacer.note(elapsedMs, finishedAt);
+    if (pacer.drawMs > HOPELESS_DRAW_MS && pacer.target <= FRAME_RATES[0]) { pauseProgram("slow", ctx); return; }
+    if (elapsedMs > 16) resumedAt = 0;
+    else if (restarts > 0) {
+      if (!resumedAt) resumedAt = finishedAt;
+      else if (finishedAt - resumedAt > COSMIC_HEALTHY_MS) restarts = 0;
     }
   };
 
@@ -808,7 +763,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
     }
     attachGeoObserver(target);
     // Phase-locked vsync frame skip (zero setTimeout jitter!)
-    const minIntervalMs = 1000 / targetFps;
+    const minIntervalMs = 1000 / pacer.target;
     if (lastDrawnAt > 0 && now - lastDrawnAt < minIntervalMs - 2) {
       scheduleNextProgramFrame();
       return;

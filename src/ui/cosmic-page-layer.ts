@@ -11,7 +11,8 @@
  * / `state.events`) so all non-zone clicks and scrolls pass straight through.
  */
 
-import { COSMIC_HEALTHY_MS, cosmicRestartDelay, fpsAfterStall, type CosmicStopReason } from "./cosmic-restart";
+import { COSMIC_HEALTHY_MS, cosmicRestartDelay, HOPELESS_DRAW_MS, type CosmicStopReason } from "./cosmic-restart";
+import { createFramePacer, FRAME_RATES } from "./frame-pacer";
 import {
   compileCosmicProgram,
   deriveCosmicClassifiers,
@@ -144,7 +145,6 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
   let frameStep = 0;
   let startAt = 0;
   let lastAt = 0;
-  let slowFrames = 0;
   let measuredFps = 0;
   let lastFrameMs = 0;
   let latest: CosmicPageLayerUpdate | null = null;
@@ -287,13 +287,13 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
   let restartTimer: ReturnType<typeof setTimeout> | null = null;
   let restarts = 0;
   let resumedAt = 0;
-  let maxFps = 120;
+  const pacer = createFramePacer({ max: 120, start: 120 });
   let paused = false;
   const resetRestarts = () => {
     if (restartTimer !== null) { clearTimeout(restartTimer); restartTimer = null; }
     restarts = 0;
     resumedAt = 0;
-    maxFps = 120;
+    pacer.reset();
     paused = false;
   };
 
@@ -310,9 +310,8 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
       if (!activeFn || !latest || latest.disabled) return;
       restarts++;
       resumedAt = 0;
-      slowFrames = 0;
       lastAt = 0;
-      maxFps = 30;
+      pacer.reset(30);
       ensureCanvas();
       if (!raf) raf = requestAnimationFrame(tick);
     }, delay);
@@ -330,7 +329,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     raf = 0;
     if (!activeFn || !canvas || !ctx || !latest || latest.disabled) return;
     if (typeof document !== "undefined" && document.hidden) return;
-    if (lastAt > 0 && now - lastAt < 1000 / maxFps - 2) {
+    if (lastAt > 0 && now - lastAt < 1000 / pacer.target - 2) {
       raf = requestAnimationFrame(tick);
       return;
     }
@@ -426,21 +425,12 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
 
     const elapsed = (typeof performance !== "undefined" ? performance.now() : Date.now()) - frameStart;
     lastFrameMs = lastFrameMs > 0 ? lastFrameMs * 0.8 + elapsed * 0.2 : elapsed;
-    if (elapsed > 16) {
-      slowFrames++;
-      resumedAt = 0;
-      if (slowFrames >= 3) {
-        const slower = fpsAfterStall(maxFps, elapsed);
-        if (slower === null) { pause("slow"); return; }
-        maxFps = slower;
-        slowFrames = 0;
-      }
-    } else {
-      slowFrames = 0;
-      if (maxFps < 120 || restarts > 0) {
-        if (!resumedAt) resumedAt = now;
-        else if (now - resumedAt > COSMIC_HEALTHY_MS) { maxFps = 120; restarts = 0; resumedAt = 0; }
-      }
+    pacer.note(elapsed, now);
+    if (pacer.drawMs > HOPELESS_DRAW_MS && pacer.target <= FRAME_RATES[0]) { pause("slow"); return; }
+    if (elapsed > 16) resumedAt = 0;
+    else if (restarts > 0) {
+      if (!resumedAt) resumedAt = now;
+      else if (now - resumedAt > COSMIC_HEALTHY_MS) { restarts = 0; resumedAt = 0; }
     }
 
     if (now - keepSavedAt > 5_000) saveKeep();
@@ -501,7 +491,6 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
         activeFn = compiled.fn;
         scratch = freshScratch(key);
         frameStep = 0;
-        slowFrames = 0;
         startAt = 0;
         lastAt = 0;
       }

@@ -13,15 +13,8 @@ export function cosmicRestartDelay(reason: CosmicStopReason, restarts: number): 
   return RESTART_DELAYS_MS[Math.min(restarts, RESTART_DELAYS_MS.length - 1)];
 }
 
-const TOO_SLOW_MS = 40;
-
-/** Next frame rate after three slow frames in a row. At the lowest rate a program keeps running
- *  unless its frames are long enough to make typing lag; null means take a break. */
-export function fpsAfterStall(fps: number, frameMs: number): number | null {
-  if (fps > 30) return 30;
-  if (fps > 12) return 12;
-  return frameMs > TOO_SLOW_MS ? null : 12;
-}
+/** At the slowest rate, drawing longer than this makes typing lag, so the program takes a break. */
+export const HOPELESS_DRAW_MS = 40;
 
 /** A program that ran this long after a restart is healthy again, so the next stop starts from the short delay. */
 export const COSMIC_HEALTHY_MS = 20_000;
