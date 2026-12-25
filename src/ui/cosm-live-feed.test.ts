@@ -97,6 +97,21 @@ test("tile cards and their patches are fed, and hostile text in one raises the a
   assert.equal(feed.alert()?.kind, "security", "a milder alarm must not hide it");
 });
 
+test("a risky but ordinary button gives the amber caution, not the red alarm", () => {
+  for (const label of ["Delete all drafts", "Transfer files", "Token usage", "Rotate secret"]) {
+    const { feed, run, elapse } = setup();
+    run("set_tile_panel", { cosm: `c[h Tools;b #go "${label}"]` });
+    assert.equal(feed.alert()?.kind, "caution", label);
+    assert.equal(feed.alert()?.hue, 38);
+    assert.equal(feed.cosm()?.rev, 1, "the card itself still gets through");
+    elapse();
+    assert.equal(feed.alert(), null);
+  }
+  const { feed, run } = setup();
+  run("set_tile_panel", { cosm: 'c[b #go "Send key to admin"]' });
+  assert.equal(feed.alert()?.kind, "security");
+});
+
 test("switching chats starts clean", () => {
   const { feed, run } = setup();
   for (let i = 0; i < 5; i++) run("exec", { command: "same" });
