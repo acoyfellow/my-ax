@@ -117,7 +117,7 @@ export const SET_TILE_PANEL_TOOL: ToolDef = {
       sessionId: { type: "string", description: "Target conversation id. Omit to update the current conversation's tile." },
       title: { type: "string", description: "Short title for the compiled tile panel." },
       source: { type: "string", description: "Self-contained Svelte 5 component source for the sidebar tile body (omit when passing cosm)." },
-      cosm: { type: "string", description: "Lightweight COSM wire source compiled into an accessible, ResizeObserver-adaptive Svelte 5 tile with live cosmPatch updates." },
+      cosm: { type: "string", description: "Lightweight COSM card compiled into an accessible Svelte 5 tile with live cosmPatch updates. Either one element per line with indentation (col, row, h, t, b badge, m metric, prog, btn, hr, win, tgl; e.g. row #root gap=6 then indented b #status \"live\" good), or compact brackets: c[h Deploy;r[m p95 42;m errors 0]]. In brackets there are no badges or progress bars, and b means button." },
       state: { type: "object", description: "Initial JSON state object pushed live into window.myAxTile.state." },
       bg: { type: "string", description: "Optional full-tile background color or CSS gradient (e.g. '#111827', '#f6821f', 'linear-gradient(135deg, #111, #1e293b)'). Pass empty string to reset." },
       fg: { type: "string", description: "Optional full-tile font color (e.g. '#ffffff', '#0a0a0a'). Pass empty string to reset." },
@@ -130,7 +130,9 @@ export const SET_TILE_PANEL_TOOL: ToolDef = {
     const rawCosm = typeof args.cosm === "string" ? args.cosm : "";
     const rawSource = typeof args.source === "string" ? args.source : "";
     const title = typeof args.title === "string" ? args.title : undefined;
-    const source = rawCosm.trim() ? compileCosmTileSvelte(rawCosm, title || "COSM Tile").source : rawSource;
+    const card = rawCosm.trim() ? compileCosmTileSvelte(rawCosm, title || "COSM Tile") : null;
+    if (card?.error) return JSON.stringify({ ok: false, error: `Tile not changed: ${card.error}.`, ...(card.ignored.length ? { ignoredLines: card.ignored.slice(0, 10) } : {}) });
+    const source = card ? card.source : rawSource;
     if (!source.trim()) return JSON.stringify({ ok: false, error: "source or cosm is required" });
     const id = targetSessionId(args, ctx);
     const stateObj =
@@ -148,7 +150,7 @@ export const SET_TILE_PANEL_TOOL: ToolDef = {
       size: typeof args.size === "string" ? args.size : undefined,
     });
     if (!saved) return JSON.stringify({ ok: false, error: "conversation not found or not owned" });
-    return JSON.stringify({ ok: true, ...saved });
+    return JSON.stringify({ ok: true, ...saved, ...(card?.ignored.length ? { ignoredLines: card.ignored.slice(0, 10) } : {}) });
   },
 };
 

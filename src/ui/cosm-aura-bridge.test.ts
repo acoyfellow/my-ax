@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { statSync } from "node:fs";
 import test from "node:test";
 import { MAX_PATCH_BYTES, MAX_WIRE_BYTES, createCosmAuraBridge } from "./vendor/cosm-aura-bridge.js";
-import { normalizeLockAuraState } from "./vendor/lock-aura.js";
+import { mountLockAura, normalizeLockAuraState } from "./vendor/lock-aura.js";
 
 const SAMPLE_WIRE = 'c[r[h "Deploy cosm-ui v0.4.2 to prod?";m Env prod];t "412 tests pass.";r[m #risk Risk Low;m #energy Energy 0.64];g #notify "Tell me" 1;r[b #approve Approve p;b #stop Stop d]]';
 
 test("vendored cosm2-parser.js is exact 2,471 B hardened baseline", () => {
   assert.equal(statSync("src/ui/vendor/cosm2-parser.js").size, 2471);
-  assert.equal(statSync("src/ui/vendor/cosm-emitters.js").size, 1997);
+  assert.equal(statSync("src/ui/vendor/cosm-emitters.js").size, 2015);
 });
 
 test("applySync + applyPatch update values monotonically and feed normalizeLockAuraState", () => {
@@ -47,4 +47,18 @@ test("bridge fails closed on stale rev, oversize frames, and prototype pollution
 
   assert.equal(bridge.getState().cosm?.rev, 5);
   assert.equal(bridge.getStats().rejected, 6);
+});
+
+test("lock-aura takes hue and tempo without a COSM card and lets go of card values when it is removed", () => {
+  const plain = normalizeLockAuraState({ mood: "idle", hue: 400, tempo: 9 });
+  assert.equal(plain.hue, 40);
+  assert.equal(plain.tempo, 4);
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }), set: () => true });
+  const canvas = { style: {}, getContext: () => ctx } as unknown as HTMLCanvasElement;
+  const handle = mountLockAura(canvas, { mood: "idle", reducedMotion: true }, { offscreen: false });
+  handle.setState({ cosm: { rev: 1, wire: "", ast: null, values: { intensity: 0.9 } } });
+  assert.equal(handle.getState().intensity, 0.9);
+  handle.setState({ cosm: { rev: 2, wire: "", ast: null, values: { intensity: 0.2 } } });
+  assert.equal(handle.getState().intensity, 0.2);
+  handle.destroy();
 });

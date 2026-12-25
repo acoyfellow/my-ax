@@ -1,3 +1,5 @@
+import { parseCOSM, type Cosm2Node } from "./ui/vendor/cosm2-parser.js";
+
 export type CosmTileNode = {
   type: "col" | "row" | "text" | "heading" | "badge" | "button" | "metric" | "progress" | "divider";
   id?: string;
@@ -11,8 +13,20 @@ export type CosmTileNode = {
   gap?: number;
   pad?: number;
   card?: boolean;
+  /** Set on on/off labels only. */
+  on?: boolean;
+  /** Metric rows that may take a second line instead of being cut off. */
+  wrap?: boolean;
   children?: CosmTileNode[];
 };
+
+export interface CosmTileRead {
+  node: CosmTileNode;
+  /** Why the card would show nothing. Unset when it draws. */
+  error?: string;
+  /** Lines that were skipped because the first word is not a tile element. */
+  ignored: string[];
+}
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -71,7 +85,11 @@ function parseScalar(raw: string): string | number | boolean {
 }
 
 const KIND_MAP: Record<string, CosmTileNode["type"]> = {
+  c: "col",
   col: "col",
+  w: "col",
+  win: "col",
+  r: "row",
   row: "row",
   t: "text",
   text: "text",
@@ -83,6 +101,7 @@ const KIND_MAP: Record<string, CosmTileNode["type"]> = {
   button: "button",
   m: "metric",
   metric: "metric",
+  tgl: "badge",
   prog: "progress",
   progress: "progress",
   hr: "divider",
@@ -92,7 +111,64 @@ const KIND_MAP: Record<string, CosmTileNode["type"]> = {
 const TONES = new Set(["fg", "mut", "acc", "brand", "good", "warn", "bad"]);
 const VARIANTS = new Set(["primary", "ghost", "danger"]);
 
+/** A container written with brackets, `c[h Deploy;r[m p95 42]]`, on any line. */
+const COMPACT_LINE = /^[ \t]*(?:c|col|r|row|w|win)(?:[ \t]+(?:"(?:\\.|[^"\\\r\n])*"|[^\s"[\];]+))*[ \t]*\[/m;
+
+function onOffLabel(node: CosmTileNode, on: boolean): void {
+  node.on = on;
+  node.text = `${node.label ?? ""} ${on ? "on" : "off"}`.trim();
+  node.tone = on ? "good" : "mut";
+}
+
+function fromCompact(n: Cosm2Node): CosmTileNode {
+  const id = n.id ? { id: n.id } : {};
+  switch (n.type) {
+    case "h": return { type: "heading", ...id, text: n.text ?? "" };
+    case "t": return { type: "text", ...id, text: n.text ?? "" };
+    case "m": return { type: "metric", ...id, label: n.label ?? "", value: n.value ?? "" };
+    case "btn": return { type: "button", ...id, label: n.label ?? "", ...(n.variant ? { variant: n.variant === "secondary" ? "ghost" : n.variant } : {}) };
+    case "tgl": {
+      const node: CosmTileNode = { type: "badge", ...id, label: n.label ?? "" };
+      onOffLabel(node, n.on === true);
+      return node;
+    }
+    case "win": return { type: "col", ...id, children: [{ type: "heading", text: n.title ?? "" }, ...(n.children ?? []).map(fromCompact)] };
+    case "row": {
+      const children = (n.children ?? []).map(fromCompact);
+      return { type: "row", ...id, ...(children.filter((c) => c.type === "metric").length > 2 ? { wrap: true } : {}), children };
+    }
+    case "col": return { type: "col", ...id, children: (n.children ?? []).map(fromCompact) };
+  }
+}
+
+function drawsSomething(node: CosmTileNode): boolean {
+  return node.children ? node.children.some(drawsSomething) : true;
+}
+
+/** Reads both card styles: one element per line with indentation, or compact brackets. Never throws. */
+export function readCosmTile(cosm: string): CosmTileRead {
+  const text = String(cosm ?? "");
+  let compactError = "";
+  if (COMPACT_LINE.test(text)) {
+    try {
+      const node = fromCompact(parseCOSM(text.replace(/^[ \t]*#.*$/gm, "")).root);
+      return drawsSomething(node) ? { node, ignored: [] } : { node, error: "the card is empty", ignored: [] };
+    } catch (cause) {
+      const at = /^L(\d+):/.exec(cause instanceof Error ? cause.message : "");
+      compactError = `could not read this compact card${at ? ` (line ${at[1]})` : ""}. Inside brackets use h "text", t "text", m "label" value, tgl #id "label" on|off, btn #id "label" primary|ghost|danger, and close every bracket. Badges, progress bars, gap= and card= need one element per line with indentation`;
+    }
+  }
+  const ignored: string[] = [];
+  const node = parseIndentedTile(text, ignored);
+  if (compactError) return { node, error: compactError, ignored };
+  return drawsSomething(node) ? { node, ignored } : { node, error: "no tile elements found in the card", ignored };
+}
+
 export function parseCosmTile(cosm: string): CosmTileNode {
+  return readCosmTile(cosm).node;
+}
+
+function parseIndentedTile(cosm: string, ignored: string[]): CosmTileNode {
   const rawLines = String(cosm ?? "").replace(/\r\n/g, "\n").split("\n");
   const root: CosmTileNode = { type: "col", gap: 4, pad: 0, children: [] };
   const stack: Array<{ indent: number; node: CosmTileNode }> = [{ indent: -1, node: root }];
@@ -103,7 +179,10 @@ export function parseCosmTile(cosm: string): CosmTileNode {
     const tokens = tokenize(raw.trim());
     if (!tokens.length) continue;
     const mapped = KIND_MAP[tokens[0]];
-    if (!mapped) continue;
+    if (!mapped) {
+      ignored.push(raw.trim().slice(0, 80));
+      continue;
+    }
 
     const node: CosmTileNode = { type: mapped };
     if (mapped === "col" || mapped === "row") node.children = [];
@@ -134,7 +213,12 @@ export function parseCosmTile(cosm: string): CosmTileNode {
     }
 
     const pos = positional.slice();
-    if (mapped === "text" || mapped === "heading" || mapped === "badge") {
+    if (tokens[0] === "win" || tokens[0] === "w") {
+      if (pos.length) node.children!.push({ type: "heading", text: unquote(pos.shift()!) });
+    } else if (tokens[0] === "tgl") {
+      if (pos.length) node.label = unquote(pos.shift()!);
+      onOffLabel(node, pos[0] === "on" || pos[0] === "1");
+    } else if (mapped === "text" || mapped === "heading" || mapped === "badge") {
       if (pos.length) node.text = unquote(pos.shift()!);
       if (pos.length && TONES.has(pos[0])) node.tone = pos.shift();
     } else if (mapped === "button") {
@@ -201,6 +285,8 @@ export function applyCosmPatchToNode(root: CosmTileNode, patch: string): CosmTil
           (target as Record<string, unknown>)[k] = String(v);
         } else if (k === "value") {
           target.value = typeof v === "boolean" ? String(v) : v;
+        } else if (k === "on") {
+          if (target.on !== undefined) onOffLabel(target, v === true || v === 1 || v === "on");
         } else if (k === "max" || k === "gap" || k === "pad") {
           if (typeof v === "number" && Number.isFinite(v)) (target as Record<string, unknown>)[k] = v;
         }
@@ -215,8 +301,8 @@ export function applyCosmPatchToNode(root: CosmTileNode, patch: string): CosmTil
   return clone;
 }
 
-export function compileCosmTileSvelte(cosm: string, title = "COSM Tile"): { source: string; spec: CosmTileNode } {
-  const spec = parseCosmTile(cosm);
+export function compileCosmTileSvelte(cosm: string, title = "COSM Tile"): { source: string; spec: CosmTileNode; error?: string; ignored: string[] } {
+  const { node: spec, error, ignored } = readCosmTile(cosm);
   const specJson = JSON.stringify(spec).replace(/</g, "\\u003c");
   const titleJson = JSON.stringify(title).replace(/</g, "\\u003c");
 
@@ -263,6 +349,11 @@ export function compileCosmTileSvelte(cosm: string, title = "COSM Tile"): { sour
           if (quoted) v = v.slice(1, -1);
           const val = !quoted && /^-?\\d+(?:\\.\\d+)?$/.test(v) ? Number(v) : v;
           if (k === "text" || k === "label" || k === "unit" || k === "tone" || k === "variant") target[k] = String(val);
+          else if (k === "on" && target.on !== undefined) {
+            target.on = val === "true" || val === "on" || val === 1;
+            target.text = ((target.label ?? "") + (target.on ? " on" : " off")).trim();
+            target.tone = target.on ? "good" : "mut";
+          }
           else if (k === "value" || k === "max" || k === "gap" || k === "pad") target[k] = val;
         }
       } else if (op === "del" && tokens[1] && tokens[1].startsWith("#")) {
@@ -306,7 +397,7 @@ export function compileCosmTileSvelte(cosm: string, title = "COSM Tile"): { sour
       {#each n.children ?? [] as child}{#if child}{@render renderNode(child)}{/if}{/each}
     </div>
   {:else if n.type === "row"}
-    <div class="c-row" class:c-card={Boolean(n.card)} style={"gap:" + (compact ? 4 : (n.gap ?? 6)) + "px;padding:" + (n.pad ?? 0) + "px"}>
+    <div class="c-row" class:c-wrap={Boolean(n.wrap) && !compact} class:c-card={Boolean(n.card)} style={"gap:" + (compact ? 4 : (n.gap ?? 6)) + "px;padding:" + (n.pad ?? 0) + "px"}>
       {#each n.children ?? [] as child}{#if child}{@render renderNode(child)}{/if}{/each}
     </div>
   {:else if n.type === "heading"}
@@ -314,7 +405,7 @@ export function compileCosmTileSvelte(cosm: string, title = "COSM Tile"): { sour
   {:else if n.type === "text"}
     <span class="c-text" style={"color:" + toneColor(n.tone)}>{n.text ?? ""}</span>
   {:else if n.type === "badge"}
-    <span class="c-badge" style={"color:" + toneColor(n.tone) + ";border-color:" + toneColor(n.tone)}>{n.text ?? ""}</span>
+    <span class="c-badge" class:c-onoff={n.on !== undefined} style={"color:" + toneColor(n.tone) + ";border-color:" + toneColor(n.tone)}>{n.text ?? ""}</span>
   {:else if n.type === "metric"}
     <div class="c-metric">
       {#if !compact}<span class="c-label">{n.label ?? ""}</span>{/if}
@@ -345,6 +436,10 @@ export function compileCosmTileSvelte(cosm: string, title = "COSM Tile"): { sour
   .cosm-tile.compact { font-size: 10px; }
   .c-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .c-row { display: flex; align-items: center; justify-content: space-between; min-width: 0; }
+  .c-wrap { flex-wrap: wrap; justify-content: flex-start; row-gap: 1px !important; column-gap: 10px !important; }
+  .c-wrap .c-metric { max-width: 100%; }
+  .c-wrap .c-label { flex: none; }
+  .c-wrap .c-val { overflow: hidden; text-overflow: ellipsis; }
   .c-card { border: 1px solid var(--line); border-radius: 6px; background: color-mix(in srgb, var(--fg) 4%, transparent); }
   .c-head { font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .c-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -354,6 +449,8 @@ export function compileCosmTileSvelte(cosm: string, title = "COSM Tile"): { sour
     border: 1px solid var(--line); font-size: 9.5px; font-weight: 600;
     white-space: nowrap;
   }
+  .c-onoff { align-self: center; }
+  .c-col > .c-onoff { align-self: flex-start; }
   .c-metric { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
   .c-label { color: var(--fg-mut); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .c-val { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--fg); white-space: nowrap; }
@@ -369,5 +466,5 @@ export function compileCosmTileSvelte(cosm: string, title = "COSM Tile"): { sour
   .c-hr { border: 0; border-top: 1px solid var(--line); margin: 2px 0; width: 100%; }
 </style>`;
 
-  return { source, spec };
+  return { source, spec, ...(error ? { error } : {}), ignored };
 }
