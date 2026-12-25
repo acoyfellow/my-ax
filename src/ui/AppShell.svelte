@@ -14,6 +14,7 @@
   import ActivitySignal from "./ActivitySignal.svelte";
   import AppPopOut from "./AppPopOut.svelte";
   import VoiceListen from "./VoiceListen.svelte";
+  import NavSheet from "./NavSheet.svelte";
   import Miniplayer from "./Miniplayer.svelte";
 
   interface Props {
@@ -140,22 +141,25 @@
 
   <span class="appbar-pip"><AppPopOut /></span>
 
-  {#if sessionState.id}
-    <NavIconButton label="Agent settings" title="Agent settings" data-agent-settings-trigger onclick={openAgentSettings} class="relative" aria-haspopup="dialog">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></svg>
-      {#if hasAgentOverrides}<span class="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-brand" aria-hidden="true"></span>{/if}
-    </NavIconButton>
-  {/if}
-
   <span class="appbar-bell"><Attention /></span>
   <Alert />
 
-  <NavIconButton id="settings-button" label="Settings" onclick={openSettings} aria-haspopup="dialog">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-    </svg>
-  </NavIconButton>
+  <span class="appbar-tools">
+    {#if sessionState.id}
+      <NavIconButton label="Agent settings" title="Agent settings" data-agent-settings-trigger onclick={openAgentSettings} class="relative" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></svg>
+        {#if hasAgentOverrides}<span class="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-brand" aria-hidden="true"></span>{/if}
+      </NavIconButton>
+    {/if}
+    <NavIconButton id="settings-button" label="Settings" onclick={openSettings} aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+    </NavIconButton>
+  </span>
+
+  <NavSheet hasSession={Boolean(sessionState.id)} {hasAgentOverrides} onAgentSettings={openAgentSettings} onSettings={openSettings} />
 
   <NavIconButton
     label="Toggle right drawer"
@@ -180,20 +184,20 @@
 {/if}
 
 <style>
-  .appbar-signal, .appbar-voice, .appbar-pip, .appbar-desk, .appbar-bell { display: contents; }
+  .appbar-signal, .appbar-voice, .appbar-pip, .appbar-desk, .appbar-bell, .appbar-tools { display: contents; }
   @media (max-width: 559px) {
-    .safe-area-appbar { gap: 4px; padding-inline: 8px; }
+    .appbar-desk, .appbar-pip, .appbar-tools { display: none; }
+    .safe-area-appbar { gap: 0; padding-inline: 4px; }
+    .appbar-signal { display: inline-flex; margin-inline: 2px 8px; }
     .safe-area-appbar :global(.nav-icon-button),
     .safe-area-appbar :global([data-attention-button]),
-    .safe-area-appbar :global([aria-label="Open desk"]),
-    .safe-area-appbar :global(.appbar-bell > *) { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; }
+    .safe-area-appbar :global(.appbar-bell > *) { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; }
   }
   @media (max-width: 359px) {
-    .appbar-pip, .appbar-desk { display: none; }
-    .safe-area-appbar { min-height: 44px; padding: 4px 6px; gap: 3px; }
+    .safe-area-appbar { min-height: 44px; padding: 2px; }
     .safe-area-appbar :global(.nav-icon-button),
     .safe-area-appbar :global([data-attention-button]),
-    .safe-area-appbar :global(.appbar-bell > *) { width: 30px; height: 30px; }
+    .safe-area-appbar :global(.appbar-bell > *) { width: 40px; height: 40px; }
   }
   @media (max-width: 260px), (max-height: 260px) {
     .appbar-signal, .appbar-voice, .appbar-pip, .appbar-desk, .appbar-bell { display: none; }
