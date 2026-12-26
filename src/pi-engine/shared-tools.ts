@@ -8,6 +8,7 @@ import { coerceToolArguments } from "../tool-arguments";
 import { limitModelToolOutputWithSpill } from "../tool-output-limit";
 import type { ToolContext, ToolDef } from "../types";
 import { widgetToolName, widgetWording } from "../widget-names";
+import { toolImageBlocks } from "./tool-images";
 
 export const PI_SHARED_TOOL_EXCLUDE = new Set(["search_conversations"]);
 
@@ -29,7 +30,8 @@ function piToolFromDef(definition: ToolDef, context: (signal?: AbortSignal) => T
         api?.output?.(`${output}\n`);
         throw new DOMException(output || `Tool ${definition.name} killed by owner`, "AbortError");
       }
-      return textResult(await limitModelToolOutputWithSpill(output, definition.name, toolContext.writeFile));
+      const result = textResult(await limitModelToolOutputWithSpill(output, definition.name, toolContext.writeFile));
+      return { output: [...result.output, ...toolImageBlocks(output)] };
     },
   } as unknown as AnyToolRegistration;
 }

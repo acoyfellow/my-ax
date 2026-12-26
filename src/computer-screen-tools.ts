@@ -51,7 +51,7 @@ async function storeMedia(ctx: ToolContext, mime: string, response: Response) {
 
 export const COMPUTER_SCREENSHOT_TOOL: ToolDef = {
   name: "computer_screenshot",
-  description: "Capture a named computer's screen as a PNG shown in the chat. Returns seq: pass it to computer_wait as since to wait for what an action changes.",
+  description: "Capture a named computer's screen as a PNG. You see the picture, and it is shown in the chat. Returns seq: pass it to computer_wait as since to wait for what an action changes.",
   parameters: { type: "object", properties: { id: ID_PARAM }, required: ["id"] },
   execute: async (args, ctx) => {
     const { sandbox, computerId } = await openScreen(args, ctx);

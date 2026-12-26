@@ -3,6 +3,7 @@ import { map, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { awaitWithContext } from "@earendil-works/chord/context";
 import { clipOrSaveToolOutput, type SaveToolOutput } from "./workspace-tools";
+import { toolImageBlocks } from "./tool-images";
 
 /**
  * My Machine for Pi engine chats.
@@ -37,7 +38,7 @@ function readableMachineOutput(text: string): string {
 }
 
 async function textResult(text: string, toolName: string, save: SaveToolOutput | undefined) {
-  return { output: [{ type: "text" as const, text: await clipOrSaveToolOutput(text, toolName, save, readableMachineOutput(text)) }] };
+  return { output: [{ type: "text" as const, text: await clipOrSaveToolOutput(text, toolName, save, readableMachineOutput(text)) }, ...toolImageBlocks(text)] };
 }
 
 export function machineToolsExtension(runner: () => MachineToolRunner, scrub: (text: string) => string = (t) => scrubSecrets(t).text, save?: SaveToolOutput) {

@@ -2,6 +2,7 @@ import {defineExtension, GenerationTask, hook} from '@earendil-works/pi-durable'
 import {assertOwnedUploadKey, getUploadObject} from '../uploads';
 import type {AccessIdentity} from '../auth';
 import type {Env, Attachment} from '../types';
+import {loadToolImages} from './tool-images';
 
 export function imageReferences(attachments: Attachment[], owner: AccessIdentity) {
   if (attachments.length > 32) throw Error('Send up to 32 images per message.');
@@ -45,7 +46,7 @@ export function imageExtension(env: Env, owner:()=>AccessIdentity, encode:(bytes
         }
         if(hasImages){output[i]={...message,content};newest=false;}
       }
-      return {messages:output};
+      return {messages:await loadToolImages(output,{env,owner:owner(),encode,bytesLeft:remaining,imagesUsed:32-slots,signal:context.abortSignal})};
     }
   })]});
 }

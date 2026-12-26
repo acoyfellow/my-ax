@@ -23,7 +23,7 @@ export type VideoShellResult = {
 
 export type VideoShellExec = (command: string) => Promise<VideoShellResult>;
 
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
@@ -75,22 +75,23 @@ function decodeBase64(b64: string): Uint8Array {
 export async function readVideoBytesChunked(
   exec: VideoShellExec,
   path: string,
-  opts?: { maxBytes?: number; chunkBytes?: number },
+  opts?: { maxBytes?: number; chunkBytes?: number; label?: string },
 ): Promise<Uint8Array> {
   const maxBytes = opts?.maxBytes ?? MAX_VIDEO_BYTES;
   const chunkBytes = opts?.chunkBytes ?? VIDEO_READ_CHUNK_BYTES;
   const quoted = shellQuote(path);
+  const label = opts?.label ?? "Video";
 
   const sizeRes = await exec(`wc -c < ${quoted}`);
   if (sizeRes.exitCode !== 0) {
-    throw new Error(`Video file not readable: ${path}`);
+    throw new Error(`${label} file not readable: ${path}`);
   }
   const totalSize = Number.parseInt(sizeRes.stdout.trim(), 10);
   if (!Number.isFinite(totalSize) || totalSize <= 0) {
-    throw new Error(`Video file is empty or invalid: ${path}`);
+    throw new Error(`${label} file is empty or invalid: ${path}`);
   }
   if (totalSize > maxBytes) {
-    throw new Error(`Video file is ${(totalSize / (1024 * 1024)).toFixed(1)} MB; max supported is ${Math.floor(maxBytes / (1024 * 1024))} MB`);
+    throw new Error(`${label} file is ${(totalSize / (1024 * 1024)).toFixed(1)} MB; max supported is ${Math.floor(maxBytes / (1024 * 1024))} MB`);
   }
 
   const out = new Uint8Array(totalSize);
@@ -101,19 +102,19 @@ export async function readVideoBytesChunked(
     const cmd = `dd if=${quoted} bs=${chunkBytes} skip=${chunkIndex} count=1 status=none | base64 | tr -d '\n'`;
     const res = await exec(cmd);
     if (res.exitCode !== 0) {
-      throw new Error(`Failed reading video chunk ${chunkIndex} of ${path}`);
+      throw new Error(`Failed reading ${label.toLowerCase()} chunk ${chunkIndex} of ${path}`);
     }
     const chunk = decodeBase64(res.stdout);
     if (chunk.length === 0) break;
     if (chunk.length !== expectedLen) {
-      throw new Error(`Video chunk ${chunkIndex} truncated: expected ${expectedLen} bytes, got ${chunk.length}`);
+      throw new Error(`${label} chunk ${chunkIndex} truncated: expected ${expectedLen} bytes, got ${chunk.length}`);
     }
     out.set(chunk, offset);
     offset += chunk.length;
     chunkIndex += 1;
   }
   if (offset !== totalSize) {
-    throw new Error(`Incomplete video read: expected ${totalSize} bytes, got ${offset}`);
+    throw new Error(`Incomplete ${label.toLowerCase()} read: expected ${totalSize} bytes, got ${offset}`);
   }
   return out;
 }
@@ -150,31 +151,7 @@ export const ATTACH_VIDEO_TOOL: ToolDef = {
   },
   execute: async (args, ctx: ToolContext) => {
     const input = parseAttachVideoInput(args);
-    let exec: VideoShellExec;
-    if (input.source === "workspace") {
-      exec = async (command) => {
-        const res = await ctx.shellExec(command, { timeout: 60_000 });
-        return { exitCode: res.exitCode ?? 0, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
-      };
-    } else {
-      const { createMachineWorkProvider } = await import("./routes/machinectl");
-      const provider = await createMachineWorkProvider(ctx, input.machine);
-      if (!provider.connected) throw new Error("My Machine is not connected");
-      const shell = provider.fns.shell;
-      if (!shell) throw new Error("My Machine must publish shell to attach a video");
-      exec = async (command) => {
-        const raw = await shell({ command });
-        if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-          throw new Error("My Machine returned an invalid shell result");
-        }
-        const out = raw as { exitCode?: unknown; stdout?: unknown; stderr?: unknown };
-        return {
-          exitCode: typeof out.exitCode === "number" ? out.exitCode : 1,
-          stdout: typeof out.stdout === "string" ? out.stdout : "",
-          stderr: typeof out.stderr === "string" ? out.stderr : "",
-        };
-      };
-    }
+    const exec = await attachmentShell(ctx, input);
     const bytes = await readVideoBytesChunked(exec, input.path);
     const receipt = await storeVideoArtifactBytes(ctx.env, ctx.identity, bytes, {
       title: input.title ?? safeVideoBasename(input.path),
@@ -182,3 +159,33 @@ export const ATTACH_VIDEO_TOOL: ToolDef = {
     return JSON.stringify({ ...receipt, source: input.source });
   },
 };
+
+/** A shell where the file lives: this chat's workspace or the owner's connected machine. */
+export async function attachmentShell(ctx: ToolContext, input: { source: AttachVideoSource; machine?: string }): Promise<VideoShellExec> {
+  let exec: VideoShellExec;
+  if (input.source === "workspace") {
+    exec = async (command) => {
+      const res = await ctx.shellExec(command, { timeout: 60_000 });
+      return { exitCode: res.exitCode ?? 0, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+    };
+  } else {
+    const { createMachineWorkProvider } = await import("./routes/machinectl");
+    const provider = await createMachineWorkProvider(ctx, input.machine);
+    if (!provider.connected) throw new Error("My Machine is not connected");
+    const shell = provider.fns.shell;
+    if (!shell) throw new Error("My Machine must publish shell to read a file");
+    exec = async (command) => {
+      const raw = await shell({ command });
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        throw new Error("My Machine returned an invalid shell result");
+      }
+      const out = raw as { exitCode?: unknown; stdout?: unknown; stderr?: unknown };
+      return {
+        exitCode: typeof out.exitCode === "number" ? out.exitCode : 1,
+        stdout: typeof out.stdout === "string" ? out.stdout : "",
+        stderr: typeof out.stderr === "string" ? out.stderr : "",
+      };
+    };
+  }
+  return exec;
+}

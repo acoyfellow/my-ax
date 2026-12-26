@@ -94,6 +94,8 @@ function slimBlock(block: Block, role: unknown): { block: Block; clipped: boolea
     if (thinking.length <= SLIM_THINKING_LIMIT) return { block: rest, clipped: false };
     return { block: { ...rest, thinking: thinking.slice(0, SLIM_THINKING_LIMIT) }, clipped: true };
   }
+  // A tool's picture is already drawn from the link in its text, so nothing is missing from the row.
+  if (block.type === "image" && role === "toolResult") return { block: { type: "image", mimeType: block.mimeType, omitted: true }, clipped: false };
   if (block.type === "image") return { block: { type: "image", mimeType: block.mimeType, omitted: true, ...(typeof block.uploadKey === "string" ? { uploadKey: block.uploadKey } : {}) }, clipped: true };
   if (block.type === "text" && role === "toolResult" && typeof block.text === "string") {
     const result = clipToolOutput(block.text);

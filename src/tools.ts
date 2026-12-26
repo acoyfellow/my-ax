@@ -15,6 +15,7 @@ import { WORK_CODE_TOOL, WORK_SEARCH_TOOL } from "./work-tools";
 import { CODE_DIFF_MAX_TEXT_BYTES } from "./code-diff";
 import { createVerifiedCodeDiffReceipt } from "./code-diff-read";
 import { ATTACH_VIDEO_TOOL } from "./attach-video";
+import { VIEW_IMAGE_TOOL } from "./view-image";
 import { createMachineWorkProvider } from "./routes/machinectl";
 import { JobService } from "./job-service";
 import type { RecurringJobThreadMode } from "./jobs";
@@ -312,6 +313,7 @@ export const TOOLS: ToolDef[] = [
   ASK_USER_TOOL,
   SHOW_DIFF_TOOL,
   ATTACH_VIDEO_TOOL,
+  VIEW_IMAGE_TOOL,
   CMUX_OBSERVE_TOOL,
   PUBLIC_WEB_SEARCH_TOOL,
   WORK_SEARCH_TOOL,
