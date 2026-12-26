@@ -2,6 +2,7 @@ import { compileCosmicProgram, createCosmicPerimeterSampler, DEFAULT_COSMIC_SIGN
 import { accentShades, DEFAULT_ACCENT } from "../accent";
 import { currentAccent } from "./accent-client";
 import { createDefaultLayer, DEFAULT_LAYER_FPS, DEFAULT_LAYER_SOURCE, type DefaultLayer } from "./cosmic-default-layer";
+import { cosmicHooks, type CosmicHook } from "./cosmic-hooks";
 import { createCosmicPageLayer, type CosmicPageLayerHandle } from "./cosmic-page-layer";
 import { COSMIC_HEALTHY_MS, cosmicRestartDelay, HOPELESS_DRAW_MS, type CosmicStopReason } from "./cosmic-restart";
 import { createFramePacer, FRAME_RATES } from "./frame-pacer";
@@ -298,6 +299,9 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   let activeWorldSlug: string | null = null;
   let cachedWorld: Record<string, unknown> | null = null;
   let pageLayer: CosmicPageLayerHandle | null = null;
+  let pageLayerSession: string | null = null;
+  const readPageHooks = cosmicHooks.reader();
+  const readComposerHooks = cosmicHooks.reader();
   // One object both programs can write to, so characters can cross between the box and the page.
   // Starts empty again whenever either program or the chat changes.
   let cosmicShared: Record<string, unknown> = {};
@@ -309,6 +313,12 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
   const syncPageLayer = (cfg: AuraSettings, signals?: CosmicSignals, warden?: ReturnType<typeof stepWardenKernel>) => {
     if (latest.surface !== "composer") return;
     const pageSrc = cfg.mode !== "off" ? (cfg.pageProgram ?? null) : null;
+    const session = latest.sessionId ?? null;
+    if (session !== pageLayerSession) {
+      // The old chat's page finishes on its own while the new chat's one starts.
+      if (pageLayerSession && pageLayer?.leave()) pageLayer = null;
+      pageLayerSession = session;
+    }
     if (!pageSrc) {
       if (pageLayer) { pageLayer.destroy(); pageLayer = null; }
       return;
@@ -321,6 +331,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       clefMood: roomRead?.mood ?? null,
       feelings: roomRead?.feelings ?? null,
       ...(latest.signals ?? {}),
+      replySpeed: cosmicHooks.replySpeed(),
     };
     pageLayer.update({
       program: pageSrc,
@@ -335,9 +346,18 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
       cosm: cosmLiveFeed.cosm(),
       reflex: cosmLiveFeed.alert(),
       shared: cosmicShared,
+      hooks: readPageHooks,
       memoryKey: latest.sessionId ? `${latest.sessionId}:page` : null,
       disabled: cfg.mode === "off",
     });
+  };
+  /** Composer programs draw in their own canvas, so shift each place on the page to where it lands there. */
+  const composerHooks = (target: HTMLElement, x: number, y: number): CosmicHook[] => {
+    if (latest.surface === "hitl") return [];
+    const hooks = readComposerHooks();
+    if (!hooks.some((hook) => hook.rect)) return hooks;
+    const box = target.getBoundingClientRect();
+    return hooks.map((hook) => (hook.rect ? { ...hook, rect: { ...hook.rect, x: hook.rect.x - box.left + x, y: hook.rect.y - box.top + y } } : hook));
   };
   let worldTimer: ReturnType<typeof setInterval> | null = null;
   let worldAbort: AbortController | null = null;
@@ -661,6 +681,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         clefMood: roomRead?.mood ?? null,
         feelings: roomRead?.feelings ?? null,
         ...(latest.signals ?? {}),
+        replySpeed: cosmicHooks.replySpeed(),
       };
       const theme = detectTheme();
       const roundedFps = measuredFps > 0 ? Math.round(measuredFps) : pacer.target;
@@ -686,6 +707,7 @@ export function composerAuraAction(canvas: HTMLCanvasElement, initial: ComposerA
         cosm: cosmLiveFeed.cosm(),
         reflex: cosmLiveFeed.alert(),
         shared: cosmicShared,
+        hooks: composerHooks(target, rx - geo.bl * 0.5, ry - geo.bt * 0.5),
       });
       syncPageLayer(cfg, mergedSignals, warden);
       if (latest.surface === "composer" && cfg.program) {

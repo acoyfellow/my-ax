@@ -4,6 +4,7 @@
   import { mountReplyPromptCosm, type ReplyPromptMountOptions } from "./reply-prompt-cosm";
   import { composerAuraAction, deriveComposerAuraMood } from "./composer-lock-aura";
   import { cosmLiveFeed } from "./cosm-live-feed";
+  import { cosmicHooks } from "./cosmic-hooks";
   import { buildAuraMoodSnippet, loadAuraSettingsFromServer, readAuraSettings, subscribeAuraSettings, writeAuraSettings, sampleClefAuraMood, wantsClefRead, type AuraSettings } from "./aura-settings";
   function replyPromptCosmAction(node: HTMLElement, opts: ReplyPromptMountOptions) {
     let cleanup = mountReplyPromptCosm(node, opts);
@@ -1833,6 +1834,19 @@
       errorCount: activeBaroLoop || sendStatus === "error" ? 1 : 0,
     };
   });
+  $effect(() => {
+    if (!binding.followsTab) return;
+    cosmicHooks.view({
+      session: readTabSession() || "",
+      visible: !bootstrapPending && !sessionResumeVisible,
+      settled: !resumingExistingSession && !threadSyncing && wsState.conn === "live",
+      busy: composerAuraSignals.running,
+      streaming: composerAuraSignals.streaming,
+      failed: composerAuraSignals.errorCount > 0,
+      messages,
+      question: pendingDecision?.id ?? (activeReplyPrompt ? promptKey : null),
+    });
+  });
   let composerWrapped = $state(false);
   let composerSingleLineWidthPx = $state<number | null>(null);
   const composerSizer = createBrowserComposerSizer();
@@ -1931,6 +1945,7 @@
   async function sendPromptChoice(value: string) {
     const text = value.trim();
     if (!text) return;
+    if (activeReplyPrompt) cosmicHooks.note("answer", { id: promptKey ?? undefined });
     dismissedPrompt = promptKey;
     composerText = text;
     await tick();
@@ -2070,6 +2085,7 @@
   function onVisibilityChange() {
     void syncWakeLock();
     sendVisibility();
+    cosmicHooks.shown(document.visibilityState === "visible");
     if (document.visibilityState === "visible") serverQueue.resume();
     // Mobile/PWA tabs can miss stream completion while backgrounded without a
     // useful close event. Ask Think to replay the active request when the user
@@ -3032,6 +3048,7 @@
     pendingFiles = [];
     pendingLargePastes = [];
     composerText = "";
+    cosmicHooks.note("send", { size: display.length });
     pinToLatest(450);
     void tick().then(() => autoGrow());
     const message = { id: `queued-${crypto.randomUUID()}`, display, text: display, attachments, ...piTurnSettings() };
@@ -5001,6 +5018,7 @@
       }
 
       composerText = "";
+      cosmicHooks.note("send", { size: text.length });
       applyStatus("thinking");
       await tick();
       autoGrow();
@@ -5175,6 +5193,7 @@
   function cancelAgent() {
     const active = piBusy || turnIsLive || (wsState.status !== "idle" && wsState.status !== "done");
     if (!active) return;
+    cosmicHooks.note("stop");
     if (piTranscript) {
       if (ws && (ws as any).readyState === WebSocket.OPEN) {
         (ws as any).send(JSON.stringify({ type: "pi_abort" }));
@@ -5537,6 +5556,7 @@
         dismissedDecisionId = pendingDecision.id;
       } else {
         if (dismissedDecisionId === pendingDecision.id) dismissedDecisionId = null;
+        cosmicHooks.note("answer", { id: pendingDecision.id });
         pendingDecision = null;
       }
     };
@@ -6484,6 +6504,7 @@
           ></div>
         {:else if activeReplyPrompt}
           <div
+            data-question-prompt
             class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2"
             use:replyPromptCosmAction={{
               spec: activeReplyPrompt,

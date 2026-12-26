@@ -7,6 +7,7 @@
 import { MAX_COSMIC_PROGRAM_CHARS } from "../aura-room-settings";
 import type { CosmicFeelings } from "../cosmic-feelings";
 import type { CosmReflexAlert } from "./cosm-live-feed";
+import type { CosmicHook } from "./cosmic-hooks";
 
 export interface CosmicPerimPoint {
   x: number;
@@ -46,6 +47,8 @@ export interface CosmicSignals {
   wsStatus: string;
   messageCount: number;
   errorCount: number;
+  /** Characters a second the reply is arriving at. */
+  replySpeed: number;
 }
 
 export const DEFAULT_COSMIC_SIGNALS: CosmicSignals = {
@@ -64,6 +67,7 @@ export const DEFAULT_COSMIC_SIGNALS: CosmicSignals = {
   wsStatus: "live",
   messageCount: 0,
   errorCount: 0,
+  replySpeed: 0,
 };
 
 export interface CosmicRect {
@@ -173,7 +177,7 @@ export type CosmicDrawFn = (
   g: CosmicGeometry,
   t: number,
   dt: number,
-  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals; anchors?: Record<string, { x: number; y: number; w: number; h: number; r: number }>; kernel?: { warden: { action: string; guardLabel: string; routeLabel: string; generation: number; latencyUs: number; vec: number[]; energy: number; steps: number }; step: number; scratch: Record<string, unknown> }; world?: Record<string, unknown> | null; cosm?: { rev: number; values: Record<string, string | number | boolean>; lastPatch?: string } | null; reflex?: CosmReflexAlert | null; stage?: CosmicStage; classifiers?: CosmicClassifiers; events?: CosmicPointerEvent[]; setHitZones?: (zones: CosmicHitZone[]) => void; shared?: Record<string, unknown> },
+  state: { intensity: number; bleed: number; cornerK: number; theme: "dark" | "light"; fps: number; targetFps: number; frameMs: number; signals: CosmicSignals; anchors?: Record<string, { x: number; y: number; w: number; h: number; r: number }>; kernel?: { warden: { action: string; guardLabel: string; routeLabel: string; generation: number; latencyUs: number; vec: number[]; energy: number; steps: number }; step: number; scratch: Record<string, unknown> }; world?: Record<string, unknown> | null; cosm?: { rev: number; values: Record<string, string | number | boolean>; lastPatch?: string } | null; reflex?: CosmReflexAlert | null; stage?: CosmicStage; classifiers?: CosmicClassifiers; events?: CosmicPointerEvent[]; hooks?: CosmicHook[]; setHitZones?: (zones: CosmicHitZone[]) => void; shared?: Record<string, unknown> },
 ) => void;
 
 const BLOCKED_PROGRAM_TOKENS: readonly RegExp[] = [

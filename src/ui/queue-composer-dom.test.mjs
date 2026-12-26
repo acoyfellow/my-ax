@@ -28,7 +28,7 @@ const code = bundle.outputFiles[0].text.replace(/\bimport\(/g, "window.__lazyImp
 
 const drawing = new Proxy(() => drawing, { get: (_target, key) => key === Symbol.toPrimitive ? () => 0 : drawing, set: () => true });
 
-function openApp({ entries = [] } = {}) {
+function openApp({ entries = [], look = null } = {}) {
   const queues = new Map([A, B].map((id) => {
     const values = new Map();
     return [id, new MessageQueue({ get: (key) => values.get(key), put: (key, value) => values.set(key, structuredClone(value)) })];
@@ -99,7 +99,11 @@ function openApp({ entries = [] } = {}) {
   w.HTMLElement.prototype.scrollTo = () => {};
   w.HTMLElement.prototype.scrollIntoView = () => {};
   w.HTMLElement.prototype.animate = () => ({ finished: Promise.resolve(), cancel() {}, finish() {} });
-  w.HTMLCanvasElement.prototype.getContext = () => drawing;
+  // Programs write what they are given with fillText.
+  const drawn = [];
+  const pen = new Proxy(drawing, { get: (target, key) => key === "fillText" ? (text) => { if (String(text).includes("|")) drawn.push(String(text)); } : target[key], set: () => true });
+  w.HTMLCanvasElement.prototype.getContext = () => look ? pen : drawing;
+  if (look) w.localStorage.setItem("my-ax-lock-aura-v1", JSON.stringify(look));
   w.structuredClone = structuredClone;
   w.Response = Response;
   w.TextEncoder = TextEncoder;
@@ -120,7 +124,7 @@ function openApp({ entries = [] } = {}) {
   };
   const box = () => target.querySelector('textarea[aria-label="Message"]');
   return Object.assign(app, {
-    w, queues, busy, wire, requests, until, target, box,
+    w, queues, busy, drawn, wire, requests, until, target, box,
     pill: () => target.querySelector(".queued-message-row__text")?.textContent ?? "",
     type: (text) => { box().value = text; box().dispatchEvent(new w.Event("input", { bubbles: true })); },
     key: (key) => box().dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })),
@@ -288,6 +292,44 @@ test("a tool left behind by a failed reply is not shown as running", { timeout: 
     assert.equal(row().dataset.state, "error");
     assert.equal(app.target.querySelector(".step-row__stop"), null);
     assert.match(row().textContent, /Didn't run/);
+  } finally {
+    await app.close();
+  }
+});
+
+test("Cosmic programs are told what happens in the chat, from opening it to leaving it", { timeout: 30_000 }, async () => {
+  const say = (who) => `for (const h of state.hooks) ctx.fillText("${who}|" + h.name + "|" + (h.tool || "") + (h.ok === false ? "failed" : ""), 0, 0);`;
+  const app = openApp({ look: { mode: "pin", clefEnabled: false, program: say("box"), pageProgram: say("page") } });
+  app.busy.set(A, false);
+  const pages = () => app.w.document.querySelectorAll(".cosmic-page-layer").length;
+  const got = (who) => app.drawn.filter((line) => line.startsWith(who + "|")).map((line) => line.slice(who.length + 1).replace(/[|]$/, ""));
+  const both = (name) => app.until(() => ["box", "page"].every((who) => got(who).includes(name)), `${name} to reach both programs, got ${app.drawn}`);
+  const events = (...list) => app.receive(A, { type: "pi_events", events: list, entryTimes: {} });
+  try {
+    await both("open");
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    app.type("hello");
+    app.key("Enter");
+    await both("send");
+    events({ type: "run_start" }, { type: "entry_appended", entry: { id: 3, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text: "hello" }] }] } }, { type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "Looking" }] } });
+    await both("reply-start");
+    events({ type: "message_end", entry: toolRound(4, "toolUse", "exec") });
+    await both("tool-start|exec");
+    events({ type: "tool_execution_end", entry: { id: 5, kind: "pi.tool", model: [{ role: "toolResult", toolCallId: "call-exec", content: "no", isError: true }] } });
+    await both("tool-end|execfailed");
+    app.busy.set(A, false);
+    events({ type: "run_end" });
+    await both("reply-end");
+    assert.deepEqual(got("page"), ["open", "send", "reply-start", "tool-start|exec", "tool-end|execfailed", "reply-end"]);
+    assert.deepEqual(got("box"), got("page"));
+
+    app.drawn.length = 0;
+    app.open(B);
+    await app.until(() => got("page").includes("close") && got("page").includes("open"), "the old page to say goodbye and the new one to open");
+    assert.equal(pages(), 2);
+    await app.until(() => pages() === 1, "the old page to go");
+    assert.equal(got("page").filter((name) => name === "close").length, 1);
+    assert.deepEqual(got("box"), ["open"]);
   } finally {
     await app.close();
   }

@@ -69,7 +69,6 @@ export function createDefaultLayer(env: { sessionId(): string | null; accent(): 
   let losses = 0;
   let layer: CosmicLayer | null = null;
   let owner: string | null | undefined;
-  let seen = 0;
   let accent = "";
   let ownInks: number[][] = INKS;
   let alarm: CosmReflexAlert | null = null;
@@ -96,7 +95,6 @@ export function createDefaultLayer(env: { sessionId(): string | null; accent(): 
       if (!layer || id !== owner) {
         owner = id;
         layer = makeCosmic(layerSeed(id));
-        seen = state.signals.messageCount;
         accent = "";
         mix = 0;
       }
@@ -112,10 +110,11 @@ export function createDefaultLayer(env: { sessionId(): string | null; accent(): 
       layer.still = env.reducedMotion();
       layer.strength = Math.max(0, Math.min(1, 0.55 + (state.intensity - 0.65) * 1.25));
       layer.strength += (Math.max(layer.strength, alarm?.intensity ?? 0) - layer.strength) * mix;
-      // A new message drops one ripple. Loading a whole conversation does not.
-      const count = state.signals.messageCount;
-      if (count > seen && count - seen <= 2 && seen > 0) layer.splash(g.rw * 0.5, g.rh * 0.5);
-      seen = count;
+      // Your message drops a ripple where it left the box, a finished reply where replies come in.
+      for (const hook of state.hooks ?? []) {
+        if (hook.name === "send") layer.splash(g.rw - 24, g.rh * 0.5);
+        else if (hook.name === "reply-end" || hook.name === "question") layer.splash(g.rw * 0.3, g.rh * 0.5);
+      }
       layer.step(dt * (1 + ((alarm?.tempo ?? 1) - 1) * mix));
       if (warm < WARM_UP_FRAMES) { warm++; return; }
       if (warm === WARM_UP_FRAMES) { warm++; paint.ready(); }

@@ -27,6 +27,7 @@ import {
 } from "./cosmic-program-runner";
 import { loadCosmicKeep, saveCosmicKeep } from "./cosmic-memory";
 import type { CosmReflexAlert } from "./cosm-live-feed";
+import type { CosmicHook, CosmicHookReader } from "./cosmic-hooks";
 
 export interface CosmicPageLayerUpdate {
   program: string | null;
@@ -51,6 +52,8 @@ export interface CosmicPageLayerUpdate {
   reflex?: CosmReflexAlert | null;
   /** Scratch space the composer and page programs both read and write. */
   shared?: Record<string, unknown>;
+  /** What just happened in the chat, each once. */
+  hooks?: CosmicHookReader;
   /** Chat this layer belongs to; `scratch.keep` is saved under it. */
   memoryKey?: string | null;
   disabled?: boolean;
@@ -58,6 +61,11 @@ export interface CosmicPageLayerUpdate {
 
 export interface CosmicPageLayerHandle {
   update(next: CosmicPageLayerUpdate): void;
+  /**
+   * The owner went to another chat. A program that reads hooks gets a "close" and a moment to say goodbye over
+   * the new chat, then the layer removes itself. Returns false when there is nothing to say and the layer is still usable.
+   */
+  leave(): boolean;
   destroy(): void;
 }
 
@@ -135,6 +143,9 @@ function collectStage(composerEl: HTMLElement | null, scroll: { y: number; vel: 
   };
 }
 
+/** How long a chat you left may keep drawing over the next one. */
+export const GOODBYE_MS = 500;
+
 export function createCosmicPageLayer(): CosmicPageLayerHandle {
   let canvas: HTMLCanvasElement | null = null;
   let ctx: CanvasRenderingContext2D | null = null;
@@ -167,6 +178,8 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
   let stageCache: CosmicStage | null = null;
   let stageSampledAt = 0;
   let frame: CosmicPageFrame | null = null;
+  let leavingAt = 0;
+  let goodbye: CosmicHook | null = null;
 
   let activeDrag: {
     id: string;
@@ -276,17 +289,20 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     document.addEventListener("pointercancel", onPointerUp, { passive: true });
   };
 
+  const dropPointer = () => {
+    if (typeof document === "undefined") return;
+    document.removeEventListener("pointerdown", onPointerDown, true);
+    document.removeEventListener("pointermove", onPointerMove);
+    document.removeEventListener("pointerup", onPointerUp);
+    document.removeEventListener("pointercancel", onPointerUp);
+  };
+
   const teardownCanvas = () => {
     if (raf) {
       cancelAnimationFrame(raf);
       raf = 0;
     }
-    if (typeof document !== "undefined") {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("pointermove", onPointerMove);
-      document.removeEventListener("pointerup", onPointerUp);
-      document.removeEventListener("pointercancel", onPointerUp);
-    }
+    dropPointer();
     activeDrag = null;
     hitZones = [];
     pendingEvents = [];
@@ -364,7 +380,8 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     const t = (now - startAt) / 1000;
 
     // Throttle stage DOM reads to ~20Hz so scroll/streaming stays jank-free
-    if (!stageCache || !frame || now - stageSampledAt >= 48) {
+    // A layer saying goodbye keeps the page it knew: the messages under it belong to another chat now.
+    if (!stageCache || !frame || (!leavingAt && now - stageSampledAt >= 48)) {
       stageSampledAt = now;
       frame = readPageFrame(canvas, vw, vh);
       scrollState = sampleScrollState(scrollState);
@@ -382,6 +399,9 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     ctx.setTransform(dpr, 0, 0, dpr, -frame.x * dpr, -frame.y * dpr);
 
     const events = pendingEvents.length > 0 ? pendingEvents.splice(0, pendingEvents.length) : [];
+    const hooks = leavingAt ? (goodbye ? [goodbye] : []) : latest.hooks?.() ?? [];
+    goodbye = null;
+    if (leavingAt) canvas.style.opacity = String(Math.max(0, Math.min(1, 2 - (2 * (now - leavingAt)) / GOODBYE_MS)));
     const comp = stageCache.composer;
     const g = {
       rx: comp ? comp.x : 0,
@@ -410,6 +430,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
         stage: stageCache,
         classifiers,
         events,
+        hooks,
         setHitZones: (zones: CosmicHitZone[]) => {
           hitZones = sanitizeCosmicHitZones(zones, vw, vh);
         },
@@ -449,7 +470,7 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
       else if (now - resumedAt > COSMIC_HEALTHY_MS) { restarts = 0; resumedAt = 0; }
     }
 
-    if (now - keepSavedAt > 5_000) saveKeep();
+    if (!leavingAt && now - keepSavedAt > 5_000) saveKeep();
     raf = requestAnimationFrame(tick);
   };
 
@@ -467,7 +488,28 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
     document.addEventListener("visibilitychange", onVisibility);
   }
 
+  const destroy = () => {
+    resetRestarts();
+    if (activeFn && !leavingAt) saveKeep();
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    activeFn = null;
+    activeSrc = null;
+    teardownCanvas();
+  };
+
   return {
+    leave() {
+      const hidden = typeof document !== "undefined" && document.hidden;
+      if (leavingAt || !activeFn || !activeSrc || !canvas || !stageCache || paused || hidden || !/\bhooks\b/.test(activeSrc)) return false;
+      saveKeep();
+      dropPointer();
+      hitZones = [];
+      pendingEvents = [];
+      leavingAt = lastAt || 1;
+      goodbye = { name: "close", id: "close", ms: GOODBYE_MS, rect: stageCache.composer };
+      setTimeout(destroy, GOODBYE_MS);
+      return true;
+    },
     update(next: CosmicPageLayerUpdate) {
       latest = next;
       const src = next.disabled || !next.program ? null : next.program;
@@ -516,15 +558,6 @@ export function createCosmicPageLayer(): CosmicPageLayerHandle {
         raf = requestAnimationFrame(tick);
       }
     },
-    destroy() {
-      resetRestarts();
-      if (activeFn) saveKeep();
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibility);
-      }
-      activeFn = null;
-      activeSrc = null;
-      teardownCanvas();
-    },
+    destroy,
   };
 }
