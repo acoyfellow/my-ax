@@ -13,7 +13,7 @@ import sharp from "sharp";
 import type { AccessIdentity } from "../auth";
 import type { Env } from "../types";
 import { imageSize } from "../image-size";
-import { parseViewImageInput, shrinkImageCommand } from "../view-image";
+import { INSTALL_FFMPEG, parseViewImageInput, shrinkImage, shrinkImageCommand } from "../view-image";
 import { imageExtension } from "./image-references";
 import { loadToolImages, toolImageBlocks, TOOL_IMAGE_KEEP } from "./tool-images";
 
@@ -132,4 +132,20 @@ test("view_image redraws a file safely and rejects what is not a picture", async
   writeFileSync(text, "not a picture");
   assert.throws(() => run(text));
   assert.throws(() => run(join(dir, "missing.png")));
+});
+
+test("a new workspace gets ffmpeg the first time a picture is opened, a connected machine never does", async () => {
+  const open = async (source: "workspace" | "machine", installs = true) => {
+    const ran: string[] = [];
+    let ready = false;
+    const made = await shrinkImage(async (command) => {
+      if (command === INSTALL_FFMPEG) { ran.push("install"); ready = installs; return { exitCode: installs ? 0 : 100, stdout: "", stderr: "" }; }
+      ran.push("redraw");
+      return ready ? { exitCode: 0, stdout: "/tmp/a/v.png", stderr: "" } : { exitCode: 5, stdout: "", stderr: "Neither ffmpeg nor sips is installed" };
+    }, { source, path: "/home/user/a.png" });
+    return [made.exitCode, ...ran];
+  };
+  assert.deepEqual(await open("workspace"), [0, "redraw", "install", "redraw"]);
+  assert.deepEqual(await open("workspace", false), [5, "redraw", "install"]);
+  assert.deepEqual(await open("machine"), [5, "redraw"]);
 });

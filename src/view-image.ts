@@ -1,4 +1,4 @@
-import { attachmentShell, readVideoBytesChunked, shellQuote, type AttachVideoSource } from "./attach-video";
+import { attachmentShell, readVideoBytesChunked, shellQuote, type AttachVideoSource, type VideoShellExec } from "./attach-video";
 import { storeInlineRasterArtifact } from "./uploads";
 import type { ToolContext, ToolDef } from "./types";
 
@@ -40,9 +40,22 @@ export function shrinkImageCommand(path: string): string {
     `  [ "$long" -gt ${MAX_EDGE} ] && long=${MAX_EDGE}`,
     `  sips -Z "$long" -s format png "$f" --out "$d/v.png" >/dev/null || { rm -rf "$d"; exit 4; }`,
     `  if heavy "$d/v.png"; then sips -s format jpeg -s formatOptions 85 "$d/v.png" --out "$d/v.jpg" >/dev/null && rm -f "$d/v.png"; fi`,
-    `else echo "Neither ffmpeg nor sips is installed" >&2; rm -rf "$d"; exit 5; fi`,
+    `else echo "Neither ffmpeg nor sips is installed" >&2; rm -rf "$d"; exit ${NO_REDRAW_TOOL}; fi`,
     `if [ -f "$d/v.jpg" ]; then echo "$d/v.jpg"; else echo "$d/v.png"; fi`,
   ].join("\n");
+}
+
+/** What shrinkImageCommand exits with when there is nothing to redraw the picture with. */
+const NO_REDRAW_TOOL = 5;
+
+/** A new workspace comes without ffmpeg. Only ever run there: the owner's own machines are left as they are. */
+export const INSTALL_FFMPEG = "export DEBIAN_FRONTEND=noninteractive; { apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg; } >/dev/null 2>&1";
+
+export async function shrinkImage(exec: VideoShellExec, input: Pick<ViewImageInput, "source" | "path">) {
+  const made = await exec(shrinkImageCommand(input.path));
+  if (made.exitCode !== NO_REDRAW_TOOL || input.source !== "workspace") return made;
+  const installed = await exec(INSTALL_FFMPEG);
+  return installed.exitCode === 0 ? exec(shrinkImageCommand(input.path)) : made;
 }
 
 export const VIEW_IMAGE_TOOL: ToolDef = {
@@ -61,7 +74,7 @@ export const VIEW_IMAGE_TOOL: ToolDef = {
   execute: async (args, ctx: ToolContext) => {
     const input = parseViewImageInput(args);
     const exec = await attachmentShell(ctx, input);
-    const made = await exec(shrinkImageCommand(input.path));
+    const made = await shrinkImage(exec, input);
     const path = made.stdout.trim();
     if (made.exitCode !== 0 || !/\/v\.(png|jpg)$/.test(path)) throw new Error(`Could not read ${input.path} as a picture: ${(made.stderr ?? "").trim().slice(0, 300) || `exit ${made.exitCode}`}`);
     try {
