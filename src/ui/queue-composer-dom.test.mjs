@@ -28,7 +28,7 @@ const code = bundle.outputFiles[0].text.replace(/\bimport\(/g, "window.__lazyImp
 
 const drawing = new Proxy(() => drawing, { get: (_target, key) => key === Symbol.toPrimitive ? () => 0 : drawing, set: () => true });
 
-function openApp() {
+function openApp({ entries = [] } = {}) {
   const queues = new Map([A, B].map((id) => {
     const values = new Map();
     return [id, new MessageQueue({ get: (key) => values.get(key), put: (key, value) => values.set(key, structuredClone(value)) })];
@@ -36,7 +36,7 @@ function openApp() {
   const busy = new Map([[A, true], [B, false]]);
   const entry = (id, role, text) => ({ id, kind: `pi.${role}`, model: [{ role, content: [{ type: "text", text }] }] });
   const snapshot = (id) => ({
-    engine: "pi", busy: busy.get(id), model: "m", entries: [entry(1, "user", `question ${id[0]}`), entry(2, "assistant", `answer ${id[0]}`)],
+    engine: "pi", busy: busy.get(id), model: "m", entries: [entry(1, "user", `question ${id[0]}`), entry(2, "assistant", `answer ${id[0]}`), ...(id === A ? entries : [])],
     partial: null, tools: [], queued: 0, entryTimes: { 1: Date.now(), 2: Date.now() }, olderCount: 0, messageQueue: queues.get(id).view(),
   });
   const pageErrors = [];
@@ -66,7 +66,7 @@ function openApp() {
     close() { this.readyState = 3; }
   };
   const requests = [];
-  const app = { refusal: null };
+  const app = { refusal: null, stopStatus: 200, stopped: [] };
   w.fetch = async (input, init = {}) => {
     const url = new URL(String(input), w.location.href);
     const reply = (result, status = 200) => new Response(JSON.stringify({ ok: status < 400, result }), { status });
@@ -82,6 +82,11 @@ function openApp() {
       }
       queue.add(body);
       return reply({ queue: queue.view() });
+    }
+    if (url.pathname.endsWith("/tools/stop")) {
+      const { callIds } = JSON.parse(init.body);
+      app.stopped.push([url.pathname.split("/")[4], ...callIds]);
+      return reply({ tools: Object.fromEntries(callIds.map((id) => [id, "stopping"])) }, app.stopStatus);
     }
     const live = url.pathname.match(/^\/api\/pi\/chats\/([^/]+)\/live$/);
     if (live) return reply(snapshot(live[1]));
@@ -242,6 +247,47 @@ test("up arrow in an empty composer brings back the last message sent in this ch
     await app.until(() => app.target.textContent.includes("answer b") && !app.target.textContent.includes("answer a"), "chat B to load");
     app.key("ArrowUp");
     await app.until(() => app.box().value === "question b", "chat B's own last message");
+  } finally {
+    await app.close();
+  }
+});
+
+const toolRound = (id, stopReason, ...names) => ({ id, kind: "pi.assistant", model: [{ role: "assistant", content: names.map((name) => ({ type: "toolCall", id: `call-${name}`, name, arguments: {} })), stopReason }] });
+
+test("one running tool can be stopped from its row without opening it or ending the turn", { timeout: 30_000 }, async () => {
+  const app = openApp({ entries: [toolRound(3, "toolUse", "exec", "web_search")] });
+  try {
+    const button = (row) => app.target.querySelector(`${row} > summary .step-row__stop`);
+    const one = '[data-tool-id="call-exec"]';
+    await app.until(() => button(one), "the tool row to offer Stop");
+    assert.ok(button(".step-group__fold"), "the folded group offers Stop too");
+    const wasOpen = app.target.querySelector(one).open;
+    button(one).click();
+    await app.until(() => button(one)?.disabled, "the button to answer at once");
+    assert.equal(button(one).textContent, "Stopping");
+    assert.equal(button('[data-tool-id="call-web_search"]').disabled, false);
+    assert.equal(app.target.querySelector(one).open, wasOpen);
+    await app.until(() => app.stopped.length === 1, "the server to be told");
+    assert.deepEqual(app.stopped, [[A, "call-exec"]]);
+    assert.equal(app.wire.some((frame) => frame.type === "pi_abort"), false);
+    app.receive(A, { type: "pi_events", events: [{ type: "tool_execution_end", entry: { id: 4, kind: "pi.tool", model: [{ role: "toolResult", toolCallId: "call-exec", content: "The owner stopped exec", isError: true }] } }], entryTimes: {} });
+    await app.until(() => !button(one), "Stop to go once the tool has ended");
+    app.stopStatus = 503;
+    button('[data-tool-id="call-web_search"]').click();
+    await app.until(() => app.stopped.length === 2 && button('[data-tool-id="call-web_search"]')?.textContent === "Stop", "a failed stop to be offered again");
+  } finally {
+    await app.close();
+  }
+});
+
+test("a tool left behind by a failed reply is not shown as running", { timeout: 30_000 }, async () => {
+  const app = openApp({ entries: [toolRound(3, "error", "machinectl_call")] });
+  try {
+    const row = () => app.target.querySelector('[data-tool-id="call-machinectl_call"]');
+    await app.until(row, "the tool row");
+    assert.equal(row().dataset.state, "error");
+    assert.equal(app.target.querySelector(".step-row__stop"), null);
+    assert.match(row().textContent, /Didn't run/);
   } finally {
     await app.close();
   }

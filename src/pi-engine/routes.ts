@@ -310,6 +310,16 @@ export function registerPiEngineRoutes(app: Hono<AppEnv>) {
     return c.json({ ok: true, result: { aborted: true } });
   });
 
+  app.post("/api/pi/chats/:id/tools/stop", async (c) => {
+    const stub = await ownedPiChat(c, c.req.param("id")).catch(() => null);
+    if (!stub) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);
+    const body = await c.req.json<{ callIds?: unknown }>().catch(() => null);
+    const callIds = Array.isArray(body?.callIds) ? body.callIds.filter((id): id is string => typeof id === "string" && id.length > 0).slice(0, 50) : [];
+    if (!callIds.length) return c.json({ ok: false, error: { code: "BAD_REQUEST", message: "callIds is required" } }, 400);
+    const tools = await rpc.command("PiChat.stopTools", () => stub.stopTools(callIds));
+    return c.json({ ok: true, result: { tools: { ...tools } } });
+  });
+
   app.post("/api/pi/chats/:id/crash", async (c) => {
     const stub = await ownedPiChat(c, c.req.param("id")).catch(() => null);
     if (!stub) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);

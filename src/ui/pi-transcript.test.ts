@@ -105,3 +105,26 @@ test("each thinking block stays in timeline order between tool calls", () => {
   const parts = t.messages()[1].parts;
   assert.deepEqual(parts.map((part) => part.kind === "tool" ? `tool:${part.tool.id}` : `${part.kind}:${part.text}`), ["thinking:first idea", "tool:c1", "thinking:second idea", "tool:c2"]);
 });
+
+const failedCall = (id: number, name: string, stopReason = "error") => ({ id, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "toolCall", id: name, name, arguments: {} }], stopReason, ...(stopReason === "error" ? { errorMessage: "Provider stopped" } : {}) }] });
+const toolsOf = (t: PiTranscript) => t.messages().flatMap((m) => m.parts.flatMap((p) => (p.kind === "tool" ? [p.tool] : [])));
+
+test("a tool asked for by a reply that failed never shows as running, even when the next turn runs", () => {
+  const t = new PiTranscript();
+  const entries = [{ id: 1, kind: "pi.user", model: [{ role: "user", content: "go" }] }, failedCall(2, "machinectl_call")];
+  t.applySnapshot({ busy: true, model: "test", partial: null, tools: [], queued: 0, entries });
+  assert.deepEqual(toolsOf(t).map((tool) => tool.state), ["error"]);
+  assert.match(toolsOf(t)[0]!.result!, /Didn't run/);
+  t.applySnapshot({ busy: true, model: "test", partial: null, tools: [], queued: 0, entries: [...entries, { id: 3, kind: "pi.user", model: [{ role: "user", content: "Go on" }] }, failedCall(4, "exec", "toolUse")] });
+  assert.deepEqual(toolsOf(t).map((tool) => tool.state), ["error", "pending"]);
+});
+
+test("a tool with no result stops showing as running once the turn is over, and a late result still wins", () => {
+  const t = new PiTranscript();
+  t.applySnapshot({ busy: true, model: "test", partial: null, tools: [], queued: 0, entries: [failedCall(1, "exec", "toolUse")] });
+  assert.deepEqual(toolsOf(t).map((tool) => tool.state), ["pending"]);
+  t.applyEvents([{ type: "run_end" }]);
+  assert.deepEqual(toolsOf(t).map((tool) => tool.state), ["error"]);
+  t.applyEvents([{ type: "tool_execution_end", entry: { id: 2, kind: "pi.tool", model: [{ role: "toolResult", toolCallId: "exec", content: "ok" }] } }]);
+  assert.deepEqual(toolsOf(t).map((tool) => [tool.state, tool.result]), [["done", "ok"]]);
+});

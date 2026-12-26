@@ -72,6 +72,7 @@ import { selectLivePageConnection, type PageConnectionState } from "../page-conn
 import { DEFAULT_OWNER_INSTRUCTIONS, getOwnerInstructions } from "../owner-instructions";
 import { Effect } from "effect";
 import { runKillableWorkspaceShell } from "../killable-shell";
+import { stoppableRegistry, toolStopExtension, ToolStops, type ToolStopReason } from "./tool-stop";
 import { buildConversationSearchQuery } from "../conversation-search";
 import { createAI } from "agents-pi/models/pi-ai";
 import type { AccessIdentity } from "../auth";
@@ -167,7 +168,9 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   static options = { sendIdentityOnConnect: false };
   initialState: PiChatState = {};
   ai = createAI({ binding: this.env.AI });
-  registry = createRegistry();
+  private readonly toolStops = new ToolStops();
+  private readonly autoStoppedTools = new Set<string>();
+  registry = stoppableRegistry(createRegistry(), this.toolStops);
   spanBuffer = new SpanBuffer(this.env.DB, () => this.state?.ownerEmail, (flush) => this.ctx.waitUntil(flush));
   recordSpan = (record: SpanRecord): void => {
     consoleSpanSink(record);
@@ -246,6 +249,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       models.setProvider(wrapCloudflareProvider(cloudflare, getModels));
       installGatewayModels(models, this.env, { persistentReasoning: this.persistentReasoning });
       const scrub = (t: string) => scrubSecrets(t, collectRuntimeSecrets(this.env)).text;
+      this.registry.install(toolStopExtension(this.toolStops));
       this.registry.install(chatWorkspaceExtension(() => this.chatWorkspace(), PI_ENGINE_INSTRUCTIONS, scrub));
       this.registry.install(siblingWorkspaceExtension(() => createWorkspaceDirectory(this.env, this.identity().email, { openChat: openPiChat, forkChat: forkPiChat, workspace: workspaceFor, publish: (change) => publishWorkspaceChange(this.env, this.identity().email, change) }), () => this.chatId(), async (path, content) => (await this.chatWorkspace()).writeFile(path, content)));
       this.registry.install(machineToolsExtension(() => this.machineRunner(), scrub, async (path, content) => (await this.chatWorkspace()).writeFile(path, content)));
@@ -1713,6 +1717,24 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     this.releaseMessageQueue({ retry: true });
   }
 
+  /** Stops single tool calls. The turn goes on, and the model is told which calls were stopped. */
+  async stopTools(callIds: string[], reason: ToolStopReason = "owner"): Promise<Record<string, "stopping" | "finished">> {
+    const view = await this.live();
+    const raw = await this.rawHarness;
+    const slots = view.tools as Array<{ callId: string; status?: string; taskId?: Parameters<Harness["abortTask"]>[0] }>;
+    const outcomes = await Promise.all(callIds.map(async (callId) => {
+      const slot = slots.find((candidate) => candidate.callId === callId);
+      if (!view.busy || !raw || slot?.status === "done") return [callId, "finished"] as const;
+      this.toolStops.reasons.set(callId, reason);
+      if (slot?.taskId === undefined) return [callId, "stopping"] as const;
+      const marked = await raw.abortTask(slot.taskId, BACKGROUND_CONTEXT);
+      if (marked === "marked") return [callId, "stopping"] as const;
+      this.toolStops.reasons.delete(callId);
+      return [callId, "finished"] as const;
+    }));
+    return Object.fromEntries(outcomes);
+  }
+
   private async stopTurn(): Promise<void> {
     const stoppedAt = Date.now();
     const tailEntries = this.watchedView?.entries ?? [];
@@ -1800,6 +1822,15 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       this.publishedRunning = true;
       await this.publishRunStatus(false, view.entries);
       this.releaseMessageQueue();
+      return;
+    }
+    const hung = (current.tools as Array<{ callId: string; status?: string }>)
+      .filter((tool) => tool.status !== "done" && !this.autoStoppedTools.has(tool.callId))
+      .map((tool) => tool.callId);
+    if (hung.length) {
+      for (const callId of hung) this.autoStoppedTools.add(callId);
+      console.error("pi_tool_stuck_stopped", { chatId: this.state.chatId, tools: hung.length });
+      await this.stopTools(hung, "stuck");
       return;
     }
     console.error("pi_turn_stuck_ended", { chatId: this.state.chatId, tools: view.tools.length });

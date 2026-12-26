@@ -88,6 +88,9 @@ function assistantParts(message: ModelMessage): { parts: PiChatPart[]; reasoning
   return { parts, reasoning };
 }
 
+const TOOL_NOT_RUN = "Didn't run. The reply failed before this tool could start.";
+const NO_TOOL_RESULT = "No result. The turn moved on or ended before this tool returned.";
+
 export function turnErrorText(message: { errorMessage?: unknown }): string {
   const text = typeof message.errorMessage === "string" ? message.errorMessage.trim() : "";
   return text || "This turn failed before the model replied. Try again, or pick another model.";
@@ -245,6 +248,15 @@ export class PiTranscript {
   messages(): PiChatMessage[] {
     const out: PiChatMessage[] = [];
     const tools = new Map<string, Extract<PiChatPart, { kind: "tool" }>["tool"]>();
+    /** A call that can no longer be running must not look like it is. A result that still arrives replaces the note. */
+    const closeWaiting = (note: string) => {
+      for (const tool of tools.values()) {
+        if (tool.state !== "pending") continue;
+        tool.state = "error";
+        tool.isError = true;
+        tool.result = note;
+      }
+    };
     const ordered = [...this.entries.values()].sort((a, b) => a.id - b.id);
     let entriesSinceBoundary = 0;
     for (const entry of ordered) {
@@ -292,12 +304,7 @@ export class PiTranscript {
         continue;
       }
       if (entry.kind === "pi.stopped") {
-        for (const tool of tools.values()) {
-          if (tool.state !== "pending") continue;
-          tool.state = "error";
-          tool.isError = true;
-          tool.result = "Turn stopped. Tool completion was not confirmed.";
-        }
+        closeWaiting("Turn stopped. Tool completion was not confirmed.");
         const previous = out[out.length - 1];
         if (previous?.role === "system" && previous.compaction?.kind === "stopped") {
           continue;
@@ -331,7 +338,9 @@ export class PiTranscript {
           out.push({ id, ...(typeof voiceId==='string'?{voiceId}:{}), role: "user", content: textOf(message.content), parts: [], ...(images.length ? { images } : {}), timestamp, streaming: false });
         } else if (message.role === "assistant") {
           const { parts, reasoning } = assistantParts(message);
+          closeWaiting(NO_TOOL_RESULT);
           for (const part of parts) if (part.kind === "tool") tools.set(part.tool.id, part.tool);
+          if (message.stopReason === "error" || message.stopReason === "aborted") closeWaiting(TOOL_NOT_RUN);
           const previous = out[out.length - 1];
           if (previous?.role === "assistant" && !previous.streaming) {
             previous.parts.push(...parts);
@@ -361,6 +370,7 @@ export class PiTranscript {
       const tool = tools.get(callId);
       if (tool && tool.state === "pending") tool.result = output;
     }
+    if (!this.busy) closeWaiting(NO_TOOL_RESULT);
     if (this.partial) {
       const { parts, reasoning } = assistantParts(this.partial);
       const previous = out[out.length - 1];

@@ -339,6 +339,24 @@
 .step-row[data-state="error"] .step-row__name { color: var(--bad); }
 .step-row__summary-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.45; color: var(--fg-mut); }
 .step-row__elapsed { flex-shrink: 0; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--fg-mut); opacity: 0.75; }
+/* Waits 3s before it shows, so tools that finish quickly never flash a button. */
+.step-row__stop {
+  flex-shrink: 0;
+  align-self: stretch;
+  min-width: 48px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--bad);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  animation: step-row-stop-in 160ms ease 3s both;
+}
+.step-row__stop:hover { background: color-mix(in srgb, var(--bad) 10%, transparent); }
+.step-row__stop:disabled { color: var(--fg-mut); cursor: default; background: transparent; }
+.step-group__fold[open] > .step-row__summary .step-row__stop { display: none; }
+@keyframes step-row-stop-in { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
 .step-row__chevron { flex-shrink: 0; color: var(--fg-mut); transition: transform 120ms ease; }
 .step-row[open] > .step-row__summary .step-row__chevron { transform: rotate(90deg); }
 .step-row[open] > .step-row__summary { border-bottom: 1px solid var(--line); }

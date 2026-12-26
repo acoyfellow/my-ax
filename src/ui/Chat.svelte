@@ -5137,6 +5137,29 @@
     e.stopPropagation();
     requestStopTurn();
   }
+  let stoppingTools = $state<Record<string, true>>({});
+  function pendingToolIds(blocks: readonly StepGroupBlock[]): string[] {
+    return blocks.flatMap((block) => block.kind === "tools" ? block.tools.flatMap((tool) => tool.state === "pending" && tool.name !== "ask_user" && tool.id ? [tool.id] : []) : []);
+  }
+  async function stopTools(event: MouseEvent, ids: readonly string[]) {
+    event.preventDefault();
+    event.stopPropagation();
+    const sessionId = currentSessionId();
+    const asked = ids.filter((id) => !stoppingTools[id]);
+    if (!sessionId || !asked.length) return;
+    stoppingTools = { ...stoppingTools, ...Object.fromEntries(asked.map((id) => [id, true as const])) };
+    const response = await fetch(`/api/pi/chats/${encodeURIComponent(sessionId)}/tools/stop`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ callIds: asked }),
+    }).catch(() => null);
+    const outcomes: Record<string, string> = response?.ok ? (await response.json().catch(() => null))?.result?.tools ?? {} : {};
+    const left = { ...stoppingTools };
+    for (const id of asked) if (outcomes[id] !== "stopping") delete left[id];
+    stoppingTools = left;
+    if (!response?.ok && currentSessionId() === sessionId) pushError("Could not stop that tool. Try again, or stop the whole turn.");
+  }
   async function stopTurnOnServer() {
     const sessionId = currentSessionId();
     if (!sessionId || sessionId === "unknown") return;
@@ -6174,7 +6197,7 @@
                           onOpen: () => void loadFullMessageEntries(m.id),
                         }}
                       >
-                        {@render stepRow("tool", groupSummary.state, groupSummary.label, groupSummary.summary, groupSummary.elapsed, traceVerdictForBlocks(run.blocks as StepGroupBlock[]), m.id)}
+                        {@render stepRow("tool", groupSummary.state, groupSummary.label, groupSummary.summary, groupSummary.elapsed, traceVerdictForBlocks(run.blocks as StepGroupBlock[]), m.id, pendingToolIds(run.blocks as StepGroupBlock[]))}
                         <div class="step-group__items">
                           {#each run.blocks as block, offset (stepBlockKey(block, run.start + offset))}
                           {@const blockIdx = run.start + offset}
@@ -6193,7 +6216,7 @@
                                 {@const toolInputSafety = traceVerdictForToolInput(tool)}
                                 {@const toolResultSafety = traceVerdictForToolResult(tool)}
                                 <details class="step-row tool-call" data-step="tool" data-tool-id={tool.id} data-state={tool.state} data-tool-widget={effectiveKind} data-suppressed-candidate={isSuppressedCandidate ? "1" : "0"} use:stickyDetails={{ key: `tool:${tool.id}`, open: !isSuppressedCandidate && toolIsOpen(tool, effectiveKind), hasManualState: tool.id in toolOpen, onToggle: (next) => setToolOpen(tool.id, next) }}>
-                                  {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText, toolSafety, m.id)}
+                                  {@render stepRow("tool", toolRowState(tool.state), tool.name, toolArgSummary(tool.name, tool.arguments), tool.elapsedText, toolSafety, m.id, pendingToolIds([{ kind: "tools", tools: [tool] }]))}
                                   <div class="step-row__body">
                                     {#if effectiveKind !== "decision"}{@render toolArgs(tool.arguments, toolInputSafety, m.id)}{/if}
                                     <div class="step-row__section-label step-row__section-label--row"><span>Result</span>{#if toolResultSafety}<TraceSafetyDot verdict={toolResultSafety} compact={true} onFalsePositive={(v) => recordTraceSafetyFalsePositive(v, { turnId: m.id })} />{/if}</div>
@@ -6871,7 +6894,7 @@
   </div>
 {/snippet}
 
-{#snippet stepRow(step: "thinking" | "tool", state: ToolRowState, label: string, summary: string, elapsed: string, safety?: TraceSafetyVerdict | null, turnId?: string)}
+{#snippet stepRow(step: "thinking" | "tool", state: ToolRowState, label: string, summary: string, elapsed: string, safety?: TraceSafetyVerdict | null, turnId?: string, stopIds: readonly string[] = [])}
   <summary class="step-row__summary">
     <span class="step-row__status" data-status={state} role="img" aria-label={step === "thinking" ? "Thinking" : TOOL_ROW_STATUS_LABEL[state]} title={step === "thinking" ? "Thinking" : TOOL_ROW_STATUS_LABEL[state]}>
       {#if step === "thinking"}
@@ -6887,6 +6910,10 @@
     <span class="step-row__name tool-call__name">{label}</span>
     <span class="step-row__summary-text">{summary}</span>
     <span class="step-row__elapsed" aria-label="elapsed">{elapsed}</span>
+    {#if stopIds.length}
+      {@const stopping = stopIds.every((id) => stoppingTools[id])}
+      <button type="button" class="step-row__stop" disabled={stopping} aria-label={`Stop ${label}`} title="Stop this and let the agent carry on" onclick={(event) => void stopTools(event, stopIds)}>{stopping ? "Stopping" : "Stop"}</button>
+    {/if}
     {#if safety}<TraceSafetyDot verdict={safety} compact={true} onFalsePositive={turnId ? (v) => recordTraceSafetyFalsePositive(v, { turnId }) : undefined} />{/if}
     <svg class="step-row__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
   </summary>
