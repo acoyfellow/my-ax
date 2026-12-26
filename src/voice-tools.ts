@@ -2,7 +2,7 @@ import { assertNotForgedDecision } from "./decision-forgery-guard";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import { ACTIONABLE_NOTIFICATION_KINDS } from "./notify";
 
-/** Three tools for assistants people talk to, such as Claude on a watch. Every answer is short plain text, ready to be read aloud. */
+/** Three tools for assistants people talk to, such as Muse on glasses. Every answer is short plain text, ready to be read aloud. */
 export const VOICE_TOOLS = [
   {
     name: "ask_my_agent",
