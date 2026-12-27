@@ -1,4 +1,4 @@
-import { readChatPolicy, writeChatPolicy } from "../chat-policy";
+import { loadChatPolicy, writeChatPolicy } from "../chat-policy";
 import { cloneSporeStateAtTurn } from "../spore/cell";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "../domain/Session/Session.store";
 import type { Hono } from "hono";
@@ -69,7 +69,7 @@ export async function forkPiChat(env: AppEnv["Bindings"], email: string, sourceI
   });
   const forkId = crypto.randomUUID();
   const name = `Fork · ${sourceName}`.slice(0, 200);
-  const { mode } = await readChatPolicy(env.DB, owner, sourceId);
+  const { mode } = await loadChatPolicy(env.DB, owner, sourceId);
   if (mode !== "full") await writeChatPolicy(env.DB, owner, forkId, { mode });
   await sessionWrite(env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [forkId, name, owner]);
   try {

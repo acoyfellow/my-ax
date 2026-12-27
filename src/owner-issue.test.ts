@@ -52,3 +52,17 @@ test("an issue chat that already exists is limited before it gets another messag
   assert.equal(again.chats.length, 1);
   assert.equal((await readChatPolicy(db, EMAIL, first.chats[0].id)).mode, "work");
 });
+
+test("a failed policy read is not saved as an issue chat's mode", async (t) => {
+  const db = testDb() as unknown as D1Database;
+  const first = await openIssue(t, issueBy("alice"), { db });
+  t.mock.restoreAll();
+  let failed = false;
+  const flaky = { prepare: (sql: string) => {
+    if (!failed && /SELECT[^]*FROM chat_policies/.test(sql)) { failed = true; throw new Error("D1 down"); }
+    return db.prepare(sql);
+  } } as unknown as D1Database;
+  await openIssue(t, issueBy("alice"), { db: flaky });
+  assert.equal(failed, true);
+  assert.equal((await readChatPolicy(db, EMAIL, first.chats[0].id)).mode, "work");
+});

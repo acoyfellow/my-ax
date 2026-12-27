@@ -141,7 +141,7 @@ export async function createDecision(
   for (const staleId of superseded) await supersedeDecision(env, ownerEmail, staleId, id);
   await import("../chat-policy")
     .then((mod) => mod.relayDecisionOpenedToParent(env.DB, ownerEmail, sessionId, id, question))
-    .catch(() => undefined);
+    .catch((error: unknown) => console.error("decision_relay_failed", { id, err: String(error) }));
   return { id, href: decisionThreadHref(sessionId, id), ...(superseded.length ? { superseded } : {}) };
 }
 

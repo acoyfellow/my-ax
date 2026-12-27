@@ -356,7 +356,8 @@ export function validateChatPolicyPatch(raw: Record<string, unknown>): { ok: tru
   return { ok: true, patch };
 }
 
-async function loadChatPolicy(db: D1Database, ownerEmail: string, sessionId: string): Promise<ChatPolicy> {
+/** Use this, which rejects when the policy cannot be read, wherever the answer is saved. */
+export async function loadChatPolicy(db: D1Database, ownerEmail: string, sessionId: string): Promise<ChatPolicy> {
   const row = await db
     .prepare(
       `SELECT session_id, owner_email, mode, child_model, child_reasoning, title_locked, mission_id, scope_json, open_request_id, noticed_request_id, needs_json, updated_at
@@ -368,6 +369,9 @@ async function loadChatPolicy(db: D1Database, ownerEmail: string, sessionId: str
   return row ? rowToPolicy(row) : defaultChatPolicy(sessionId);
 }
 
+export const CHAT_POLICY_UNAVAILABLE = "The conversation was not created: its permissions could not be read or saved. Try again.";
+
+/** For deciding what a chat may do right now: a failed read gives the lowest mode, so never save this answer. */
 export async function readChatPolicy(db: D1Database, ownerEmail: string, sessionId: string): Promise<ChatPolicy> {
   try {
     return await loadChatPolicy(db, ownerEmail, sessionId);
@@ -384,7 +388,6 @@ export async function writeChatPolicy(
   patch: ChatPolicyPatch,
 ): Promise<ChatPolicy> {
   const email = ownerEmail.toLowerCase();
-  // Not readChatPolicy: a failed read must not be saved as this chat's mode.
   const current = await loadChatPolicy(db, email, sessionId);
   const next: ChatPolicy = {
     ...current,
@@ -428,7 +431,7 @@ export async function writeChatPolicy(
       JSON.stringify(next.needs),
     )
     .run();
-  return readChatPolicy(db, email, sessionId);
+  return loadChatPolicy(db, email, sessionId).catch(() => next);
 }
 
 export async function isChatTitleLocked(db: D1Database, ownerEmail: string, sessionId: string): Promise<boolean> {
@@ -507,23 +510,56 @@ export async function resolveInheritedChildModel(
 }
 
 /**
+ * Monotonic child privilege cap:
+ * - A `full` parent may spawn `coordinate`, `work`, or `full`.
+ * - A `work` parent may spawn `coordinate` or `work` (never `full`).
+ * - A `coordinate` parent may delegate `work` or `coordinate` (never `full`).
+ */
+export function maxChildToolMode(parentMode: ChatToolMode): ChatToolMode {
+  return parentMode === "full" ? "full" : "work";
+}
+
+export function capChildToolMode(
+  parentMode: ChatToolMode,
+  requestedMode?: ChatToolMode,
+): { ok: true; mode: ChatToolMode } | { ok: false; error: string; maxAllowedMode: ChatToolMode } {
+  const maxAllowed = maxChildToolMode(parentMode);
+  if (!requestedMode) {
+    return { ok: true, mode: parentMode === "coordinate" ? "work" : parentMode };
+  }
+  if (requestedMode === "full" && maxAllowed !== "full") {
+    return {
+      ok: false,
+      maxAllowedMode: maxAllowed,
+      error: `Cannot spawn child with mode="full" from a mode="${parentMode}" parent (max allowed: "${maxAllowed}").`,
+    };
+  }
+  return { ok: true, mode: requestedMode };
+}
+
+/**
  * Save what a new chat may do before the chat exists. It never gets more than
- * the chat that made it, nor more than the chat it is placed under. A limited
- * chat whose policy cannot be saved is not made.
+ * the chat that made it, nor more than the chat it is placed under. A chat
+ * whose policy cannot be read or saved is not made.
  */
 export async function openNewChatPolicy(
   db: D1Database,
   ownerEmail: string,
   chat: { id: string; creatorId: string; parentId: string | null; mode?: ChatToolMode },
 ): Promise<{ ok: true; policy: ChatPolicy | null } | { ok: false; error: string }> {
-  const makers = await Promise.all([...new Set([chat.creatorId, chat.parentId ?? chat.creatorId])].map((id) => readChatPolicy(db, ownerEmail, id)));
-  const cap = capChildToolMode(makers.find((maker) => maker.mode !== "full")?.mode ?? "full", chat.mode);
-  if (!cap.ok) return { ok: false, error: cap.error };
-  if (!chat.parentId && cap.mode === "full" && !chat.mode) return { ok: true, policy: null };
-  const saved = chat.parentId
-    ? inheritChildPolicyOnSpawn(db, ownerEmail, chat.parentId, chat.id, cap.mode)
-    : writeChatPolicy(db, ownerEmail, chat.id, { mode: cap.mode });
-  return { ok: true, policy: await (cap.mode === "full" ? saved.catch(() => null) : saved) };
+  try {
+    const makers = await Promise.all([...new Set([chat.creatorId, chat.parentId ?? chat.creatorId])].map((id) => loadChatPolicy(db, ownerEmail, id)));
+    const cap = capChildToolMode(makers.find((maker) => maker.mode !== "full")?.mode ?? "full", chat.mode);
+    if (!cap.ok) return { ok: false, error: cap.error };
+    if (!chat.parentId && cap.mode === "full" && !chat.mode) return { ok: true, policy: null };
+    const policy = chat.parentId
+      ? await inheritChildPolicyOnSpawn(db, ownerEmail, chat.parentId, chat.id, cap.mode)
+      : await writeChatPolicy(db, ownerEmail, chat.id, { mode: cap.mode });
+    return { ok: true, policy };
+  } catch (error) {
+    console.error("new_chat_policy_failed", { sessionId: chat.id, err: String(error) });
+    return { ok: false, error: CHAT_POLICY_UNAVAILABLE };
+  }
 }
 
 export async function inheritChildPolicyOnSpawn(
@@ -535,8 +571,9 @@ export async function inheritChildPolicyOnSpawn(
   openRequestId?: string,
 ): Promise<ChatPolicy> {
   const email = ownerEmail.toLowerCase();
-  const parentPolicy = await readChatPolicy(db, email, parentId);
-  const nextMode: ChatToolMode = explicitMode ?? (parentPolicy.mode === "coordinate" ? "work" : parentPolicy.mode);
+  const parentPolicy = await loadChatPolicy(db, email, parentId);
+  const capped = capChildToolMode(parentPolicy.mode, explicitMode);
+  const nextMode: ChatToolMode = capped.ok ? capped.mode : capped.maxAllowedMode;
   const reqId = openRequestId ?? `req:${childId}:init`;
   return writeChatPolicy(db, email, childId, {
     mode: nextMode,
@@ -693,7 +730,7 @@ export async function relayDecisionOpenedToParent(
     .catch(() => null);
   if (!child?.parent_id) return { relayed: false };
 
-  const parentPolicy = await readChatPolicy(db, email, child.parent_id);
+  const parentPolicy = await loadChatPolicy(db, email, child.parent_id);
   if (parentPolicy.needs.some((item) => item.decisionId === decisionId)) {
     return { relayed: false, parentId: child.parent_id };
   }
@@ -762,7 +799,7 @@ export async function relayDecisionResolvedToParent(
     .catch(() => null);
   if (!child?.parent_id) return { cleared: false };
 
-  const parentPolicy = await readChatPolicy(db, email, child.parent_id);
+  const parentPolicy = await loadChatPolicy(db, email, child.parent_id);
   const hadNeed = parentPolicy.needs.some((item) => item.decisionId === decisionId);
   const nextNeeds = parentPolicy.needs.filter((item) => item.decisionId !== decisionId);
   if (hadNeed) {

@@ -21,7 +21,7 @@ import { JobService } from "./job-service";
 import type { RecurringJobThreadMode } from "./jobs";
 import { issueSessionTitle } from "./session-title";
 import { readOwnerIssue } from "./owner-issue";
-import { readChatPolicy, writeChatPolicy } from "./chat-policy";
+import { loadChatPolicy, writeChatPolicy } from "./chat-policy";
 import { computerPreviewSrc } from "./computer-id";
 import { COMPUTER_EXEC_TOOL, COMPUTER_INPUT_TOOL, COMPUTER_RECORD_TOOL, COMPUTER_SCREENSHOT_TOOL, COMPUTER_WAIT_TOOL } from "./computer-screen-tools";
 import { MANAGE_TOOLS } from "./manage-tools";
@@ -296,7 +296,7 @@ export const OPEN_ISSUE_SESSION_TOOL: ToolDef = {
     ).bind(email, name).first<{ id: string; name: string }>();
     const sessionId = existing?.id ?? crypto.randomUUID();
     const created = !existing;
-    const { mode } = await readChatPolicy(ctx.env.DB, email, sessionId);
+    const { mode } = await loadChatPolicy(ctx.env.DB, email, sessionId);
     await writeChatPolicy(ctx.env.DB, email, sessionId, { mode: mode === "coordinate" ? mode : "work" });
     if (created) {
       await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [sessionId, name, email]);

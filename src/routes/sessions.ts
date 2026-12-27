@@ -33,6 +33,7 @@ import { writeUsage } from "../usage-meter";
 import { amberEnabled, setAmber } from "../amber";
 import { clearRefusal, lookupSession, refuseIfRoot, ROOT_STABLE_NAME } from "../root-session";
 import {
+  CHAT_POLICY_UNAVAILABLE,
   buildPolicyContextSection,
   inheritChildPolicyOnSpawn,
   isChatTitleLocked,
@@ -42,6 +43,7 @@ import {
   resolveInheritedChildModel,
   validateChatPolicyPatch,
   writeChatPolicy,
+  type ChatPolicyPatch,
 } from "../chat-policy";
 import { normalizeTargetParentId, reparentSession } from "../session-reparent";
 
@@ -857,6 +859,24 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
       }, 400);
     }
 
+    let policyPatch: ChatPolicyPatch | null = null;
+    if (body.policy && typeof body.policy === "object" && !Array.isArray(body.policy)) {
+      const checked = validateChatPolicyPatch(body.policy as Record<string, unknown>);
+      if (!checked.ok) {
+        return c.json<ApiResponse>({
+          ok: false,
+          command: "POST /api/sessions",
+          error: { code: "INVALID_POLICY", message: checked.error },
+          next_actions: [],
+        }, 400);
+      }
+      policyPatch = checked.patch;
+    }
+    const policyUnavailable = (error: unknown) => {
+      console.error("new_chat_policy_failed", { err: String(error) });
+      return c.json<ApiResponse>({ ok: false, command: "POST /api/sessions", error: { code: "POLICY_UNAVAILABLE", message: CHAT_POLICY_UNAVAILABLE }, next_actions: [] }, 503);
+    };
+
     let id: string = crypto.randomUUID();
     const requestedName = typeof body.name === "string" ? body.name.replace(/\s+/g, " ").trim().slice(0, 200) : "";
     let name = requestedName || `Session ${id.slice(0, 8)}`;
@@ -883,6 +903,11 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
           next_actions: [],
         }, 503);
       }
+      try {
+        if (policyPatch) await writeChatPolicy(c.env.DB, identity.email, id, policyPatch);
+      } catch (error) {
+        return policyUnavailable(error);
+      }
     } else {
       const requestedParentId = typeof body.parentId === "string" ? body.parentId.trim() : "";
       if (requestedParentId) {
@@ -898,27 +923,21 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
             next_actions: [],
           }, 404);
         }
+      }
+      try {
+        if (requestedParentId) await inheritChildPolicyOnSpawn(c.env.DB, identity.email, requestedParentId, id);
+        if (policyPatch) await writeChatPolicy(c.env.DB, identity.email, id, policyPatch);
+      } catch (error) {
+        return policyUnavailable(error);
+      }
+      if (requestedParentId) {
         await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S05_OPEN, [id, name, identity.email, requestedParentId]);
-        await inheritChildPolicyOnSpawn(c.env.DB, identity.email, requestedParentId, id).catch(() => undefined);
       } else {
         try {
           await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [id, name, identity.email]);
         } catch {
         }
       }
-    }
-
-    if (body.policy && typeof body.policy === "object" && !Array.isArray(body.policy)) {
-      const checked = validateChatPolicyPatch(body.policy as Record<string, unknown>);
-      if (!checked.ok) {
-        return c.json<ApiResponse>({
-          ok: false,
-          command: "POST /api/sessions",
-          error: { code: "INVALID_POLICY", message: checked.error },
-          next_actions: [],
-        }, 400);
-      }
-      await writeChatPolicy(c.env.DB, identity.email, id, checked.patch).catch(() => undefined);
     }
 
     if (created) writeUsage(c.env, { name: "session_created", owner: identity.email, sessionId: id });

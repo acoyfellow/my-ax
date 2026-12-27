@@ -466,12 +466,6 @@ export async function investigateCloudflareAlert(
     if (owned) parentId = owned.id;
   }
 
-  if (parentId) {
-    await sessionWrite(env.DB as unknown as SessionStoreDb, SESSION_SQL.S05_OPEN, [sessionId, name, email, parentId]);
-  } else {
-    await sessionWrite(env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [sessionId, name, email]);
-  }
-
   const scope = ["cloudflare-alerts", input.feed, cleanField(input.source, 80)].filter(Boolean);
   const policy = await writeChatPolicy(env.DB, email, sessionId, {
     mode: "coordinate",
@@ -480,6 +474,12 @@ export async function investigateCloudflareAlert(
     titleLocked: false,
     scope,
   });
+
+  if (parentId) {
+    await sessionWrite(env.DB as unknown as SessionStoreDb, SESSION_SQL.S05_OPEN, [sessionId, name, email, parentId]);
+  } else {
+    await sessionWrite(env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [sessionId, name, email]);
+  }
 
   const prompt = buildUntrustedAlertInvestigationPrompt(input);
   const key = `cf-alert-investigate:${sessionId}`;

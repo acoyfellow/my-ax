@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { Hono } from "hono";
 import { testDb } from "./domain/test-db";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import {
@@ -27,6 +28,11 @@ import { forkPiChat } from "./pi-engine/routes";
 import { sharedToolsExtension } from "./pi-engine/shared-tools";
 import { siblingWorkspaceExtension } from "./pi-engine/sibling-tools";
 import { chatWorkspaceExtension } from "./pi-engine/workspace-tools";
+import type { AppEnv } from "./app-env";
+import { investigateCloudflareAlert } from "./cloudflare-alerts";
+import { createDecision } from "./routes/decisions";
+import { registerSessionRoutes } from "./routes/sessions";
+import { ASK_USER_TOOL } from "./tools";
 import type { Env, ToolContext } from "./types";
 
 const EMAIL = "owner@example.com";
@@ -348,7 +354,88 @@ describe("no chat makes a chat that can do more than itself", () => {
     assert.equal((await readChatPolicy(db, EMAIL, LIMITED)).mode, "coordinate");
 
     const noWrites = broken(/INSERT INTO chat_policies/);
-    await assert.rejects(MANAGE_CONVERSATIONS_TOOL.execute({ action: "create" }, context(noWrites, LIMITED)));
+    assert.match(await MANAGE_CONVERSATIONS_TOOL.execute({ action: "create" }, context(noWrites, LIMITED)), /was not created/);
     assert.equal(await newChat(db), undefined);
+  });
+});
+
+describe("one failed policy read changes nothing that is saved", () => {
+  const seed = async () => {
+    const db = testDb() as unknown as D1Database;
+    const store = db as unknown as SessionStoreDb;
+    await sessionWrite(store, SESSION_SQL.S01_OPEN, ["parent", "Parent", EMAIL]);
+    await sessionWrite(store, SESSION_SQL.S05_OPEN, ["child", "Child", EMAIL, "parent"]);
+    return db;
+  };
+  /** Only the nth read of a chat policy fails; everything else works. */
+  const failingRead = (db: D1Database, nth: number) => {
+    let reads = 0;
+    return { prepare: (sql: string) => {
+      if (/SELECT[^]*FROM chat_policies/.test(sql) && ++reads === nth) throw new Error("D1 down");
+      return db.prepare(sql);
+    } } as unknown as D1Database;
+  };
+  const saved = async (db: D1Database, id: string) => {
+    const row = await db.prepare("SELECT mode, needs_json FROM chat_policies WHERE session_id = ?").bind(id).first<{ mode: string; needs_json: string }>();
+    return row && { mode: row.mode, needs: (JSON.parse(row.needs_json) as Array<{ decisionId: string }>).map((need) => need.decisionId) };
+  };
+  const context = (db: D1Database, sessionId: string, more: object = {}) => ({ env: { DB: db } as unknown as Env, identity: { email: EMAIL, sub: "o" }, sessionId, ...more }) as unknown as ToolContext;
+  const newChats = async (db: D1Database) => (await db.prepare("SELECT id FROM sessions WHERE id NOT IN ('parent', 'child')").all<{ id: string }>()).results.map((row) => row.id);
+
+  it("a full parent stays full, with or without a saved policy, and keeps the decisions it is waiting on", async () => {
+    const bare = await seed();
+    await relayDecisionOpenedToParent(failingRead(bare, 1), EMAIL, "child", "d1", "Ship?").catch(() => undefined);
+    assert.equal((await readChatPolicy(bare, EMAIL, "parent")).mode, "full");
+
+    const waiting = await seed();
+    await relayDecisionOpenedToParent(waiting, EMAIL, "child", "d1", "Ship?");
+    await relayDecisionOpenedToParent(waiting, EMAIL, "child", "d2", "Which one?");
+    await relayDecisionOpenedToParent(failingRead(waiting, 1), EMAIL, "child", "d3", "Now?").catch(() => undefined);
+    await relayDecisionResolvedToParent(failingRead(waiting, 1), EMAIL, "child", "d1", "Ship?", "Yes").catch(() => undefined);
+    assert.deepEqual(await saved(waiting, "parent"), { mode: "full", needs: ["d1", "d2"] });
+    await relayDecisionResolvedToParent(waiting, EMAIL, "child", "d1", "Ship?", "Yes");
+    assert.deepEqual(await saved(waiting, "parent"), { mode: "full", needs: ["d2"] });
+  });
+
+  it("the owner still gets a child's question when the parent cannot be told", async () => {
+    const db = await seed();
+    const pushed: Array<{ decision?: { id: string } }> = [];
+    const answer = JSON.parse(await ASK_USER_TOOL.execute(
+      { question: "Ship?", options: ["Yes", "No"] },
+      context(failingRead(db, 1), "child", { notifyOwner: async (note: { decision?: { id: string } }) => { pushed.push(note); } }),
+    )) as { decisionId: string };
+    const open = await db.prepare("SELECT id, session_id FROM runs WHERE status = 'open'").all<{ id: string; session_id: string }>();
+    assert.deepEqual(open.results.map((row) => ({ ...row })), [{ id: answer.decisionId, session_id: "child" }]);
+    assert.deepEqual(pushed.map((note) => note.decision?.id), [answer.decisionId]);
+    assert.equal(await saved(db, "parent"), null);
+    assert.equal((await createDecision({ DB: db } as never, EMAIL, "child", "Ship?", ["Yes", "No"])).id, answer.decisionId);
+  });
+
+  it("a new chat gets the mode it should have, or is not made", async () => {
+    const chat = { __unsafe_ensureInitialized: async () => {}, setName: async () => {}, bind: async () => {}, forkEntriesAt: async () => [], seedFromFork: async () => 0 };
+    const app = new Hono<AppEnv>();
+    app.use("*", async (c, next) => { c.set("identity", { email: EMAIL, sub: "o" }); await next(); });
+    registerSessionRoutes(app);
+    const post = (body: object) => (db: D1Database) => app.fetch(new Request("https://ax.test/api/sessions", { method: "POST", body: JSON.stringify(body) }), { DB: db } as never);
+    const makers: Record<string, { make: (db: D1Database) => unknown; mode: (parent: "full" | "coordinate") => string }> = {
+      tool: { make: (db) => MANAGE_CONVERSATIONS_TOOL.execute({ action: "create", parentId: "parent" }, context(db, "parent")), mode: (parent) => (parent === "full" ? "full" : "work") },
+      fork: { make: (db) => forkPiChat({ DB: db, PI_CHAT: { idFromName: (name: string) => name, get: () => chat, getByName: () => chat } } as unknown as Env, EMAIL, "parent", "Parent", "pi-1-1"), mode: (parent) => parent },
+      "route, under a parent": { make: post({ parentId: "parent" }), mode: (parent) => (parent === "full" ? "full" : "work") },
+      "alert triage": { make: (db) => investigateCloudflareAlert({ DB: db } as unknown as Env, { email: EMAIL, sub: "o" } as never, { title: "Errors", parentSessionId: "parent" } as never, { inject: async () => {} }), mode: () => "coordinate" },
+      "route, with a policy": { make: post({ policy: { mode: "work" } }), mode: () => "work" },
+    };
+    for (const [name, { make, mode }] of Object.entries(makers)) {
+      for (const parent of ["full", "coordinate"] as const) {
+        for (const nth of [0, 1, 2, 3, 4]) {
+          const db = await seed();
+          if (parent !== "full") await writeChatPolicy(db, EMAIL, "parent", { mode: parent });
+          await Promise.resolve(make(failingRead(db, nth))).catch(() => undefined);
+          const made = await newChats(db);
+          if (nth === 0) assert.equal(made.length, 1, `${name} works when every read does`);
+          for (const id of made) assert.equal((await readChatPolicy(db, EMAIL, id)).mode, mode(parent), `${name}, ${parent} parent, read ${nth} failed`);
+          assert.equal((await readChatPolicy(db, EMAIL, "parent")).mode, parent);
+        }
+      }
+    }
   });
 });
