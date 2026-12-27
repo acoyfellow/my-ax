@@ -3,8 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
   errorFingerprint,
-  formatAutoIssueBody,
-  formatAutoIssueTitle,
+  errorReportTitle,
   normalizeErrorMessage,
   parseErrorReportInput,
   stackFingerprintSite,
@@ -79,20 +78,6 @@ test("parseErrorReportInput fails closed", () => {
   assert.equal(parsed?.sessionId, "e4834b21-0135-47a5-a0eb-3ae61e300edf");
 });
 
-test("issue body names the fingerprint and forbids auto draft", () => {
-  const input = {
-    origin: "server" as const,
-    message: "Invalid URL string.",
-    sessionId: "e4834b21-0135-47a5-a0eb-3ae61e300edf",
-    versionId: "7cc9619b-1930-4c31-b396-5d59565a360f",
-  };
-  assert.equal(formatAutoIssueTitle(input), "bug: Invalid URL string.");
-  const body = formatAutoIssueBody(input, "deadbeefdeadbeef");
-  assert.match(body, /fingerprint: `deadbeefdeadbeef`/);
-  assert.doesNotMatch(body, /session:/);
-  assert.doesNotMatch(body, /version:/);
-  assert.doesNotMatch(body, /href:/);
-  assert.doesNotMatch(body, /does not opt in a ready PR/);
-  assert.match(body, /opts in a ready PR/);
-  assert.equal(normalizeErrorMessage("  invalid url string  "), "Invalid URL string.");
+test("a report title is the normalized message", () => {
+  assert.equal(errorReportTitle({ message: "  invalid url string  " }), "bug: Invalid URL string.");
 });

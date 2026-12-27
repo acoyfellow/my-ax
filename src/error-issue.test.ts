@@ -1,224 +1,56 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { testDb } from "./domain/test-db";
+import { saveOwnerErrorReport } from "./error-issue";
 import type { Env } from "./types";
-import { fileOwnerErrorIssue } from "./error-issue";
-import { errorFingerprint } from "./error-report";
 
-function makeEnv(opts: { token?: string; existing?: { fingerprint: string; number: number; url: string; lastSeen: string } } = {}) {
-  const rows = opts.existing ? [opts.existing] : [];
-  const updates: unknown[][] = [];
-  const inserts: unknown[][] = [];
-  const desk: unknown[] = [];
-  const db = {
-    prepare(sql: string) {
-      const q = sql.replace(/\s+/g, " ").trim();
-      let bound: unknown[] = [];
-      const stmt = {
-        bind(...args: unknown[]) { bound = args; return stmt; },
-        async first<T = unknown>() {
-          if (/FROM error_issue_fingerprints/.test(q)) {
-            const [owner, fingerprint, cutoff] = bound as [string, string, string | undefined];
-            const hit = rows.find((row) => row.fingerprint === fingerprint && (cutoff === undefined || row.lastSeen >= cutoff));
-            void owner;
-            return (hit ? { issue_number: hit.number, issue_url: hit.url } : null) as T;
-          }
-          return null as T;
-        },
-        async run() {
-          if (/UPDATE error_issue_fingerprints/.test(q)) updates.push(bound);
-          if (/INSERT OR IGNORE INTO error_issue_fingerprints/.test(q)) {
-            const fingerprint = String(bound[1] || "");
-            const hit = rows.find((row) => row.fingerprint === fingerprint);
-            if (hit) return { meta: { changes: 0 } };
-            rows.push({ fingerprint, number: 0, url: "", lastSeen: "2099-01-01 00:00:00" });
-            inserts.push(bound);
-            return { meta: { changes: 1 } };
-          }
-          if (/INSERT INTO error_issue_fingerprints/.test(q)) {
-            inserts.push(bound);
-            const fingerprint = String(bound[1] || "");
-            const hit = rows.find((row) => row.fingerprint === fingerprint);
-            if (hit) {
-              hit.number = Number(bound[2]);
-              hit.url = String(bound[3]);
-            }
-          }
-          if (/INSERT INTO owner_preferences/.test(q)) desk.push(bound);
-          return { meta: { changes: 1 } };
-        },
-      };
-      return stmt;
-    },
+const REPORT = { origin: "client", message: "Could not open notes for Acme", stack: "Error: x\n    at open (Notes.svelte:4:1)", href: "https://ax.example/?session=s1", sessionId: "s1" };
+
+function setup(t: test.TestContext) {
+  const db = testDb() as unknown as D1Database;
+  const env = { DB: db, GITHUB_TOKEN: "token", GITHUB_REPO: "acoyfellow/my-ax" } as unknown as Env;
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => { requests.push(String(url)); return Response.json({ number: 1, html_url: "https://github.com/x/y/issues/1" }, { status: 201 }); });
+  const rows = async () => (await db.prepare("SELECT owner_email, fingerprint, issue_url, report_json FROM error_issue_fingerprints").all<{ owner_email: string; fingerprint: string; issue_url: string; report_json: string }>()).results;
+  const deskCards = async () => {
+    const row = await db.prepare("SELECT * FROM owner_preferences WHERE owner_email = ?").bind("owner@example.com").first();
+    return JSON.stringify(row).match(/error-[0-9a-f]{16}/g) ?? [];
   };
-  const env = {
-    DB: db,
-    GITHUB_TOKEN: opts.token,
-    GITHUB_REPO: "acoyfellow/my-ax",
-    CF_VERSION_METADATA: { id: "ver-1", timestamp: "t" },
-  } as unknown as Env;
-  return { env, updates, inserts, desk };
+  return { db, env, requests, rows, deskCards };
 }
 
-test("missing token skips without throwing", async () => {
-  const { env } = makeEnv();
-  const result = await fileOwnerErrorIssue(env, "owner@example.com", {
-    origin: "server",
-    message: "Invalid URL string.",
-  });
-  assert.deepEqual(result, { skipped: "not-configured" });
+test("a report is kept in the owner's database and sent nowhere, even with a GitHub token", async (t) => {
+  const { env, requests, rows, deskCards } = setup(t);
+  const saved = await saveOwnerErrorReport(env, "Owner@Example.com", REPORT);
+  assert.ok("fingerprint" in saved && saved.created);
+  assert.deepEqual(requests, []);
+  const [row, ...more] = await rows();
+  assert.deepEqual(more, []);
+  assert.equal(row.owner_email, "owner@example.com");
+  assert.equal(row.fingerprint, saved.fingerprint);
+  assert.equal(row.issue_url, "");
+  assert.deepEqual(JSON.parse(row.report_json), REPORT);
+  assert.deepEqual(await deskCards(), [`error-${saved.fingerprint}`]);
 });
 
-test("expected reconnecting send notice is not filed as an issue", async () => {
-  const { env } = makeEnv({ token: "t" });
-  let posted = 0;
-  const result = await fileOwnerErrorIssue(env, "owner@example.com", {
-    origin: "client",
-    message: "Message not sent: reconnecting. Your draft is still in the composer — retry when the connection is live.",
-  }, (async () => { posted += 1; return new Response("{}"); }) as typeof fetch);
-  assert.deepEqual(result, { skipped: "transient" });
-  assert.equal(posted, 0);
+test("the same error again updates its one row; after a day it counts as new", async (t) => {
+  const { db, env, requests, rows } = setup(t);
+  await saveOwnerErrorReport(env, "owner@example.com", REPORT);
+  const again = await saveOwnerErrorReport(env, "owner@example.com", { ...REPORT, sessionId: "s2" });
+  assert.ok("created" in again && !again.created);
+  const saved = await rows();
+  assert.equal(saved.length, 1);
+  assert.equal(JSON.parse(saved[0].report_json).sessionId, "s2");
+  await db.prepare("UPDATE error_issue_fingerprints SET last_seen_at = datetime('now', '-2 days')").run();
+  const later = await saveOwnerErrorReport(env, "owner@example.com", REPORT);
+  assert.ok("created" in later && later.created);
+  assert.deepEqual(requests, []);
 });
 
-test("a concurrent report for one fingerprint files exactly one issue", async () => {
-  const { env } = makeEnv({ token: "t" });
-  let created = 0;
-  let firstIsCreating: (() => void) | undefined;
-  const firstReachedGithub = new Promise<void>((resolve) => { firstIsCreating = resolve; });
-  let releaseFirst: (() => void) | undefined;
-  const firstMayFinish = new Promise<void>((resolve) => { releaseFirst = resolve; });
-
-  const post: typeof fetch = (async (url: string, init?: RequestInit) => {
-    if (init?.method === "POST") {
-      created += 1;
-      const number = 200 + created;
-      if (created === 1) {
-        firstIsCreating?.();
-        await firstMayFinish;
-      }
-      return new Response(JSON.stringify({ number, html_url: `https://github.com/acoyfellow/my-ax/issues/${number}` }), { status: 201 });
-    }
-    if (/\/issues\/0$/.test(String(url))) return new Response("{}", { status: 404 });
-    return new Response(JSON.stringify({ state: "open" }), { status: 200 });
-  }) as unknown as typeof fetch;
-
-  const input = {
-    origin: "client" as const,
-    message: "Invalid URL string.",
-    stack: "Error: Invalid URL string.\n    at buildUrl (index.js:1:1)",
-  };
-
-  const a = fileOwnerErrorIssue(env, "owner@example.com", input, post);
-  await firstReachedGithub;
-  const b = fileOwnerErrorIssue(env, "owner@example.com", input, post);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  releaseFirst?.();
-  const [ra, rb] = await Promise.all([a, b]);
-
-  assert.equal(created, 1, "the second report must not create a second GitHub issue");
-  const numbers = [ra, rb].map((r) => ("number" in r ? r.number : null));
-  assert.equal(numbers[0], numbers[1], "both reports must return the same issue number");
-});
-
-test("same fingerprint reuses the open issue", async () => {
-  const firstEnv = makeEnv({ token: "t" });
-  const first = await fileOwnerErrorIssue(firstEnv.env, "owner@example.com", {
-    origin: "server",
-    message: "Invalid URL string.",
-    stack: "Error: Invalid URL string.\n    at buildUrl (agent.ts:1:1)",
-  }, async () => new Response(JSON.stringify({ number: 61, html_url: "https://github.com/acoyfellow/my-ax/issues/61" }), { status: 201 }));
-  if (!("fingerprint" in first)) throw new Error("expected fingerprint");
-  assert.equal(first.created, true);
-  assert.equal(firstEnv.inserts.length, 2);
-  const secondEnv = makeEnv({
-    token: "t",
-    existing: {
-      fingerprint: first.fingerprint,
-      number: 61,
-      url: "https://github.com/acoyfellow/my-ax/issues/61",
-      lastSeen: "2099-01-01 00:00:00",
-    },
-  });
-  let creates = 0;
-  const second = await fileOwnerErrorIssue(secondEnv.env, "owner@example.com", {
-    origin: "server",
-    message: "Invalid URL string.",
-    stack: "Error: Invalid URL string.\n    at later (agent.ts:9:9)",
-  }, async (url, init) => {
-    if (init?.method === "POST") creates += 1;
-    if (String(url).endsWith("/issues/61")) {
-      return new Response(JSON.stringify({ state: "open" }), { status: 200 });
-    }
-    return new Response("{}", { status: 500 });
-  });
-  assert.equal(creates, 0);
-  assert.deepEqual(second, {
-    number: 61,
-    url: "https://github.com/acoyfellow/my-ax/issues/61",
-    fingerprint: first.fingerprint,
-    created: false,
-  });
-  assert.equal(secondEnv.inserts.length, 0);
-  assert.equal(secondEnv.updates.length, 1);
-});
-
-test("a second racer does not create after the first claim", async () => {
-  const { env } = makeEnv({ token: "t" });
-  const first = await fileOwnerErrorIssue(env, "owner@example.com", {
-    origin: "client",
-    message: "The image data you provided does not represent a valid image.",
-  }, async () => new Response(JSON.stringify({ number: 69, html_url: "https://github.com/acoyfellow/my-ax/issues/69" }), { status: 201 }));
-  if (!("fingerprint" in first)) throw new Error("expected fingerprint");
-  let creates = 0;
-  const second = await fileOwnerErrorIssue(env, "owner@example.com", {
-    origin: "client",
-    message: "The image data you provided does not represent a valid image.",
-  }, async (url, init) => {
-    if (init?.method === "POST") creates += 1;
-    if (String(url).includes("/issues/") && init?.method !== "POST") {
-      return new Response(JSON.stringify({ state: "open" }), { status: 200 });
-    }
-    return new Response(JSON.stringify({ number: 70, html_url: "https://github.com/acoyfellow/my-ax/issues/70" }), { status: 201 });
-  });
-  assert.equal(creates, 0);
-  assert.equal("created" in second && second.created, false);
-});
-
-test("a closed fingerprint opens a new issue", async () => {
-  const input = {
-    origin: "client" as const,
-    message: "The image data you provided does not represent a valid image. Please check your input and try again with one of the supported image formats: ['image/jpeg', 'image/png', 'image/gif', 'image/webp'].",
-  };
-  const fingerprint = await errorFingerprint(input);
-  const { env } = makeEnv({
-    token: "t",
-    existing: {
-      fingerprint,
-      number: 69,
-      url: "https://github.com/acoyfellow/my-ax/issues/69",
-      lastSeen: "2099-01-01 00:00:00",
-    },
-  });
-  let created = 0;
-  const result = await fileOwnerErrorIssue(env, "owner@example.com", input, async (url, init) => {
-    const href = String(url);
-    if (href.endsWith("/issues/69")) return new Response(JSON.stringify({ state: "closed" }), { status: 200 });
-    if (init?.method === "POST") {
-      created += 1;
-      return new Response(JSON.stringify({ number: 90, html_url: "https://github.com/acoyfellow/my-ax/issues/90" }), { status: 201 });
-    }
-    return new Response("{}", { status: 500 });
-  });
-  assert.equal(created, 1);
-  assert.deepEqual(result, {
-    number: 90,
-    url: "https://github.com/acoyfellow/my-ax/issues/90",
-    fingerprint,
-    created: true,
-  });
-});
-
-test("invalid body is rejected", async () => {
-  const { env } = makeEnv({ token: "t" });
-  const result = await fileOwnerErrorIssue(env, "owner@example.com", { origin: "nope" });
-  assert.deepEqual(result, { error: "invalid error report" });
+test("an invalid or expected report is not saved", async (t) => {
+  const { env, rows } = setup(t);
+  assert.deepEqual(await saveOwnerErrorReport(env, "owner@example.com", { origin: "nope" }), { error: "invalid error report" });
+  const reconnecting = "Message not sent: reconnecting. Your draft is still in the composer — retry when the connection is live.";
+  assert.deepEqual(await saveOwnerErrorReport(env, "owner@example.com", { origin: "client", message: reconnecting }), { skipped: "transient" });
+  assert.deepEqual(await rows(), []);
 });
