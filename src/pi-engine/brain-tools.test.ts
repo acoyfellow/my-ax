@@ -86,6 +86,24 @@ test("old spans are pruned after the retention window", async () => {
   assert.equal(db.rows<{ n: number }>("SELECT COUNT(*) AS n FROM pi_spans")[0].n, 1);
 });
 
+test("pruning reads only expired spans through the owner and time index, for every owner", async () => {
+  const db = testDb();
+  for (const who of ["a@example.com", "b@example.com", "c@example.com"]) {
+    const buffer = new SpanBuffer(db as unknown as D1Database, () => who, () => {});
+    buffer.add(record({ startedMs: now - SPAN_RETENTION_MS - 1 }));
+    buffer.add(record({ startedMs: now - 1_000 }));
+    await buffer.flush();
+  }
+  const statements: string[] = [];
+  const spy = { prepare: (sql: string) => { statements.push(sql); return db.prepare(sql); } };
+  await pruneSpans(spy as unknown as D1Database, now);
+  assert.deepEqual(db.rows<{ owner_email: string; n: number }>("SELECT owner_email, COUNT(*) AS n FROM pi_spans GROUP BY owner_email").map((row) => row.n), [1, 1, 1]);
+  for (const sql of statements) {
+    const steps = db.rows<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ...Array(sql.split("?").length - 1).fill(1)).map((row) => row.detail);
+    assert.ok(!steps.some((step) => /^SCAN (pi_spans|p)\b/.test(step)), steps.join(" | "));
+  }
+});
+
 test("a span row keeps ids, timings, tokens and cost, and lowercases the owner", () => {
   const row = spanRow(record({ name: "pi.ai.request", attrs: { model: "m", "usage.input": 5, "cost.total": 0.5, prompt: "never stored" } }), "Owner@Example.com");
   assert.equal(row.owner_email, "owner@example.com");
