@@ -1,6 +1,6 @@
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import type { ToolContext, ToolDef } from "./types";
-import { childAgentSettingsPatch, childTaskMessage, parseSpawnArgs, waitOutcome, waitSeconds } from "./agent-tree";
+import { childAgentSettingsPatch, childTaskMessage, parseSpawnArgs, waitCutShort, waitOutcome, waitSeconds } from "./agent-tree";
 import { inheritChildPolicyOnSpawn, parseChatToolMode, resolveInheritedChildModel } from "./chat-policy";
 import { resolveCreateParentId } from "./session-reparent";
 import { formatKilledByOwner } from "./killable-shell";
@@ -135,7 +135,7 @@ export const WAIT_CHILD_TOOL: ToolDef = {
     const startedAt = Date.now();
     const deadline = startedAt + seconds * 1000;
     let running = (await control.state()).sessionStatus === "running";
-    while (running && Date.now() < deadline && !ctx.signal?.aborted) {
+    while (running && Date.now() < deadline && !ctx.signal?.aborted && !ctx.ownerWaiting?.()) {
       const aborted = await sleepPoll(POLL_MS, ctx.signal);
       if (aborted) break;
       running = (await control.state()).sessionStatus === "running";
@@ -143,6 +143,7 @@ export const WAIT_CHILD_TOOL: ToolDef = {
     if (ctx.signal?.aborted) {
       return formatKilledByOwner({ tool: "wait_child", elapsedMs: Date.now() - startedAt, terminated: true });
     }
+    if (running && ctx.ownerWaiting?.()) return JSON.stringify({ ok: true, childId, ...waitCutShort(child.name) });
     const failure = running ? null : await control.failure().catch(() => null);
     const outcome = waitOutcome(child.name, running, await lastAssistantText(ctx, childId), seconds, failure);
     return JSON.stringify({ ok: true, childId, ...outcome });
