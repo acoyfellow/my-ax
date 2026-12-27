@@ -334,3 +334,18 @@ test("Cosmic programs are told what happens in the chat, from opening it to leav
     await app.close();
   }
 });
+
+test("addresses inside code in a reply or a question are links", { timeout: 30_000 }, async () => {
+  const say = (id, role, text) => ({ id, kind: `pi.${role}`, model: [{ role, content: [{ type: "text", text }] }] });
+  const app = openApp({ entries: [
+    say(3, "user", "is `https://ask.a.dev` up?"),
+    say(4, "assistant", "**Live Worker:** `https://s0-spill.customer0.dev` (Version `3ef64fdb`)"),
+  ] });
+  try {
+    const links = () => [...app.target.querySelectorAll("code > a[data-reply-link][target=_blank]")].map((a) => a.textContent);
+    await app.until(() => links().length === 2, "both links");
+    assert.deepEqual(links(), ["https://ask.a.dev", "https://s0-spill.customer0.dev"]);
+  } finally {
+    await app.close();
+  }
+});

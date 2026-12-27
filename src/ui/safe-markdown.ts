@@ -29,6 +29,7 @@ export function hardenLinks(container: ParentNode): void {
     if (/^https?:/i.test(href)) {
       anchor.setAttribute("target", "_blank");
       anchor.setAttribute("rel", "noopener noreferrer");
+      anchor.setAttribute("data-reply-link", "");
     }
   });
 }

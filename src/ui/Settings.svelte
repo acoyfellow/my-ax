@@ -30,6 +30,8 @@
   import { MODELS } from "../../src/models";
   import { ACCENT_PRESETS, accentShades, DEFAULT_ACCENT, looksLikeAwait, normalizeAccent } from "../accent";
   import { ACCENT_EVENT, applyAccent, currentAccent, saveAccent } from "./accent-client";
+  import { DEFAULT_LINK_OPEN_MODE, LINK_OPEN_MODES, type LinkOpenMode } from "../link-open";
+  import { currentLinkOpenMode, LINK_OPEN_EVENT, saveLinkOpenMode } from "./link-open-client";
   import { classifyJobHealth, jobResultAttr } from "./job-health";
 
   interface Props {
@@ -48,8 +50,23 @@
     const syncAccent = () => { accent = currentAccent(); accentHex = accent.startsWith("#") ? accent : accentShades(accent).dark; };
     syncAccent();
     window.addEventListener(ACCENT_EVENT, syncAccent);
-    return () => window.removeEventListener(ACCENT_EVENT, syncAccent);
+    const syncLinkOpen = () => { linkOpen = currentLinkOpenMode(); };
+    syncLinkOpen();
+    window.addEventListener(LINK_OPEN_EVENT, syncLinkOpen);
+    return () => {
+      window.removeEventListener(ACCENT_EVENT, syncAccent);
+      window.removeEventListener(LINK_OPEN_EVENT, syncLinkOpen);
+    };
   });
+
+  // ── links ───────────────────────────────────────────────────────────
+  let linkOpen = $state<LinkOpenMode>(DEFAULT_LINK_OPEN_MODE);
+  let linkOpenError = $state("");
+  async function chooseLinkOpen(mode: LinkOpenMode) {
+    linkOpenError = "";
+    try { await saveLinkOpenMode(mode); }
+    catch { linkOpenError = "Could not save where links open."; }
+  }
 
   // ── accent ──────────────────────────────────────────────────────────
   let accent = $state(DEFAULT_ACCENT);
@@ -95,7 +112,7 @@
   let mobileIndexOpen = $state(false);
   let modelSearchExpanded = $state(false);
   const sections = [
-    { id: "general" as const, group: "preferences" as const, label: "General", hint: "Model, alerts", keywords: "theme dark light system model reasoning instructions prompt notifications push alerts token usage web platform wake lock haptics location ios iphone widgets shortcuts install pwa account" },
+    { id: "general" as const, group: "preferences" as const, label: "General", hint: "Model, alerts", keywords: "links urls open browser kitesurf container theme dark light system model reasoning instructions prompt notifications push alerts token usage web platform wake lock haptics location ios iphone widgets shortcuts install pwa account" },
     { id: "capabilities" as const, group: "preferences" as const, label: "Capabilities", hint: "Agent tools", keywords: "tools workspace browser recall decisions boundaries permissions" },
     { id: "artifacts" as const, group: "preferences" as const, label: "Widgets", hint: "Saved widgets", keywords: "artifacts library desk dashboard html preview install app" },
     { id: "recipes" as const, group: "automation" as const, label: "Reusable tools", hint: "Saved code", keywords: "recipes work_code approval auto-enable review pending starter templates" },
@@ -1457,6 +1474,32 @@
                   value={accentHex}
                   onchange={(event) => chooseAccent(event.currentTarget.value)}
                 />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-group">
+          <h4 class="settings-group-label">Links</h4>
+          <div class="settings-card">
+            <div class="settings-row settings-row--mobile-stack">
+              <div class="min-w-0 flex-1">
+                <span class="block text-[13.5px] font-medium text-fg">Open chat links in</span>
+                <span class="settings-desc">{LINK_OPEN_MODES[linkOpen].hint}</span>
+                {#if linkOpenError}<span class="settings-desc" role="alert">{linkOpenError}</span>{/if}
+              </div>
+              <div class="settings-segmented" role="group" aria-label="Open chat links in">
+                {#each Object.entries(LINK_OPEN_MODES) as [id, mode] (id)}
+                  <button
+                    type="button"
+                    onclick={() => chooseLinkOpen(id as LinkOpenMode)}
+                    aria-pressed={linkOpen === id}
+                    class="settings-segmented__btn"
+                    class:is-active={linkOpen === id}
+                  >
+                    {mode.label}
+                  </button>
+                {/each}
               </div>
             </div>
           </div>

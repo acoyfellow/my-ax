@@ -9,6 +9,7 @@
   //
   import { onMount, tick, type Component } from "svelte";
   import { installAccentSync } from "./accent-client";
+  import { installLinkOpenSync, OPEN_LINK_EVENT } from "./link-open-client";
   import { fetchJsonShared } from "./session-list-cache";
   import AppShell from "./AppShell.svelte";
   import Chat from "./Chat.svelte";
@@ -79,6 +80,7 @@
   onMount(() => {
     if (typeof window === "undefined") return;
     const stopAccentSync = installAccentSync();
+    const stopLinkOpenSync = installLinkOpenSync();
     const stopWidgetHost = installWidgetRuntimeHost(window);
     const stopEdgeSwipe = installIosEdgeSwipeBack(window, () => {
       triggerIosHaptic(webFeatures.iosHaptics);
@@ -175,6 +177,7 @@
     window.addEventListener("keydown", onSettingsShortcut);
     window.addEventListener("my-ax:artifacts-toggle", onArtifactTrigger);
     window.addEventListener("my-ax:artifacts-open", onArtifactTrigger);
+    window.addEventListener(OPEN_LINK_EVENT, onArtifactTrigger);
     window.addEventListener("keydown", onArtifactShortcut);
     const stopCanvasWatch = onOwnerEvent(SESSION_CANVAS_CHANGED, (payload) => {
       if (ArtifactDrawerComp) return;
@@ -192,6 +195,7 @@
       window.removeEventListener("resize", measure);
       window.removeEventListener("my-ax:vpdebug", onToggle);
       stopAccentSync();
+      stopLinkOpenSync();
       stopWidgetHost();
       stopEdgeSwipe();
       window.removeEventListener("my-ax:haptic", onHaptic);
@@ -201,6 +205,7 @@
       window.removeEventListener("keydown", onSettingsShortcut);
       window.removeEventListener("my-ax:artifacts-toggle", onArtifactTrigger);
       window.removeEventListener("my-ax:artifacts-open", onArtifactTrigger);
+      window.removeEventListener(OPEN_LINK_EVENT, onArtifactTrigger);
       window.removeEventListener("keydown", onArtifactShortcut);
       stopCanvasWatch();
     };

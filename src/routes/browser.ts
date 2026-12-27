@@ -105,7 +105,7 @@ export function registerBrowserRoutes(app: Hono<AppEnv>) {
     if (!browser || typeof browser.quickAction !== "function") {
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BROWSER_UNAVAILABLE", message: "Kitesurf quickAction binding unavailable" }, next_actions: [] }, 503);
     }
-    const body = (await c.req.json().catch(() => ({}))) as { url?: unknown; width?: unknown; height?: unknown };
+    const body = (await c.req.json().catch(() => ({}))) as { url?: unknown; width?: unknown; height?: unknown; fullPage?: unknown };
     const parsed = safePublicHttpUrl(String(body.url ?? ""));
     if (!parsed) {
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "INVALID_URL", message: "Public http/https URL required" }, next_actions: [] }, 400);
@@ -117,6 +117,7 @@ export function registerBrowserRoutes(app: Hono<AppEnv>) {
       url: parsed.href,
       browser: "kitesurf",
       viewport: { width, height },
+      ...(body.fullPage === true ? { screenshotOptions: { fullPage: true } } : {}),
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => "");

@@ -54,6 +54,8 @@
   import { marked } from "marked";
   import { hardenLinks, sanitizeRenderedMarkdown } from "./safe-markdown";
   import { renderUserMarkdown } from "./user-message-markdown";
+  import { linkCodeUrls, mayHaveUrls } from "./reply-links";
+  import { handleReplyLinkClick } from "./link-open-client";
   import { initialPhase, messagePhase } from "../fsm/chat-message";
   import { nextVoiceStatus, type VoiceStatus } from "../fsm/voice-status";
   import type { VoiceClient } from "@cloudflare/voice/client";
@@ -2195,7 +2197,15 @@
   // ── Markdown render ────────────────────────────────────────────────
   function userTextBlock(content: unknown): { text: string; rendered: string } {
     const text = typeof content === "string" ? content : String(content ?? "");
-    return { text, rendered: renderUserMarkdown(text) };
+    let rendered = renderUserMarkdown(text);
+    if (typeof document !== "undefined" && (mayHaveUrls(rendered) || rendered.includes("<a"))) {
+      const wrapper = document.createElement("div");
+      wrapper.innerHTML = rendered;
+      linkCodeUrls(wrapper);
+      hardenLinks(wrapper);
+      rendered = wrapper.innerHTML;
+    }
+    return { text, rendered };
   }
 
   function unescapeCodeBlocks(html: string): string {
@@ -2246,7 +2256,7 @@
     }
     let html = sanitizeRenderedMarkdown(marked.parse(source) as string);
     html = unescapeCodeBlocks(html);
-    if (typeof document !== "undefined" && (html.includes("<pre") || html.includes("<a"))) {
+    if (typeof document !== "undefined" && (html.includes("<pre") || html.includes("<a") || mayHaveUrls(html))) {
       const wrapper = document.createElement("div");
       wrapper.innerHTML = html;
       if (hljs && html.includes("<pre")) {
@@ -2264,7 +2274,8 @@
           }
         });
       }
-      if (html.includes("<a")) hardenLinks(wrapper);
+      if (mayHaveUrls(html)) linkCodeUrls(wrapper);
+      hardenLinks(wrapper);
       html = wrapper.innerHTML;
     }
     if (markdownRenderCache.size >= MARKDOWN_CACHE_LIMIT) {
@@ -5380,6 +5391,12 @@
   });
 
   // ── Lifecycle ─────────────────────────────────────────────────────
+  onMount(() => {
+    const onLinkClick = (event: MouseEvent) => handleReplyLinkClick(event, sessionState.id);
+    document.addEventListener("click", onLinkClick);
+    return () => document.removeEventListener("click", onLinkClick);
+  });
+
   onMount(() => {
     const launchDecisionId = decisionIdFromLocation(location.href);
     if (launchDecisionId) {
