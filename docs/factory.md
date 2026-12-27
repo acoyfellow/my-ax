@@ -66,6 +66,12 @@ Each ping: work one cycle, then stop until the next ping.
 7. Never merge. Never approve.
 ```
 
+## Whose issues
+
+`open_issue_session` reads the issue from GitHub and refuses it unless the repo
+owner wrote it. The conversation it opens runs in `work` mode: its own sandbox
+only, no machines, connectors or other chats.
+
 ## Title rule
 
 `Issue #231: delegated agent cannot see parent workspace`

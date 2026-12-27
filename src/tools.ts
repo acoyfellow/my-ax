@@ -20,6 +20,8 @@ import { createMachineWorkProvider } from "./routes/machinectl";
 import { JobService } from "./job-service";
 import type { RecurringJobThreadMode } from "./jobs";
 import { issueSessionTitle } from "./session-title";
+import { readOwnerIssue } from "./owner-issue";
+import { readChatPolicy, writeChatPolicy } from "./chat-policy";
 import { computerPreviewSrc } from "./computer-id";
 import { COMPUTER_EXEC_TOOL, COMPUTER_INPUT_TOOL, COMPUTER_RECORD_TOOL, COMPUTER_SCREENSHOT_TOOL, COMPUTER_WAIT_TOOL } from "./computer-screen-tools";
 import { MANAGE_TOOLS } from "./manage-tools";
@@ -270,7 +272,7 @@ export const SNAPSHOT_COMPUTER_TOOL: ToolDef = {
 
 export const OPEN_ISSUE_SESSION_TOOL: ToolDef = {
   name: "open_issue_session",
-  description: "Open or reuse one My AX conversation titled exactly Issue #<number>: <title> and send the first message. Does not use My Machine. Cap callers to 3 per turn.",
+  description: "Open or reuse one My AX conversation titled exactly Issue #<number>: <title> and send the first message. Only for issues the repo owner wrote; others are refused. The conversation runs in work mode, inside its own sandbox. Cap callers to 3 per turn.",
   parameters: {
     type: "object",
     properties: {
@@ -282,21 +284,22 @@ export const OPEN_ISSUE_SESSION_TOOL: ToolDef = {
   },
   execute: async (args, ctx) => {
     const number = Number(args.number);
-    const title = typeof args.title === "string" ? args.title : "";
     const content = typeof args.content === "string" ? args.content.trim() : "";
     if (!Number.isInteger(number) || number < 1) return JSON.stringify({ ok: false, error: "number must be a positive integer" });
     if (!content) return JSON.stringify({ ok: false, error: "content required" });
-    const name = issueSessionTitle(number, title);
+    const issue = await readOwnerIssue(ctx.env, number);
+    if (!issue.ok) return JSON.stringify({ ok: false, error: issue.error });
+    const name = issueSessionTitle(number, issue.title);
     const email = ctx.identity.email.toLowerCase();
     const existing = await ctx.env.DB.prepare(
       "SELECT id, name FROM sessions WHERE owner_email = ? AND name = ? ORDER BY updated_at DESC LIMIT 1",
     ).bind(email, name).first<{ id: string; name: string }>();
-    let sessionId = existing?.id;
-    let created = false;
-    if (!sessionId) {
-      sessionId = crypto.randomUUID();
+    const sessionId = existing?.id ?? crypto.randomUUID();
+    const created = !existing;
+    const { mode } = await readChatPolicy(ctx.env.DB, email, sessionId);
+    await writeChatPolicy(ctx.env.DB, email, sessionId, { mode: mode === "coordinate" ? mode : "work" });
+    if (created) {
       await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [sessionId, name, email]);
-      created = true;
     }
     const { sessionControl } = await import("./session-control");
     await (await sessionControl(ctx.env, ctx.identity, sessionId)).inject(content, `fanout:${number}:${created ? "open" : "continue"}:${Date.now()}`);
