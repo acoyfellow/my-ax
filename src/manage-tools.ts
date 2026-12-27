@@ -1,7 +1,7 @@
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import { normalizeTargetParentId, reparentSession, resolveCreateParentId } from "./session-reparent";
 import { childAgentSettingsPatch, childTaskMessage } from "./agent-tree";
-import { inheritChildPolicyOnSpawn, parseChatToolMode, resolveInheritedChildModel, writeChatPolicy } from "./chat-policy";
+import { openNewChatPolicy, parseChatToolMode, resolveInheritedChildModel } from "./chat-policy";
 import { Effect } from "effect";
 import { deleteOwnedArtifact, listOwnedArtifacts, renameOwnedArtifact, updateOwnedArtifactSource } from "./artifacts";
 import { resolveBridgeOrigin } from "./bridge-origin";
@@ -212,14 +212,12 @@ export const MANAGE_CONVERSATIONS_TOOL: ToolDef = {
         ? await resolveInheritedChildModel(ctx.env.DB, email.toLowerCase(), policyBase, reqModel, reqReasoning)
         : { choice: undefined, reasoning: undefined, error: undefined };
       if (inherited.error) return JSON.stringify({ ok: false, error: inherited.error });
+      const opened = await openNewChatPolicy(ctx.env.DB, resolved.ownerEmail, { id, creatorId: ctx.sessionId, parentId: resolved.parentId, mode: explicitMode });
+      if (!opened.ok) return JSON.stringify({ ok: false, error: opened.error });
       if (resolved.parentId) {
         await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S05_OPEN, [id, name, resolved.ownerEmail, resolved.parentId]);
-        await inheritChildPolicyOnSpawn(ctx.env.DB, resolved.ownerEmail, resolved.parentId, id, explicitMode).catch(() => null);
       } else {
         await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [id, name, resolved.ownerEmail]);
-        if (explicitMode) {
-          await writeChatPolicy(ctx.env.DB, resolved.ownerEmail, id, { mode: explicitMode }).catch(() => null);
-        }
       }
       if (inherited.choice || inherited.reasoning) {
         const { openPiChat } = await import("./pi-engine/routes");

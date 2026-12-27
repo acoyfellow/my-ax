@@ -42,7 +42,7 @@ export type ChatPolicyPatch = {
 
 export type ToolModeCheck =
   | { allowed: true }
-  | { allowed: false; reason: string; rule: "coordinate_guard" | "work_git_guard" };
+  | { allowed: false; reason: string; rule: "coordinate_guard" | "work_guard" | "work_git_guard" };
 
 type PolicyRow = {
   session_id: string;
@@ -59,39 +59,62 @@ type PolicyRow = {
   updated_at: string | null;
 };
 
+/** What a chat gets when its policy cannot be read. */
+const LOWEST_MODE: ChatToolMode = "coordinate";
+
 const MAX_NEEDS = 50;
 const MAX_ANCESTOR_DEPTH = 10;
 const MAX_ACTIVE_CHILD_DEPTH = 3;
 
-const COORDINATE_BLOCKED_TOOLS = new Set([
-  "write",
-  "edit",
-  "write_file",
-  "edit_file",
-  "exec",
-  "bash",
-  "shell",
-  "work_code",
-  "workspace_exec",
-  "workspace_write",
-  "workspace_edit",
-  "machine_exec",
-  "machine_write",
-  "machine_edit",
-  "computer_exec",
-  "delete_file",
-  "patch_file",
+type ToolRule = true | { arg: string; values: readonly unknown[] };
+
+// Limited modes name what they allow, so a new tool stays refused until someone
+// lists it here. These read, ask, or start a chat that is capped in turn.
+const COORDINATE_TOOLS = new Map<string, ToolRule>([
+  ["ask_user", true],
+  ["brain_query", true],
+  ["browser_open", true],
+  ["cloudflare_alerts", { arg: "action", values: ["list"] }],
+  ["desk_get", true],
+  ["desk_upsert", true],
+  ["get_widget", true],
+  ["list_files", true],
+  ["manage_computers", { arg: "action", values: ["list", "get"] }],
+  ["manage_conversations", { arg: "action", values: ["list", "create"] }],
+  ["memory_write", true],
+  ["mission", { arg: "action", values: [undefined, "get", "list", "record_tick", "verify_complete", "pause", "halt"] }],
+  ["notify_owner", true],
+  ["read_conversation", true],
+  ["read_file", true],
+  ["read_tile_panel", true],
+  ["search_conversations", true],
+  ["search_widgets", true],
+  ["spawn_child", true],
+  ["spore", { arg: "action", values: ["ls", "read", "grep", "checkpoints", "receipts", "ifc"] }],
+  ["tool_search", true],
+  ["view_image", { arg: "source", values: [undefined, "workspace"] }],
+  ["wait_child", true],
+  ["web_search", true],
+  ["work_search", true],
+  ["workspace_list", true],
+  ["workspace_read_file", true],
 ]);
 
-const SHELL_TOOL_NAMES = new Set([
-  "exec",
-  "bash",
-  "shell",
-  "work_code",
-  "workspace_exec",
-  "machine_exec",
-  "computer_exec",
+/** Adds changing files and running commands, only inside the chat's own sandbox. */
+const WORK_TOOLS = new Map<string, ToolRule>([
+  ...COORDINATE_TOOLS,
+  ["attach_video", { arg: "source", values: ["workspace"] }],
+  ["create_widget", true],
+  ["exec", true],
+  ["spore", true],
+  ["write_file", true],
 ]);
+
+function isListed(tools: Map<string, ToolRule>, name: string, args: unknown): boolean {
+  const rule = tools.get(name);
+  if (rule === undefined || rule === true) return rule === true;
+  return typeof args === "object" && args !== null && rule.values.includes((args as Record<string, unknown>)[rule.arg]);
+}
 
 const DEFAULT_BRANCHES = new Set(["main", "master"]);
 
@@ -154,7 +177,7 @@ function parseNeedsJson(raw: string | null | undefined): ChatPolicyNeed[] {
 }
 
 function rowToPolicy(row: PolicyRow): ChatPolicy {
-  const mode = parseChatToolMode(row.mode) ?? "full";
+  const mode = parseChatToolMode(row.mode) ?? LOWEST_MODE;
   const reasoning = row.child_reasoning ? sanitizeThinkingLevel(row.child_reasoning) ?? null : null;
   return {
     sessionId: row.session_id,
@@ -239,31 +262,24 @@ export function isToolAllowedInMode(mode: ChatToolMode, toolName: string, args: 
   const cleanName = toolName.trim().toLowerCase();
   if (mode === "full") return { allowed: true };
   if (mode === "coordinate") {
-    if (
-      COORDINATE_BLOCKED_TOOLS.has(cleanName)
-      || /(?:^|[._-])(write|edit|exec|bash|shell|delete_file|patch_file)$/.test(cleanName)
-    ) {
-      return {
-        allowed: false,
-        rule: "coordinate_guard",
-        reason: `Blocked by chat policy (mode=coordinate): tool "${toolName}" cannot edit files or run shell commands. Delegate work with spawn_child.`,
-      };
-    }
-    return { allowed: true };
+    if (isListed(COORDINATE_TOOLS, cleanName, args)) return { allowed: true };
+    return {
+      allowed: false,
+      rule: "coordinate_guard",
+      reason: `Blocked by chat policy (mode=coordinate): "${toolName}" is not one of the read, ask and delegate tools this mode allows. Delegate work with spawn_child.`,
+    };
   }
-  if (mode === "work") {
-    const isShell = SHELL_TOOL_NAMES.has(cleanName) || /(?:^|[._-])(exec|bash|shell)$/.test(cleanName);
-    if (isShell) {
-      for (const cmd of extractCommandStrings(args)) {
-        const violation = isProtectedGitBranchCommand(cmd);
-        if (violation) {
-          return {
-            allowed: false,
-            rule: "work_git_guard",
-            reason: `Blocked by chat policy (mode=work): ${violation}.`,
-          };
-        }
-      }
+  if (!isListed(WORK_TOOLS, cleanName, args)) {
+    return {
+      allowed: false,
+      rule: "work_guard",
+      reason: `Blocked by chat policy (mode=work): "${toolName}" reaches outside this chat's own sandbox. Report what is needed instead.`,
+    };
+  }
+  if (cleanName === "exec") {
+    for (const cmd of extractCommandStrings(args)) {
+      const violation = isProtectedGitBranchCommand(cmd);
+      if (violation) return { allowed: false, rule: "work_git_guard", reason: `Blocked by chat policy (mode=work): ${violation}.` };
     }
   }
   return { allowed: true };
@@ -340,20 +356,24 @@ export function validateChatPolicyPatch(raw: Record<string, unknown>): { ok: tru
   return { ok: true, patch };
 }
 
+async function loadChatPolicy(db: D1Database, ownerEmail: string, sessionId: string): Promise<ChatPolicy> {
+  const row = await db
+    .prepare(
+      `SELECT session_id, owner_email, mode, child_model, child_reasoning, title_locked, mission_id, scope_json, open_request_id, noticed_request_id, needs_json, updated_at
+         FROM chat_policies
+        WHERE session_id = ? AND owner_email = ?`,
+    )
+    .bind(sessionId, ownerEmail.toLowerCase())
+    .first<PolicyRow>();
+  return row ? rowToPolicy(row) : defaultChatPolicy(sessionId);
+}
+
 export async function readChatPolicy(db: D1Database, ownerEmail: string, sessionId: string): Promise<ChatPolicy> {
-  const email = ownerEmail.toLowerCase();
   try {
-    const row = await db
-      .prepare(
-        `SELECT session_id, owner_email, mode, child_model, child_reasoning, title_locked, mission_id, scope_json, open_request_id, noticed_request_id, needs_json, updated_at
-           FROM chat_policies
-          WHERE session_id = ? AND owner_email = ?`,
-      )
-      .bind(sessionId, email)
-      .first<PolicyRow>();
-    return row ? rowToPolicy(row) : defaultChatPolicy(sessionId);
-  } catch {
-    return defaultChatPolicy(sessionId);
+    return await loadChatPolicy(db, ownerEmail, sessionId);
+  } catch (error) {
+    console.error("chat_policy_read_failed", { sessionId, err: String(error) });
+    return { ...defaultChatPolicy(sessionId), mode: LOWEST_MODE };
   }
 }
 
@@ -364,7 +384,8 @@ export async function writeChatPolicy(
   patch: ChatPolicyPatch,
 ): Promise<ChatPolicy> {
   const email = ownerEmail.toLowerCase();
-  const current = await readChatPolicy(db, email, sessionId);
+  // Not readChatPolicy: a failed read must not be saved as this chat's mode.
+  const current = await loadChatPolicy(db, email, sessionId);
   const next: ChatPolicy = {
     ...current,
     mode: patch.mode ?? current.mode,
@@ -483,6 +504,26 @@ export async function resolveInheritedChildModel(
     reasoning: explicitEffort ?? inheritedReasoning,
     sourceSessionId: explicitChoice ? startSessionId : sourceSessionId,
   };
+}
+
+/**
+ * Save what a new chat may do before the chat exists. It never gets more than
+ * the chat that made it, nor more than the chat it is placed under. A limited
+ * chat whose policy cannot be saved is not made.
+ */
+export async function openNewChatPolicy(
+  db: D1Database,
+  ownerEmail: string,
+  chat: { id: string; creatorId: string; parentId: string | null; mode?: ChatToolMode },
+): Promise<{ ok: true; policy: ChatPolicy | null } | { ok: false; error: string }> {
+  const makers = await Promise.all([...new Set([chat.creatorId, chat.parentId ?? chat.creatorId])].map((id) => readChatPolicy(db, ownerEmail, id)));
+  const cap = capChildToolMode(makers.find((maker) => maker.mode !== "full")?.mode ?? "full", chat.mode);
+  if (!cap.ok) return { ok: false, error: cap.error };
+  if (!chat.parentId && cap.mode === "full" && !chat.mode) return { ok: true, policy: null };
+  const saved = chat.parentId
+    ? inheritChildPolicyOnSpawn(db, ownerEmail, chat.parentId, chat.id, cap.mode)
+    : writeChatPolicy(db, ownerEmail, chat.id, { mode: cap.mode });
+  return { ok: true, policy: await (cap.mode === "full" ? saved.catch(() => null) : saved) };
 }
 
 export async function inheritChildPolicyOnSpawn(
@@ -751,9 +792,9 @@ export async function buildPolicyContextSection(
   const lines: string[] = [];
 
   if (policy.mode === "coordinate") {
-    lines.push("Chat policy (enforced by runtime): mode=coordinate. File edits and shell commands are blocked. Coordinate, read, and delegate work using spawn_child.");
+    lines.push("Chat policy (enforced by runtime): mode=coordinate. Only tools that read, ask or delegate are allowed. Coordinate, read, and delegate work using spawn_child.");
   } else if (policy.mode === "work") {
-    lines.push("Chat policy (enforced by runtime): mode=work. Merging or pushing to the default branch is blocked. Finish your task and report clearly; your turn receipt is sent to the parent chat automatically.");
+    lines.push("Chat policy (enforced by runtime): mode=work. You can change files and run commands only in this chat's own sandbox: the owner's machines, connectors and other chats are blocked. Merging or pushing to the default branch is blocked. Finish your task and report clearly; your turn receipt is sent to the parent chat automatically.");
   }
   if (policy.childModel) {
     lines.push(`Child model policy: spawned children automatically use ${policy.childModel}${policy.childReasoning ? ` (${policy.childReasoning})` : ""}.`);

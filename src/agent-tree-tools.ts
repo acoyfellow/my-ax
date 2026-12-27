@@ -1,7 +1,7 @@
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import type { ToolContext, ToolDef } from "./types";
 import { childAgentSettingsPatch, childTaskMessage, parseSpawnArgs, waitOutcome, waitSeconds } from "./agent-tree";
-import { inheritChildPolicyOnSpawn, parseChatToolMode, resolveInheritedChildModel } from "./chat-policy";
+import { openNewChatPolicy, parseChatToolMode, resolveInheritedChildModel } from "./chat-policy";
 import { resolveCreateParentId } from "./session-reparent";
 import { formatKilledByOwner } from "./killable-shell";
 
@@ -79,16 +79,14 @@ export const SPAWN_CHILD_TOOL: ToolDef = {
     const choice = inherited.choice;
     const reasoning = inherited.reasoning;
     const childId = crypto.randomUUID();
+    const opened = await openNewChatPolicy(ctx.env.DB, resolved.ownerEmail, { id: childId, creatorId: ctx.sessionId, parentId: resolved.parentId, mode: explicitMode });
+    if (!opened.ok) return JSON.stringify({ ok: false, error: opened.error });
+    const policy = opened.policy;
     if (resolved.parentId) {
       await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S05_OPEN, [childId, request.name, resolved.ownerEmail, resolved.parentId]);
     } else {
       await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [childId, request.name, resolved.ownerEmail]);
     }
-    const policy = resolved.parentId
-      ? await inheritChildPolicyOnSpawn(ctx.env.DB, resolved.ownerEmail, resolved.parentId, childId, explicitMode).catch(() => null)
-      : explicitMode
-        ? await import("./chat-policy").then((m) => m.writeChatPolicy(ctx.env.DB, resolved.ownerEmail, childId, { mode: explicitMode })).catch(() => null)
-        : null;
     if (choice || reasoning) {
       const { openPiChat } = await import("./pi-engine/routes");
       const chat = await openPiChat(ctx.env, ctx.identity.email, childId);

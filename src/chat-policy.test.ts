@@ -18,7 +18,16 @@ import {
   validateChatPolicyPatch,
   writeChatPolicy,
 } from "./chat-policy";
-import type { Env } from "./types";
+import { SPAWN_CHILD_TOOL } from "./agent-tree-tools";
+import { MANAGE_CONVERSATIONS_TOOL } from "./manage-tools";
+import { brainToolsExtension } from "./pi-engine/brain-tools";
+import { machineToolsExtension } from "./pi-engine/machine-tools";
+import { chatMemoryExtension, memoryToolsExtension } from "./pi-engine/memory-tools";
+import { forkPiChat } from "./pi-engine/routes";
+import { sharedToolsExtension } from "./pi-engine/shared-tools";
+import { siblingWorkspaceExtension } from "./pi-engine/sibling-tools";
+import { chatWorkspaceExtension } from "./pi-engine/workspace-tools";
+import type { Env, ToolContext } from "./types";
 
 const EMAIL = "owner@example.com";
 
@@ -226,5 +235,120 @@ describe("chat-policy D1 tree rules", () => {
     assert.ok(briefing.includes("Ship OIDC"));
     assert.ok(briefing.includes("Spock + prod green"));
     assert.ok(briefing.includes("Approve deploy?"));
+  });
+});
+
+function registeredTools(): string[] {
+  const unused = (() => { throw new Error("not called"); }) as never;
+  return [
+    chatWorkspaceExtension(unused, ""),
+    siblingWorkspaceExtension(unused, unused),
+    machineToolsExtension(unused),
+    memoryToolsExtension(unused),
+    chatMemoryExtension(unused),
+    brainToolsExtension(unused, unused),
+    sharedToolsExtension({ context: unused, instructions: "" }),
+  ].flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name)).sort();
+}
+
+describe("limited modes name what they allow", () => {
+  const READ = ["ask_user", "brain_query", "browser_open", "desk_get", "desk_upsert", "get_widget", "list_files", "memory_write", "notify_owner", "read_conversation", "read_file", "read_tile_panel", "search_conversations", "search_widgets", "spawn_child", "wait_child", "web_search", "work_search", "workspace_list", "workspace_read_file"];
+  const WORK = [...READ, "create_widget", "exec", "spore", "write_file"];
+  const UNKNOWN = { action: "unlisted", source: "machine" };
+
+  it("refuses every registered tool that is not listed, and full mode refuses none", () => {
+    const tools = registeredTools();
+    assert.ok(tools.length > 60 && tools.includes("machinectl_call") && tools.includes("work_code"));
+    const allowed = (mode: "coordinate" | "work" | "full") => tools.filter((name) => isToolAllowedInMode(mode, name, UNKNOWN).allowed);
+    assert.deepEqual(allowed("coordinate"), [...READ].sort());
+    assert.deepEqual(allowed("work"), [...WORK].sort());
+    assert.deepEqual(allowed("full"), tools);
+    for (const mode of ["coordinate", "work"] as const) {
+      for (const name of ["mcp__mail__send", "a_tool_added_tomorrow", "MACHINECTL_CALL", "constructor"]) assert.equal(isToolAllowedInMode(mode, name, {}).allowed, false, name);
+    }
+  });
+
+  it("checks the action when a tool can both read and act", () => {
+    for (const mode of ["coordinate", "work"] as const) {
+      const allowed = (tool: string, args: unknown) => isToolAllowedInMode(mode, tool, args).allowed;
+      assert.equal(allowed("mission", { action: "record_tick" }), true);
+      assert.equal(allowed("mission", { action: "start" }), false);
+      assert.equal(allowed("mission", { action: "start " }), false);
+      assert.equal(allowed("mission", '{"action":"start"}'), false);
+      assert.equal(allowed("view_image", { path: "a.png" }), true);
+      assert.equal(allowed("view_image", { path: "a.png", source: "machine" }), false);
+      assert.equal(allowed("manage_computers", { action: "list" }), true);
+      assert.equal(allowed("manage_computers", { action: "delete" }), false);
+    }
+  });
+});
+
+describe("no chat makes a chat that can do more than itself", () => {
+  const FULL = "full-chat";
+  const LIMITED = "limited-chat";
+
+  async function setup(mode: "coordinate" | "work") {
+    const db = testDb() as unknown as D1Database;
+    for (const id of [FULL, LIMITED]) await sessionWrite(db as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [id, id, EMAIL]);
+    await writeChatPolicy(db, EMAIL, LIMITED, { mode });
+    return db;
+  }
+  const context = (db: D1Database, sessionId: string) => ({ env: { DB: db } as unknown as Env, identity: { email: EMAIL, sub: "o" }, sessionId }) as unknown as ToolContext;
+  async function newChat(db: D1Database) {
+    const { results } = await db.prepare("SELECT id FROM sessions WHERE id NOT IN (?, ?)").bind(FULL, LIMITED).all<{ id: string }>();
+    assert.ok(results.length <= 1);
+    return results[0]?.id;
+  }
+  // Starting the chat needs a live runtime; by then the chat and its policy are saved.
+  const spawn = (args: Record<string, unknown>, ctx: ToolContext) => SPAWN_CHILD_TOOL.execute({ task: "go", ...args }, ctx).catch(() => "");
+
+  for (const mode of ["coordinate", "work"] as const) {
+    for (const [where, parentId] of [["at the top level", null], ["under a full chat", FULL], ["under itself", LIMITED]] as const) {
+      it(`${mode} chat, new chat ${where}`, async () => {
+        for (const make of [
+          (db: D1Database, more: object) => spawn({ parentId, ...more }, context(db, LIMITED)),
+          (db: D1Database, more: object) => MANAGE_CONVERSATIONS_TOOL.execute({ action: "create", parentId, ...more }, context(db, LIMITED)),
+        ]) {
+          const db = await setup(mode);
+          assert.match(await make(db, { mode: "full" }), /Cannot spawn child with mode/);
+          assert.equal(await newChat(db), undefined);
+          await make(db, {});
+          const id = await newChat(db);
+          assert.ok(id);
+          assert.equal((await readChatPolicy(db, EMAIL, id)).mode, "work");
+        }
+      });
+    }
+  }
+
+  it("a full chat still makes full chats, with or without a parent", async () => {
+    for (const parentId of [null, FULL]) {
+      const db = await setup("work");
+      await MANAGE_CONVERSATIONS_TOOL.execute({ action: "create", parentId }, context(db, FULL));
+      assert.equal((await readChatPolicy(db, EMAIL, (await newChat(db)) ?? "")).mode, "full");
+    }
+  });
+
+  it("a fork keeps its source's mode", async () => {
+    const db = await setup("work");
+    const chat = { __unsafe_ensureInitialized: async () => {}, setName: async () => {}, bind: async () => {}, forkEntriesAt: async () => [], seedFromFork: async () => 0 };
+    const env = { DB: db, PI_CHAT: { idFromName: (name: string) => name, get: () => chat, getByName: () => chat } } as unknown as Env;
+    const fork = await forkPiChat(env, EMAIL, LIMITED, "Limited", "pi-1-1");
+    assert.equal((await readChatPolicy(db, EMAIL, fork.sessionId)).mode, "work");
+  });
+
+  it("a policy that cannot be read gives the lowest mode, and is not saved as the chat's own", async () => {
+    const db = await setup("work");
+    const broken = (when: RegExp) => ({ prepare: (sql: string) => { if (when.test(sql)) throw new Error("D1 down"); return db.prepare(sql); } }) as unknown as D1Database;
+    const noReads = broken(/SELECT[^]*FROM chat_policies/);
+    assert.equal((await readChatPolicy(noReads, EMAIL, FULL)).mode, "coordinate");
+    await assert.rejects(writeChatPolicy(noReads, EMAIL, FULL, { titleLocked: true }));
+    assert.equal((await readChatPolicy(db, EMAIL, FULL)).mode, "full");
+    await db.prepare("UPDATE chat_policies SET mode = 'captain' WHERE session_id = ?").bind(LIMITED).run();
+    assert.equal((await readChatPolicy(db, EMAIL, LIMITED)).mode, "coordinate");
+
+    const noWrites = broken(/INSERT INTO chat_policies/);
+    await assert.rejects(MANAGE_CONVERSATIONS_TOOL.execute({ action: "create" }, context(noWrites, LIMITED)));
+    assert.equal(await newChat(db), undefined);
   });
 });
