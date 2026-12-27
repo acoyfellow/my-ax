@@ -669,9 +669,9 @@ test("Signet GraphQL hardening: blocks decoy variables, inline off-list, multi-r
   assert.equal(inlineFrag.status, 403);
   assert.equal(inlineFrag.headers.get("x-signet-rule"), "repo-not-allowed");
 
-  // 7. Hole: search / unscoped organization / unscoped user / off-list nodes() MUST be DENIED
+  // 7. Hole: unscoped search / unscoped organization / unscoped user / off-list nodes() MUST be DENIED
   const searchRes = await callGql({
-    query: 'query { search(query:"repo:acoyfellow/hand", type:ISSUE, first:5) { issueCount } }',
+    query: 'query { search(query:"is:open secret", type:ISSUE, first:5) { issueCount } }',
   });
   assert.equal(searchRes.status, 403);
   assert.equal(searchRes.headers.get("x-signet-rule"), "graphql-search-blocked");

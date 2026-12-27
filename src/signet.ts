@@ -572,6 +572,10 @@ function evaluateBrokeredRequest(
     }
 
     if (method === "POST" && url.pathname === "/graphql") {
+      if (url.search) {
+        // GitHub merges address parameters into the request, so they could change what was checked.
+        return { allow: false, status: 403, rule: "graphql-uninspected", reason: "GraphQL requests must not carry parameters in the address.", host };
+      }
       if (!options.bodyBytes) {
         return { allow: false, status: 403, rule: "graphql-uninspected", reason: "GraphQL requests must include an inspectable JSON body.", host };
       }
@@ -701,6 +705,20 @@ function evaluateBrokeredRequest(
             repo,
           };
         }
+      }
+
+      const changesDefaultBranch =
+        sub === "merges" || sub === "merge-upstream" || sub === "contents" ||
+        (sub === "pulls" && segments[5] === "merge") || (sub === "branches" && segments.at(-1) === "rename");
+      if (changesDefaultBranch && mode === "work") {
+        return {
+          allow: false,
+          status: 403,
+          rule: "protected-branch-blocked",
+          reason: `${method} /repos/${repo}/${sub} can change a protected branch and is blocked in work mode. Push a branch and open a pull request.`,
+          host,
+          repo,
+        };
       }
 
       return { allow: true, host, repo, action: `repo.${sub}.write`, authKind: "bearer" };
@@ -908,6 +926,15 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
       if (!upstreamHeaders.has("user-agent")) {
         upstreamHeaders.set("user-agent", "my-ax-signet/0.1");
       }
+    }
+
+    if (url.pathname === "/graphql" && inspectedBodyBytes) {
+      // Send exactly what was checked: repeated keys and odd encodings can read differently on GitHub's side.
+      const { query, variables, operationName } = JSON.parse(new TextDecoder().decode(inspectedBodyBytes)) as Record<string, unknown>;
+      rawBodyBytes = new TextEncoder().encode(JSON.stringify({ query, variables, operationName }));
+      upstreamHeaders.delete("content-encoding");
+      upstreamHeaders.delete("content-length");
+      upstreamHeaders.set("content-type", "application/json");
     }
 
     const upstreamInit: RequestInit = {

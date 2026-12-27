@@ -265,6 +265,7 @@ export function parseGraphqlDocument(source: string): GqlDocument {
         if (peek().kind === "eof") throw new Error("Unterminated object value.");
         const key = expectName();
         expectPunct(":");
+        if (Object.hasOwn(fields, key)) throw new Error(`Duplicate field '${key}'.`);
         fields[key] = parseValue(depth + 1);
       }
       next();
@@ -281,6 +282,7 @@ export function parseGraphqlDocument(source: string): GqlDocument {
       if (peek().kind === "eof") throw new Error("Unterminated argument list.");
       const argName = expectName();
       expectPunct(":");
+      if (Object.hasOwn(args, argName)) throw new Error(`Duplicate argument '${argName}'.`);
       args[argName] = parseValue();
     }
     next();
@@ -312,12 +314,15 @@ export function parseGraphqlDocument(source: string): GqlDocument {
 
   function parseVarDefinitions(): Record<string, unknown> {
     const defaults: Record<string, unknown> = {};
+    const seen = new Set<string>();
     if (peek().kind !== "punct" || peek().value !== "(") return defaults;
     next();
     while (!(peek().kind === "punct" && peek().value === ")")) {
       if (peek().kind === "eof") throw new Error("Unterminated variable definitions.");
       expectPunct("$");
       const varName = expectName();
+      if (seen.has(varName)) throw new Error(`Duplicate variable '$${varName}'.`);
+      seen.add(varName);
       expectPunct(":");
       skipTypeRef();
       if (peek().kind === "punct" && peek().value === "=") {
@@ -399,6 +404,7 @@ export function parseGraphqlDocument(source: string): GqlDocument {
     if (t.kind === "name" && t.value === "fragment") {
       next();
       const fragName = expectName();
+      if (fragments.has(fragName)) throw new Error(`Duplicate fragment '${fragName}'.`);
       const onKw = expectName();
       if (onKw !== "on") throw new Error("Expected 'on' in fragment definition.");
       const typeCondition = expectName();
@@ -410,6 +416,7 @@ export function parseGraphqlDocument(source: string): GqlDocument {
     throw new Error(`Unexpected top-level token '${t.value || t.kind}' in GraphQL document.`);
   }
 
+  if (new Set(operations.map((operation) => operation.name)).size !== operations.length) throw new Error("Duplicate operation name.");
   return { operations, fragments };
 }
 
@@ -471,65 +478,136 @@ export function expandSelectionFields(
   return { fields, missingFragments };
 }
 
-/**
- * Keys in GitHub GraphQL mutation inputs that identify the target repository or
- * a repository-owned node (issue, PR, discussion, comment, review, ref, etc.).
- * Actor/user/label-only keys like assigneeIds or userIds are intentionally excluded
- * so we never mistake a user ID for a repository target.
- */
-const MUTATION_TARGET_ID_KEYS = new Set([
-  "repositoryId",
-  "subjectId",
-  "pullRequestId",
-  "issueId",
-  "issueOrPullRequestId",
-  "discussionId",
-  "commentId",
-  "pullRequestReviewId",
-  "pullRequestReviewThreadId",
-  "pullRequestReviewCommentId",
-  "commitId",
-  "refId",
-  "releaseId",
-  "milestoneId",
-  "labelableId",
-  "lockableId",
-  "assignableId",
-  "subscribableId",
-  "starrableId",
-  "checkSuiteId",
-  "checkRunId",
-  "deploymentId",
-  "targetId",
-  "branchProtectionRuleId",
-  "rulesetId",
-  "id",
+/** Mutations an agent may run on allowlisted repositories. Anything else is denied, including new ones GitHub adds. */
+const COLLABORATION_MUTATIONS = new Set([
+  "addAssigneesToAssignable", "addComment", "addDiscussionComment", "addLabelsToLabelable", "addPullRequestReview",
+  "addPullRequestReviewComment", "addPullRequestReviewThread", "addPullRequestReviewThreadReply", "addReaction", "addSubIssue",
+  "clearLabelsFromLabelable", "closeDiscussion", "closeIssue", "closePullRequest", "convertPullRequestToDraft",
+  "createDiscussion", "createIssue", "createLabel", "createPullRequest", "deleteIssueComment", "deletePullRequestReview",
+  "deletePullRequestReviewComment", "disablePullRequestAutoMerge", "dismissPullRequestReview", "lockLockable",
+  "markDiscussionCommentAsAnswer", "markPullRequestReadyForReview", "minimizeComment", "pinIssue", "removeAssigneesFromAssignable",
+  "removeLabelsFromLabelable", "removeReaction", "removeSubIssue", "reopenDiscussion", "reopenIssue", "reopenPullRequest",
+  "replaceActorsForAssignable", "requestReviews", "requestReviewsByLogin", "resolveReviewThread", "submitPullRequestReview",
+  "unlockLockable", "unminimizeComment", "unpinIssue", "unresolveReviewThread", "updateDiscussion", "updateDiscussionComment",
+  "updateIssue", "updateIssueComment", "updateLabel", "updatePullRequest", "updatePullRequestBranch", "updatePullRequestReview",
+  "updatePullRequestReviewComment",
 ]);
 
-function collectMutationTargetIds(resolvedArgs: Record<string, unknown>): string[] {
+/** These move code, possibly onto a protected branch, so they need full mode like the matching git push does. */
+const CODE_MUTATIONS = new Set([
+  "createCommitOnBranch", "createRef", "enablePullRequestAutoMerge", "enqueuePullRequest", "mergeBranch", "mergePullRequest",
+  "updateRef", "updateRefs",
+]);
+
+/** Ids that name a person, team or label, never a repository or something inside one. */
+const NON_TARGET_ID_KEYS = new Set([
+  "clientMutationId", "actorIds", "assigneeIds", "botIds", "teamIds", "userIds", "labelIds", "milestoneId", "issueTypeId",
+  "statusId", "categoryId",
+]);
+
+/** Every other id in a mutation has to resolve to an allowlisted repository; an unreadable one makes the result null. */
+function collectMutationTargets(resolvedArgs: Record<string, unknown>): { ids: string[]; repos: string[] } | null {
   const ids = new Set<string>();
+  const repos = new Set<string>();
+  let readable = true;
   const walk = (obj: unknown, depth: number): void => {
-    if (depth > 6 || !obj || typeof obj !== "object") return;
+    if (!obj || typeof obj !== "object") return;
+    if (depth > 8) { readable = false; return; }
     if (Array.isArray(obj)) {
       for (const item of obj) walk(item, depth + 1);
       return;
     }
-    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-      if (MUTATION_TARGET_ID_KEYS.has(k)) {
-        if (typeof v === "string" && v.trim()) {
-          ids.add(v.trim());
-        } else if (Array.isArray(v)) {
-          for (const entry of v) {
-            if (typeof entry === "string" && entry.trim()) ids.add(entry.trim());
-          }
+    for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
+      if (value === null || value === undefined || NON_TARGET_ID_KEYS.has(key)) continue;
+      if (key === "repositoryNameWithOwner") {
+        if (typeof value === "string") repos.add(value);
+        else readable = false;
+      } else if (key === "id" || /Ids?$/.test(key)) {
+        for (const entry of Array.isArray(value) ? value : [value]) {
+          if (typeof entry === "string" && entry.trim()) ids.add(entry.trim());
+          else readable = false;
         }
-      } else if (v && typeof v === "object") {
-        walk(v, depth + 1);
-      }
+      } else walk(value, depth + 1);
     }
   };
   walk(resolvedArgs, 0);
-  return [...ids];
+  return readable ? { ids: [...ids], repos: [...repos] } : null;
+}
+
+/**
+ * Fields that stay inside the repository they were reached from. A repository leads to its owner, the owner to
+ * their organizations, and those to private repositories nobody allowlisted, so any other field with a selection
+ * is denied. Checked against GitHub's schema: nothing here returns a user, organization, team or repository.
+ */
+const REPOSITORY_FIELDS = new Set([
+  "nodes", "edges", "node", "pageInfo",
+  "issue", "issues", "issueOrPullRequest", "pullRequest", "pullRequests", "label", "labels", "milestone", "milestones",
+  "comment", "comments", "commentEdge", "review", "reviews", "latestReviews", "latestOpinionatedReviews", "reviewThreads", "thread",
+  "pullRequestReview", "reactionGroups", "reviewRequests", "autoMergeRequest",
+  "commit", "commits", "files", "statusCheckRollup", "contexts", "checkSuite", "checkSuites", "checkRuns", "steps", "workflowRun", "workflow",
+  "checkRunCountsByState", "statusContextCountsByState", "status", "mergeCommit", "potentialMergeCommit",
+  "defaultBranchRef", "ref", "refs", "baseRef", "headRef", "target", "history", "parents", "object", "tree", "entries", "blame", "ranges",
+  "branchProtectionRule", "branchProtectionRules", "release", "releases", "latestRelease", "releaseAssets",
+  "languages", "primaryLanguage", "licenseInfo", "repositoryTopics", "topic", "issueTemplates", "pullRequestTemplates", "contactLinks",
+  "discussion", "discussions", "discussionCategories", "discussionCategory", "category", "answer", "replies", "replyTo",
+  "assignable", "labelable", "lockedRecord", "minimizedComment", "reactable",
+]);
+
+/** Fields that can leave the repository. Only plain details such as a name or login may be read past them. */
+const OUTWARD_FIELDS = new Set([
+  "owner", "author", "authors", "committer", "user", "users", "actor", "creator", "editor", "mergedBy", "enabledBy", "resolvedBy",
+  "assignees", "assignedActors", "assignableUsers", "mentionableUsers", "suggestedActors", "participants", "requestedReviewer",
+  "headRepositoryOwner", "headRepository", "baseRepository", "repository", "parent", "templateRepository", "app",
+  "closingIssuesReferences", "closedByPullRequestsReferences", "projectCards", "projectItems", "subject",
+]);
+const PLAIN_DETAIL_FIELDS = new Set([
+  "nodes", "edges", "node", "pageInfo", "owner", "user", "organization", "repository", "requestedReviewer", "defaultBranchRef",
+  "project", "column", "status",
+]);
+
+const MAX_SELECTED_FIELDS = 20_000;
+
+/** The first field that could reach outside the repository, or null when the selection stays inside. */
+function findEscapingField(selections: readonly GqlSelection[], fragments: ReadonlyMap<string, GqlFragmentDefNode>): string | null {
+  let budget = MAX_SELECTED_FIELDS;
+  const walk = (list: readonly GqlSelection[], outside: boolean, spreads: readonly string[]): string | null => {
+    for (const selection of list) {
+      if (--budget < 0) return "too many fields";
+      let found: string | null = null;
+      if (selection.kind === "inline") found = walk(selection.selections, outside, spreads);
+      else if (selection.kind === "spread") {
+        const fragment = fragments.get(selection.name);
+        if (!fragment || spreads.includes(selection.name)) return `...${selection.name}`;
+        found = walk(fragment.selections, outside, [...spreads, selection.name]);
+      } else if (selection.selections.length > 0) {
+        const { name, args } = selection;
+        // A name or login here would pick some other repository or organization.
+        const picks = "name" in args || "login" in args || "owner" in args;
+        if (outside) {
+          if (name === "fieldValueByName" ? false : !PLAIN_DETAIL_FIELDS.has(name) || picks) return name;
+          found = walk(selection.selections, true, spreads);
+        } else if (OUTWARD_FIELDS.has(name)) {
+          if (picks) return name;
+          found = walk(selection.selections, true, spreads);
+        } else if (REPOSITORY_FIELDS.has(name)) found = walk(selection.selections, false, spreads);
+        else return name;
+      }
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(selections, false, []);
+}
+
+/** `gh pr status` and `gh pr list --search` name their repository in the search text. Null when anything else could match. */
+function searchedRepos(query: unknown): string[] | null {
+  if (typeof query !== "string" || /["'()]/.test(query)) return null;
+  const repos: string[] = [];
+  for (const word of query.split(/\s+/)) {
+    if (/^(or|not|and)$/i.test(word) || /^[-+]?(org|user|owner|enterprise):/i.test(word) || /^[-+]repo:/i.test(word)) return null;
+    if (/^repo:/i.test(word)) repos.push(word.slice(5));
+  }
+  return repos.length > 0 ? repos : null;
 }
 
 export interface GraphqlInspectionInput {
@@ -624,6 +702,9 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
     };
   }
 
+  if (parsed.variables !== undefined && parsed.variables !== null && (typeof parsed.variables !== "object" || Array.isArray(parsed.variables))) {
+    return { allow: false, status: 400, rule: "graphql-invalid-json", reason: "GraphQL variables must be a JSON object." };
+  }
   const vars: Record<string, unknown> =
     parsed.variables && typeof parsed.variables === "object" && !Array.isArray(parsed.variables)
       ? (parsed.variables as Record<string, unknown>)
@@ -643,6 +724,22 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
   if (rootFields.length === 0) {
     return { allow: false, status: 400, rule: "graphql-empty", reason: "GraphQL operation has no selected fields." };
   }
+
+  const escapes = (selections: readonly GqlSelection[]): GraphqlInspectionResult | null => {
+    const field = findEscapingField(selections, doc.fragments);
+    if (!field) return null;
+    return {
+      allow: false,
+      status: 403,
+      rule: "graphql-nested-field-blocked",
+      reason: `GraphQL field '${field}' can reach outside this chat's repositories. Use the REST API for this repository instead (gh api repos/<owner>/<repo>/...).`,
+    };
+  };
+  const onAllowlist = (rawRepo: string): { ok: boolean; repo: string | null } => {
+    const parts = rawRepo.split("/");
+    const repo = parts.length === 2 ? input.normalizeRepoPair(parts[0]!, parts[1]!) : null;
+    return { ok: repo !== null && input.matchRepoAllowlist(repo, input.allowedRepos), repo };
+  };
 
   const dangerousSet = new Set(input.dangerousMutations.map((m) => m.toLowerCase()));
 
@@ -666,6 +763,7 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
     }
 
     const requiredNodeIds = new Set<string>();
+    const namedRepos: string[] = [];
     for (const field of rootFields) {
       if (field.name === "__typename") continue;
       const lower = field.name.toLowerCase();
@@ -682,12 +780,28 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
         }
       }
 
+      if (lower !== "deleterepository" && !COLLABORATION_MUTATIONS.has(field.name)) {
+        if (!CODE_MUTATIONS.has(field.name)) {
+          return { allow: false, status: 403, rule: "graphql-mutation-not-allowed", reason: `GraphQL mutation '${field.name}' is not on Signet's allowed list.` };
+        }
+        if (input.mode !== "full") {
+          return {
+            allow: false,
+            status: 403,
+            rule: "graphql-code-mutation-blocked",
+            reason: `GraphQL mutation '${field.name}' can change a protected branch and is blocked in work mode. Push a branch and open a pull request.`,
+          };
+        }
+      }
+      const escaped = escapes(field.selections);
+      if (escaped) return escaped;
+
       const resolvedArgs: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(field.args)) {
         resolvedArgs[k] = resolveGqlValue(v, vars, op.varDefaults);
       }
-      const fieldIds = collectMutationTargetIds(resolvedArgs);
-      if (fieldIds.length === 0) {
+      const targets = collectMutationTargets(resolvedArgs);
+      if (!targets || targets.ids.length + targets.repos.length === 0) {
         return {
           allow: false,
           status: 403,
@@ -695,10 +809,15 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
           reason: `GraphQL mutation '${field.name}' has no resolvable target node ID.`,
         };
       }
-      for (const id of fieldIds) requiredNodeIds.add(id);
+      for (const id of targets.ids) requiredNodeIds.add(id);
+      for (const rawRepo of targets.repos) {
+        const { ok, repo } = onAllowlist(rawRepo);
+        if (!ok) return { allow: false, status: 403, rule: "repo-not-allowed", reason: `Repository '${repo ?? rawRepo}' is not in this chat's allowlist.`, repo };
+        namedRepos.push(repo!);
+      }
     }
 
-    if (requiredNodeIds.size === 0) {
+    if (requiredNodeIds.size + namedRepos.length === 0) {
       return {
         allow: false,
         status: 403,
@@ -720,7 +839,7 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
       };
     }
 
-    const resolvedRepos: string[] = [];
+    const resolvedRepos: string[] = [...namedRepos];
     for (const id of requiredNodeIds) {
       const rawRepo = input.resolvedNodes?.[id];
       if (!rawRepo || typeof rawRepo !== "string") {
@@ -731,9 +850,8 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
           reason: `Target node ID '${id}' could not be resolved to an allowlisted repository.`,
         };
       }
-      const parts = rawRepo.split("/");
-      const repo = parts.length === 2 ? input.normalizeRepoPair(parts[0]!, parts[1]!) : null;
-      if (!repo || !input.matchRepoAllowlist(repo, input.allowedRepos)) {
+      const { ok, repo } = onAllowlist(rawRepo);
+      if (!ok || !repo) {
         return {
           allow: false,
           status: 403,
@@ -787,7 +905,7 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
 
   for (const field of rootFields) {
     const fname = field.name;
-    if (fname === "__typename" || fname === "rateLimit" || fname === "meta") {
+    if (fname === "__typename" || fname === "rateLimit" || fname === "meta" || fname === "__type" || fname === "__schema") {
       sawViewerOrMeta = true;
       continue;
     }
@@ -817,6 +935,8 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
     }
 
     if (fname === "repository") {
+      const escaped = escapes(field.selections);
+      if (escaped) return escaped;
       const ownerVal = resolveGqlValue(field.args.owner, vars, op.varDefaults);
       const nameVal = resolveGqlValue(field.args.name, vars, op.varDefaults);
       const checked = checkRepoArgs(ownerVal, nameVal);
@@ -844,10 +964,14 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
           reason: `Unknown GraphQL fragment(s): ${sub.missingFragments.join(", ")}.`,
         };
       }
+      let onlyIdentity = true;
       let sawRepoChild = false;
       for (const child of sub.fields) {
-        if (child.name === "__typename" || child.name === "login" || child.name === "id") continue;
+        if (["__typename", "login", "id", "name"].includes(child.name) && child.selections.length === 0) continue;
+        onlyIdentity = false;
         if (child.name === "repository") {
+          const escaped = escapes(child.selections);
+          if (escaped) return escaped;
           const rName = resolveGqlValue(child.args.name, vars, op.varDefaults);
           const checked = checkRepoArgs(loginVal, rName);
           if (!checked.ok) return checked.res;
@@ -862,6 +986,11 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
           reason: `GraphQL ${fname}.${child.name} is outside repository scope and blocked by Signet.`,
         };
       }
+      if (onlyIdentity) {
+        // Who a login belongs to is public, and `gh issue create --assignee` has to look it up.
+        sawViewerOrMeta = true;
+        continue;
+      }
       if (!sawRepoChild) {
         return {
           allow: false,
@@ -874,6 +1003,8 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
     }
 
     if (fname === "node") {
+      const escaped = escapes(field.selections);
+      if (escaped) return escaped;
       const idVal = resolveGqlValue(field.args.id, vars, op.varDefaults);
       if (typeof idVal !== "string" || !idVal.trim()) {
         return {
@@ -888,6 +1019,8 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
     }
 
     if (fname === "nodes") {
+      const escaped = escapes(field.selections);
+      if (escaped) return escaped;
       const idsVal = resolveGqlValue(field.args.ids, vars, op.varDefaults);
       if (!Array.isArray(idsVal) || idsVal.length === 0) {
         return {
@@ -911,12 +1044,19 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
       continue;
     }
 
+    const searched = fname === "search" ? searchedRepos(resolveGqlValue(field.args.query, vars, op.varDefaults)) : null;
+    if (searched && searched.every((name) => onAllowlist(name).ok)) {
+      const escaped = escapes(field.selections);
+      if (escaped) return escaped;
+      checkedRepos.push(onAllowlist(searched[0]!).repo!);
+      continue;
+    }
     if (fname === "search") {
       return {
         allow: false,
         status: 403,
         rule: "graphql-search-blocked",
-        reason: "Authenticated GraphQL search() is blocked by Signet because it spans outside repo scope.",
+        reason: "Authenticated GraphQL search() must name only allowlisted repositories with repo:owner/name, without OR, NOT, quotes or brackets.",
       };
     }
 
@@ -952,9 +1092,8 @@ export function inspectGraphqlOperation(input: GraphqlInspectionInput): GraphqlI
           reason: `GraphQL node '${id}' could not be resolved to an allowlisted repository.`,
         };
       }
-      const parts = rawRepo.split("/");
-      const repo = parts.length === 2 ? input.normalizeRepoPair(parts[0]!, parts[1]!) : null;
-      if (!repo || !input.matchRepoAllowlist(repo, input.allowedRepos)) {
+      const { ok, repo } = onAllowlist(rawRepo);
+      if (!ok || !repo) {
         return {
           allow: false,
           status: 403,

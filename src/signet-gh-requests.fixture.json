@@ -1,0 +1,335 @@
+[
+ {
+  "command": "gh pr list",
+  "query": "fragment pr on PullRequest{number,title,state,url,headRefName,headRepositoryOwner{id,login,...on User{name}},isCrossRepository,isDraft,createdAt} query PullRequestList( $owner: String!, $repo: String!, $limit: Int!, $endCursor: String, $baseBranch: String, $headBranch: String, $state: [PullRequestState!] = OPEN ) { repository(owner: $owner, name: $repo) { pullRequests( states: $state, baseRefName: $baseBranch, headRefName: $headBranch, first: $limit, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC} ) { totalCount nodes { ...pr } pageInfo { hasNextPage endCursor } } } }",
+  "variables": {
+   "limit": 30,
+   "owner": "acme",
+   "repo": "app",
+   "state": [
+    "OPEN"
+   ]
+  }
+ },
+ {
+  "command": "gh pr list --search foo",
+  "query": "fragment pr on PullRequest{number,title,state,url,headRefName,headRepositoryOwner{id,login,...on User{name}},isCrossRepository,isDraft,createdAt} query PullRequestSearch( $q: String!, $limit: Int!, $endCursor: String, ) { search(query: $q, type: ISSUE, first: $limit, after: $endCursor) { issueCount nodes { ...pr } pageInfo { hasNextPage endCursor } } }",
+  "variables": {
+   "limit": 30,
+   "q": "foo repo:acme/app state:open type:pr"
+  }
+ },
+ {
+  "command": "gh pr view 526",
+  "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {url,number,title,state,body,author{login,...on User{id,name}},autoMergeRequest {authorEmail,commitBody,commitHeadline,mergeMethod,enabledAt,enabledBy{login,...on User{id,name}}},isDraft,maintainerCanModify,mergeable,additions,deletions,commits{totalCount},baseRefName,headRefName,headRepositoryOwner{id,login,...on User{name}},headRepository{id,name},isCrossRepository,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login},...on Team{organization{login}name,slug}}}},reviews(first: 100) {nodes {id,author{login},authorAssociation,submittedAt,body,state,commit{oid},reactionGroups{content,users{totalCount}}}pageInfo{hasNextPage,endCursor}totalCount},assignees(first:100){nodes{id,login,name},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},projectCards(first:100){nodes{project{name}column{name}},totalCount},milestone{number,title,description,dueOn},comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},reactionGroups{content,users{totalCount}},createdAt,statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts(first:100) {nodes {__typename...on StatusContext {context,state,targetUrl,createdAt,description},...on CheckRun {name,checkSuite{workflowRun{workflow{name}}},status,conclusion,startedAt,completedAt,detailsUrl}},pageInfo{hasNextPage,endCursor}}}}}},id} } }",
+  "variables": {
+   "owner": "acme",
+   "pr_number": 526,
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh pr checks 526",
+  "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {number,headRefName,id} } }",
+  "variables": {
+   "owner": "acme",
+   "pr_number": 526,
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh pr checks 526",
+  "query": "query PullRequestStatusChecks($id: ID!, $endCursor: String) { node(id: $id) { ...on PullRequest { statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts(first:100,after:$endCursor) {nodes {__typename...on StatusContext {context,state,targetUrl,createdAt,description,isRequired(pullRequestId: $id)},...on CheckRun {name,checkSuite{workflowRun{event,workflow{name}}},status,conclusion,startedAt,completedAt,detailsUrl,isRequired(pullRequestId: $id)}},pageInfo{hasNextPage,endCursor}}}}}} } } }",
+  "variables": {
+   "id": "PR_1"
+  }
+ },
+ {
+  "command": "gh pr status",
+  "query": "fragment pr on PullRequest {number,title,state,url,isDraft,isCrossRepository,headRefName,headRepositoryOwner{id,login,...on User{name}},mergeStateStatus,baseRef{branchProtectionRule{requiresStrictStatusChecks}},autoMergeRequest {authorEmail,commitBody,commitHeadline,mergeMethod,enabledAt,enabledBy{login,...on User{id,name}}},statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts {checkRunCount,checkRunCountsByState {state,count},statusContextCount,statusContextCountsByState {state,count}}}}}}} fragment prWithReviews on PullRequest {...pr,reviewDecision,latestReviews(first: 100) {nodes {author{login},authorAssociation,submittedAt,body,state}}} query PullRequestStatus($owner: String!, $repo: String!, $headRefName: String!, $viewerQuery: String!, $reviewerQuery: String!, $per_page: Int = 10) { repository(owner: $owner, name: $repo) { defaultBranchRef { name } pullRequests(headRefName: $headRefName, first: $per_page, orderBy: { field: CREATED_AT, direction: DESC }) { totalCount edges { node { ...prWithReviews } } } } viewerCreated: search(query: $viewerQuery, type: ISSUE, first: $per_page) { totalCount: issueCount edges { node { ...prWithReviews } } } reviewRequested: search(query: $reviewerQuery, type: ISSUE, first: $per_page) { totalCount: issueCount edges { node { ...pr } } } }",
+  "variables": {
+   "headRefName": "",
+   "number": 0,
+   "owner": "acme",
+   "repo": "app",
+   "reviewerQuery": "repo:acme/app state:open review-requested:@me",
+   "viewerQuery": "repo:acme/app state:open is:pr author:@me"
+  }
+ },
+ {
+  "command": "gh issue list",
+  "query": "fragment issue on Issue {number,title,url,state,updatedAt,labels(first:100){nodes{id,name,description,color},totalCount},stateReason} query IssueList($owner: String!, $repo: String!, $limit: Int, $endCursor: String, $states: [IssueState!] = OPEN, $assignee: String, $author: String, $mention: String) { repository(owner: $owner, name: $repo) { hasIssuesEnabled issues(first: $limit, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC}, states: $states, filterBy: {assignee: $assignee, createdBy: $author, mentioned: $mention}) { totalCount nodes { ...issue } pageInfo { hasNextPage endCursor } } } }",
+  "variables": {
+   "limit": 30,
+   "owner": "acme",
+   "repo": "app",
+   "states": [
+    "OPEN"
+   ]
+  }
+ },
+ {
+  "command": "gh issue view 525",
+  "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { hasIssuesEnabled issue: issueOrPullRequest(number: $number) { __typename ...on Issue{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},projectCards(first:100){nodes{project{name}column{name}},totalCount},reactionGroups{content,users{totalCount}},comments(last: 1) {nodes {author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}}},totalCount},stateReason,id} ...on PullRequest{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},projectCards(first:100){nodes{project{name}column{name}},totalCount},reactionGroups{content,users{totalCount}},comments(last: 1) {nodes {author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}}},totalCount},id} } } }",
+  "variables": {
+   "number": 525,
+   "owner": "acme",
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh issue view 525 --comments",
+  "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { hasIssuesEnabled issue: issueOrPullRequest(number: $number) { __typename ...on Issue{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},projectCards(first:100){nodes{project{name}column{name}},totalCount},reactionGroups{content,users{totalCount}},stateReason,comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},id} ...on PullRequest{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},projectCards(first:100){nodes{project{name}column{name}},totalCount},reactionGroups{content,users{totalCount}},comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},id} } } }",
+  "variables": {
+   "number": 525,
+   "owner": "acme",
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh issue status",
+  "query": "query UserCurrent{viewer{login}}"
+ },
+ {
+  "command": "gh issue status",
+  "query": "fragment issue on Issue{number,title,url,state,updatedAt,labels(first:100){nodes{id,name,description,color},totalCount}} query IssueStatus($owner: String!, $repo: String!, $viewer: String!, $per_page: Int = 10) { repository(owner: $owner, name: $repo) { hasIssuesEnabled assigned: issues(filterBy: {assignee: $viewer, states: OPEN}, first: $per_page, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { ...issue } } mentioned: issues(filterBy: {mentioned: $viewer, states: OPEN}, first: $per_page, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { ...issue } } authored: issues(filterBy: {createdBy: $viewer, states: OPEN}, first: $per_page, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { ...issue } } } }",
+  "variables": {
+   "owner": "acme",
+   "repo": "app",
+   "viewer": "acme"
+  }
+ },
+ {
+  "command": "gh repo view acme/app",
+  "query": "query RepositoryInfo($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {name,owner{id,login},description} }",
+  "variables": {
+   "name": "app",
+   "owner": "acme"
+  }
+ },
+ {
+  "command": "gh release list",
+  "query": "query RepositoryReleaseList($direction:OrderDirection!$endCursor:String$name:String!$owner:String!$perPage:Int!){repository(owner: $owner, name: $name){releases(first: $perPage, orderBy: {field: CREATED_AT, direction: $direction}, after: $endCursor){nodes{name,tagName,isDraft,isLatest,isPrerelease,createdAt,publishedAt},pageInfo{hasNextPage,endCursor}}}}",
+  "variables": {
+   "direction": "DESC",
+   "endCursor": null,
+   "name": "app",
+   "owner": "acme",
+   "perPage": 30
+  }
+ },
+ {
+  "command": "gh label list",
+  "query": "fragment label on Label{color,description,name} query LabelList($owner: String!, $repo: String!, $limit: Int!, $endCursor: String, $query: String, $orderBy: LabelOrder) { repository(owner: $owner, name: $repo) { labels(first: $limit, after: $endCursor, query: $query, orderBy: $orderBy) { totalCount, nodes { ...label } pageInfo { hasNextPage endCursor } } } }",
+  "variables": {
+   "limit": 30,
+   "orderBy": {
+    "direction": "ASC",
+    "field": "CREATED_AT"
+   },
+   "owner": "acme",
+   "query": "",
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh pr create --head feat/cosm-effect-ui-live --base main --t",
+  "query": "fragment repo on Repository { id name owner { login } hasIssuesEnabled description hasWikiEnabled viewerPermission defaultBranchRef { name } } query RepositoryInfo($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ...repo parent { ...repo } mergeCommitAllowed rebaseMergeAllowed squashMergeAllowed } }",
+  "variables": {
+   "name": "app",
+   "owner": "acme"
+  }
+ },
+ {
+  "command": "gh pr create --head feat/cosm-effect-ui-live --base main --t",
+  "query": "query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!]) { repository(owner: $owner, name: $repo) { pullRequests(headRefName: $headRefName, states: $states, first: 30, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {url,id,number,state,baseRefName,headRefName,isCrossRepository,headRepositoryOwner{id,login,...on User{name}}} } defaultBranchRef { name } } }",
+  "variables": {
+   "headRefName": "feat/cosm-effect-ui-live",
+   "owner": "acme",
+   "repo": "app",
+   "states": [
+    "OPEN"
+   ]
+  }
+ },
+ {
+  "command": "gh pr create --head feat/cosm-effect-ui-live --base main --t",
+  "query": "mutation PullRequestCreate($input: CreatePullRequestInput!) { createPullRequest(input: $input) { pullRequest { id url } } }",
+  "variables": {
+   "input": {
+    "baseRefName": "main",
+    "body": "b",
+    "draft": false,
+    "headRefName": "feat/cosm-effect-ui-live",
+    "maintainerCanModify": true,
+    "repositoryId": "R_1",
+    "title": "t"
+   }
+  }
+ },
+ {
+  "command": "gh issue create --title t --body b --label bug --assignee ac",
+  "query": "query RepositoryResolveMetadataIDs { u000: user(login:\"acme\"){id,login} repository(owner:\"acme\",name:\"app\"){ l000: label(name:\"bug\"){id,name} } }",
+  "variables": null
+ },
+ {
+  "command": "gh issue create --title t --body b --label bug --assignee ac",
+  "query": "mutation IssueCreate($input: CreateIssueInput!) { createIssue(input: $input) { issue { id url } } }",
+  "variables": {
+   "input": {
+    "assigneeIds": [
+     "U_1"
+    ],
+    "body": "b",
+    "labelIds": [
+     "LA_1"
+    ],
+    "projectIds": null,
+    "repositoryId": "R_1",
+    "title": "t"
+   }
+  }
+ },
+ {
+  "command": "gh issue comment 525 --body b",
+  "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { hasIssuesEnabled issue: issueOrPullRequest(number: $number) { __typename ...on Issue{id,url} ...on PullRequest{id,url} } } }",
+  "variables": {
+   "number": 525,
+   "owner": "acme",
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh issue comment 525 --body b",
+  "query": "mutation CommentCreate($input:AddCommentInput!){addComment(input: $input){commentEdge{node{url}}}}",
+  "variables": {
+   "input": {
+    "subjectId": "I_1",
+    "body": "b"
+   }
+  }
+ },
+ {
+  "command": "gh pr comment 526 --body b",
+  "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {id,url,number} } }",
+  "variables": {
+   "owner": "acme",
+   "pr_number": 526,
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh issue close 525",
+  "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { hasIssuesEnabled issue: issueOrPullRequest(number: $number) { __typename ...on Issue{id,number,title,state} ...on PullRequest{id,number,title,state} } } }",
+  "variables": {
+   "number": 525,
+   "owner": "acme",
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh issue close 525",
+  "query": "mutation IssueClose($input:CloseIssueInput!){closeIssue(input: $input){issue{id}}}",
+  "variables": {
+   "input": {
+    "issueId": "I_1"
+   }
+  }
+ },
+ {
+  "command": "gh issue edit 525 --title t --add-assignee acme",
+  "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { hasIssuesEnabled issue: issueOrPullRequest(number: $number) { __typename ...on Issue{id,number,title,body,url,assignees(first:100){nodes{id,login,name},totalCount}} ...on PullRequest{id,number,title,body,url,assignees(first:100){nodes{id,login,name},totalCount}} } } }",
+  "variables": {
+   "number": 525,
+   "owner": "acme",
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh issue edit 525 --title t --add-assignee acme",
+  "query": "query RepositoryAssignableUsers($endCursor:String$name:String!$owner:String!){repository(owner: $owner, name: $name){assignableUsers(first: 100, after: $endCursor){nodes{id,login,name},pageInfo{hasNextPage,endCursor}}}}",
+  "variables": {
+   "endCursor": null,
+   "name": "app",
+   "owner": "acme"
+  }
+ },
+ {
+  "command": "gh issue edit 525 --title t --add-assignee acme",
+  "query": "mutation IssueUpdate($input:UpdateIssueInput!){updateIssue(input: $input){__typename}}",
+  "variables": {
+   "input": {
+    "id": "I_1",
+    "title": "t",
+    "assigneeIds": [
+     "U_1"
+    ]
+   }
+  }
+ },
+ {
+  "command": "gh pr edit 526 --title t",
+  "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {id,url,title,body,baseRefName,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login},...on Team{organization{login}name,slug}}}},assignees(first:100){nodes{id,login,name},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},projectCards(first:100){nodes{project{name}column{name}},totalCount},milestone{number,title,description,dueOn},number} } }",
+  "variables": {
+   "owner": "acme",
+   "pr_number": 526,
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh pr review 526 --comment -b b",
+  "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {id,number} } }",
+  "variables": {
+   "owner": "acme",
+   "pr_number": 526,
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh pr review 526 --comment -b b",
+  "query": "mutation PullRequestReviewAdd($input:AddPullRequestReviewInput!){addPullRequestReview(input:$input){clientMutationId}}",
+  "variables": {
+   "input": {
+    "pullRequestId": "PR_1",
+    "body": "b",
+    "event": "COMMENT"
+   }
+  }
+ },
+ {
+  "command": "gh pr close 526",
+  "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {state,number,title,isCrossRepository,headRefName,id} } }",
+  "variables": {
+   "owner": "acme",
+   "pr_number": 526,
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh pr close 526",
+  "query": "mutation PullRequestClose($input:ClosePullRequestInput!){closePullRequest(input: $input){pullRequest{id}}}",
+  "variables": {
+   "input": {
+    "pullRequestId": "PR_1"
+   }
+  }
+ },
+ {
+  "command": "gh pr ready 526",
+  "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {id,number,state,isDraft} } }",
+  "variables": {
+   "owner": "acme",
+   "pr_number": 526,
+   "repo": "app"
+  }
+ },
+ {
+  "command": "gh pr merge 526 --squash",
+  "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {id,number,state,title,commits(last:1){nodes{commit{oid}}},mergeStateStatus,headRepositoryOwner{id,login,...on User{name}},headRefName,baseRefName,headRefOid,isInMergeQueue,isMergeQueueEnabled} } }",
+  "variables": {
+   "owner": "acme",
+   "pr_number": 526,
+   "repo": "app"
+  }
+ }
+]
