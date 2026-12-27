@@ -235,6 +235,9 @@ function hasPathSmuggling(rawPathname: string, rawUrl: string): boolean {
   ) {
     return true;
   }
+  // Letters, digits, "-" and "_" never need encoding. GitHub decodes them, so "%6dain" would reach it as "main" after
+  // being checked here as something else.
+  if (/%(?:2d|5f|7e|3[0-9]|[46][1-9a-f]|[57][0-9a])/.test(lower)) return true;
   const segments = rawPathname.split("/");
   for (const seg of segments) {
     if (seg === "." || seg === "..") return true;
@@ -656,7 +659,9 @@ function evaluateBrokeredRequest(
         return { allow: true, host, repo, action: "repo.update", authKind: "bearer" };
       }
 
-      const sub = segments[3]!.toLowerCase();
+      // Rules compare lower-case words, so "REFS" and "refs" are the same route.
+      const route = segments.map((segment) => segment.toLowerCase());
+      const sub = route[3]!;
 
       if (sub === "transfer") {
         return { allow: false, status: 403, rule: "repo-transfer-blocked", reason: "Repository transfer is blocked by Signet.", host, repo };
@@ -685,15 +690,15 @@ function evaluateBrokeredRequest(
         return { allow: false, status: 403, rule: "repo-admin-blocked", reason: `Admin route '/repos/${repo}/${sub}' is blocked in ${mode} mode.`, host, repo };
       }
 
-      if (sub === "actions" && (segments[4] === "secrets" || segments[4] === "variables") && mode !== "full") {
+      if (sub === "actions" && (route[4] === "secrets" || route[4] === "variables") && mode !== "full") {
         return { allow: false, status: 403, rule: "repo-secrets-blocked", reason: "Modifying Actions secrets/variables is blocked in work mode.", host, repo };
       }
 
-      if (sub === "branches" && segments.includes("protection") && mode !== "full") {
+      if (sub === "branches" && route.includes("protection") && mode !== "full") {
         return { allow: false, status: 403, rule: "branch-protection-blocked", reason: "Modifying branch protection is blocked in work mode.", host, repo };
       }
 
-      if (sub === "git" && segments[4] === "refs" && segments[5] === "heads" && segments[6] && mode === "work") {
+      if (sub === "git" && route[4] === "refs" && route[5] === "heads" && segments[6] && mode === "work") {
         const targetBranch = segments.slice(6).join("/");
         if (isProtectedRef(targetBranch, protectedBranches)) {
           return {
@@ -709,7 +714,7 @@ function evaluateBrokeredRequest(
 
       const changesDefaultBranch =
         sub === "merges" || sub === "merge-upstream" || sub === "contents" ||
-        (sub === "pulls" && segments[5] === "merge") || (sub === "branches" && segments.at(-1) === "rename");
+        (sub === "pulls" && route[5] === "merge") || (sub === "branches" && route.at(-1) === "rename");
       if (changesDefaultBranch && mode === "work") {
         return {
           allow: false,

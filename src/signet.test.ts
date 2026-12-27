@@ -74,6 +74,39 @@ test("Signet: blocks non-GitHub hosts, non-HTTPS, userinfo, and path smuggling",
   }
 });
 
+test("Signet: spelling a route or branch differently does not get past the write rules", () => {
+  const base = "https://api.github.com/repos/acoyfellow/my-ax/";
+  const decide = (method: string, url: string, mode: SignetPolicy["mode"] = "work") =>
+    evaluateSignetRequest({ method, url, headers: new Headers() }, { ...BASE_POLICY, mode });
+
+  // GitHub reads %6d as "m", so an encoded letter must never reach it unchecked, in any mode.
+  for (const mode of ["work", "full"] as const) {
+    for (const [method, path] of [
+      ["PATCH", "git/refs/heads/%6dain"], ["PATCH", "git/refs/%68eads/main"], ["PATCH", "git/%72efs/heads/main"],
+      ["PATCH", "%67it/refs/heads/main"], ["PUT", "%63ontents/a.txt"], ["PUT", "pulls/1/%6Derge"],
+      ["POST", "%74ransfer"], ["POST", "branches/main/renam%65"],
+    ] as const) {
+      const res = decide(method, base + path, mode);
+      assert.equal(res.allow, false, `${mode} ${method} ${path}`);
+      if (!res.allow) assert.equal(res.rule, "path-smuggling");
+    }
+  }
+
+  for (const [method, path] of [
+    ["PATCH", "git/refs/heads/main"], ["DELETE", "git/refs/heads/master"], ["PATCH", "git/REFS/Heads/main"],
+    ["PATCH", "GIT/refs/heads/MAIN"], ["PUT", "pulls/1/MERGE"], ["POST", "branches/main/Rename"],
+  ] as const) {
+    const res = decide(method, base + path);
+    assert.equal(res.allow, false, `${method} ${path}`);
+    if (!res.allow) assert.equal(res.rule, "protected-branch-blocked");
+  }
+  for (const path of ["actions/SECRETS/A", "branches/feature/PROTECTION"]) assert.equal(decide("PUT", base + path).allow, false, path);
+
+  // Ordinary work still goes through, including names that really need encoding.
+  assert.equal(decide("PATCH", base + "git/refs/heads/feature").allow, true);
+  assert.equal(decide("GET", base + "contents/a%20b%5B1%5D.txt?ref=feat%2Fx").allow, true);
+});
+
 test("Signet: blocks unapproved repos, repo deletion, and repo transfer even in full mode", () => {
   const unapproved = evaluateSignetRequest(new Request("https://api.github.com/repos/acoyfellow/vault"), BASE_POLICY);
   assert.equal(unapproved.allow, true);
