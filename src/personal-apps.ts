@@ -1,4 +1,5 @@
 import { artifactMonogram, artifactPwaIconSvg, artifactShortName } from "./artifact-pwa";
+import { isTransientD1Error, readD1 } from "./d1-read";
 import { detectPreviewEntrypoint, PREVIEW_COMPATIBILITY_DATE, serveBoxLivePreview } from "./spore/vendor/box-preview.mjs";
 import type { Env } from "./types";
 
@@ -8,8 +9,27 @@ const MAX_APP_FILES = 40;
 const MAX_APP_TOTAL_BYTES = 1_500_000;
 const MAX_KV_KEYS = 500;
 const MAX_KV_VALUE_BYTES = 262_144;
+// All saved state reaches the app as one env string, and the runtime refuses to start
+// an app whose env is over 1,048,576 bytes. The rest is room for the app's own details.
+const MAX_APP_STATE_BYTES = 1_000_000;
+const ENV_TOO_LARGE_RE = /env size .* exceeds the maximum/i;
+const MAX_WRITE_ATTEMPTS = 5;
 const WORKER_ENTRY_CANDIDATES = ["worker.js", "src/worker.js", "src/index.js", "index.js"];
 const MODULE_EXTENSIONS = [".js", ".mjs", ".json"];
+
+export class PersonalAppError extends Error {
+  constructor(readonly status: 400 | 413, message: string) {
+    super(message);
+    this.name = "PersonalAppError";
+  }
+}
+
+class StateChangedError extends Error {}
+
+export function personalAppErrorStatus(error: unknown): 400 | 413 | 500 | 503 {
+  if (error instanceof PersonalAppError) return error.status;
+  return error instanceof StateChangedError || isTransientD1Error(error) ? 503 : 500;
+}
 
 export type PersonalAppRow = {
   owner_email: string;
@@ -54,7 +74,7 @@ export function normalizePersonalAppSlug(raw: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 63);
   if (!PERSONAL_APP_SLUG_RE.test(slug)) {
-    throw new Error("App slug must be 1-63 lowercase letters, digits, or hyphens (starting with a letter or digit).");
+    throw new PersonalAppError(400, "App slug must be 1-63 lowercase letters, digits, or hyphens (starting with a letter or digit).");
   }
   return slug;
 }
@@ -62,27 +82,27 @@ export function normalizePersonalAppSlug(raw: string): string {
 export function normalizeAppFilePath(raw: string): string {
   const cleaned = raw.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+$/, "").trim();
   if (!cleaned || cleaned.includes("\0") || cleaned.length > 240) {
-    throw new Error(`Invalid app file path: "${raw}"`);
+    throw new PersonalAppError(400, `Invalid app file path: "${raw}"`);
   }
   const parts = cleaned.split("/");
   if (parts.some((seg) => !seg || seg === "." || seg === "..")) {
-    throw new Error(`Unsafe app file path: "${raw}"`);
+    throw new PersonalAppError(400, `Unsafe app file path: "${raw}"`);
   }
   return parts.join("/");
 }
 
 export function sanitizeAppFiles(input: Record<string, string>): Record<string, string> {
   const entries = Object.entries(input);
-  if (entries.length === 0) throw new Error("At least one file (e.g. worker.js or index.html) is required.");
-  if (entries.length > MAX_APP_FILES) throw new Error(`Personal app supports at most ${MAX_APP_FILES} files.`);
+  if (entries.length === 0) throw new PersonalAppError(400, "At least one file (e.g. worker.js or index.html) is required.");
+  if (entries.length > MAX_APP_FILES) throw new PersonalAppError(400, `Personal app supports at most ${MAX_APP_FILES} files.`);
   const out: Record<string, string> = {};
   let totalBytes = 0;
   for (const [rawPath, content] of entries) {
     const cleanPath = normalizeAppFilePath(rawPath);
-    if (typeof content !== "string") throw new Error(`File "${cleanPath}" content must be a string.`);
+    if (typeof content !== "string") throw new PersonalAppError(400, `File "${cleanPath}" content must be a string.`);
     totalBytes += new TextEncoder().encode(content).byteLength;
     if (totalBytes > MAX_APP_TOTAL_BYTES) {
-      throw new Error(`Personal app total size exceeds ${Math.round(MAX_APP_TOTAL_BYTES / 1024)} KB limit.`);
+      throw new PersonalAppError(400, `Personal app total size exceeds ${Math.round(MAX_APP_TOTAL_BYTES / 1024)} KB limit.`);
     }
     out[cleanPath] = content;
   }
@@ -156,15 +176,15 @@ export async function listPersonalApps(db: D1Database, ownerEmail: string): Prom
 export async function getPersonalApp(db: D1Database, ownerEmail: string, rawSlug: string): Promise<PersonalAppRecord | null> {
   const slug = normalizePersonalAppSlug(rawSlug);
   const owner = ownerEmail.toLowerCase();
-  const row = await db
+  const row = await readD1("personal_app", () => db
     .prepare("SELECT * FROM personal_apps WHERE owner_email = ? AND slug = ?")
     .bind(owner, slug)
-    .first<PersonalAppRow>();
+    .first<PersonalAppRow>());
   if (!row) return null;
-  const kvCountRow = await db
+  const kvCountRow = await readD1("personal_app_kv_count", () => db
     .prepare("SELECT COUNT(*) AS cnt FROM personal_app_kv WHERE owner_email = ? AND app_slug = ?")
     .bind(owner, slug)
-    .first<{ cnt: number }>();
+    .first<{ cnt: number }>());
   const files = parseFilesJson(row.files_json);
   return {
     slug: row.slug,
@@ -203,7 +223,7 @@ export async function upsertPersonalApp(
   const now = new Date().toISOString();
   const filesJson = JSON.stringify(cleanFiles);
 
-  await db
+  const saveApp = db
     .prepare(
       `INSERT INTO personal_apps (owner_email, slug, title, description, source_session_id, files_json, entry_mode, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -215,17 +235,13 @@ export async function upsertPersonalApp(
          entry_mode = excluded.entry_mode,
          updated_at = excluded.updated_at`,
     )
-    .bind(owner, slug, title, description, input.sourceSessionId ?? null, filesJson, detected.mode, now, now)
-    .run();
+    .bind(owner, slug, title, description, input.sourceSessionId ?? null, filesJson, detected.mode, now, now);
 
-  if (input.seedData && typeof input.seedData === "object") {
-    const ops: PersonalAppStateOp[] = Object.entries(input.seedData).map(([key, value]) => ({
-      op: "put",
-      key,
-      value,
-    }));
-    await applyPersonalAppStateOps(db, owner, slug, ops);
-  }
+  const seedOps: PersonalAppStateOp[] = input.seedData && typeof input.seedData === "object"
+    ? Object.entries(input.seedData).map(([key, value]) => ({ op: "put", key, value }))
+    : [];
+  if (seedOps.length > 0) await applyPersonalAppStateOps(db, owner, slug, seedOps, [saveApp]);
+  else await saveApp.run();
 
   const saved = await getPersonalApp(db, owner, slug);
   if (!saved) throw new Error("Failed to read back saved personal app");
@@ -248,61 +264,124 @@ export async function deletePersonalApp(db: D1Database, ownerEmail: string, rawS
 export async function readPersonalAppKv(db: D1Database, ownerEmail: string, rawSlug: string): Promise<Record<string, unknown>> {
   const slug = normalizePersonalAppSlug(rawSlug);
   const owner = ownerEmail.toLowerCase();
-  const rows = await db
+  const rows = await readD1("personal_app_state", () => db
     .prepare("SELECT key, value_json FROM personal_app_kv WHERE owner_email = ? AND app_slug = ? ORDER BY key ASC LIMIT ?")
     .bind(owner, slug, MAX_KV_KEYS)
-    .all<{ key: string; value_json: string }>();
+    .all<{ key: string; value_json: string }>());
   const state: Record<string, unknown> = {};
-  for (const row of rows.results ?? []) {
-    try {
-      state[row.key] = JSON.parse(row.value_json);
-    } catch {
-      state[row.key] = row.value_json;
-    }
-  }
+  for (const row of rows.results ?? []) state[row.key] = parseStoredValue(row.value_json);
   return state;
 }
 
+function parseStoredValue(valueJson: string): unknown {
+  try {
+    return JSON.parse(valueJson);
+  } catch {
+    return valueJson;
+  }
+}
+
+// Text cut from a wide string stays 2 bytes per character inside V8 even when nothing
+// wide is left in it. Decoding it afresh gives the 1-byte form that the env limit counts.
+function compactString(text: string): string {
+  return new TextDecoder().decode(new TextEncoder().encode(text));
+}
+
+// The runtime stores a string at 1 byte per character, or 2 for the whole string once
+// it holds any character above U+00FF. Escaping those characters stops one emoji from
+// doubling the size of everything else; text that is mostly wide is cheaper left as is.
+export function encodePersonalAppState(state: Record<string, unknown>): { text: string; bytes: number } {
+  const raw = JSON.stringify(state);
+  const escaped = raw.replace(/[^\u0000-\u00ff]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return escaped === raw || escaped.length <= raw.length * 2
+    ? { text: compactString(escaped), bytes: escaped.length }
+    : { text: raw, bytes: raw.length * 2 };
+}
+
+const STATE_VERSION_SQL = "SELECT COUNT(*) || '|' || COALESCE(SUM(LENGTH(key) + LENGTH(value_json)), 0) || '|' || COALESCE(MAX(updated_at), '') AS version FROM personal_app_kv WHERE owner_email = ? AND app_slug = ?";
+// Fails, and so rolls back the whole batch, when another write got in after the size check.
+const UNCHANGED_SQL = `SELECT json(CASE WHEN (${STATE_VERSION_SQL}) = ? THEN '1' ELSE 'changed' END)`;
+
+type StateWrite = { key: string; valueJson: string | null };
+
+function toStateWrites(ops: readonly PersonalAppStateOp[]): StateWrite[] {
+  const writes: StateWrite[] = [];
+  for (const op of ops.slice(0, 200)) {
+    const key = typeof op.key === "string" ? op.key.trim().slice(0, 200) : "";
+    if (!key) continue;
+    if (op.op === "del") {
+      writes.push({ key, valueJson: null });
+      continue;
+    }
+    const valueJson = JSON.stringify(op.value === undefined ? null : op.value);
+    if (new TextEncoder().encode(valueJson).byteLength > MAX_KV_VALUE_BYTES) {
+      throw new PersonalAppError(413, `App KV value for "${key}" exceeds ${Math.round(MAX_KV_VALUE_BYTES / 1024)} KB limit.`);
+    }
+    writes.push({ key, valueJson });
+  }
+  return writes;
+}
+
+/** Applies every op, or none. `alongside` statements commit in the same transaction. */
 export async function applyPersonalAppStateOps(
   db: D1Database,
   ownerEmail: string,
   rawSlug: string,
   ops: readonly PersonalAppStateOp[],
+  alongside: readonly D1PreparedStatement[] = [],
 ): Promise<number> {
-  if (ops.length === 0) return 0;
   const slug = normalizePersonalAppSlug(rawSlug);
   const owner = ownerEmail.toLowerCase();
+  const writes = toStateWrites(ops);
+  if (writes.length === 0 && alongside.length === 0) return 0;
   const now = new Date().toISOString();
-  let applied = 0;
-
-  for (const op of ops.slice(0, 200)) {
-    const key = typeof op.key === "string" ? op.key.trim().slice(0, 200) : "";
-    if (!key) continue;
-    if (op.op === "del") {
-      await db
-        .prepare("DELETE FROM personal_app_kv WHERE owner_email = ? AND app_slug = ? AND key = ?")
-        .bind(owner, slug, key)
-        .run();
-      applied++;
-      continue;
-    }
-    const serialized = JSON.stringify(op.value === undefined ? null : op.value);
-    if (new TextEncoder().encode(serialized).byteLength > MAX_KV_VALUE_BYTES) {
-      throw new Error(`App KV value for "${key}" exceeds ${Math.round(MAX_KV_VALUE_BYTES / 1024)} KB limit.`);
-    }
-    await db
-      .prepare(
+  const statements = [
+    ...alongside,
+    ...writes.map((write) => write.valueJson === null
+      ? db.prepare("DELETE FROM personal_app_kv WHERE owner_email = ? AND app_slug = ? AND key = ?").bind(owner, slug, write.key)
+      : db.prepare(
         `INSERT INTO personal_app_kv (owner_email, app_slug, key, value_json, updated_at)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (owner_email, app_slug, key) DO UPDATE SET
            value_json = excluded.value_json,
            updated_at = excluded.updated_at`,
-      )
-      .bind(owner, slug, key, serialized, now)
-      .run();
-    applied++;
+      ).bind(owner, slug, write.key, write.valueJson, now)),
+  ];
+  if (writes.every((write) => write.valueJson === null)) {
+    await db.batch(statements);
+    return writes.length;
   }
-  return applied;
+
+  for (let attempt = 1; ; attempt += 1) {
+    const version = await assertStateFits(db, owner, slug, writes);
+    try {
+      await db.batch([db.prepare(UNCHANGED_SQL).bind(owner, slug, version), ...statements]);
+      return writes.length;
+    } catch (error) {
+      if (!/malformed JSON/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      if (attempt >= MAX_WRITE_ATTEMPTS) throw new StateChangedError("This app is saving from several places at once. Nothing was saved. Try again.");
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * 50 * attempt));
+    }
+  }
+}
+
+async function assertStateFits(db: D1Database, owner: string, slug: string, writes: readonly StateWrite[]): Promise<string> {
+  // Version first: a write landing between these reads then fails the batch, never slips by.
+  const version = await readD1("personal_app_state_version", () => db.prepare(STATE_VERSION_SQL).bind(owner, slug).first<{ version: string }>());
+  const state = await readPersonalAppKv(db, owner, slug);
+  const before = encodePersonalAppState(state).bytes;
+  for (const write of writes) {
+    if (write.valueJson === null) delete state[write.key];
+    else state[write.key] = JSON.parse(write.valueJson);
+  }
+  const after = encodePersonalAppState(state).bytes;
+  if (after > MAX_APP_STATE_BYTES && after >= before) {
+    throw new PersonalAppError(
+      413,
+      `This app's saved data is full: this change would bring it to ${Math.ceil(after / 1000).toLocaleString("en-US")} KB and the limit is ${(MAX_APP_STATE_BYTES / 1000).toLocaleString("en-US")} KB. Nothing was saved. Delete some data and try again.`,
+    );
+  }
+  return version?.version ?? "";
 }
 
 function buildMyAxAppSdkModule(): string {
@@ -566,7 +645,7 @@ export async function servePersonalAppLive(params: {
     mainModule: "__myax_entry__.js",
     modules,
     env: {
-      __MYAX_APP_STATE__: JSON.stringify(currentKv),
+      __MYAX_APP_STATE__: encodePersonalAppState(currentKv).text,
       __MYAX_APP_META__: JSON.stringify({
         slug: app.slug,
         title: app.title,
@@ -595,10 +674,14 @@ export async function servePersonalAppLive(params: {
   try {
     rawResponse = await entrypoint.fetch(new Request(forwardedUrl, { method, headers: forwardHeaders, body }));
   } catch (error) {
-    return Response.json(
-      { ok: false, slug: app.slug, error: error instanceof Error ? error.message : String(error) },
-      { status: 502 },
-    );
+    const message = error instanceof Error ? error.message : String(error);
+    if (ENV_TOO_LARGE_RE.test(message)) {
+      return Response.json(
+        { ok: false, slug: app.slug, error: "This app has too much saved data to start. Ask My AX to delete some of its saved data, then reload." },
+        { status: 507 },
+      );
+    }
+    return Response.json({ ok: false, slug: app.slug, error: message }, { status: 502 });
   }
 
   const headers = new Headers(rawResponse.headers);
@@ -615,9 +698,11 @@ export async function servePersonalAppLive(params: {
         await applyPersonalAppStateOps(env.DB, ownerEmail, app.slug, ops);
       }
     } catch (error) {
+      const status = personalAppErrorStatus(error);
+      const message = error instanceof Error ? error.message : String(error);
       return Response.json(
-        { ok: false, slug: app.slug, error: `Failed to persist app state: ${error instanceof Error ? error.message : String(error)}` },
-        { status: 500 },
+        { ok: false, slug: app.slug, error: status === 413 ? message : `Failed to persist app state: ${message}` },
+        { status, headers: status === 503 ? { "retry-after": "5" } : {} },
       );
     }
   }

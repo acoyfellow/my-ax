@@ -68,6 +68,25 @@ export function renderScoutPreviewScript(previewRef: string, gitSha: string): st
   let seq = 0;
   const errors = [];
   const network = [];
+  const problems = new Map();
+  const noteProblem = (id, title, detail) => {
+    const key = id + "|" + detail;
+    const known = problems.get(key);
+    if (known) { known.unsent += 1; return; }
+    problems.set(key, { id, title, detail, unsent: 1, sends: 0, nextAt: 0 });
+  };
+  const pushError = (source, message) => {
+    errors.push({ id: ++seq, source, message, timestamp: new Date().toISOString() });
+    if (errors.length > 40) errors.shift();
+    noteProblem("zero_console_errors", "Zero console errors or unhandled rejections", (source + ": " + message).replace(/\\s+/g, " ").slice(0, 300));
+  };
+  const pushNetwork = (entry) => {
+    network.push(entry);
+    if (network.length > 80) network.shift();
+    if (entry.ok) return;
+    const path = entry.url.split("?")[0].replace(/\\/(?:[0-9a-f]{8}-[0-9a-f-]{27,}|[0-9a-f]{16,}|[a-z]+_[0-9a-f]{8,}|\\d+)(?=\\/|$)/gi, "/:id");
+    noteProblem("zero_failed_fetches", "No failed or swallowed HTTP requests", entry.method + " " + path.slice(0, 240) + " -> " + (entry.status || "ERR"));
+  };
   const faults = [];
   const longTasks = [];
   let maxLongTaskMs = 0;
@@ -101,17 +120,29 @@ ${renderScoutExtraObserversSnippet()}
 
   const origErr = console.error.bind(console);
   console.error = (...args) => {
-    errors.push({ id: ++seq, source: "console", message: args.map((a) => typeof a === "string" ? a : JSON.stringify(a)).join(" ").slice(0, 400), timestamp: new Date().toISOString() });
-    if (errors.length > 40) errors.shift();
+    pushError("console", args.map((a) => typeof a === "string" ? a : JSON.stringify(a)).join(" ").slice(0, 400));
     origErr(...args);
   };
+  // The browser fires this notice whenever a size change lands one frame late, which
+  // is harmless. Only a page that keeps firing it is stuck in a layout loop.
+  let resizeNotices = [];
   window.addEventListener("error", (e) => {
-    errors.push({ id: ++seq, source: "window", message: String(e.message || "Unhandled error").slice(0, 400), timestamp: new Date().toISOString() });
+    const message = String(e.message || "Unhandled error").slice(0, 400);
+    if (/^ResizeObserver loop/.test(message)) {
+      const now = performance.now();
+      resizeNotices = resizeNotices.filter((at) => now - at <= 5000);
+      resizeNotices.push(now);
+      if (resizeNotices.length < 30) return;
+      resizeNotices = [];
+      pushError("window", "Layout loop: ResizeObserver fired 30 times within 5s without settling");
+      return;
+    }
+    pushError("window", message);
   });
   window.addEventListener("unhandledrejection", (e) => {
     const msg = String(e.reason || "Unhandled rejection").slice(0, 400);
     if (/ViewTransition|Transition was aborted|Skipping view transition/i.test(msg)) return;
-    errors.push({ id: ++seq, source: "rejection", message: msg, timestamp: new Date().toISOString() });
+    pushError("rejection", msg);
   });
 
   const rawOrigFetch = typeof window.fetch === "function" ? window.fetch.bind(window) : null;
@@ -123,7 +154,7 @@ ${renderScoutExtraObserversSnippet()}
       const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       let safeUrl = rawUrl;
       try {
-        const u = new URL(rawUrl, location.origin);
+        const u = new URL(rawUrl, document.baseURI || location.href);
         for (const k of Array.from(u.searchParams.keys())) {
           if (SECRET_RE.test(k)) u.searchParams.set(k, "REDACTED");
         }
@@ -135,21 +166,20 @@ ${renderScoutExtraObserversSnippet()}
       if (active && active.once) faults.splice(idx, 1);
       if (active && active.delayMs > 0) await new Promise((r) => setTimeout(r, active.delayMs));
       if (active && active.networkError) {
-        network.push({ id: ++seq, method, url: safeUrl, status: 0, ok: false, durationMs: Math.round(performance.now() - started), faultId: active.id, error: "Injected network error" });
+        pushNetwork({ id: ++seq, method, url: safeUrl, status: 0, ok: false, durationMs: Math.round(performance.now() - started), faultId: active.id, error: "Injected network error" });
         throw new Error("Injected network error (" + active.id + ")");
       }
       if (active && active.status >= 400) {
         const res = new Response(JSON.stringify({ error: "injected_fault_" + active.status, faultId: active.id }), { status: active.status, headers: { "Content-Type": "application/json" } });
-        network.push({ id: ++seq, method, url: safeUrl, status: res.status, ok: false, durationMs: Math.round(performance.now() - started), faultId: active.id });
+        pushNetwork({ id: ++seq, method, url: safeUrl, status: res.status, ok: false, durationMs: Math.round(performance.now() - started), faultId: active.id });
         return res;
       }
       try {
         const res = await origFetch(input, init);
-        network.push({ id: ++seq, method, url: safeUrl, rawKey: method + " " + hashState(rawUrl), status: res.status, ok: res.ok || res.status === 304, durationMs: Math.round(performance.now() - started), atMs: Math.round(started), faultId: active ? active.id : null });
-        if (network.length > 80) network.shift();
+        pushNetwork({ id: ++seq, method, url: safeUrl, rawKey: method + " " + hashState(rawUrl), status: res.status, ok: res.ok || res.status === 304, durationMs: Math.round(performance.now() - started), atMs: Math.round(started), faultId: active ? active.id : null });
         return res;
       } catch (err) {
-        network.push({ id: ++seq, method, url: safeUrl, status: 0, ok: false, durationMs: Math.round(performance.now() - started), atMs: Math.round(started), faultId: active ? active.id : null, error: String(err) });
+        pushNetwork({ id: ++seq, method, url: safeUrl, status: 0, ok: false, durationMs: Math.round(performance.now() - started), atMs: Math.round(started), faultId: active ? active.id : null, error: String(err) });
         throw err;
       }
     };
@@ -479,56 +509,71 @@ ${renderScoutExtraInvariantsSnippet()}
       const saved = JSON.parse(sessionStorage.getItem(storageKey) || "[]");
       if (Array.isArray(saved)) saved.forEach((k) => sentKeys.add(String(k)));
     } catch {}
-    let reportsThisPage = 0;
     let watchTimer = null;
+    let reporting = false;
+    let clock = 0;
+    let retryTicks = 0;
+    let pauseUntil = 0;
     const reportKey = (item) => item.id === "no_storage_write_storm"
       ? item.id + ":" + String(item.detail || "").split("last key: ").pop().split(":")[0].slice(0, 48)
       : item.id + ":" + String(item.detail || "").slice(0, 80);
-    const runProactiveWatchdog = () => {
+    const EVENT_CHECKS = ["zero_console_errors", "zero_failed_fetches"];
+    // A new problem goes out at once. Its repeats follow as counts, further apart each time.
+    const runProactiveWatchdog = async () => {
       watchTimer = null;
-      if (reportsThisPage >= 5 || document.visibilityState === "hidden") return;
-      const checks = evaluateInvariants();
-      const freshHigh = checks.filter((c) => {
-        if (c.ok || c.severity !== "high") return false;
-        const key = reportKey(c);
-        return !sentKeys.has(key);
+      if (reporting || document.visibilityState === "hidden") return;
+      const steady = evaluateInvariants().filter((c) => !c.ok && c.severity === "high" && !EVENT_CHECKS.includes(c.id) && !sentKeys.has(reportKey(c)));
+      const due = Array.from(problems.values()).filter((p) => p.unsent > 0 && clock >= p.nextAt);
+      const batch = [
+        ...steady.map((c) => ({ check: c, finding: { id: c.id, title: c.title, severity: c.severity, detail: c.detail, actual: c.actual, expected: c.expected } })),
+        ...due.map((p) => ({ problem: p, finding: { id: p.id, title: p.title, severity: "high", detail: p.detail, count: p.unsent } })),
+      ].slice(0, 10);
+      if (batch.length === 0) return;
+      reporting = true;
+      const taken = batch.map((item) => {
+        if (item.problem) item.problem.unsent -= item.finding.count;
+        return item;
       });
-      if (freshHigh.length === 0) return;
-      for (const item of freshHigh) {
-        sentKeys.add(reportKey(item));
-      }
-      try { sessionStorage.setItem(storageKey, JSON.stringify(Array.from(sentKeys).slice(-40))); } catch {}
-      reportsThisPage += 1;
-      const state = getState();
-      const payload = JSON.stringify({
-        gitSha: ${shaJson},
-        pathname: location.pathname,
-        search: location.search,
-        stateHash: hashState(state),
-        findings: freshHigh.slice(0, 5).map((c) => ({
-          id: c.id,
-          title: c.title,
-          severity: c.severity,
-          detail: c.detail,
-          actual: c.actual,
-          expected: c.expected,
-        })),
-      });
-      rawOrigFetch("/api/scout/report", {
+      const sent = await rawOrigFetch("/api/scout/report", {
         method: "POST",
         credentials: "include",
         headers: { "content-type": "application/json" },
-        body: payload,
+        body: JSON.stringify({
+          gitSha: ${shaJson},
+          pathname: location.pathname,
+          search: location.search,
+          stateHash: hashState(getState()),
+          findings: taken.map((item) => item.finding),
+        }),
         keepalive: true,
-      }).catch(() => {});
+      }).then((res) => res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429), () => false);
+      reporting = false;
+      for (const item of taken) {
+        if (item.problem && sent) {
+          item.problem.nextAt = clock + Math.min(180, 3 * 2 ** item.problem.sends);
+          item.problem.sends += 1;
+        } else if (item.problem) {
+          item.problem.unsent += item.finding.count;
+        } else if (sent) {
+          sentKeys.add(reportKey(item.check));
+        }
+      }
+      if (!sent) {
+        retryTicks = Math.min(15, retryTicks * 2 + 1);
+        pauseUntil = clock + retryTicks;
+        return;
+      }
+      retryTicks = 0;
+      try { sessionStorage.setItem(storageKey, JSON.stringify(Array.from(sentKeys).slice(-40))); } catch {}
     };
     const scheduleWatchdog = (delayMs) => {
-      if (watchTimer !== null || reportsThisPage >= 5) return;
+      if (watchTimer !== null || pauseUntil > clock) return;
       watchTimer = setTimeout(runProactiveWatchdog, delayMs);
     };
     window.addEventListener("error", () => scheduleWatchdog(3500));
     window.addEventListener("unhandledrejection", () => scheduleWatchdog(3500));
     setInterval(() => {
+      clock += 1;
       if (document.visibilityState === "visible") scheduleWatchdog(250);
     }, 20000);
     setTimeout(() => scheduleWatchdog(250), 6000);

@@ -916,7 +916,7 @@
       if (!raw) return;
       const draft = JSON.parse(raw) as { at?: number; text?: string; attachments?: Attachment[] };
       at = draft.at || 0;
-      if (!draft.at || Date.now() - draft.at > DRAFT_MAX_AGE_MS) {
+      if (!id && (!draft.at || Date.now() - draft.at > DRAFT_MAX_AGE_MS)) {
         localStorage.removeItem(draftKey());
         return;
       }

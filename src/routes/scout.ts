@@ -1,9 +1,28 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import type { ApiResponse } from "../types";
-import { notifyOwner } from "../notify";
+import { updateAttentionBody } from "../domain/Attention/Attention.store";
+import { DEDUPE_WINDOW_MS, notifyOwner } from "../notify";
 import { recordObserveEvent } from "../observe-events";
-import { buildScoutAttentionPayloads, parseScoutReport } from "../scout-report";
+import { addScoutCount, buildScoutAttentionPayloads, parseScoutReport, withScoutCount, type ScoutAttentionPayload } from "../scout-report";
+
+const REPEAT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// Adds to the alert already raised for this problem. A dismissed alert only absorbs
+// repeats for as long as notifyOwner would suppress them, so a problem that keeps
+// happening after that comes back as a new alert.
+async function countOnExistingAlert(db: D1Database, email: string, payload: ScoutAttentionPayload): Promise<boolean> {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const row = await db.prepare(
+      `SELECT id, body FROM attention_items
+       WHERE owner_email = ? AND dedupe_key = ? AND created_at >= datetime('now', CASE WHEN seen_at IS NULL THEN ? ELSE ? END)
+       ORDER BY created_at DESC LIMIT 1`,
+    ).bind(email, payload.dedupeKey, `-${REPEAT_WINDOW_MS / 1000} seconds`, `-${DEDUPE_WINDOW_MS / 1000} seconds`).first<{ id: string; body: string }>();
+    if (!row) return false;
+    if (await updateAttentionBody(db, email, row.id, row.body, addScoutCount(row.body, payload.count))) return true;
+  }
+  return true;
+}
 
 export function registerScoutRoutes(app: Hono<AppEnv>) {
   app.post("/api/scout/report", async (c) => {
@@ -25,10 +44,11 @@ export function registerScoutRoutes(app: Hono<AppEnv>) {
 
     let recorded = 0;
     for (const payload of payloads) {
-      await notifyOwner(c.env, email, {
+      const repeated = await countOnExistingAlert(c.env.DB, email, payload);
+      if (!repeated) await notifyOwner(c.env, email, {
         kind: "watch.fired",
         title: payload.title,
-        body: payload.body,
+        body: withScoutCount(payload.body, payload.count),
         href: payload.href,
         dedupeKey: payload.dedupeKey,
         ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
@@ -39,7 +59,7 @@ export function registerScoutRoutes(app: Hono<AppEnv>) {
         kind: "step",
         name: `scout:${payload.title}`,
         outcome: "fail",
-        message: payload.body,
+        message: withScoutCount(payload.body, payload.count),
       }).catch(() => {});
       recorded += 1;
     }

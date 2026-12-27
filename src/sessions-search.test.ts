@@ -45,3 +45,36 @@ test("limit and offset page through results without repeats", async () => {
   assert.equal(new Set([...first, ...second].map((row) => row.entryId)).size, 3);
   assert.equal(first[0].sessionId, "s-widget");
 });
+
+function plan(db: ReturnType<typeof testDb>, options: Parameters<typeof buildConversationSearchQuery>[2]) {
+  const built = buildConversationSearchQuery("deploy", "o@example.com", options);
+  assert.ok(built);
+  return db.rows<{ detail: string }>(`EXPLAIN QUERY PLAN ${built.sql}`, ...built.params).map((row) => row.detail).filter((detail) => /conversation_entries|\be\b/.test(detail) && /^(SCAN|SEARCH)/.test(detail));
+}
+
+test("every search runs the text match once and never once per row of a date range or session", () => {
+  const db = seeded();
+  const cases: Array<Parameters<typeof buildConversationSearchQuery>[2]> = [
+    {},
+    { since: "2026-11-01T00:00:00Z" },
+    { since: "2026-11-01T00:00:00Z", until: "2026-12-01T00:00:00Z" },
+    { since: "2026-11-01T00:00:00Z", sort: "recent" },
+    { sessionId: "s-deploy" },
+    { sessionId: "s-deploy", sort: "recent", since: "2026-11-01T00:00:00Z" },
+  ];
+  for (const options of cases) {
+    const steps = plan(db, options);
+    assert.match(steps[0], /^SCAN conversation_entries_fts VIRTUAL TABLE/, `${JSON.stringify(options)} -> ${steps.join(" | ")}`);
+    assert.match(steps[1], /^SEARCH e USING INTEGER PRIMARY KEY/, `${JSON.stringify(options)} -> ${steps.join(" | ")}`);
+  }
+});
+
+test("date-ranged results keep their order, snippets and owner boundary", async () => {
+  const db = seeded();
+  const recent = await run(db, "deploy", { sort: "recent", since: "2026-11-01T10:01:00Z" });
+  assert.deepEqual(recent.map((row) => row.ts), ["2026-11-02T09:00:00Z", "2026-11-01T10:05:00Z"]);
+  assert.ok(recent.every((row) => row.snippet.includes("<<deploy>>")));
+  const relevant = await run(db, "deploy migration", { since: "2026-10-01T00:00:00Z", until: "2026-11-01T10:01:00Z" });
+  assert.deepEqual(relevant.map((row) => row.ts), ["2026-11-01T10:00:00Z"]);
+  assert.equal(relevant[0].sessionName, "Deploy fixes");
+});
