@@ -31,6 +31,7 @@
         rpcId: string | number | null;
         tool: string;
         arguments: Record<string, unknown>;
+        approvalId: string;
         host?: boolean;
       }
     | {
@@ -150,19 +151,20 @@
     rpcId: string | number | null,
     method: "tools/call" | "resources/read",
     params: Record<string, unknown>,
-    approved: boolean,
+    approvalId?: string,
   ) {
     try {
       const res = await fetch("/api/mcp-apps/call", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ server, method, params, approved, sessionId: readTabSession() || undefined }),
+        body: JSON.stringify({ server, method, params, approvalId, sessionId: readTabSession() || undefined }),
       });
       const body = await res.json().catch(() => null);
       if (res.status === 409 && body?.result?.requiresApproval && method === "tools/call") {
         pendingApproval = {
           kind: "tools/call",
+          approvalId: String(body.result.approvalId ?? ""),
           rpcId,
           tool: String(params.name ?? "tool"),
           host: body.result.host === true,
@@ -188,7 +190,7 @@
     if (!req) return;
     pendingApproval = null;
     if (req.kind === "tools/call") {
-      await proxyMcpCall(req.rpcId, "tools/call", { name: req.tool, arguments: req.arguments }, true);
+      await proxyMcpCall(req.rpcId, "tools/call", { name: req.tool, arguments: req.arguments }, req.approvalId);
       return;
     }
     if (req.kind === "ui/message") {
@@ -338,12 +340,12 @@
     }
 
     if (method === "tools/call") {
-      void proxyMcpCall(rpcId, "tools/call", params, false);
+      void proxyMcpCall(rpcId, "tools/call", params);
       return;
     }
 
     if (method === "resources/read") {
-      void proxyMcpCall(rpcId, "resources/read", params, false);
+      void proxyMcpCall(rpcId, "resources/read", params);
       return;
     }
 
