@@ -20,7 +20,7 @@ export interface AccessIdentity {
 }
 
 interface AuthEnv {
-  CF_ACCESS_AUD: string;     // Application Audience tag from Zero Trust dashboard
+  CF_ACCESS_AUD?: string;     // Application Audience tag from Zero Trust dashboard
   CF_ACCESS_ISS: string;     // Allowed issuers, comma-separated during a domain migration
   ENVIRONMENT?: string;      // "dev" may bypass verification only for local runtimes
   DEV_USER_EMAIL?: string;
@@ -88,7 +88,7 @@ export function isLocalDevBypassAllowed(req: Request, env: AuthEnv): boolean {
   return Boolean(
     env.ENVIRONMENT === "dev" &&
     !env.CF_ACCESS_ISS &&
-    !env.CF_ACCESS_AUD &&
+    env.CF_ACCESS_AUD === "" &&
     env.DEV_USER_EMAIL &&
     isLoopbackHost &&
     // Wrangler browser navigation to localhost does not reliably preserve a
@@ -100,19 +100,26 @@ export function isLocalDevBypassAllowed(req: Request, env: AuthEnv): boolean {
   );
 }
 
+function verifyAccessAssertion(req: Request, env: AuthEnv) {
+  const token = req.headers.get("Cf-Access-Jwt-Assertion");
+  if (!token) return Effect.fail(new AccessError("NoAccessJwt", "Missing Cf-Access-Jwt-Assertion header"));
+  // jose skips audience validation when the option is undefined.
+  const audience = env.CF_ACCESS_AUD;
+  if (typeof audience !== "string" || !audience.trim()) return Effect.fail(new AccessError("InvalidAccessAudience", "Cloudflare Access audience is not configured"));
+  const issuer = resolveAccessIssuerForTest(token, env.CF_ACCESS_ISS);
+  if (!issuer) return Effect.fail(new AccessError("InvalidAccessIssuer", "Cloudflare Access issuer is not configured and token issuer is invalid"));
+  return Effect.tryPromise({
+    try: () => jwtVerify(token, getJWKS(issuer), { issuer, audience }),
+    catch: (cause) => new AccessError("InvalidAccessJwt", `JWT verification failed: ${(cause as Error).message}`),
+  });
+}
+
 export function verifyAccessRequestEffect(req: Request, env: AuthEnv): Effect.Effect<AccessIdentity, AccessError> {
   if (isLocalDevBypassAllowed(req, env)) {
     const devUserEmail = env.DEV_USER_EMAIL ?? "";
     return Effect.succeed({ email: devUserEmail.toLowerCase(), sub: `dev-${devUserEmail}`, groups: env.DEV_USER_GROUPS?.split(",").map((value) => value.trim()) });
   }
-  const token = req.headers.get("Cf-Access-Jwt-Assertion");
-  if (!token) return Effect.fail(new AccessError("NoAccessJwt", "Missing Cf-Access-Jwt-Assertion header"));
-  const issuer = resolveAccessIssuerForTest(token, env.CF_ACCESS_ISS);
-  if (!issuer) return Effect.fail(new AccessError("InvalidAccessIssuer", "Cloudflare Access issuer is not configured and token issuer is invalid"));
-  return Effect.tryPromise({
-    try: () => jwtVerify(token, getJWKS(issuer), { issuer, audience: env.CF_ACCESS_AUD }),
-    catch: (cause) => new AccessError("InvalidAccessJwt", `JWT verification failed: ${(cause as Error).message}`),
-  }).pipe(Effect.flatMap(({ payload }) => {
+  return verifyAccessAssertion(req, env).pipe(Effect.flatMap(({ payload }) => {
     if (typeof payload.email !== "string" || !payload.email.trim()) return Effect.fail(new AccessError("NoEmailClaim", "JWT email claim must be a non-empty string"));
     if (typeof payload.sub !== "string" || !payload.sub.trim()) return Effect.fail(new AccessError("NoSubjectClaim", "JWT sub claim must be a non-empty string"));
     const rawGroups = (payload as { groups?: unknown }).groups;
@@ -132,14 +139,7 @@ export function verifyAccessForHookEffect(req: Request, env: AuthEnv): Effect.Ef
     const email = (env.DEV_USER_EMAIL ?? "").toLowerCase();
     return Effect.succeed({ kind: "user", subject: `dev-${email}`, email });
   }
-  const token = req.headers.get("Cf-Access-Jwt-Assertion");
-  if (!token) return Effect.fail(new AccessError("NoAccessJwt", "Missing Cf-Access-Jwt-Assertion header"));
-  const issuer = resolveAccessIssuerForTest(token, env.CF_ACCESS_ISS);
-  if (!issuer) return Effect.fail(new AccessError("InvalidAccessIssuer", "Cloudflare Access issuer is not configured and token issuer is invalid"));
-  return Effect.tryPromise({
-    try: () => jwtVerify(token, getJWKS(issuer), { issuer, audience: env.CF_ACCESS_AUD }),
-    catch: (cause) => new AccessError("InvalidAccessJwt", `JWT verification failed: ${(cause as Error).message}`),
-  }).pipe(Effect.flatMap(({ payload }) => {
+  return verifyAccessAssertion(req, env).pipe(Effect.flatMap(({ payload }) => {
     if (typeof payload.email === "string" && payload.email.trim()) {
       const email = payload.email.trim().toLowerCase();
       return Effect.succeed<HookAccessIdentity>({ kind: "user", subject: typeof payload.sub === "string" && payload.sub ? payload.sub : email, email });

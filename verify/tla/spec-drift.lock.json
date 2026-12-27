@@ -3,11 +3,11 @@
   "specs": {
     "auth-origin": {
       "spec": "verify/tla/AuthOriginGuard.tla",
-      "specSha256": "e86b2e91dfe09183a07ce0b34421e8d13fa6e1a317df09ea53ccd39a6f89242f",
+      "specSha256": "b18ac5cb9fbd3d2fd1b9ceb4506983770f94ee827cd377aa259ac4502d8e4a77",
       "mutant": "verify/tla/mutants/AuthBridgeReplay.tla",
       "mutantSha256": "d57fdd441dc8ace3777f80fbe4d3fd53b0ce7675f0b269fedf92ca53462d31dd",
       "bindings": {
-        "src/auth.ts": "ba5ca0a05d562d96e0b8b4e35a558201bca3c400bdd5a19eaa202c5ecaeb5295",
+        "src/auth.ts": "4222c5b19ed3b787898a695768e4ef8c654e1acc7b60e43623b142594a9c92ec",
         "src/request-origin-guard.ts": "d5f37c86b10564c492d95a1cafa4c21612d83e2ed4533232645331dc395d512e",
         "src/bridge-origin.ts": "3e7fcade9e52b848a131f0703eb30ba51be4296f63ef38387dec918316c2cfc4"
       }

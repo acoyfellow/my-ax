@@ -23,8 +23,11 @@ Init ==
   /\ unauthMutation = FALSE
   /\ csrfMutation = FALSE
 
-SetAuth(a, o) ==
-  /\ authenticated' = a
+\* Both user and hook JWTs need a configured audience in addition to valid claims.
+AccessAccepted(valid, configured) == valid /\ configured
+
+SetAuth(a, o, configured) ==
+  /\ authenticated' = AccessAccepted(a, configured)
   /\ originTrusted' = o
   /\ UNCHANGED <<usedNonces, mutationsAllowed, replayedNonce, unauthMutation, csrfMutation>>
 
@@ -44,10 +47,11 @@ RedeemBridgeTicket(n) ==
   /\ UNCHANGED <<mutationsAllowed, replayedNonce, unauthMutation, csrfMutation>>
 
 Next ==
-  \/ \E a \in {TRUE, FALSE}, o \in {TRUE, FALSE} : SetAuth(a, o)
+  \/ \E a, o, configured \in BOOLEAN : SetAuth(a, o, configured)
   \/ MutateProtected
   \/ \E n \in Nonces : RedeemBridgeTicket(n)
 
+NoMissingAudience == \A valid \in BOOLEAN : ~AccessAccepted(valid, FALSE)
 NoUnauthenticatedMutation == ~unauthMutation
 NoBridgeReplay == ~replayedNonce
 NoCrossOriginMutation == ~csrfMutation
