@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { childAgentSettingsPatch, childTaskMessage, doneLine, nextDoneDelivery, parentMessage, parseSpawnArgs, resolvePiSubmitModel, waitOutcome, waitSeconds } from "./agent-tree";
+import { childAgentSettingsPatch, childTaskMessage, doneLine, nextDoneDelivery, parentMessage, parseSpawnArgs, resolvePiSubmitModel, waitCutShort, waitOutcome, waitSeconds } from "./agent-tree";
 
 test("spawn needs a task and names the child from it", () => {
   assert.throws(() => parseSpawnArgs({}), /task is required/);
@@ -102,4 +102,10 @@ test("resolvePiSubmitModel preserves pinned and legacy unpinned child models", (
     }),
     "gemini-4-neon",
   );
+});
+
+test("a wait that ends for the owner's message does not claim the child finished", () => {
+  const outcome = waitCutShort("Builder");
+  assert.equal(outcome.done, false);
+  assert.match(outcome.answer, /Builder is still working.*owner sent a message/);
 });

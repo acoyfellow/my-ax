@@ -13,6 +13,7 @@ import { dismissRunRecord, dismissRunRecords, startRunRecord, type RunStoreDb } 
 import { applyRunEvent } from "../fsm/run-status";
 import { closeOwnerNotifications, decisionNotificationTag } from "../notify";
 import { markAttentionItemsSeen, type AttentionStoreDb } from "../domain/Attention/Attention.store";
+import { readD1 } from "../d1-read";
 import { sessionControl } from "../session-control";
 import { Effect } from "effect";
 import type { Hono } from "hono";
@@ -281,7 +282,7 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
     const sessionId = c.req.query("sessionId")?.trim() ?? "";
     if (!sessionId) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_SESSION", message: "sessionId is required" }, next_actions: [] }, 400);
     const email = c.get("identity").email.toLowerCase();
-    const row = await c.env.DB.prepare(
+    const row = await readD1("pending_decision", () => c.env.DB.prepare(
       `SELECT id, session_id, task_summary, bounds_json, created_at
          FROM runs
         WHERE owner_email = ?
@@ -291,7 +292,7 @@ export function registerDecisionRoutes(app: Hono<AppEnv>) {
         ORDER BY created_at DESC LIMIT 1`,
     )
       .bind(email, sessionId, sessionId)
-      .first<{ id: string; session_id: string | null; task_summary: string; bounds_json: string; created_at: string }>();
+      .first<{ id: string; session_id: string | null; task_summary: string; bounds_json: string; created_at: string }>());
     let decision: {
       id: string;
       question: string;

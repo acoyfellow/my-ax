@@ -56,6 +56,10 @@ export async function raiseAttentionItem(db: AttentionStoreDb, item: RaisedAtten
     )`).bind(item.owner, item.owner).run();
 }
 
+export async function updateAttentionBody(db: AttentionStoreDb, ownerEmail: string, id: string, from: string, to: string): Promise<boolean> {
+  return changedRows(await db.prepare("UPDATE attention_items SET body = ? WHERE id = ? AND owner_email = ? AND body = ?").bind(to, id, ownerEmail, from).run()) > 0;
+}
+
 export async function dismissAttentionItem(db: AttentionStoreDb, ownerEmail: string, id: string): Promise<void> {
   decide(Attention, id, present(ownerEmail, "Unseen"), new DismissAttention());
   await db.prepare("DELETE FROM attention_items WHERE id = ? AND owner_email = ?").bind(id, ownerEmail).run();

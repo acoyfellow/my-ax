@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { createSessionAsyncGuard, fetchSessionsShared, invalidateSessionsCache } from "./session-list-cache"
+import { readFileSync } from "node:fs"
+import { createPollGate, createSessionAsyncGuard, fetchSessionsShared, invalidateSessionsCache } from "./session-list-cache"
 
 test("fetchSessionsShared coalesces concurrent callers into a single request", async () => {
   invalidateSessionsCache()
@@ -49,4 +50,35 @@ test("createSessionAsyncGuard rejects stale epochs and cross-session responses",
 
   guard.invalidate()
   assert.equal(guard.isCurrent(t2, "s2", "s2"), false)
+})
+
+test("a poll slows down while the server fails and returns to normal after one good answer", () => {
+  const gate = createPollGate({ baseMs: 4_000, maxMs: 60_000, random: () => 0.5 })
+  let now = 0
+  let calls = 0
+  const run = (untilMs: number, ok: boolean) => {
+    calls = 0
+    for (const end = now + untilMs; now < end; now += 4_000) {
+      if (!gate.ready(now)) continue
+      calls += 1
+      gate.settle(ok, now)
+    }
+    return calls
+  }
+  assert.equal(run(40_000, true), 10)
+  const failing = run(600_000, false)
+  assert.ok(failing >= 8 && failing <= 16, `polled ${failing} times in 10 minutes of failure`)
+  now += 60_000
+  assert.equal(run(4_000, true), 1)
+  assert.equal(run(40_000, true), 10)
+})
+
+test("the sidebar keeps the last good list on a failed refresh, says so, and clears the notice on recovery", () => {
+  const source = readFileSync(new URL("./Sessions.svelte", import.meta.url), "utf8")
+  assert.match(source, /\{:else if errorText && sessions\.length === 0\}/)
+  assert.match(source, /\{#if errorText && sessions\.length > 0\}[\s\S]{0,240}Showing the last list/)
+  assert.match(source, /if \(shown && document\.visibilityState === "visible" && sessionPoll\.ready\(Date\.now\(\)\)\) void refreshQuietly\(\)/)
+  const quiet = source.slice(source.indexOf("async function refreshQuietly"), source.indexOf("async function refresh("))
+  assert.match(quiet, /errorText = null/)
+  assert.match(quiet, /sessionPoll\.settle\(ok, Date\.now\(\)\)/)
 })

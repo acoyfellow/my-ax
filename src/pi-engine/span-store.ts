@@ -149,8 +149,19 @@ export class SpanBuffer {
   }
 }
 
+// Hops owner to owner through idx_pi_spans_owner_time, then deletes only expired
+// rows. A bare started_ms filter has no index and read the whole table every 5 minutes.
+const PRUNE_SQL = `WITH RECURSIVE owners(email) AS (
+  SELECT MIN(owner_email) FROM pi_spans
+  UNION ALL
+  SELECT (SELECT MIN(owner_email) FROM pi_spans WHERE owner_email > owners.email) FROM owners WHERE owners.email IS NOT NULL
+)
+DELETE FROM pi_spans WHERE rowid IN (
+  SELECT p.rowid FROM owners CROSS JOIN pi_spans p ON p.owner_email = owners.email AND p.started_ms < ?
+)`;
+
 export async function pruneSpans(db: D1Database, now = Date.now()): Promise<void> {
-  await db.prepare("DELETE FROM pi_spans WHERE started_ms < ?").bind(now - SPAN_RETENTION_MS).run();
+  await db.prepare(PRUNE_SQL).bind(now - SPAN_RETENTION_MS).run();
 }
 
 const HEX = /^[0-9a-f]{8,64}$/;

@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
-import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { createRegistry, defineExtension, defineTool, Harness, MemoryStorage } from "@earendil-works/pi-durable";
+import { obj } from "@earendil-works/pi-schema";
 import type { Attachment } from "../types";
 import { MessageQueue, MESSAGE_QUEUE_MAX_BYTES, readQueuedMessage, type QueuedTurn } from "./message-queue";
+import { queuePauseExtension } from "./message-queue-pause";
 import { PiChatAgent } from "./pi-chat-agent";
 
 function memoryStore() {
@@ -109,18 +111,32 @@ test("request bodies are checked before they are queued", () => {
 type FakeAgent = Record<string, any>;
 
 /** A PiChatAgent over a real pi harness and its real event stream, with no browser connected. */
-async function agentWithoutClients(replies: string[], store = memoryStore()) {
+async function agentWithoutClients(replies: Array<string | { tool: string }>, store = memoryStore()) {
   const faux = fauxProvider({ tokensPerSecond: 60, tokenSize: { min: 3, max: 3 } });
-  faux.setResponses(replies.map((text) => fauxAssistantMessage([fauxText(text)])));
+  const read: string[] = [];
+  faux.setResponses(replies.map((reply, index) => (context: unknown) => {
+    read.push(JSON.stringify((context as { messages: unknown[] }).messages));
+    return typeof reply === "string" ? fauxAssistantMessage([fauxText(reply)]) : fauxAssistantMessage([fauxToolCall("slow", {}, { id: `call-${index}` })], { stopReason: "toolUse" });
+  }));
   const models = createModels();
   models.setProvider(faux.provider);
-  const harness = await Harness.open(new MemoryStorage(), { models, registry: createRegistry() }, ctx);
+  const agent = Object.create(PiChatAgent.prototype) as FakeAgent;
+  const running: Array<() => void> = [];
+  const registry = createRegistry();
+  registry.install(queuePauseExtension({ betweenSteps: () => agent.joinQueuedMessages(), beforeNextTurn: () => agent.joinQueuedMessages({ onlyIfPassedOver: true }) }));
+  registry.install(defineExtension({
+    name: "test.tools",
+    tools: [defineTool({
+      name: "slow", description: "runs until told to finish", parameters: obj({}),
+      execute: () => new Promise((resolve) => running.push(() => resolve({ output: [{ type: "text" as const, text: "slow answer" }] }))),
+    })],
+  }));
+  const harness = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
   const model = faux.getModel();
   const root = await harness.root(ctx, { agent: { model: { provider: model.provider, modelId: model.id } } });
   const waiting: Promise<unknown>[] = [];
   const frames: Array<{ type: string; [key: string]: unknown }> = [];
   const submitted: QueuedTurn[] = [];
-  const agent = Object.create(PiChatAgent.prototype) as FakeAgent;
   const define = (values: Record<string, unknown>) => {
     for (const [key, value] of Object.entries(values)) Object.defineProperty(agent, key, { value, writable: true, configurable: true });
   };
@@ -143,9 +159,9 @@ async function agentWithoutClients(replies: string[], store = memoryStore()) {
     recordEntryTimes: () => ({}),
     armTurnWatchdog: none, disarmTurnWatchdog: none, indexConversation: none, publishCurrentRunStatus: none, publishRunStatus: none,
     offerReply: none, checkpointSporeTurn: none, generateReplyPrompt: none, maybeSpeculateReply: none, saveWorkspaceAt: none,
-    submitWithLayers: async (turn: QueuedTurn) => {
+    submitWithLayers: async (turn: QueuedTurn, _voice: boolean, joining: boolean) => {
       submitted.push(turn);
-      return root.submit({ type: "input", content: turn.text, requestId: turn.operationId, whenBusy: "followUp" }, ctx);
+      return root.submit({ type: "input", content: turn.text, requestId: turn.operationId, whenBusy: joining ? "steer" : "followUp" }, ctx);
     },
   });
   define({ messageQueueRelease: agent.createMessageQueueRelease() });
@@ -157,7 +173,8 @@ async function agentWithoutClients(replies: string[], store = memoryStore()) {
     }
   };
   const idle = () => !agent.watchedView?.docs["pi.live"]?.run;
-  return { agent, root, frames, submitted, until, idle, define, close: () => harness.close(ctx) };
+  const say = (text: string, requestId: string) => root.submit({ type: "input", content: text, requestId, whenBusy: "followUp" }, ctx);
+  return { agent, root, frames, submitted, until, idle, define, read, running, say, close: () => harness.close(ctx) };
 }
 
 test("queued messages run when the turn ends with no browser connected", { timeout: 15_000 }, async () => {
@@ -239,4 +256,100 @@ test("a refused turn stays queued, says why, and is not retried until something 
   } finally {
     await run.close();
   }
+});
+
+test("a waiting message is read at the next pause in a long turn, not after it", { timeout: 15_000 }, async () => {
+  const run = await agentWithoutClients([{ tool: "slow" }, { tool: "slow" }, "All done."]);
+  try {
+    await run.agent.ensureEventStream();
+    await run.say("start", "start-turn");
+    await run.until(() => run.running.length === 1);
+    await run.agent.queueMessage(message("one", "look at this too"));
+    assert.equal(run.submitted.length, 0, "it can still be taken back while the step runs");
+    run.running[0]!();
+    await run.until(() => run.running.length === 2);
+    assert.ok(!run.idle(), "the same turn is still going");
+    assert.match(run.read[1]!, /slow answer.*look at this too/);
+    assert.equal(run.agent.messageQueue.size, 0);
+    run.running[1]!();
+    await run.until(() => run.idle() && run.read.length === 3);
+    assert.equal(run.submitted.length, 1);
+  } finally {
+    await run.close();
+  }
+});
+
+test("messages from other chats cannot keep the owner's message waiting", { timeout: 15_000 }, async () => {
+  const run = await agentWithoutClients(["First answer, slow enough to queue behind.", "Second answer, also slow enough.", "Third answer.", "Fourth.", "Fifth."]);
+  try {
+    await run.agent.ensureEventStream();
+    await run.say("start", "start-turn");
+    await run.until(() => run.agent.watchedView.docs["pi.live"].generation?.message);
+    await run.say("news from child one", "child-1");
+    await run.say("news from child two", "child-2");
+    await run.agent.queueMessage(message("one", "owner speaking"));
+    await run.until(() => run.read.length === 2);
+    assert.match(run.read[1]!, /owner speaking/, "the very next turn reads it");
+    assert.doesNotMatch(run.read[1]!, /child two/);
+    await run.until(() => run.idle() && run.read.length === 3);
+    assert.equal(run.submitted.length, 1);
+    assert.equal(run.agent.messageQueue.size, 0);
+  } finally {
+    await run.close();
+  }
+});
+
+test("taking a message back during a step keeps it out of the turn", { timeout: 15_000 }, async () => {
+  const run = await agentWithoutClients([{ tool: "slow" }, "Done."]);
+  try {
+    await run.agent.ensureEventStream();
+    await run.say("start", "start-turn");
+    await run.until(() => run.running.length === 1);
+    await run.agent.queueMessage(message("one", "never mind this"));
+    await run.agent.unqueueMessages(["queued-one"]);
+    run.running[0]!();
+    await run.until(() => run.idle() && run.read.length === 2);
+    assert.equal(run.submitted.length, 0);
+    assert.doesNotMatch(run.read[1]!, /never mind/);
+  } finally {
+    await run.close();
+  }
+});
+
+test("a message that cannot join goes at the end of the turn, and the turn is not broken", { timeout: 15_000 }, async () => {
+  const run = await agentWithoutClients([{ tool: "slow" }, "Done.", "Answer to the owner."]);
+  const submit = run.agent.submitWithLayers;
+  run.define({ submitWithLayers: async (turn: QueuedTurn, voice: boolean, joining: boolean) => { if (joining) throw new Error("not now"); return submit(turn, voice, joining); } });
+  try {
+    await run.agent.ensureEventStream();
+    await run.say("start", "start-turn");
+    await run.until(() => run.running.length === 1);
+    await run.agent.queueMessage(message("one", "hello"));
+    run.running[0]!();
+    await run.until(() => run.idle() && run.read.length === 3);
+    assert.equal(run.submitted.length, 1);
+    assert.ok(!run.frames.some((frame) => frame.type === "pi_error"));
+  } finally {
+    await run.close();
+  }
+});
+
+test("joining a turn keeps its opener and settings check, and steers instead of starting a turn", async () => {
+  const calls: string[] = [];
+  const sent: Array<Record<string, unknown>> = [];
+  const opener = { stop: () => calls.push("opener stopped") };
+  const agent = Object.assign(Object.create(PiChatAgent.prototype), { activeLayerTurn: opener }) as FakeAgent;
+  const none = async () => undefined;
+  const values: Record<string, unknown> = {
+    state: { ownerEmail: "owner@example.com", chatId: "chat-0001" }, env: {}, progressSample: undefined,
+    readAgentSettings: () => ({ layers: ["fixed"], classifier: { enabled: false } }),
+    applyModelChoice: async (id: string) => void calls.push(`model ${id}`), applyThinkingLevel: none, ensureAvailableModel: none, ensureEventStream: none,
+    refreshMcpTools: async () => void calls.push("tools refreshed"), publishCurrentRunStatus: none, armTurnWatchdog: none,
+    harness: { submit: async (content: unknown, options: object) => { sent.push({ content, ...options }); return { operationId: "queue-one", accepted: true }; } },
+  };
+  for (const [key, value] of Object.entries(values)) Object.defineProperty(agent, key, { value, writable: true, configurable: true });
+  await agent.submitWithLayers({ text: "look here", operationId: "queue-one", model: "claude-opus-5-6", layers: ["fixed"] }, false, true);
+  assert.deepEqual(sent, [{ content: "look here", whenBusy: "steer", operationId: "queue-one" }]);
+  assert.equal(agent.activeLayerTurn, opener);
+  assert.deepEqual(calls, ["model claude-opus-5-6"]);
 });

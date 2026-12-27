@@ -24,6 +24,7 @@ export type ToolContextHost = {
   scope: WorkspaceScope;
   sandboxOnly: boolean;
   signal?: AbortSignal;
+  ownerWaiting?: () => boolean;
   broadcast: (message: string) => void;
   callPage?: (verb: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) => Promise<unknown>;
   runSavedRecipe: (body: { recipeId: string; input: Record<string, unknown>; callerCapabilities?: string[]; workCodeExecutionState?: WorkCodeExecutionState }) => Promise<unknown>;
@@ -38,6 +39,7 @@ export function createToolContext(host: ToolContextHost): ToolContext {
   return {
       workingDirectory,
       signal,
+      ownerWaiting: host.ownerWaiting,
       sandboxOnly,
       notifyOwner: (input) => notifyOwner(env, identity.email, { ...input, sessionId }),
       shellExec: async (cmd, opts) => {
