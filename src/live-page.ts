@@ -97,13 +97,19 @@ export function liveTabShell(request: Request): Response | null {
   );
 }
 
-/** Every byte an agent's page or worker answers with goes out through here. */
-export async function containLivePage(request: Request, response: Response): Promise<Response> {
+/** The page headers from something an agent controls, plus the sandbox it must run in. */
+export function containedHeaders(source: Headers, sandbox: string): Headers {
   const headers = new Headers();
-  response.headers.forEach((value, name) => {
+  source.forEach((value, name) => {
     if (isPageHeader(name)) headers.append(name, value);
   });
-  headers.append("Content-Security-Policy", `sandbox ${LIVE_PAGE_SANDBOX}`);
+  headers.append("Content-Security-Policy", sandbox);
+  return headers;
+}
+
+/** Every byte an agent's page or worker answers with goes out through here. */
+export async function containLivePage(request: Request, response: Response): Promise<Response> {
+  const headers = containedHeaders(response.headers, `sandbox ${LIVE_PAGE_SANDBOX}`);
   headers.append("Vary", "Sec-Fetch-Dest");
   const init = { status: response.status, statusText: response.statusText, headers };
   if (!response.body || !isPageLoad(request) || !/^text\/html\b/i.test(headers.get("content-type") ?? "")) return new Response(response.body, init);
