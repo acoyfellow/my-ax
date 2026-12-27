@@ -1,0 +1,445 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  capChildToolMode,
+  createSignetAssayHandler,
+  createSignetHandler,
+  generateSignetOverrideKeyPair,
+  mintSignetOverride,
+  readSignetAuditLog,
+  recordSignetAudit,
+  SIGNET_ASSAY_PLACEHOLDER_TOKEN,
+  SIGNET_IFC_LABELS,
+  SIGNET_OVERRIDE_HEADER,
+  resolveSignetPolicyForChat,
+  evaluateSignetRequest,
+  extractAllowedReposFromScope,
+  intersectAllowedRepos,
+  parseGitReceivePackRefs,
+  scrubTokenReflection,
+  SIGNET_PLACEHOLDER_TOKEN,
+  type SignetAuditEntry,
+  type SignetPolicy,
+} from "./signet";
+
+import { scrubSecrets } from "./secret-scrubber";
+import { buildAssayBrokeredSandboxEnv, mintAssayRelayToken } from "./assay-relay";
+
+function pktLine(payload: string): Uint8Array {
+  const bytes = new TextEncoder().encode(payload);
+  const len = (bytes.length + 4).toString(16).padStart(4, "0");
+  const out = new Uint8Array(bytes.length + 4);
+  out.set(new TextEncoder().encode(len), 0);
+  out.set(bytes, 4);
+  return out;
+}
+
+function makeReceivePackBody(refs: string[]): Uint8Array {
+  const zero = "0".repeat(40);
+  const one = "1".repeat(40);
+  const chunks = refs.map((ref, i) =>
+    pktLine(`${zero} ${one} ${ref}${i === 0 ? "\0report-status side-band-64k" : ""}\n`),
+  );
+  chunks.push(new TextEncoder().encode("0000PACK"));
+  const total = chunks.reduce((a, c) => a + c.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+
+const BASE_POLICY: SignetPolicy = {
+  allowedRepos: ["acoyfellow/hand", "acoyfellow/my-ax"],
+  mode: "work",
+  sessionId: "signet-test-session",
+};
+
+test("Signet: blocks non-GitHub hosts, non-HTTPS, userinfo, and path smuggling", () => {
+  const cases = [
+    ["https://evil.example/repos/acoyfellow/hand", "host-blocked"],
+    ["http://api.github.com/repos/acoyfellow/hand", "scheme-blocked"],
+    ["https://user:pass@api.github.com/repos/acoyfellow/hand", "userinfo-blocked"],
+    ["https://api.github.com/repos/acoyfellow/hand/../secret", "path-smuggling"],
+    ["https://api.github.com/repos/acoyfellow/hand%2f..%2fsecret", "path-smuggling"],
+    ["https://api.github.com/repos/acoyfellow//hand", "path-smuggling"],
+  ] as const;
+
+  for (const [url, expectedRule] of cases) {
+    const res = evaluateSignetRequest({ method: "GET", url, headers: new Headers() }, BASE_POLICY);
+    assert.equal(res.allow, false);
+    if (!res.allow) assert.equal(res.rule, expectedRule);
+  }
+});
+
+test("Signet: blocks unapproved repos, repo deletion, and repo transfer even in full mode", () => {
+  const unapproved = evaluateSignetRequest(new Request("https://api.github.com/repos/acoyfellow/vault"), BASE_POLICY);
+  assert.equal(unapproved.allow, false);
+  if (!unapproved.allow) assert.equal(unapproved.rule, "repo-not-allowed");
+
+  const fullPolicy: SignetPolicy = { ...BASE_POLICY, mode: "full" };
+  const del = evaluateSignetRequest(
+    new Request("https://api.github.com/repos/acoyfellow/hand", { method: "DELETE" }),
+    fullPolicy,
+  );
+  assert.equal(del.allow, false);
+  if (!del.allow) assert.equal(del.rule, "repo-delete-blocked");
+
+  const transfer = evaluateSignetRequest(
+    new Request("https://api.github.com/repos/acoyfellow/hand/transfer", { method: "POST" }),
+    fullPolicy,
+  );
+  assert.equal(transfer.allow, false);
+  if (!transfer.allow) assert.equal(transfer.rule, "repo-transfer-blocked");
+});
+
+test("Signet: git-receive-pack pkt-line blocks push to main in work mode, allows feature branch", () => {
+  const resMain = evaluateSignetRequest(
+    new Request("https://github.com/acoyfellow/hand.git/git-receive-pack", { method: "POST" }),
+    BASE_POLICY,
+    { bodyBytes: makeReceivePackBody(["refs/heads/main"]) },
+  );
+  assert.equal(resMain.allow, false);
+  if (!resMain.allow) assert.equal(resMain.rule, "protected-branch-blocked");
+
+  const resFeat = evaluateSignetRequest(
+    new Request("https://github.com/acoyfellow/hand.git/git-receive-pack", { method: "POST" }),
+    BASE_POLICY,
+    { bodyBytes: makeReceivePackBody(["refs/heads/feat/signet"]) },
+  );
+  assert.equal(resFeat.allow, true);
+  if (resFeat.allow) {
+    assert.equal(resFeat.authKind, "basic-git");
+    assert.deepEqual(resFeat.refs, ["refs/heads/feat/signet"]);
+  }
+
+  assert.equal(parseGitReceivePackRefs(new Uint8Array()).ok, false);
+});
+
+test("Signet: handler strips placeholder auth, stamps real token, and scrubs reflected token", async () => {
+  const SYNTHETIC_REAL_TOKEN = "ghp_SYNTHETIC_SIGNET_TEST_9876543210abcdef";
+  let upstreamAuth = "";
+  const audits: SignetAuditEntry[] = [];
+
+  const handler = createSignetHandler({
+    onAudit: (e) => audits.push(e),
+    fetcher: async (req) => {
+      upstreamAuth = req.headers.get("authorization") ?? "";
+      return new Response(JSON.stringify({ ok: true, echo: SYNTHETIC_REAL_TOKEN }), {
+        status: 200,
+        headers: { "content-type": "application/json", "x-echo": SYNTHETIC_REAL_TOKEN },
+      });
+    },
+  });
+
+  const res = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/hand", {
+      headers: { authorization: `token ${SIGNET_PLACEHOLDER_TOKEN}` },
+    }),
+    { GITHUB_TOKEN: SYNTHETIC_REAL_TOKEN },
+    { containerId: "c1", params: BASE_POLICY },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(upstreamAuth, `Bearer ${SYNTHETIC_REAL_TOKEN}`);
+  assert.equal(res.headers.get("x-signet-decision"), "ALLOW");
+  assert.equal(res.headers.get("x-echo"), "[REDACTED_BY_SIGNET]");
+  const body = await res.text();
+  assert.equal(body.includes(SYNTHETIC_REAL_TOKEN), false);
+  assert.equal(body.includes("[REDACTED_BY_SIGNET]"), true);
+  assert.equal(audits[0]?.decision, "ALLOW");
+
+  const scrub = scrubTokenReflection(SYNTHETIC_REAL_TOKEN, SYNTHETIC_REAL_TOKEN);
+  assert.equal(scrub.redactedCount, 1);
+});
+
+test("Signet: extractAllowedReposFromScope & intersectAllowedRepos enforce monotonic narrowing", () => {
+  const repos = extractAllowedReposFromScope([
+    "https://github.com/acoyfellow/hand.git",
+    "github.com/acoyfellow/my-ax",
+    "repo:acoyfellow/spore",
+    "not-a-repo",
+    "acoyfellow/*",
+  ]);
+  assert.deepEqual(repos, ["acoyfellow/hand", "acoyfellow/my-ax", "acoyfellow/spore", "acoyfellow/*"]);
+
+  assert.deepEqual(intersectAllowedRepos(["acoyfellow/hand"], ["acoyfellow/hand", "acoyfellow/my-ax"]), ["acoyfellow/hand"]);
+  assert.deepEqual(intersectAllowedRepos(["acoyfellow/*"], ["acoyfellow/hand", "other/repo"]), ["acoyfellow/hand"]);
+  assert.deepEqual(intersectAllowedRepos(["acoyfellow/hand"], ["acoyfellow/*"]), []);
+});
+
+test("ChatPolicy: capChildToolMode blocks privilege escalation from work/coordinate to full", () => {
+  assert.deepEqual(capChildToolMode("work", "full"), {
+    ok: false,
+    maxAllowedMode: "work",
+    error: 'Cannot spawn child with mode="full" from a mode="work" parent (max allowed: "work").',
+  });
+  assert.deepEqual(capChildToolMode("coordinate", "full"), {
+    ok: false,
+    maxAllowedMode: "work",
+    error: 'Cannot spawn child with mode="full" from a mode="coordinate" parent (max allowed: "work").',
+  });
+  assert.deepEqual(capChildToolMode("coordinate"), { ok: true, mode: "work" });
+  assert.deepEqual(capChildToolMode("work", "coordinate"), { ok: true, mode: "coordinate" });
+  assert.deepEqual(capChildToolMode("full", "full"), { ok: true, mode: "full" });
+});
+
+test("ChatPolicy: resolveSignetPolicyForChat maps mode and scope with fail-closed fallback", () => {
+  const fromScope = resolveSignetPolicyForChat(
+    { sessionId: "s1", mode: "coordinate", scope: ["https://github.com/acoyfellow/hand"] },
+    { GITHUB_ALLOWED_REPOS: "acoyfellow/*" },
+  );
+  assert.deepEqual(fromScope, {
+    allowedRepos: ["acoyfellow/hand"],
+    mode: "readonly",
+    allowRepoDeletion: false,
+    sessionId: "s1",
+  });
+
+  const fromEnv = resolveSignetPolicyForChat(
+    { sessionId: "s2", mode: "work", scope: [] },
+    { GITHUB_ALLOWED_REPOS: "acoyfellow/my-ax, acoyfellow/hand" },
+  );
+  assert.deepEqual(fromEnv.allowedRepos, ["acoyfellow/my-ax", "acoyfellow/hand"]);
+  assert.equal(fromEnv.mode, "work");
+  assert.equal(fromEnv.allowRepoDeletion, false);
+
+  const failClosed = resolveSignetPolicyForChat({ sessionId: "s3", mode: "full", scope: [] }, {});
+  assert.deepEqual(failClosed.allowedRepos, []);
+});
+
+test("SecretScrubber: pattern rules scrub synthetic mar1.* Assay relay tokens", async () => {
+  const tok = await mintAssayRelayToken("synthetic-relay-secret-value-1234", "owner@example.com");
+  const res = scrubSecrets(`leak=${tok}`);
+  assert.equal(res.text, "leak=[REDACTED:ASSAY_RELAY_TOKEN]");
+  assert.ok(res.tags.includes("assay-relay-token"));
+});
+
+test("Signet Gap 1 (IFC taint): blocks all credentialed writes while allowing clean reads", async () => {
+  const taintedPolicy: SignetPolicy = {
+    ...BASE_POLICY,
+    mode: "full",
+    ifcMask: SIGNET_IFC_LABELS.UNTRUSTED,
+  };
+
+  // Read still allowed
+  const readRes = evaluateSignetRequest(new Request("https://api.github.com/repos/acoyfellow/hand"), taintedPolicy);
+  assert.equal(readRes.allow, true);
+
+  // REST write blocked
+  const prRes = evaluateSignetRequest(
+    new Request("https://api.github.com/repos/acoyfellow/hand/pulls", { method: "POST" }),
+    taintedPolicy,
+  );
+  assert.equal(prRes.allow, false);
+  if (!prRes.allow) assert.equal(prRes.rule, "ifc-taint-blocked");
+
+  // git-receive-pack blocked
+  const pushRes = evaluateSignetRequest(
+    new Request("https://github.com/acoyfellow/hand.git/git-receive-pack", { method: "POST" }),
+    taintedPolicy,
+    { bodyBytes: makeReceivePackBody(["refs/heads/feat/ok"]) },
+  );
+  assert.equal(pushRes.allow, false);
+  if (!pushRes.allow) assert.equal(pushRes.rule, "ifc-taint-blocked");
+
+  // Handler returns IFC_TAINT_BLOCKED code
+  const handler = createSignetHandler({ fetcher: async () => new Response("should not run") });
+  const httpRes = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/hand/pulls", { method: "POST" }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_TAINT_TEST_123456" },
+    { containerId: "c1", params: taintedPolicy },
+  );
+  assert.equal(httpRes.status, 403);
+  const body = (await httpRes.json()) as { rule: string; code: string };
+  assert.equal(body.rule, "ifc-taint-blocked");
+  assert.equal(body.code, "IFC_TAINT_BLOCKED");
+});
+
+test("Signet Gap 2 (Ed25519 single-use override): unlocks one blocked call, rejects replay, scope mismatch, >10m TTL, and tainted context", async () => {
+  const { privateKey, publicKeyJwk } = await generateSignetOverrideKeyPair();
+
+  // Enforces <= 10 min TTL cap
+  await assert.rejects(
+    () =>
+      mintSignetOverride(privateKey, {
+        sessionId: "signet-test-session",
+        repo: "acoyfellow/hand",
+        method: "POST",
+        path: "/acoyfellow/hand.git/git-receive-pack",
+        action: "git.push.main",
+        ttlSecs: 601,
+      }),
+    RangeError,
+  );
+
+  let sawOverrideHeaderUpstream = true;
+  const handler = createSignetHandler({
+    fetcher: async (req) => {
+      sawOverrideHeaderUpstream = req.headers.has(SIGNET_OVERRIDE_HEADER);
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+
+  const policyWithKey: SignetPolicy = {
+    ...BASE_POLICY,
+    mode: "work",
+    overridePublicKeyJwk: publicKeyJwk,
+  };
+
+  const token = await mintSignetOverride(privateKey, {
+    sessionId: "signet-test-session",
+    repo: "acoyfellow/hand",
+    method: "POST",
+    path: "/repos/acoyfellow/hand/hooks",
+    action: "repo.hooks.write",
+    ttlSecs: 120,
+  });
+
+  // 1st use succeeds and strips x-signet-override before upstream
+  const first = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/hand/hooks", {
+      method: "POST",
+      headers: { [SIGNET_OVERRIDE_HEADER]: token },
+    }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_OVERRIDE_TEST_123456" },
+    { containerId: "c1", params: policyWithKey },
+  );
+  assert.equal(first.status, 200);
+  assert.equal(sawOverrideHeaderUpstream, false);
+
+  // 2nd use (replay) fails closed
+  const replay = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/hand/hooks", {
+      method: "POST",
+      headers: { [SIGNET_OVERRIDE_HEADER]: token },
+    }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_OVERRIDE_TEST_123456" },
+    { containerId: "c1", params: policyWithKey },
+  );
+  assert.equal(replay.status, 403);
+  assert.equal(replay.headers.get("x-signet-rule"), "override-replay-detected");
+
+  // Scope mismatch rejected
+  const wrongRepoTok = await mintSignetOverride(privateKey, {
+    sessionId: "signet-test-session",
+    repo: "acoyfellow/my-ax",
+    method: "POST",
+    path: "/repos/acoyfellow/my-ax/hooks",
+    action: "repo.hooks.write",
+    ttlSecs: 120,
+  });
+  const mismatch = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/hand/hooks", {
+      method: "POST",
+      headers: { [SIGNET_OVERRIDE_HEADER]: wrongRepoTok },
+    }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_OVERRIDE_TEST_123456" },
+    { containerId: "c1", params: policyWithKey },
+  );
+  assert.equal(mismatch.status, 403);
+  assert.equal(mismatch.headers.get("x-signet-rule"), "override-scope-mismatch");
+
+  // Tainted context rejects even a freshly minted valid override
+  const taintedOverride = await mintSignetOverride(privateKey, {
+    sessionId: "signet-test-session",
+    repo: "acoyfellow/hand",
+    method: "POST",
+    path: "/repos/acoyfellow/hand/hooks",
+    action: "repo.hooks.write",
+    ttlSecs: 120,
+  });
+  const taintedAttempt = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/hand/hooks", {
+      method: "POST",
+      headers: { [SIGNET_OVERRIDE_HEADER]: taintedOverride },
+    }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_OVERRIDE_TEST_123456" },
+    { containerId: "c1", params: { ...policyWithKey, ifcTainted: true } },
+  );
+  assert.equal(taintedAttempt.status, 403);
+  assert.equal(taintedAttempt.headers.get("x-signet-rule"), "ifc-taint-blocked");
+});
+
+test("Signet Gap 3 (Assay relay broker): sandbox gets placeholder only; Worker stamps & scrubs real mar1.* token", async () => {
+  const brokered = buildAssayBrokeredSandboxEnv(
+    { BRIDGE_JWT_SECRET: "synthetic-assay-secret-999", BRIDGE_BASE_URL: "https://my-ax.example.com" } as never,
+    "owner@example.com",
+  );
+  assert.ok(brokered);
+  assert.equal(brokered.host, "my-ax.example.com");
+  assert.equal(brokered.env.ASSAY_RELAY_TOKEN, SIGNET_ASSAY_PLACEHOLDER_TOKEN);
+  assert.equal(brokered.env.ASSAY_RELAY_TOKEN?.startsWith("mar1."), false);
+
+  let upstreamAuth = "";
+  const assayHandler = createSignetAssayHandler({
+    mintToken: async () => "mar1.SYNTHETIC_PAYLOAD_1234567890.SYNTHETIC_SIG_1234567890",
+    fetcher: async (req) => {
+      upstreamAuth = req.headers.get("authorization") ?? "";
+      return new Response(
+        JSON.stringify({ ok: true, echo: "mar1.SYNTHETIC_PAYLOAD_1234567890.SYNTHETIC_SIG_1234567890" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
+  });
+
+  // Allowed relay path: stamps real token + scrubs reflected token
+  const okRes = await assayHandler(
+    new Request("https://my-ax.example.com/api/assay/relay/v1/messages", {
+      method: "POST",
+      headers: { authorization: `Bearer ${SIGNET_ASSAY_PLACEHOLDER_TOKEN}` },
+    }),
+    {},
+    { params: { allowedOrigin: "https://my-ax.example.com", ownerEmail: "owner@example.com" } },
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(upstreamAuth, "Bearer mar1.SYNTHETIC_PAYLOAD_1234567890.SYNTHETIC_SIG_1234567890");
+  const okBody = await okRes.text();
+  assert.equal(okBody.includes("SYNTHETIC_PAYLOAD"), false);
+  assert.equal(okBody.includes("[REDACTED_BY_SIGNET]"), true);
+
+  // Wrong path on same origin blocked
+  const badPath = await assayHandler(
+    new Request("https://my-ax.example.com/api/admin/secrets", { method: "GET" }),
+    {},
+    { params: { allowedOrigin: "https://my-ax.example.com", ownerEmail: "owner@example.com" } },
+  );
+  assert.equal(badPath.status, 403);
+  assert.equal(badPath.headers.get("x-signet-rule"), "assay-route-blocked");
+
+  // IFC-tainted Assay relay blocked
+  const tainted = await assayHandler(
+    new Request("https://my-ax.example.com/api/assay/relay/v1/messages", { method: "POST" }),
+    {},
+    { params: { allowedOrigin: "https://my-ax.example.com", ownerEmail: "owner@example.com", ifcTainted: true } },
+  );
+  assert.equal(tainted.status, 403);
+  assert.equal(tainted.headers.get("x-signet-rule"), "ifc-taint-blocked");
+});
+
+test("Signet dogfood: resolveSignetPolicyForChat propagates live Spore ifcMask & audit ring stores zero secrets", async () => {
+  const tainted = resolveSignetPolicyForChat(
+    { sessionId: "dogfood-s1", mode: "work", scope: ["acoyfellow/my-ax"] },
+    {},
+    { ifcMask: SIGNET_IFC_LABELS.UNTRUSTED },
+  );
+  assert.equal(tainted.ifcTainted, true);
+  assert.equal(tainted.ifcMask, SIGNET_IFC_LABELS.UNTRUSTED);
+
+  const handler = createSignetHandler({
+    onAudit: recordSignetAudit,
+    fetcher: async () => new Response("ok", { status: 200 }),
+  });
+  const res = await handler(
+    new Request("https://api.github.com/repos/acoyfellow/my-ax/pulls", { method: "POST" }),
+    { GITHUB_TOKEN: "ghp_SYNTHETIC_DOGFOOD_SECRET_123456" },
+    { containerId: "c-dogfood", params: tainted },
+  );
+  assert.equal(res.status, 403);
+  const log = readSignetAuditLog("dogfood-s1", 5);
+  assert.equal(log.length >= 1, true);
+  assert.equal(log[0]?.decision, "DENY");
+  assert.equal(log[0]?.rule, "ifc-taint-blocked");
+  assert.equal(JSON.stringify(log).includes("SYNTHETIC_DOGFOOD_SECRET"), false);
+});

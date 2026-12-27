@@ -109,6 +109,7 @@ declare global {
 
       GITHUB_TOKEN?: string;
       GITHUB_REPO?: string;
+      GITHUB_ALLOWED_REPOS?: string;
 
       RIG_PIPELINE_ENABLED?: string;
       RIG_DEPLOY_TRIGGER_URL?: string;

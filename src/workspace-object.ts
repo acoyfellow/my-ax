@@ -8,7 +8,8 @@ import { createSaveQueue, type SaveBoundary } from "./workspace-save-policy";
 import { recordObserveEvent } from "./observe-events";
 import { publishWorkspaceChange } from "./workspace-hub-client";
 import { bytesToBase64Chunked } from "./dropped-files";
-import { buildAssaySandboxEnv } from "./assay-relay";
+import { buildAssayBrokeredSandboxEnv, mintAssayRelayToken, resolveAssayRelaySecret } from "./assay-relay";
+import { createSignetAssayHandler, createSignetHandler, readSignetAuditLog, recordSignetAudit, SIGNET_GITHUB_HOSTS, type SignetAssayPolicy, type SignetAuditEntry, type SignetPolicy } from "./signet";
 import type { BackgroundProcessInfo, Env } from "./types";
 import { workspaceSandboxId, type WorkspaceScope } from "./workspace-policy";
 
@@ -29,6 +30,65 @@ function processRecord(process: { id: string; pid?: number; command: string; sta
 }
 
 export class WorkspaceObject extends DiskSandbox {
+  override interceptHttps = true;
+
+  private signetPolicy: SignetPolicy | null = null;
+  private signetAssayHost: string | null = null;
+  private signetAssayPolicy: SignetAssayPolicy | null = null;
+
+  static override outboundHandlers = {
+    signet: createSignetHandler({ onAudit: recordSignetAudit }),
+    signetAssay: createSignetAssayHandler({
+      onAudit: recordSignetAudit,
+      mintToken: async (envRecord, policy) => {
+        const secret = resolveAssayRelaySecret(envRecord as Partial<Env>);
+        if (!secret) return null;
+        return mintAssayRelayToken(secret, policy.ownerEmail, { missionId: policy.missionId, ttlSecs: 300 });
+      },
+    }),
+  };
+
+  private async syncSignetOutboundHosts(): Promise<void> {
+    const hosts: Record<string, { method: string; params: unknown }> = {};
+    if (this.signetPolicy) {
+      for (const host of SIGNET_GITHUB_HOSTS) {
+        hosts[host] = { method: "signet", params: this.signetPolicy };
+      }
+    }
+    if (this.signetAssayHost && this.signetAssayPolicy) {
+      hosts[this.signetAssayHost] = { method: "signetAssay", params: this.signetAssayPolicy };
+    }
+    if (Object.keys(hosts).length > 0) {
+      await this.setOutboundByHosts(hosts);
+    }
+  }
+
+  async configureSignet(policy: SignetPolicy): Promise<void> {
+    this.signetPolicy = policy;
+    await this.syncSignetOutboundHosts();
+  }
+
+  async getSignetStatus(limit = 25): Promise<{
+    active: boolean;
+    mode: string;
+    allowedRepos: string[];
+    ifcTainted: boolean;
+    ifcMask: number;
+    assayBrokered: boolean;
+    recentDecisions: SignetAuditEntry[];
+  }> {
+    const p = this.signetPolicy;
+    return {
+      active: Boolean(p),
+      mode: p?.mode ?? "unconfigured",
+      allowedRepos: p?.allowedRepos ?? [],
+      ifcTainted: Boolean(p?.ifcTainted || (p?.ifcMask ?? 0) !== 0),
+      ifcMask: p?.ifcMask ?? 0,
+      assayBrokered: Boolean(this.signetAssayHost),
+      recentDecisions: readSignetAuditLog(p?.sessionId, limit),
+    };
+  }
+
   private lifecycle: WorkspaceLifecycle | undefined;
   private readonly saves = createSaveQueue();
   private bootOptions = { restoreLatest: true };
@@ -115,11 +175,20 @@ export class WorkspaceObject extends DiskSandbox {
   private async withAssayRelayEnv<T extends { env?: Record<string, string | undefined> }>(options: T): Promise<T> {
     const ownerEmail = this.binding()?.ownerEmail;
     if (!ownerEmail) return options;
-    const assayEnv = await buildAssaySandboxEnv(this.env as Partial<Env>, ownerEmail).catch(() => ({}));
-    if (Object.keys(assayEnv).length === 0) return options;
+    const brokered = buildAssayBrokeredSandboxEnv(this.env as Partial<Env>, ownerEmail);
+    if (!brokered) return options;
+    this.signetAssayHost = brokered.host;
+    this.signetAssayPolicy = {
+      allowedOrigin: brokered.origin,
+      allowedPathPrefix: "/api/assay/relay",
+      ownerEmail,
+      sessionId: this.signetPolicy?.sessionId,
+      ifcTainted: this.signetPolicy?.ifcTainted,
+    };
+    await this.syncSignetOutboundHosts();
     return {
       ...options,
-      env: { ...assayEnv, ...(options.env ?? {}) },
+      env: { ...brokered.env, ...(options.env ?? {}) },
     };
   }
 

@@ -1,6 +1,8 @@
 import { DEFAULT_ROOM_AURA_SETTINGS, sanitizeRoomAuraSettings, type RoomAuraSettings } from "../aura-room-settings";
 import { collectRuntimeSecrets, scrubSecrets } from "../secret-scrubber";
 import { requireOwnedSession } from "../session-ownership";
+import { SIGNET_PLACEHOLDER_TOKEN } from "../signet";
+import { currentSporeIfcState } from "../spore/cell";
 import { UserEntry, AssistantEntry, LiveDoc } from '@earendil-works/pi-durable';
 import { contactReply } from '../voice-contact';
 import { ownedPartial } from "../voice-prefix";
@@ -33,7 +35,7 @@ import { FAST_ROUTED_MODEL_ID, sanitizeLayerIds } from "../model-layers";
 import { combineInstructions, defaultAgentSettings, resolveEffectiveSettings, sanitizeAgentSettings, type AgentSettings } from "../agent-settings";
 import { MAX_CLASSIFIER_LOG, MAX_CLASSIFIER_WEIGHT_BYTES, sanitizeCustomClassifierConfig, type ClassifierStatus, type ClassifierVerdict } from "../custom-classifier";
 import { createDecision } from "../routes/decisions";
-import { buildPolicyContextSection, chatPolicyExtension, readChatPolicy, relayChildTurnToParent } from "../chat-policy";
+import { buildPolicyContextSection, chatPolicyExtension, readChatPolicy, relayChildTurnToParent, resolveSignetPolicyForChat } from "../chat-policy";
 import { classifierGateExtension, runCustomClassifier, type PersistedWardenState } from "./custom-classifier-runner";
 import { decodeBase64Bytes, defaultWardenPackBytes, parseWardenPack } from "./warden-engine";
 import { sanitizeThinkingLevel, type ThinkingLevel } from "./thinking-level";
@@ -1378,6 +1380,9 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     return {
       exec: async (command, timeoutMs, signal) => {
         const ws = await this.chatWorkspaceObject();
+        const chatPolicy = await readChatPolicy(this.env.DB, this.identity().email, this.chatId());
+        const ifc = await currentSporeIfcState(this.env.DB, this.identity().email, this.chatId()).catch(() => ({ mask: 0 }));
+        await ws.configureSignet(resolveSignetPolicyForChat(chatPolicy, this.env, { ifcMask: ifc.mask, ifcTainted: ifc.mask !== 0 }));
         if (signal) return runKillableWorkspaceShell(ws, command, { cwd: WORKSPACE_HOME, timeoutMs, env: this.toolEnv(), signal });
         const result = await ws.shell(command, { cwd: WORKSPACE_HOME, timeout: timeoutMs, env: this.toolEnv() });
         return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode };
@@ -1392,9 +1397,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
   }
 
   private toolEnv(): Record<string, string> {
-    const token = this.env.GITHUB_TOKEN?.trim();
+    const hasToken = Boolean(this.env.GITHUB_TOKEN?.trim());
     const home = { HOME: WORKSPACE_HOME };
-    return token ? { ...home, GH_TOKEN: token, GITHUB_TOKEN: token } : home;
+    // Never inject the real GITHUB_TOKEN into the sandbox container.
+    // Signet (ContainerProxy outbound handler) stamps the real credential outside the sandbox.
+    return hasToken ? { ...home, GH_TOKEN: SIGNET_PLACEHOLDER_TOKEN } : home;
   }
 
   /** Creates a new chat with its default model. The engine's own `root()` creates one that has no model and cannot run. */

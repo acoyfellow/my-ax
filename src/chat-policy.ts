@@ -3,6 +3,8 @@ import type { Env } from "./types";
 import { resolvePiModelChoice } from "./pi-engine/gateway-models";
 import { sanitizeThinkingLevel } from "./pi-engine/thinking-level";
 import { doneLine, parentMessage } from "./agent-tree";
+import { capChildToolMode, maxChildToolMode, resolveSignetPolicyForChat } from "./signet";
+export { capChildToolMode, maxChildToolMode, resolveSignetPolicyForChat };
 
 export type ChatToolMode = "full" | "coordinate" | "work";
 export type ChatReasoningEffort = "low" | "medium" | "high";
@@ -495,7 +497,8 @@ export async function inheritChildPolicyOnSpawn(
 ): Promise<ChatPolicy> {
   const email = ownerEmail.toLowerCase();
   const parentPolicy = await readChatPolicy(db, email, parentId);
-  const nextMode: ChatToolMode = explicitMode ?? (parentPolicy.mode === "coordinate" ? "work" : parentPolicy.mode);
+  const capped = capChildToolMode(parentPolicy.mode, explicitMode);
+  const nextMode: ChatToolMode = capped.ok ? capped.mode : capped.maxAllowedMode;
   const reqId = openRequestId ?? `req:${childId}:init`;
   return writeChatPolicy(db, email, childId, {
     mode: nextMode,
