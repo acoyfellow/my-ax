@@ -33,22 +33,46 @@ export class WorkspaceObject extends DiskSandbox {
   override interceptHttps = true;
 
   private signetPolicy: SignetPolicy | null = null;
+  private brokerTrusted = false;
   private signetAssayHost: string | null = null;
   private signetAssayPolicy: SignetAssayPolicy | null = null;
 
-  static override outboundHandlers = {
-    signet: createSignetHandler({ onAudit: recordSignetAudit }),
-    signetAssay: createSignetAssayHandler({
-      onAudit: recordSignetAudit,
-      mintToken: async (envRecord, policy) => {
-        const secret = resolveAssayRelaySecret(envRecord as Partial<Env>);
-        if (!secret) return null;
-        return mintAssayRelayToken(secret, policy.ownerEmail, { missionId: policy.missionId, ttlSecs: 300 });
-      },
-    }),
-  };
+  // The library collects handlers through a setter on the parent class. A `static outboundHandlers = {}` field
+  // defines a new property instead of calling it, so nothing is registered and every command fails.
+  static {
+    this.outboundHandlers = {
+      signet: createSignetHandler({ onAudit: recordSignetAudit }),
+      signetAssay: createSignetAssayHandler({
+        onAudit: recordSignetAudit,
+        mintToken: async (envRecord, policy) => {
+          const secret = resolveAssayRelaySecret(envRecord as Partial<Env>);
+          if (!secret) return null;
+          return mintAssayRelayToken(secret, policy.ownerEmail, { missionId: policy.missionId, ttlSecs: 300 });
+        },
+      }),
+    };
+  }
 
-  private async syncSignetOutboundHosts(): Promise<void> {
+  /**
+   * Whether this container trusts the certificate used to broker its HTTPS traffic. That is set up when a
+   * container starts, so one that was already running before Signet shipped does not. Brokering it anyway
+   * would break every HTTPS request it makes, not only GitHub, until its next start.
+   */
+  private async trustsBroker(): Promise<boolean> {
+    // Every later start happens under this code, so a yes stays true. A stopped container is about to start under it.
+    if (this.brokerTrusted || !this.ctx.container?.running) return true;
+    const probe = await this.exec("tr '\\0' '\\n' < /proc/1/environ | grep -qx SANDBOX_INTERCEPT_HTTPS=1", {
+      cwd: "/",
+      timeout: HEALTH_PROBE_TIMEOUT_MS,
+      origin: "internal",
+    } as ExecOptions).catch(() => null);
+    this.brokerTrusted = probe?.exitCode === 0;
+    return this.brokerTrusted;
+  }
+
+  /** Returns false when this container cannot be brokered yet; it then keeps plain internet and gets no key. */
+  private async syncSignetOutboundHosts(): Promise<boolean> {
+    if (!(await this.trustsBroker())) return false;
     const hosts: Record<string, { method: string; params: unknown }> = {};
     if (this.signetPolicy) {
       for (const host of SIGNET_GITHUB_HOSTS) {
@@ -61,11 +85,12 @@ export class WorkspaceObject extends DiskSandbox {
     if (Object.keys(hosts).length > 0) {
       await this.setOutboundByHosts(hosts);
     }
+    return true;
   }
 
-  async configureSignet(policy: SignetPolicy): Promise<void> {
+  async configureSignet(policy: SignetPolicy): Promise<boolean> {
     this.signetPolicy = policy;
-    await this.syncSignetOutboundHosts();
+    return this.syncSignetOutboundHosts();
   }
 
   async getSignetStatus(limit = 25): Promise<{
@@ -185,7 +210,7 @@ export class WorkspaceObject extends DiskSandbox {
       sessionId: this.signetPolicy?.sessionId,
       ifcTainted: this.signetPolicy?.ifcTainted,
     };
-    await this.syncSignetOutboundHosts();
+    if (!(await this.syncSignetOutboundHosts())) return options;
     return {
       ...options,
       env: { ...brokered.env, ...(options.env ?? {}) },

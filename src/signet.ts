@@ -275,6 +275,47 @@ export function parseGitReceivePackRefs(body: Uint8Array): { ok: true; refs: str
   return { ok: false, reason: "Missing flush-pkt in git-receive-pack body" };
 }
 
+/** Most bytes read while looking for the end of a push's branch list. A real list is far smaller. */
+const MAX_PUSH_HEAD_BYTES = 1024 * 1024;
+
+/**
+ * Reads only the branch list at the front of a push, then hands on the whole body as a stream.
+ * A push can be larger than a Worker's memory, so the pack behind the list must never be collected.
+ */
+async function readPushHead(body: ReadableStream<Uint8Array>): Promise<{ head: Uint8Array; body: ReadableStream<Uint8Array> }> {
+  const reader = body.getReader();
+  let head: Uint8Array = new Uint8Array();
+  let ended = false;
+  while (head.length < MAX_PUSH_HEAD_BYTES) {
+    const next = await reader.read();
+    if (next.done) { ended = true; break; }
+    const joined = new Uint8Array(head.length + next.value.length);
+    joined.set(head);
+    joined.set(next.value, head.length);
+    head = joined;
+    const parsed = parseGitReceivePackRefs(head);
+    if (parsed.ok || !/^(Empty|Truncated|Missing)/.test(parsed.reason)) break;
+  }
+  let headSent = false;
+  return {
+    head,
+    body: new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (!headSent) {
+          headSent = true;
+          if (head.length > 0) controller.enqueue(head);
+          if (ended) controller.close();
+          return;
+        }
+        const next = await reader.read();
+        if (next.done) controller.close();
+        else controller.enqueue(next.value);
+      },
+      cancel: (reason) => reader.cancel(reason),
+    }),
+  };
+}
+
 function isProtectedRef(ref: string, protectedBranches: readonly string[]): boolean {
   const clean = ref.trim();
   const branch = clean.startsWith("refs/heads/") ? clean.slice("refs/heads/".length) : clean;
@@ -758,13 +799,18 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
     const url = new URL(request.url);
 
     let rawBodyBytes: Uint8Array | null = null;
+    let pushBody: ReadableStream<Uint8Array> | null = null;
     let inspectedBodyBytes: Uint8Array | null = null;
     const needsBodyInspection =
       method === "POST" &&
       ((url.hostname.toLowerCase() === "github.com" && url.pathname.endsWith("/git-receive-pack")) ||
         (url.hostname.toLowerCase() === "api.github.com" && url.pathname === "/graphql"));
 
-    if (needsBodyInspection) {
+    if (needsBodyInspection && url.pathname !== "/graphql" && request.body && !request.headers.get("content-encoding")) {
+      const push = await readPushHead(request.body);
+      inspectedBodyBytes = push.head;
+      pushBody = push.body;
+    } else if (needsBodyInspection) {
       rawBodyBytes = new Uint8Array(await request.arrayBuffer());
       inspectedBodyBytes = await maybeGunzip(rawBodyBytes, request.headers.get("content-encoding"));
     }
@@ -880,7 +926,7 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
       redirect: "manual",
     };
     if (method !== "GET" && method !== "HEAD") {
-      upstreamInit.body = rawBodyBytes !== null ? (rawBodyBytes as unknown as BodyInit) : request.body;
+      upstreamInit.body = pushBody ?? (rawBodyBytes !== null ? (rawBodyBytes as unknown as BodyInit) : request.body);
       // Node's fetch refuses a streamed body without this; Workers ignore it.
       (upstreamInit as RequestInit & { duplex?: "half" }).duplex = "half";
     }

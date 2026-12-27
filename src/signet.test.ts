@@ -183,6 +183,51 @@ test("Signet: allowlisted repos keep the token, encoded queries work, and non-UT
   assert.deepEqual(new Uint8Array(await res.arrayBuffer()), bytes);
 });
 
+test("Signet: a huge push is checked from its branch list and streamed, never collected", async () => {
+  const MB = 1024 * 1024;
+  const push = (ref: string, split: number) => {
+    const list = makeReceivePackBody([ref]);
+    let sentMb = 0;
+    let read = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (read < list.length) { c.enqueue(list.slice(read, read + split)); read += split; return; }
+        if (sentMb === 300) { c.close(); return; }
+        sentMb += 1;
+        c.enqueue(new Uint8Array(MB).fill(7));
+      },
+    }, { highWaterMark: 0 });
+    const request = new Request("https://github.com/acoyfellow/hand.git/git-receive-pack", { method: "POST", body, duplex: "half" } as RequestInit);
+    return { request, list, pulled: () => sentMb };
+  };
+  for (const split of [1, 7, 4096]) {
+    const good = push("refs/heads/feat/x", split);
+    let bytes = 0;
+    let ahead = 0;
+    const first: number[] = [];
+    const res = await createSignetHandler({
+      resolveToken: () => "synthetic-real-token-value",
+      fetcher: async (req) => {
+        for await (const chunk of req.body as unknown as AsyncIterable<Uint8Array>) {
+          for (const b of chunk) { if (first.length === good.list.length) break; first.push(b); }
+          bytes += chunk.length;
+          ahead = Math.max(ahead, good.pulled() * MB - bytes);
+        }
+        return new Response("ok");
+      },
+    })(good.request, {}, { params: BASE_POLICY });
+    assert.equal(res.status, 200);
+    assert.equal(bytes, good.list.length + 300 * MB, "every byte arrives");
+    assert.deepEqual(first, [...good.list], "the branch list is passed on unchanged");
+    assert.ok(ahead <= 4 * MB, `held ${ahead} bytes`);
+
+    const bad = push("refs/heads/main", split);
+    const denied = await createSignetHandler({ resolveToken: () => "synthetic-real-token-value", fetcher: async () => { throw new Error("must not be sent"); } })(bad.request, {}, { params: BASE_POLICY });
+    assert.equal(denied.status, 403);
+    assert.ok(bad.pulled() <= 1);
+  }
+});
+
 test("Signet: git-receive-pack pkt-line blocks push to main in work mode, allows feature branch", () => {
   const resMain = evaluateSignetRequest(
     new Request("https://github.com/acoyfellow/hand.git/git-receive-pack", { method: "POST" }),
@@ -530,4 +575,11 @@ test("Signet dogfood: resolveSignetPolicyForChat propagates live Spore ifcMask &
   assert.equal(log[0]?.decision, "DENY");
   assert.equal(log[0]?.rule, "ifc-taint-blocked");
   assert.equal(JSON.stringify(log).includes("SYNTHETIC_DOGFOOD_SECRET"), false);
+});
+
+test("Signet: the workspace registers its handlers with the container library", async () => {
+  const { WorkspaceObject } = await import("./workspace-object");
+  // An own property means the library's setter was bypassed: nothing registered, every command fails.
+  assert.equal(Object.hasOwn(WorkspaceObject, "outboundHandlers"), false);
+  assert.deepEqual(Object.keys((WorkspaceObject as unknown as { outboundHandlers: object }).outboundHandlers).sort(), ["signet", "signetAssay"]);
 });

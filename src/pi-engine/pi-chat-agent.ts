@@ -1382,9 +1382,9 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         const ws = await this.chatWorkspaceObject();
         const chatPolicy = await readChatPolicy(this.env.DB, this.identity().email, this.chatId());
         const ifc = await currentSporeIfcState(this.env.DB, this.identity().email, this.chatId()).catch(() => ({ mask: 0 }));
-        await ws.configureSignet(resolveSignetPolicyForChat(chatPolicy, this.env, { ifcMask: ifc.mask, ifcTainted: ifc.mask !== 0 }));
-        if (signal) return runKillableWorkspaceShell(ws, command, { cwd: WORKSPACE_HOME, timeoutMs, env: this.toolEnv(), signal });
-        const result = await ws.shell(command, { cwd: WORKSPACE_HOME, timeout: timeoutMs, env: this.toolEnv() });
+        const brokered = await ws.configureSignet(resolveSignetPolicyForChat(chatPolicy, this.env, { ifcMask: ifc.mask, ifcTainted: ifc.mask !== 0 }));
+        if (signal) return runKillableWorkspaceShell(ws, command, { cwd: WORKSPACE_HOME, timeoutMs, env: this.toolEnv(brokered), signal });
+        const result = await ws.shell(command, { cwd: WORKSPACE_HOME, timeout: timeoutMs, env: this.toolEnv(brokered) });
         return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode };
       },
       readFile: async (path) => (await this.chatWorkspaceObject()).read(resolveWorkspacePath(path)),
@@ -1396,8 +1396,9 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     };
   }
 
-  private toolEnv(): Record<string, string> {
-    const hasToken = Boolean(this.env.GITHUB_TOKEN?.trim());
+  private toolEnv(brokered: boolean): Record<string, string> {
+    // Without the broker the placeholder would only make gh fail on public repos it can read signed out.
+    const hasToken = brokered && Boolean(this.env.GITHUB_TOKEN?.trim());
     const home = { HOME: WORKSPACE_HOME };
     // Never inject the real GITHUB_TOKEN into the sandbox container.
     // Signet (ContainerProxy outbound handler) stamps the real credential outside the sandbox.
