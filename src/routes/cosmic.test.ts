@@ -15,7 +15,7 @@ function cosmicApp() {
 }
 // Minimal env shapes for accessMiddleware; the route reads nothing else from bindings.
 const PROD_ENV = { CF_ACCESS_AUD: "aud-tag", CF_ACCESS_ISS: "https://team.cloudflareaccess.com" } as unknown as AppEnv["Bindings"];
-const DEV_ENV = { ENVIRONMENT: "dev", DEV_USER_EMAIL: "Owner@Example.com", MINIFLARE: "1" } as unknown as AppEnv["Bindings"];
+const DEV_ENV = { ENVIRONMENT: "dev", CF_ACCESS_AUD: "", DEV_USER_EMAIL: "Owner@Example.com", MINIFLARE: "1" } as unknown as AppEnv["Bindings"];
 
 function inlineScripts(html: string): Array<{ attrs: string; body: string }> {
   return [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)].map((m) => ({ attrs: m[1] ?? "", body: m[2] ?? "" }));
