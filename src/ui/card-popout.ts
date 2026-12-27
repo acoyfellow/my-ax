@@ -1,3 +1,4 @@
+import { installWidgetMediaHost } from "./widget-media-host";
 import type { CanvasCard } from "../canvas-board";
 
 export type ScreenOption = {
@@ -112,6 +113,7 @@ export async function popOutCanvasCard(
       iframe.style.cssText = "flex:1;width:100%;height:100%;border:0;display:block;";
       if (target.sandbox) iframe.setAttribute("sandbox", target.sandbox);
       iframe.setAttribute("referrerpolicy", "no-referrer");
+      if (card.kind === "widget") installWidgetMediaHost(pip);
       doc.body.appendChild(iframe);
       return "pip";
     } catch {}

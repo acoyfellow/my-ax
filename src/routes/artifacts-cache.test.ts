@@ -72,7 +72,7 @@ test("versioned preview matching source_hash is immutable; stale or unversioned 
   const matched = await harness.request(`/api/artifacts/${ID}/preview?v=${HASH_A}`);
   assert.equal(matched.status, 200);
   assert.equal(matched.headers.get("Cache-Control"), "private, max-age=31536000, immutable");
-  assert.equal(matched.headers.get("ETag"), `"${HASH_A}"`);
+  assert.equal(matched.headers.get("ETag"), `"${HASH_A}-r3"`);
 
   const stale = await harness.request(`/api/artifacts/${ID}/preview?v=${HASH_B}`);
   assert.equal(stale.status, 200);
@@ -88,14 +88,14 @@ test("304 Not Modified skips R2 object fetch completely", async () => {
   const harness = makeHarness(state);
 
   const hit = await harness.request(`/api/artifacts/${ID}/preview`, {
-    headers: { "If-None-Match": `"${HASH_A}"` },
+    headers: { "If-None-Match": `"${HASH_A}-r3"` },
   });
   assert.equal(hit.status, 304);
   assert.equal(harness.r2ReadCount(), 0, "matching ETag must short-circuit before touching R2");
 
   state.sourceHash = HASH_B;
   const miss = await harness.request(`/api/artifacts/${ID}/preview`, {
-    headers: { "If-None-Match": `"${HASH_A}"` },
+    headers: { "If-None-Match": `"${HASH_A}-r3"` },
   });
   assert.equal(miss.status, 200);
   assert.equal(harness.r2ReadCount(), 1, "changed hash must fetch updated bundle from R2");

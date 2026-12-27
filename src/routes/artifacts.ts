@@ -12,6 +12,14 @@ import { VERSION as SVELTE_COMPILER_VERSION } from "svelte/compiler";
 
 export const ARTIFACT_SVELTE_RUNTIME = `self-hosted:svelte@${ARTIFACT_SVELTE_VERSION || SVELTE_COMPILER_VERSION}`;
 
+// The page around a widget's own code: bump when the runtime or the CSP changes, or a
+// browser that kept a widget would answer its own 304 with the old ones.
+const PREVIEW_REV = "r3";
+const previewTag = (sourceHash: string) => `"${sourceHash}-${PREVIEW_REV}"`;
+/** The source a browser already holds, if it holds it with today's page around it. */
+const heldSource = (tag?: string) => (tag?.endsWith(`-${PREVIEW_REV}"`) ? tag.replace(`-${PREVIEW_REV}"`, '"') : null);
+const MEDIA_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const ARTIFACT_IMPORT_MAP_JSON = JSON.stringify({ imports: ARTIFACT_SVELTE_IMPORT_MAP });
 
 function artifactPreview(
@@ -85,7 +93,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>) {
       c.env,
       c.get("identity"),
       c.req.param("id"),
-      c.req.header("If-None-Match"),
+      heldSource(c.req.header("If-None-Match")),
     );
     if (lookup.status === "missing") {
       if (c.req.query("inline") === "1") {
@@ -103,7 +111,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>) {
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "Artifact not found" }, next_actions: [] }, 404);
     }
     const sourceHash = lookup.status === "not-modified" ? lookup.sourceHash : lookup.manifest.sourceHash;
-    const etag = `"${sourceHash}"`;
+    const etag = previewTag(sourceHash);
     const versionParam = c.req.query("v")?.trim() ?? "";
     const isImmutableVersion = versionParam.length > 0 && versionParam === sourceHash;
     const cacheHeaders = {
@@ -117,10 +125,22 @@ export function registerArtifactRoutes(app: Hono<AppEnv>) {
       : artifactPreview(lookup.manifest, { inline: c.req.query("inline") === "1", shared });
     return c.html(html, 200, {
       ...cacheHeaders,
-      "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; font-src 'none'; object-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'",
+      "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; connect-src 'none'; img-src data: blob:; media-src blob:; font-src 'none'; object-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
     });
+  });
+
+  // A picture or video for a sandboxed widget, fetched by the page around it
+  // (ui/widget-media-host.ts). A widget may only have files its own saved source
+  // names; the file itself is then served, owner-checked, by /api/artifacts/:id.
+  app.get("/api/artifacts/:id/media/:mediaId", async (c) => {
+    const mediaId = c.req.param("mediaId").toLowerCase();
+    const manifest = MEDIA_ID_RE.test(mediaId) ? await readOwnedSvelteArtifact(c.env, c.get("identity"), c.req.param("id")) : null;
+    if (!manifest || !manifest.source.toLowerCase().includes(mediaId)) {
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "Media not found" }, next_actions: [] }, 404, { "Cache-Control": "private, no-store" });
+    }
+    return c.body(null, 307, { Location: `/api/artifacts/${mediaId}`, "Cache-Control": "private, no-store" });
   });
 
   app.get("/apps/:id/manifest.webmanifest", async (c) => {

@@ -361,7 +361,7 @@
   function widgetCardPreviewSrc(artifactId: string): string {
     if (typeof window !== "undefined") installWidgetRuntimeHost(window);
     const hash = artifactHashes[artifactId];
-    return `/api/artifacts/${encodeURIComponent(artifactId)}/preview?inline=1&shared=1&rt=2${hash ? `&v=${encodeURIComponent(hash)}` : ""}`;
+    return `/api/artifacts/${encodeURIComponent(artifactId)}/preview?inline=1&shared=1&rt=3${hash ? `&v=${encodeURIComponent(hash)}` : ""}`;
   }
   async function loadSessionCanvas(sessionId: string | null) {
     const epoch = ++fetchEpoch;

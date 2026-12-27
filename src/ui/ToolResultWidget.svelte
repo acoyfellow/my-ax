@@ -20,7 +20,7 @@
   let reusableToolMessage = $state("");
 
   function inlineSrc(src: string): string {
-    return src + (src.includes("?") ? "&" : "?") + "inline=1&shared=1";
+    return src + (src.includes("?") ? "&" : "?") + "inline=1&shared=1&rt=3";
   }
 
   onMount(() => {

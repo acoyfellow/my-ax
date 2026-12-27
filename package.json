@@ -47,7 +47,7 @@
     "test:image-lightbox": "node src/ui/image-lightbox-smoke.mjs",
     "test:chat-composer": "node src/ui/chat-composer-smoke.mjs",
     "test:page-registry": "tsx --test src/ui/page-registry.test.ts src/page-connection.test.ts",
-    "test:artifact-tools": "tsx --test src/ui/artifact-tools.test.ts src/ui/surface-bridge.test.ts",
+    "test:artifact-tools": "tsx --test src/ui/widget-media-host.test.ts src/routes/widget-media.test.ts src/ui/artifact-tools.test.ts src/ui/surface-bridge.test.ts",
     "verify:predictive-replies": "node scripts/verify-predictive-replies.mjs",
     "test:composer-keys": "tsx --test src/predictive-reply.test.ts src/idea-collider.test.ts src/reply-intent.test.ts src/reply-replay.test.ts src/reply-suggestion.test.ts src/ui/composer-keys.test.ts src/ui/composer-layout.test.ts src/ui/session-create.test.ts",
     "test:ios-safe-area-frame": "node src/ui/ios-safe-area-frame.test.mjs",

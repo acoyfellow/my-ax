@@ -1,3 +1,5 @@
+import { installWidgetMediaHost } from "./widget-media-host";
+
 const ARTIFACT_RUNTIME_SPECIFIER = "@my-ax/artifact-runtime";
 let sharedRuntimeMapPromise: Promise<Record<string, string>> | null = null;
 const installedWindows = new WeakSet<Window>();
@@ -41,8 +43,10 @@ export function installWidgetRuntimeHost(win: Window | null | undefined): () => 
       .catch(() => {});
   };
   win.addEventListener("message", onMessage);
+  const stopMedia = installWidgetMediaHost(win);
   return () => {
     win.removeEventListener("message", onMessage);
+    stopMedia();
     installedWindows.delete(win);
   };
 }

@@ -162,6 +162,14 @@ export function artifactPwaShellHtml(input: ArtifactPwaInput): string {
     if(!frame||!frame.contentWindow||e.source!==frame.contentWindow)return;
     var d=e.data;if(!d||typeof d!=='object')return;
     if(d.type==='my-ax:app-env-request'){pushEnv();return;}
+    if(d.type==='my-ax:media-request'){
+      var mcid=d.callId;
+      fetch('/api/artifacts/'+appId+'/media/'+encodeURIComponent(String(d.mediaId||'')),{credentials:'same-origin'}).then(function(r){
+        if(!r.ok||!/^(image|video)\\//i.test(r.headers.get('content-type')||''))throw new Error('media_unavailable');
+        return r.blob();
+      }).then(function(blob){frame.contentWindow.postMessage({type:'my-ax:media-result',callId:mcid,ok:true,blob:blob},'*');}).catch(function(){frame.contentWindow.postMessage({type:'my-ax:media-result',callId:mcid,ok:false,error:'media_unavailable'},'*');});
+      return;
+    }
     if(d.type==='my-ax:app-storage'){
       var cid=d.callId;
       try{
