@@ -28,7 +28,7 @@ const code = bundle.outputFiles[0].text.replace(/\bimport\(/g, "window.__lazyImp
 
 const drawing = new Proxy(() => drawing, { get: (_target, key) => key === Symbol.toPrimitive ? () => 0 : drawing, set: () => true });
 
-function openApp({ entries = [], look = null } = {}) {
+function openApp({ entries = [], look = null, query = "" } = {}) {
   const queues = new Map([A, B].map((id) => {
     const values = new Map();
     return [id, new MessageQueue({ get: (key) => values.get(key), put: (key, value) => values.set(key, structuredClone(value)) })];
@@ -42,7 +42,7 @@ function openApp({ entries = [], look = null } = {}) {
   const pageErrors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on("jsdomError", (error) => pageErrors.push(String(error)));
-  const dom = new JSDOM("<!doctype html><body><main></main></body>", { url: `https://ax.test/?session=${A}`, runScripts: "outside-only", pretendToBeVisual: true, virtualConsole });
+  const dom = new JSDOM("<!doctype html><body><main></main></body>", { url: `https://ax.test/?session=${A}${query}`, runScripts: "outside-only", pretendToBeVisual: true, virtualConsole });
   const w = dom.window;
   const sockets = new Map();
   const wire = [];
@@ -345,6 +345,18 @@ test("addresses inside code in a reply or a question are links", { timeout: 30_0
     const links = () => [...app.target.querySelectorAll("code > a[data-reply-link][target=_blank]")].map((a) => a.textContent);
     await app.until(() => links().length === 2, "both links");
     assert.deepEqual(links(), ["https://ask.a.dev", "https://s0-spill.customer0.dev"]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a failed connector sign-in says why", { timeout: 30_000 }, async () => {
+  const reason = "OAuth registration failed: https://auth.example/register returned HTTP 404.";
+  const app = openApp({ query: `&${new URLSearchParams({ connector: "spore", result: "error", reason })}` });
+  try {
+    await app.until(() => app.target.querySelector(".msg-error .msg-body"), "the error");
+    assert.equal(app.target.querySelector(".msg-error .msg-body").textContent, `Couldn't sign in to spore. ${reason} You can try again from Settings → Connectors.`);
+    assert.equal(app.w.location.search.includes("reason"), false);
   } finally {
     await app.close();
   }

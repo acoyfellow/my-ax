@@ -37,6 +37,7 @@ import { normalizeMcpDisplayName } from "./oauth-store-names";
 import { encryptToken, decryptToken, looksEncrypted } from "./grant-crypto";
 import type { AgentSigningKeyRecord } from "./pi-engine/crew-signer";
 import { requirePublicHttpsUrl } from "./public-url";
+import { OAuthUpstreamError, requestOAuthJson } from "./oauth-upstream";
 import { isConnectorHealth, type ConnectorHealth } from "./connector-health";
 import { freeConnectorId, sameMcpUrl } from "./mcp-probe";
 
@@ -204,7 +205,10 @@ export class OAuthClientDO extends DurableObject<Env> {
         connectorId,
         redirectBackTo,
         workerOrigin,
-      );
+      ).catch((error: unknown) => {
+        if (error instanceof OAuthUpstreamError) return { error: error.message };
+        throw error;
+      });
       return Response.json(result);
     }
 
@@ -366,9 +370,8 @@ export class OAuthClientDO extends DurableObject<Env> {
         throw new Error(`shouldAutoDcr returned true but dcrRegistrationEndpoint is null for ${connectorId}`);
       }
       const dcrUrl = requirePublicHttpsUrl(regEndpoint);
-      const dcrResp = await fetch(dcrUrl, {
+      const dcrData = await requestOAuthJson("OAuth registration", dcrUrl, {
         method: "POST",
-        redirect: "manual",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           client_name: `my-ax-${user}-${Date.now()}`,
@@ -378,12 +381,9 @@ export class OAuthClientDO extends DurableObject<Env> {
           token_endpoint_auth_method: "none",
         }),
       });
-      if (!dcrResp.ok) {
-        throw new Error(
-          `DCR failed for ${connectorId}: HTTP ${dcrResp.status} ${(await dcrResp.text()).slice(0, 400)}`,
-        );
+      if (typeof dcrData.client_id !== "string" || !dcrData.client_id) {
+        throw new OAuthUpstreamError(`OAuth registration failed: ${dcrUrl.origin}${dcrUrl.pathname} did not return a client_id.`);
       }
-      const dcrData = (await dcrResp.json()) as { client_id: string };
       clientId = dcrData.client_id;
       dynamicClientId = dcrData.client_id;
     }
@@ -458,22 +458,22 @@ export class OAuthClientDO extends DurableObject<Env> {
     });
 
     const tokenUrl = requirePublicHttpsUrl(auth.tokenEndpoint);
-    const tokenResp = await fetch(tokenUrl, {
-      method: "POST",
-      redirect: "manual",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-    });
-
-    if (!tokenResp.ok) {
-      const errBody = await tokenResp.text();
-      return {
-        ok: false,
-        error: `Token exchange failed: HTTP ${tokenResp.status} ${errBody.slice(0, 400)}`,
-      };
+    let answer: Record<string, unknown>;
+    try {
+      answer = await requestOAuthJson("OAuth token exchange", tokenUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body,
+      });
+    } catch (error) {
+      if (error instanceof OAuthUpstreamError) return { ok: false, error: error.message };
+      throw error;
+    }
+    if (typeof answer.access_token !== "string" || !answer.access_token) {
+      return { ok: false, error: `OAuth token exchange failed: ${tokenUrl.origin}${tokenUrl.pathname} did not return an access token.` };
     }
 
-    const tokenData = (await tokenResp.json()) as {
+    const tokenData = answer as {
       access_token: string;
       refresh_token?: string;
       expires_in: number;
@@ -565,13 +565,15 @@ export class OAuthClientDO extends DurableObject<Env> {
       }
       return null;
     }
-    const refreshed = (await refreshResp.json()) as {
+    const refreshed = (await refreshResp.json().catch(() => null)) as {
       access_token: string;
       refresh_token?: string;
       expires_in: number;
       scope?: string;
       token_type: string;
-    };
+    } | null;
+    // A 200 with a web page in it is the same as no answer: keep what still works, otherwise ask for a new sign-in.
+    if (!refreshed?.access_token) return decrypted.expires_at > now ? decrypted.access_token : null;
     const refreshedExpiresIn = Number(refreshed.expires_in);
     const updatedPlain: DecryptedTokenSet = {
       ...decrypted,
@@ -878,10 +880,7 @@ export function makeOAuthClientStore(
           workerOrigin,
         }),
       });
-      return (await res.json()) as {
-        authorizationUrl: string;
-        state: string;
-      };
+      return (await res.json()) as { authorizationUrl: string; state: string } | { error: string };
     },
     async completeAuthorization(userEmail, connectorId, code, state) {
       const stub = stubFor(userEmail);
