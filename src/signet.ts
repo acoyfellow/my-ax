@@ -1,3 +1,4 @@
+import { inspectGraphqlOperation, resolveGraphqlNodeRepos } from "./signet-graphql";
 /**
  * Signet — Zero-Secret GitHub Outbound Broker for Cloudflare Sandbox SDK (@cloudflare/sandbox 0.12.x+).
  *
@@ -82,6 +83,7 @@ export interface SignetDecisionDeny {
   reason: string;
   host?: string;
   repo?: string | null;
+  pendingNodeIds?: string[];
 }
 
 export type SignetDecision = SignetDecisionAllow | SignetDecisionDeny;
@@ -378,7 +380,11 @@ function anonymousRead(request: Pick<Request, "method" | "url">, denied: SignetD
 export function evaluateSignetRequest(
   request: Pick<Request, "method" | "url" | "headers">,
   policy: SignetPolicy,
-  options: { bodyBytes?: Uint8Array | null; allowHttpForLocalTest?: boolean } = {},
+  options: {
+    bodyBytes?: Uint8Array | null;
+    allowHttpForLocalTest?: boolean;
+    resolvedNodes?: Readonly<Record<string, string | null>>;
+  } = {},
 ): SignetDecision {
   const decision = evaluateBrokeredRequest(request, policy, options);
   return decision.allow ? decision : (anonymousRead(request, decision) ?? decision);
@@ -388,7 +394,7 @@ export function evaluateSignetRequest(
 function evaluateBrokeredRequest(
   request: Pick<Request, "method" | "url" | "headers">,
   policy: SignetPolicy,
-  options: { bodyBytes?: Uint8Array | null; allowHttpForLocalTest?: boolean },
+  options: { bodyBytes?: Uint8Array | null; allowHttpForLocalTest?: boolean; resolvedNodes?: Readonly<Record<string, string | null>> },
 ): SignetDecision {
   const mode: SignetMode = policy.mode ?? "work";
   const tainted = isSignetPolicyTainted(policy);
@@ -569,66 +575,29 @@ function evaluateBrokeredRequest(
       if (!options.bodyBytes) {
         return { allow: false, status: 403, rule: "graphql-uninspected", reason: "GraphQL requests must include an inspectable JSON body.", host };
       }
-      let parsed: { query?: unknown; variables?: Record<string, unknown> };
-      try {
-        parsed = JSON.parse(new TextDecoder().decode(options.bodyBytes));
-      } catch {
-        return { allow: false, status: 400, rule: "graphql-invalid-json", reason: "Invalid GraphQL JSON payload.", host };
-      }
-      const query = typeof parsed?.query === "string" ? parsed.query : "";
-      if (!query.trim()) {
-        return { allow: false, status: 400, rule: "graphql-empty", reason: "Empty GraphQL query.", host };
-      }
-      const isMutation = /\bmutation\b/i.test(query);
-      if (isMutation && tainted) {
+      const gqlRes = inspectGraphqlOperation({
+        bodyBytes: options.bodyBytes,
+        mode,
+        tainted,
+        allowRepoDeletion,
+        allowedRepos: policy.allowedRepos,
+        dangerousMutations: DANGEROUS_GRAPHQL_MUTATIONS,
+        normalizeRepoPair,
+        matchRepoAllowlist,
+        resolvedNodes: options.resolvedNodes,
+      });
+      if (!gqlRes.allow) {
         return {
           allow: false,
-          status: 403,
-          rule: "ifc-taint-blocked",
-          reason: "GraphQL mutation blocked: execution context is IFC-tainted (IFC_TAINT_BLOCKED).",
+          status: gqlRes.status === 400 ? 400 : 403,
+          rule: gqlRes.rule,
+          reason: gqlRes.reason,
           host,
+          ...(gqlRes.repo !== undefined ? { repo: gqlRes.repo } : {}),
+          ...(gqlRes.pendingNodeIds ? { pendingNodeIds: gqlRes.pendingNodeIds } : {}),
         };
       }
-      if (isMutation && mode === "readonly") {
-        return { allow: false, status: 403, rule: "readonly-graphql-mutation-blocked", reason: "GraphQL mutations are blocked in readonly mode.", host };
-      }
-      for (const dangerous of DANGEROUS_GRAPHQL_MUTATIONS) {
-        const re = new RegExp(`\\b${dangerous}\\b`, "i");
-        if (re.test(query)) {
-          if (dangerous === "deleteRepository" && allowRepoDeletion && mode === "full") continue;
-          return {
-            allow: false,
-            status: 403,
-            rule: "graphql-dangerous-mutation",
-            reason: `GraphQL operation '${dangerous}' is blocked by Signet.`,
-            host,
-          };
-        }
-      }
-      const vars = parsed.variables && typeof parsed.variables === "object" ? parsed.variables : {};
-      let gOwner = typeof vars.owner === "string" ? vars.owner : typeof vars.repoOwner === "string" ? vars.repoOwner : "";
-      let gName = typeof vars.name === "string" ? vars.name : typeof vars.repo === "string" ? vars.repo : typeof vars.repoName === "string" ? vars.repoName : "";
-      if (!gOwner || !gName) {
-        const inlineMatch = query.match(/repository\s*\(\s*owner\s*:\s*"([^"]+)"\s*,\s*name\s*:\s*"([^"]+)"/i);
-        if (inlineMatch) {
-          gOwner = inlineMatch[1]!;
-          gName = inlineMatch[2]!;
-        }
-      }
-      if (gOwner && gName) {
-        const repo = normalizeRepoPair(gOwner, gName);
-        if (!repo || !matchRepoAllowlist(repo, policy.allowedRepos)) {
-          return { allow: false, status: 403, rule: "repo-not-allowed", reason: `Repository '${repo ?? `${gOwner}/${gName}`}' is not in this chat's allowlist.`, host, repo };
-        }
-        return { allow: true, host, repo, action: isMutation ? "graphql.mutation" : "graphql.query", authKind: "bearer" };
-      }
-      if (isMutation) {
-        return { allow: false, status: 403, rule: "graphql-unscoped-mutation", reason: "GraphQL mutation without explicit allowlisted owner/repo variables is blocked.", host };
-      }
-      if (/\bviewer\b/.test(query) && !/\brepository\b/i.test(query)) {
-        return { allow: true, host, repo: null, action: "graphql.viewer", authKind: "bearer" };
-      }
-      return { allow: false, status: 403, rule: "graphql-unscoped-query", reason: "GraphQL query must target an allowlisted repository.", host };
+      return { allow: true, host, repo: gqlRes.repo, action: gqlRes.action, authKind: "bearer" };
     }
 
     if (segments[0] === "repos" && segments.length >= 3) {
@@ -815,10 +784,31 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
       inspectedBodyBytes = await maybeGunzip(rawBodyBytes, request.headers.get("content-encoding"));
     }
 
-    const decision = evaluateSignetRequest(request, policy, {
+    let decision = evaluateSignetRequest(request, policy, {
       bodyBytes: inspectedBodyBytes,
       allowHttpForLocalTest: options.allowHttpForLocalTest,
     });
+
+    if (!decision.allow && decision.rule === "graphql-node-resolution-required" && decision.pendingNodeIds?.length) {
+      const lookupToken = resolveToken(envRecord, policy);
+      if (!lookupToken) {
+        return Response.json(
+          { ok: false, broker: "signet", rule: "missing-broker-token", error: "Signet token not configured." },
+          { status: 503, headers: { "cache-control": "no-store" } },
+        );
+      }
+      const resolvedNodes = await resolveGraphqlNodeRepos(
+        decision.pendingNodeIds,
+        lookupToken,
+        runFetch,
+        request.url,
+      );
+      decision = evaluateSignetRequest(request, policy, {
+        bodyBytes: inspectedBodyBytes,
+        allowHttpForLocalTest: options.allowHttpForLocalTest,
+        resolvedNodes,
+      });
+    }
 
     let effectiveDecision: SignetDecision = decision;
     const rawOverride = request.headers.get(SIGNET_OVERRIDE_HEADER)?.trim() ?? "";

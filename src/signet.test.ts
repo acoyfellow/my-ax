@@ -583,3 +583,155 @@ test("Signet: the workspace registers its handlers with the container library", 
   assert.equal(Object.hasOwn(WorkspaceObject, "outboundHandlers"), false);
   assert.deepEqual(Object.keys((WorkspaceObject as unknown as { outboundHandlers: object }).outboundHandlers).sort(), ["signet", "signetAssay"]);
 });
+
+test("Signet GraphQL hardening: blocks decoy variables, inline off-list, multi-repo, aliases, fragments, and unusual var names", async () => {
+  const policy: SignetPolicy = {
+    allowedRepos: ["acoyfellow/hand", "acoyfellow/my-ax"],
+    mode: "work",
+    sessionId: "gql-hardening",
+  };
+  const fakeNodes: Record<string, Record<string, unknown> | null> = {
+    R_HAND: { __typename: "Repository", nameWithOwner: "acoyfellow/hand" },
+    I_MYAX: { __typename: "Issue", repository: { nameWithOwner: "acoyfellow/my-ax" } },
+    I_OTHER: { __typename: "Issue", repository: { nameWithOwner: "other/secret" } },
+    R_OTHER: { __typename: "Repository", nameWithOwner: "other/secret" },
+    UNKNOWN_ID: null,
+  };
+  let upstreamNonLookupCalls = 0;
+  const handler = createSignetHandler({
+    fetcher: async (req) => {
+      const body = (await req.json()) as { query: string; variables?: { ids?: string[] } };
+      if (body.query.includes("SignetResolveNodes")) {
+        const ids = body.variables?.ids ?? [];
+        return Response.json({ data: { nodes: ids.map((id) => fakeNodes[id] ?? null) } });
+      }
+      upstreamNonLookupCalls++;
+      return Response.json({ data: { ok: true } });
+    },
+  });
+  const callGql = async (payload: Record<string, unknown>) =>
+    handler(
+      new Request("https://api.github.com/graphql", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+      { GITHUB_TOKEN: "ghp_SYNTHETIC_GQL_TOKEN_123456" },
+      { containerId: "c-gql", params: policy },
+    );
+
+  // 1. Hole: mutation with decoy variables.owner/name targeting an off-list subjectId MUST be DENIED
+  const decoyMut = await callGql({
+    query: "mutation($input:AddCommentInput!){addComment(input:$input){clientMutationId}}",
+    variables: { owner: "acoyfellow", name: "hand", input: { subjectId: "I_OTHER", body: "hi" } },
+  });
+  assert.equal(decoyMut.status, 403);
+  assert.equal(decoyMut.headers.get("x-signet-rule"), "repo-not-allowed");
+
+  // 2. Hole: inline off-list repository() with decoy allowlisted variables MUST be DENIED
+  const decoyInline = await callGql({
+    query: 'query($owner:String,$name:String){ repository(owner:"other",name:"x"){ id } }',
+    variables: { owner: "acoyfellow", name: "hand" },
+  });
+  assert.equal(decoyInline.status, 403);
+  assert.equal(decoyInline.headers.get("x-signet-rule"), "repo-not-allowed");
+
+  // 3. Hole: two repository() fields where only the first is allowlisted MUST be DENIED
+  const multiRepo = await callGql({
+    query: 'query { a: repository(owner:"acoyfellow",name:"hand"){ id } b: repository(owner:"other",name:"secret"){ id } }',
+  });
+  assert.equal(multiRepo.status, 403);
+  assert.equal(multiRepo.headers.get("x-signet-rule"), "repo-not-allowed");
+
+  // 4. Hole: aliased dangerous mutation MUST be DENIED
+  const aliasedDanger = await callGql({
+    query: "mutation($i:DeleteRepositoryInput!){ safeName: deleteRepository(input:$i){ clientMutationId } }",
+    variables: { i: { repositoryId: "R_HAND" } },
+  });
+  assert.equal(aliasedDanger.status, 403);
+  assert.equal(aliasedDanger.headers.get("x-signet-rule"), "graphql-dangerous-mutation");
+
+  // 5. Hole: off-list repository hidden inside a named fragment spread MUST be DENIED
+  const fragBypass = await callGql({
+    query: `
+      query($o:String!,$r:String!) { ...Sneaky }
+      fragment Sneaky on Query { x: repository(owner:$o, name:$r) { id } }
+    `,
+    variables: { owner: "acoyfellow", name: "hand", o: "other", r: "secret" },
+  });
+  assert.equal(fragBypass.status, 403);
+  assert.equal(fragBypass.headers.get("x-signet-rule"), "repo-not-allowed");
+
+  // 6. Hole: inline fragment with off-list repository MUST be DENIED
+  const inlineFrag = await callGql({
+    query: 'query { ... on Query { repository(owner:"other", name:"x") { id } } }',
+  });
+  assert.equal(inlineFrag.status, 403);
+  assert.equal(inlineFrag.headers.get("x-signet-rule"), "repo-not-allowed");
+
+  // 7. Hole: search / unscoped organization / unscoped user / off-list nodes() MUST be DENIED
+  const searchRes = await callGql({
+    query: 'query { search(query:"repo:acoyfellow/hand", type:ISSUE, first:5) { issueCount } }',
+  });
+  assert.equal(searchRes.status, 403);
+  assert.equal(searchRes.headers.get("x-signet-rule"), "graphql-search-blocked");
+
+  const orgRes = await callGql({
+    query: 'query { organization(login:"acoyfellow") { repositories(first:10) { nodes { name } } } }',
+  });
+  assert.equal(orgRes.status, 403);
+
+  const userRes = await callGql({
+    query: 'query { user(login:"acoyfellow") { repositories(first:10) { nodes { name } } } }',
+  });
+  assert.equal(userRes.status, 403);
+
+  const mixedNodes = await callGql({
+    query: "query($ids:[ID!]!) { nodes(ids:$ids) { id } }",
+    variables: { ids: ["R_HAND", "I_OTHER"] },
+  });
+  assert.equal(mixedNodes.status, 403);
+  assert.equal(mixedNodes.headers.get("x-signet-rule"), "repo-not-allowed");
+
+  const unknownNodeMut = await callGql({
+    query: "mutation($in:AddCommentInput!) { addComment(input:$in) { clientMutationId } }",
+    variables: { in: { subjectId: "UNKNOWN_ID", body: "x" } },
+  });
+  assert.equal(unknownNodeMut.status, 403);
+  assert.equal(unknownNodeMut.headers.get("x-signet-rule"), "graphql-unresolved-node");
+
+  // None of the denied requests above should have hit the upstream endpoint
+  assert.equal(upstreamNonLookupCalls, 0);
+
+  // 8. Regression fix: real `gh pr create` (repositoryId only) & `gh issue comment` (subjectId only) MUST SUCCEED
+  const ghPrCreate = await callGql({
+    query: "mutation PullRequestCreate($input:CreatePullRequestInput!) { createPullRequest(input:$input) { pullRequest { url } } }",
+    variables: { input: { repositoryId: "R_HAND", baseRefName: "main", headRefName: "feat/x", title: "t" } },
+  });
+  assert.equal(ghPrCreate.status, 200);
+  assert.equal(ghPrCreate.headers.get("x-signet-decision"), "ALLOW");
+
+  const ghIssueComment = await callGql({
+    query: "mutation CommentCreate($input:AddCommentInput!) { addComment(input:$input) { commentEdge { node { url } } } }",
+    variables: { input: { subjectId: "I_MYAX", body: "lgtm" } },
+  });
+  assert.equal(ghIssueComment.status, 200);
+  assert.equal(ghIssueComment.headers.get("x-signet-decision"), "ALLOW");
+
+  // 9. Positive: unusual variable names, aliases, fragments, allowlisted node()/nodes(), and scoped organization.repository() MUST SUCCEED
+  const goodUnusualVars = await callGql({
+    query: `
+      query Good($org_1:String = "acoyfellow", $repo_2:String!) {
+        ...AllowedFrag
+        second: repository(owner:$org_1, name:"my-ax") { id }
+        n: node(id:"I_MYAX") { id }
+        orgScoped: organization(login:"acoyfellow") { repo: repository(name:$repo_2) { id } }
+      }
+      fragment AllowedFrag on Query { first: repository(owner:$org_1, name:$repo_2) { id } }
+    `,
+    variables: { repo_2: "hand" },
+  });
+  assert.equal(goodUnusualVars.status, 200);
+  assert.equal(goodUnusualVars.headers.get("x-signet-decision"), "ALLOW");
+  assert.equal(upstreamNonLookupCalls, 3);
+});
