@@ -12,6 +12,8 @@
  * 5. Git Smart HTTP `git-receive-pack` pkt-line inspection blocks pushes/deletes to protected branches in `work` mode.
  * 6. Strips any sandbox-supplied Authorization/Cookie headers; injects real token only on ALLOW.
  * 7. Scrubs accidental upstream reflection of the real token (raw, base64, URL-encoded) from responses.
+ * 8. Reads outside the allowlist go through anonymously: every credential is stripped and none is added, so
+ *    they reach exactly what a signed-out visitor could. Writes outside the allowlist are always denied.
  */
 
 export const SIGNET_GITHUB_HOSTS = Object.freeze([
@@ -43,7 +45,7 @@ export const SIGNET_IFC_LABELS = {
 export type SignetMode = "readonly" | "work" | "full";
 
 export interface SignetPolicy {
-  /** Allowlisted repos: "owner/repo" or "owner/*". Empty = deny all repo requests (fail closed). */
+  /** Repos that get the real token: "owner/repo" or "owner/*". Empty = the token is never used; public reads still work. */
   allowedRepos: string[];
   /** Matches my-ax ChatToolMode semantics. Default: "work". */
   mode?: SignetMode;
@@ -68,7 +70,8 @@ export interface SignetDecisionAllow {
   host: SignetGitHubHost;
   repo: string | null;
   action: string;
-  authKind: "bearer" | "basic-git";
+  /** "none" = anonymous: the real token must never be attached. */
+  authKind: "bearer" | "basic-git" | "none";
   refs?: string[];
 }
 
@@ -220,7 +223,8 @@ function hasPathSmuggling(rawPathname: string, rawUrl: string): boolean {
   if (rawPathname.includes("\\") || rawPathname.includes("\0") || rawPathname.includes("//")) {
     return true;
   }
-  const lower = rawUrl.toLowerCase();
+  // Only the path decides which repo is reached. Encoded slashes in a query (?ref=feat%2Fx, ?q=repo%3Aa%2Fb) are normal.
+  const lower = afterScheme.toLowerCase();
   if (
     lower.includes("%2e") ||
     lower.includes("%2f") ||
@@ -303,10 +307,47 @@ export function isSignetPolicyTainted(policy: Pick<SignetPolicy, "ifcTainted" | 
   return policy.ifcTainted === true || (typeof policy.ifcMask === "number" && policy.ifcMask !== 0);
 }
 
+/** Denials that only mean "this may not use the token", so an anonymous read is still fine. */
+const ANONYMOUS_READ_RULES = new Set(["repo-not-allowed", "invalid-repo", "git-route-blocked", "api-route-blocked", "account-admin-blocked"]);
+/** API routes that only ever describe the signed-in account. */
+const ACCOUNT_API_ROUTES = new Set(["user", "applications", "authorizations"]);
+
+function anonymousRead(request: Pick<Request, "method" | "url">, denied: SignetDecisionDeny): SignetDecisionAllow | null {
+  if (!ANONYMOUS_READ_RULES.has(denied.rule)) return null;
+  const method = request.method.toUpperCase();
+  const url = new URL(request.url);
+  const host = url.hostname.toLowerCase();
+  if (!isAllowedHost(host) || host === "uploads.github.com") return null;
+  const segments = url.pathname.split("/").filter(Boolean);
+  const allow = (action: string): SignetDecisionAllow => ({ allow: true, host, repo: denied.repo ?? null, action, authKind: "none" });
+
+  // Cloning is one GET and one POST. The POST only asks for objects; it cannot change anything.
+  if (host === "github.com" && method === "POST") {
+    return segments.length === 3 && segments[2] === "git-upload-pack" ? allow("public.git.read") : null;
+  }
+  if (method !== "GET" && method !== "HEAD") return null;
+  if (host === "github.com" && segments[2] === "info" && segments[3] === "refs") {
+    const services = url.searchParams.getAll("service");
+    return services.length === 1 && services[0] === "git-upload-pack" ? allow("public.git.read") : null;
+  }
+  if (host === "api.github.com" && ACCOUNT_API_ROUTES.has((segments[0] ?? "").toLowerCase())) return null;
+  return allow("public.read");
+}
+
 export function evaluateSignetRequest(
   request: Pick<Request, "method" | "url" | "headers">,
   policy: SignetPolicy,
   options: { bodyBytes?: Uint8Array | null; allowHttpForLocalTest?: boolean } = {},
+): SignetDecision {
+  const decision = evaluateBrokeredRequest(request, policy, options);
+  return decision.allow ? decision : (anonymousRead(request, decision) ?? decision);
+}
+
+/** Decides what may use the real token. */
+function evaluateBrokeredRequest(
+  request: Pick<Request, "method" | "url" | "headers">,
+  policy: SignetPolicy,
+  options: { bodyBytes?: Uint8Array | null; allowHttpForLocalTest?: boolean },
 ): SignetDecision {
   const mode: SignetMode = policy.mode ?? "work";
   const tainted = isSignetPolicyTainted(policy);
@@ -806,8 +847,9 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
       );
     }
 
-    const realToken = resolveToken(envRecord, policy);
-    if (!realToken) {
+    const anonymous = effectiveDecision.authKind === "none";
+    const realToken = anonymous ? "" : resolveToken(envRecord, policy);
+    if (!anonymous && !realToken) {
       return Response.json(
         { ok: false, broker: "signet", rule: "missing-broker-token", error: "Signet token not configured." },
         { status: 503, headers: { "cache-control": "no-store" } },
@@ -821,7 +863,9 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
     upstreamHeaders.delete("cookie");
     upstreamHeaders.delete("x-forwarded-for");
 
-    if (effectiveDecision.authKind === "basic-git") {
+    if (!realToken) {
+      if (!upstreamHeaders.has("user-agent")) upstreamHeaders.set("user-agent", "my-ax-signet/0.1");
+    } else if (effectiveDecision.authKind === "basic-git") {
       upstreamHeaders.set("authorization", `Basic ${toBase64(`x-access-token:${realToken}`)}`);
     } else {
       upstreamHeaders.set("authorization", `Bearer ${realToken}`);
@@ -837,6 +881,8 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
     };
     if (method !== "GET" && method !== "HEAD") {
       upstreamInit.body = rawBodyBytes !== null ? (rawBodyBytes as unknown as BodyInit) : request.body;
+      // Node's fetch refuses a streamed body without this; Workers ignore it.
+      (upstreamInit as RequestInit & { duplex?: "half" }).duplex = "half";
     }
 
     const upstreamRes = await runFetch(new Request(request.url, upstreamInit));
@@ -846,7 +892,7 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
     upstreamRes.headers.forEach((value, key) => {
       const lower = key.toLowerCase();
       if (lower === "set-cookie" || lower === "authorization") return;
-      const scrubbed = scrubTokenReflection(value, realToken);
+      const scrubbed = scrubTokenReflection(value, realToken ?? "");
       redactedCount += scrubbed.redactedCount;
       safeHeaders.set(key, scrubbed.text);
     });
@@ -861,11 +907,13 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
       contentType.includes("javascript");
 
     let responseBody: BodyInit | null = upstreamRes.body;
-    if (isTextLike) {
-      const rawText = await upstreamRes.text();
-      const scrubbed = scrubTokenReflection(rawText, realToken);
+    // An anonymous answer cannot contain the token, so it streams straight through.
+    if (isTextLike && realToken) {
+      const raw = await upstreamRes.arrayBuffer();
+      const scrubbed = scrubTokenReflection(new TextDecoder().decode(raw), realToken);
       redactedCount += scrubbed.redactedCount;
-      responseBody = scrubbed.text;
+      // Unless something was removed, pass the exact bytes on: decoding would damage text that is not UTF-8.
+      responseBody = scrubbed.redactedCount > 0 ? scrubbed.text : raw;
       safeHeaders.delete("content-length");
     }
 

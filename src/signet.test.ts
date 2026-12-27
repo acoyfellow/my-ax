@@ -76,8 +76,11 @@ test("Signet: blocks non-GitHub hosts, non-HTTPS, userinfo, and path smuggling",
 
 test("Signet: blocks unapproved repos, repo deletion, and repo transfer even in full mode", () => {
   const unapproved = evaluateSignetRequest(new Request("https://api.github.com/repos/acoyfellow/vault"), BASE_POLICY);
-  assert.equal(unapproved.allow, false);
-  if (!unapproved.allow) assert.equal(unapproved.rule, "repo-not-allowed");
+  assert.equal(unapproved.allow, true);
+  if (unapproved.allow) assert.equal(unapproved.authKind, "none", "a repo off the list never gets the token");
+  const unapprovedWrite = evaluateSignetRequest(new Request("https://api.github.com/repos/acoyfellow/vault/issues", { method: "POST" }), BASE_POLICY);
+  assert.equal(unapprovedWrite.allow, false);
+  if (!unapprovedWrite.allow) assert.equal(unapprovedWrite.rule, "repo-not-allowed");
 
   const fullPolicy: SignetPolicy = { ...BASE_POLICY, mode: "full" };
   const del = evaluateSignetRequest(
@@ -93,6 +96,91 @@ test("Signet: blocks unapproved repos, repo deletion, and repo transfer even in 
   );
   assert.equal(transfer.allow, false);
   if (!transfer.allow) assert.equal(transfer.rule, "repo-transfer-blocked");
+});
+
+const PUBLIC_READS: Array<[string, string]> = [
+  ["GET", "https://github.com/oven-sh/bun.git/info/refs?service=git-upload-pack"],
+  ["POST", "https://github.com/oven-sh/bun.git/git-upload-pack"],
+  ["GET", "https://github.com/oven-sh/bun/releases/latest/download/bun-linux-x64.zip"],
+  ["HEAD", "https://github.com/oven-sh/bun/releases/download/v1/bun.zip"],
+  ["GET", "https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.0/install.sh"],
+  ["GET", "https://api.github.com/repos/oven-sh/bun/releases/latest"],
+  ["GET", "https://api.github.com/search/repositories?q=repo%3Aoven-sh%2Fbun"],
+  ["GET", "https://api.github.com/users/octocat"],
+];
+
+test("Signet: public reads outside the allowlist go through with no credential at all", async () => {
+  for (const mode of ["readonly", "work", "full"] as const) {
+    for (const allowedRepos of [[], BASE_POLICY.allowedRepos]) {
+      for (const [method, url] of PUBLIC_READS) {
+        let sent: Request | null = null;
+        let asked = 0;
+        const handler = createSignetHandler({
+          resolveToken: () => { asked += 1; return "synthetic-real-token-value"; },
+          fetcher: async (req) => { sent = req; return new Response("ok", { headers: { "set-cookie": "a=b" } }); },
+        });
+        const res = await handler(
+          new Request(url, {
+            method,
+            headers: { authorization: `token ${SIGNET_PLACEHOLDER_TOKEN}`, cookie: "user_session=x", "proxy-authorization": "Basic x" },
+            ...(method === "POST" ? { body: "0000", duplex: "half" } : {}),
+          } as RequestInit),
+          {},
+          { params: { ...BASE_POLICY, mode, allowedRepos } },
+        );
+        assert.equal(res.status, 200, `${mode} ${method} ${url}`);
+        const headers = sent!.headers as Headers;
+        for (const name of ["authorization", "cookie", "proxy-authorization"]) assert.equal(headers.get(name), null, `${name} on ${url}`);
+        assert.equal(JSON.stringify([...headers]).includes("synthetic"), false);
+        assert.equal(asked, 0, "the real token is not even looked up");
+        assert.equal(res.headers.get("set-cookie"), null);
+      }
+    }
+  }
+});
+
+test("Signet: nothing outside the allowlist can be written, and no credential route opens up", async () => {
+  const blocked: Array<[string, string]> = [
+    ["GET", "https://github.com/oven-sh/bun.git/info/refs?service=git-receive-pack"],
+    ["GET", "https://github.com/oven-sh/bun.git/info/refs?service=git-upload-pack&service=git-receive-pack"],
+    ["GET", "https://github.com/oven-sh/bun.git/info/refs"],
+    ["POST", "https://github.com/oven-sh/bun.git/git-receive-pack"],
+    ["POST", "https://github.com/oven-sh/bun/issues/git-upload-pack"],
+    ["POST", "https://github.com/login/oauth/access_token"],
+    ["POST", "https://api.github.com/repos/oven-sh/bun/issues"],
+    ["PUT", "https://api.github.com/repos/oven-sh/bun/contents/x"],
+    ["PATCH", "https://api.github.com/repos/oven-sh/bun"],
+    ["DELETE", "https://api.github.com/repos/oven-sh/bun"],
+    ["POST", "https://api.github.com/gists"],
+    ["POST", "https://api.github.com/user/repos"],
+    ["GET", "https://api.github.com/user/repos"],
+    ["POST", "https://uploads.github.com/repos/oven-sh/bun/releases/1/assets"],
+    ["GET", "https://uploads.github.com/repos/oven-sh/bun/releases/1/assets"],
+    ["GET", "https://api.github.com/repos/oven-sh/..%2facoyfellow%2fhand"],
+    ["POST", "https://raw.githubusercontent.com/oven-sh/bun/main/x"],
+  ];
+  for (const mode of ["readonly", "work", "full"] as const) {
+    for (const [method, url] of blocked) {
+      let reached = 0;
+      const handler = createSignetHandler({ resolveToken: () => "synthetic-real-token-value", fetcher: async () => { reached += 1; return new Response("ok"); } });
+      const res = await handler(new Request(url, { method }), {}, { params: { ...BASE_POLICY, mode } });
+      assert.equal(res.status, 403, `${mode} ${method} ${url}`);
+      assert.equal(reached, 0);
+    }
+  }
+});
+
+test("Signet: allowlisted repos keep the token, encoded queries work, and non-UTF-8 text arrives unchanged", async () => {
+  const bytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x63, 0x61, 0x66, 0xe9]);
+  let auth: string | null = null;
+  const handler = createSignetHandler({
+    resolveToken: () => "synthetic-real-token-value",
+    fetcher: async (req) => { auth = req.headers.get("authorization"); return new Response(bytes, { headers: { "content-type": "text/plain" } }); },
+  });
+  const res = await handler(new Request("https://api.github.com/repos/acoyfellow/hand/contents/a.txt?ref=feat%2Fx"), {}, { params: BASE_POLICY });
+  assert.equal(res.status, 200);
+  assert.equal(auth, "Bearer synthetic-real-token-value");
+  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), bytes);
 });
 
 test("Signet: git-receive-pack pkt-line blocks push to main in work mode, allows feature branch", () => {
