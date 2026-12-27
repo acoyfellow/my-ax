@@ -166,6 +166,19 @@ export async function fetchSessionsShared(
   return promise
 }
 
+export function createPollGate(options: { baseMs: number; maxMs: number; random?: () => number }) {
+  const random = options.random ?? Math.random
+  let failures = 0
+  let nextAt = 0
+  return {
+    ready: (now: number) => now >= nextAt,
+    settle(ok: boolean, now: number) {
+      failures = ok ? 0 : failures + 1
+      nextAt = ok ? 0 : now + Math.min(options.maxMs, options.baseMs * 2 ** failures) * (0.75 + random() / 2)
+    }
+  }
+}
+
 export function createSessionAsyncGuard() {
   let epoch = 0
   return {

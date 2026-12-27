@@ -6,7 +6,7 @@
   import { isSessionUnread, resolveRowSignal, runningAncestors, sessionSignalOf, type SessionSignal } from "./session-signal";
   import { recurringJobCount, recurringJobText } from "./session-job-indicator";
   import { emptyListView } from "./session-list-empty";
-  import { fetchSessionsShared, invalidateSessionsCache } from "./session-list-cache";
+  import { createPollGate, fetchSessionsShared, invalidateSessionsCache } from "./session-list-cache";
   import { shouldIgnoreRowSwitchTarget } from "./session-row-hit";
   // 1:1 port of src/views/SessionsSidebar.tsx + the conversations-sidebar
   // block of chat.js (~250 lines: refreshSessions, loadMoreSessions,
@@ -563,9 +563,12 @@
 
   let sessionsLoadSeq = 0;
 
+  const sessionPoll = createPollGate({ baseMs: 4000, maxMs: 60_000 });
+
   async function refreshQuietly() {
     const seq = ++sessionsLoadSeq;
     const archivedSnapshot = showArchived;
+    let ok = false;
     try {
       let d: any;
       if (!archivedSnapshot) {
@@ -576,11 +579,16 @@
         if (!r.ok) return;
         d = await r.json();
       }
+      ok = true;
       if (seq !== sessionsLoadSeq || showArchived !== archivedSnapshot) return;
+      errorText = null;
+      loading = false;
       const fresh = uniqueSessions(d?.result?.sessions ?? []);
       const freshIds = new Set(fresh.map((row) => row.id));
       sessions = [...fresh, ...sessions.filter((row) => !freshIds.has(row.id))];
-    } catch {}
+    } catch {} finally {
+      sessionPoll.settle(ok, Date.now());
+    }
   }
 
   async function refresh(options: { force?: boolean } = {}) {
@@ -588,6 +596,7 @@
     const archivedSnapshot = showArchived;
     loading = sessions.length === 0;
     errorText = null;
+    const lastCursor = cursor;
     cursor = null;
     const titleEpoch = captureTitleEpoch();
     try {
@@ -617,7 +626,10 @@
       // Scroll the active row into view after the next paint.
       if (open) setTimeout(scrollActiveIntoView, 100);
     } catch (err: any) {
-      if (seq === sessionsLoadSeq) errorText = err?.message || String(err);
+      if (seq === sessionsLoadSeq) {
+        errorText = err?.message || String(err);
+        if (showArchived === archivedSnapshot) cursor = lastCursor;
+      }
     } finally {
       if (seq === sessionsLoadSeq) loading = false;
     }
@@ -873,6 +885,7 @@
   function toggleArchivedView() {
     showArchived = !showArchived;
     sessions = [];
+    cursor = null;
     invalidateSessionsCache();
     void refresh({ force: true });
   }
@@ -1222,7 +1235,7 @@
       });
       if (!matched) void refreshQuietly();
     });
-    const statusPoll = setInterval(() => { if (shown && document.visibilityState === "visible") void refreshQuietly(); }, 4000);
+    const statusPoll = setInterval(() => { if (shown && document.visibilityState === "visible" && sessionPoll.ready(Date.now())) void refreshQuietly(); }, 4000);
     const onResizeEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && tileResize.phase === "dragging") {
         event.preventDefault();
@@ -1316,9 +1329,12 @@
     bind:this={scrollEl}
     class="sessions-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden [scrollbar-width:thin] pb-3"
   >
+    {#if errorText && sessions.length > 0}
+      <p class="px-3 py-1 text-xs text-fg-mut" role="status">Could not refresh. Showing the last list.</p>
+    {/if}
     {#if loading}
       <div class="px-3 py-4 text-center text-xs text-fg-mut">Loading…</div>
-    {:else if errorText}
+    {:else if errorText && sessions.length === 0}
       <ul class="flex flex-col gap-0.5" aria-live="polite">
         <li class="session-row" style="color: var(--bad); cursor: default;">
           <div class="session-row__main">
