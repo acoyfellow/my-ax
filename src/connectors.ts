@@ -173,7 +173,7 @@ export interface OAuthClientStore {
     connectorId: ConnectorId,
     redirectBackTo: string,
     userMcps?: Connector[],
-  ): Promise<{ authorizationUrl: string; state: string }>;
+  ): Promise<{ authorizationUrl: string; state: string } | { error: string }>;
 
   // Exchange code for tokens (called by /api/connectors/:id/callback).
   completeAuthorization(

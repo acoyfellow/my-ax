@@ -46,12 +46,22 @@ export function registerConnectorRoutes(app: Hono<AppEnv>) {
       );
     }
     const redirectBackTo = c.req.query("return") ?? "/";
-    const { authorizationUrl } = await store.startAuthorization(
+    const started = await store.startAuthorization(
       email,
       connectorId,
       redirectBackTo,
     );
-    return c.redirect(authorizationUrl, 302);
+    if ("error" in started) {
+      // Sign in is a plain link, so a browser goes back to the app with the reason, as the callback below does.
+      if (c.req.header("accept")?.includes("text/html")) {
+        return c.redirect(`/?${new URLSearchParams({ connector: connectorId, result: "error", reason: started.error })}`, 302);
+      }
+      return c.json<ApiResponse>(
+        { ok: false, command: c.req.path, error: { message: started.error, code: "OAUTH_UPSTREAM_FAILED" }, next_actions: [] },
+        502,
+      );
+    }
+    return c.redirect(started.authorizationUrl, 302);
   });
 
   // ── OAuth: /api/connectors/:id/callback → exchange code for tokens ──

@@ -5289,7 +5289,8 @@
       pushSystem(`Authorized ${connector}. You can now use its tools.`);
       connectorBanner.visible = false;
     } else {
-      pushError(`Authorization failed for ${connector}. Tap "Authorize" to try again.`);
+      const reason = params.get("reason")?.trim().slice(0, 400);
+      pushError(`Couldn't sign in to ${connector}.${reason ? ` ${reason}` : ""} You can try again from Settings → Connectors.`);
       connectorBanner.server = connector;
       connectorBanner.state = "upstream-auth";
       connectorBanner.visible = true;
