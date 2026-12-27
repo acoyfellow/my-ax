@@ -84,7 +84,7 @@ export function liveTabShell(request: Request): Response | null {
   const { pathname, search } = new URL(request.url);
   const src = `${pathname}${search}`.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>My AX app</title><style>html,body{margin:0;height:100%}iframe{display:block;width:100%;height:100%;border:0}</style><script>${LIVE_PAGE_HOST_JS}</script></head><body><iframe src="${src}" title="App" sandbox="${LIVE_PAGE_SANDBOX}" referrerpolicy="no-referrer"></iframe></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>My AX app</title><style>html,body{margin:0;height:100%}iframe{display:block;width:100%;height:100%;border:0}</style><script>${LIVE_PAGE_HOST_JS}</script></head><body><iframe src="${src}" title="App" sandbox="${LIVE_PAGE_SANDBOX}" allowfullscreen referrerpolicy="no-referrer"></iframe></body></html>`,
     {
       headers: {
         "Content-Type": "text/html; charset=utf-8",

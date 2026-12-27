@@ -97,12 +97,13 @@ test("a live page opened in a tab arrives inside a trusted page with a sandboxed
   await upsertPersonalApp(app.db, OWNER.email, { slug: "tracker", title: "Tracker", files: { "worker.js": "export default {}" } });
   for (const path of LIVE_PATHS) {
     const html = await (await app.request(`${path}?a=1&b="><script>`, { headers: { "sec-fetch-dest": "document" } })).text();
-    assert.match(html, new RegExp(`<iframe src="${path}[^"]*" title="App" sandbox="allow-scripts allow-forms"`));
+    assert.match(html, new RegExp(`<iframe src="${path}[^"]*" title="App" sandbox="allow-scripts allow-forms" allowfullscreen`));
     assert.equal(html.match(/<script>/g)?.length, 1);
   }
   const shell = await (await app.request("/p/tracker")).text();
   assert.ok(shell.includes(LIVE_PAGE_HOST_JS));
   assert.doesNotMatch(shell, /allow-same-origin/);
+  assert.match(shell, /sandbox="allow-scripts allow-forms" allowfullscreen/);
 });
 
 test("artifact previews and MCP app pages are sandboxed when opened on their own", async () => {
@@ -115,7 +116,7 @@ test("no frame gives a live app this origin", () => {
   assert.equal(target?.sandbox, "allow-scripts allow-forms");
   for (const file of ["ui/ArtifactDrawer.svelte", "ui/ToolResultWidget.svelte"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.match(source, /sandbox=\{LIVE_PAGE_SANDBOX\}/);
+    assert.match(source, /sandbox=\{LIVE_PAGE_SANDBOX\}\s+allowfullscreen/);
     assert.match(source, /installLivePageHost\(window\)/);
   }
 });

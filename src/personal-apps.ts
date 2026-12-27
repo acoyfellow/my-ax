@@ -821,7 +821,7 @@ export function personalAppPwaHtml(input: { slug: string; title: string }): stri
     <button id="pwa-dismiss" class="pwa-btn" type="button" aria-label="Hide install bar">&times;</button>
   </header>
   <div id="pwa-help" class="pwa-help" hidden><span id="pwa-help-text"></span></div>
-  <iframe class="pwa-frame" src="${liveUrl}" title="${title}" sandbox="${LIVE_PAGE_SANDBOX}" referrerpolicy="no-referrer"></iframe>
+  <iframe class="pwa-frame" src="${liveUrl}" title="${title}" sandbox="${LIVE_PAGE_SANDBOX}" allowfullscreen referrerpolicy="no-referrer"></iframe>
   <script>${boot}</script>
 </body>
 </html>`;

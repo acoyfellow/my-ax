@@ -116,7 +116,10 @@ export async function popOutCanvasCard(
       if (target.sandbox) iframe.setAttribute("sandbox", target.sandbox);
       iframe.setAttribute("referrerpolicy", "no-referrer");
       if (card.kind === "widget") installWidgetMediaHost(pip);
-      if (card.kind === "app") installLivePageHost(pip);
+      if (card.kind === "app") {
+        installLivePageHost(pip);
+        iframe.allowFullscreen = true;
+      }
       doc.body.appendChild(iframe);
       return "pip";
     } catch {}

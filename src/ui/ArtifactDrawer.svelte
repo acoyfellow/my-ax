@@ -1320,6 +1320,7 @@
         title={card.title}
         loading="lazy"
         sandbox={LIVE_PAGE_SANDBOX}
+        allowfullscreen
         referrerpolicy="no-referrer"
       ></iframe>
     {/key}
