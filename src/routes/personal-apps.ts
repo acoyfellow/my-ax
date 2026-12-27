@@ -14,6 +14,7 @@ import {
   upsertPersonalApp,
   type PersonalAppStateOp,
 } from "../personal-apps";
+import { containLivePage, liveTabShell } from "../live-page";
 
 function badRequest(c: Context<AppEnv>, code: string, message: string) {
   return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code, message }, next_actions: [] }, 400);
@@ -186,7 +187,9 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
       const marker = "/live";
       const idx = reqUrl.pathname.indexOf(marker);
       const subpath = idx >= 0 ? reqUrl.pathname.slice(idx + marker.length) || "/" : "/";
-      return servePersonalAppLive({
+      const shell = liveTabShell(c.req.raw);
+      if (shell) return shell;
+      const res = await servePersonalAppLive({
         env: c.env,
         ownerEmail: c.get("identity").email,
         app: record,
@@ -194,6 +197,7 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
         subpath,
         origin: reqUrl.origin,
       });
+      return containLivePage(c.req.raw, res);
     } catch (error) {
       return badRequest(c, "PERSONAL_APP_RUN_ERROR", error instanceof Error ? error.message : String(error));
     }

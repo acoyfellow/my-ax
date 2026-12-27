@@ -1,4 +1,5 @@
 import { artifactMonogram, artifactPwaIconSvg, artifactShortName } from "./artifact-pwa";
+import { LIVE_PAGE_HOST_JS, LIVE_PAGE_SANDBOX } from "./live-page";
 import { detectPreviewEntrypoint, PREVIEW_COMPATIBILITY_DATE, serveBoxLivePreview } from "./spore/vendor/box-preview.mjs";
 import type { Env } from "./types";
 
@@ -723,6 +724,7 @@ export function personalAppPwaHtml(input: { slug: string; title: string }): stri
   .pwa-help { padding: 0.5rem 0.75rem; background: #172033; border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 0.75rem; color: #cbd5e1; }
   .pwa-frame { flex: 1 1 auto; width: 100%; height: 100%; border: 0; background: #0b1118; }
 </style>
+<script>${LIVE_PAGE_HOST_JS}</script>
 </head>
 <body>
   <header id="pwa-bar" class="pwa-bar">
@@ -734,7 +736,7 @@ export function personalAppPwaHtml(input: { slug: string; title: string }): stri
     <button id="pwa-dismiss" class="pwa-btn" type="button" aria-label="Hide install bar">&times;</button>
   </header>
   <div id="pwa-help" class="pwa-help" hidden><span id="pwa-help-text"></span></div>
-  <iframe class="pwa-frame" src="${liveUrl}" title="${title}" sandbox="allow-scripts allow-forms allow-same-origin" referrerpolicy="no-referrer"></iframe>
+  <iframe class="pwa-frame" src="${liveUrl}" title="${title}" sandbox="${LIVE_PAGE_SANDBOX}" referrerpolicy="no-referrer"></iframe>
   <script>${boot}</script>
 </body>
 </html>`;

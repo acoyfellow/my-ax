@@ -8,6 +8,8 @@
   import { OPEN_LINK_EVENT, type OpenLinkDetail } from "./link-open-client";
   import { cardPopOutTarget, listExternalScreens, popOutCanvasCard, supportsMultiScreenPlacement, type ScreenOption } from "./card-popout";
   import { installWidgetPwa } from "./pwa-launch";
+  import { LIVE_PAGE_SANDBOX } from "../live-page";
+  import { installLivePageHost } from "./live-page-host";
   import { installWidgetRuntimeHost } from "./widget-runtime-host";
   import {
     ARTIFACT_PANEL_DEFAULT_WIDTH,
@@ -368,7 +370,7 @@
   function widgetCardPreviewSrc(artifactId: string): string {
     if (typeof window !== "undefined") installWidgetRuntimeHost(window);
     const hash = artifactHashes[artifactId];
-    return `/api/artifacts/${encodeURIComponent(artifactId)}/preview?inline=1&shared=1&rt=3${hash ? `&v=${encodeURIComponent(hash)}` : ""}`;
+    return `/api/artifacts/${encodeURIComponent(artifactId)}/preview?inline=1&shared=1&rt=4${hash ? `&v=${encodeURIComponent(hash)}` : ""}`;
   }
   let boardLoadedFor: string | null = null;
   let boardLoading: Promise<void> = Promise.resolve();
@@ -983,6 +985,7 @@
   });
 
   onMount(() => {
+    installLivePageHost(window);
     const onResize = () => {
       viewportWidth = window.innerWidth;
     };
@@ -1316,7 +1319,7 @@
         src={withReloadNonce(card.url, frameNonce[card.id] ?? 0)}
         title={card.title}
         loading="lazy"
-        sandbox="allow-scripts allow-forms allow-same-origin"
+        sandbox={LIVE_PAGE_SANDBOX}
         referrerpolicy="no-referrer"
       ></iframe>
     {/key}
