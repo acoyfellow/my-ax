@@ -30,6 +30,6 @@ test("an outbound message cannot inject script or event handlers", () => {
 test("the chat renders user content through the same text block as assistant content", async () => {
   const chat = await readFile(new URL("./Chat.svelte", import.meta.url), "utf8");
   assert.match(chat, /<div class="msg-user-content">\{#each \[userTextBlock\(m\.content\)\] as block\}\{@render textBlock\(block\)\}\{\/each\}<\/div>/);
-  assert.match(chat, /return \{ text, rendered: renderUserMarkdown\(text\) \};/);
+  assert.match(chat, /let rendered = renderUserMarkdown\(text\);[\s\S]{0,400}return \{ text, rendered \};/);
   assert.doesNotMatch(chat, /\{\/if\}\{m\.content\}<\/div>/);
 });

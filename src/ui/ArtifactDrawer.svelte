@@ -1,10 +1,11 @@
 <script lang="ts">
   import SessionSignalDot from "./SessionSignal.svelte";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { sessionState } from "@my-ax/store";
   import Terminal from "./Terminal.svelte";
   import { hostContextAction } from "./host-context";
   import { onOwnerEvent, SESSION_CANVAS_CHANGED } from "./owner-live";
+  import { OPEN_LINK_EVENT, type OpenLinkDetail } from "./link-open-client";
   import { cardPopOutTarget, listExternalScreens, popOutCanvasCard, supportsMultiScreenPlacement, type ScreenOption } from "./card-popout";
   import { installWidgetPwa } from "./pwa-launch";
   import { installWidgetRuntimeHost } from "./widget-runtime-host";
@@ -261,6 +262,11 @@
     frameState = { ...frameState, [cardId]: "loaded" };
   }
   function reloadFrame(cardId: string) {
+    if (cardId === KITESURF_CARD_ID) {
+      const url = cards.find((c) => c.id === cardId)?.url;
+      if (url) void loadPagePicture(url);
+      return;
+    }
     frameNonce = { ...frameNonce, [cardId]: (frameNonce[cardId] ?? 0) + 1 };
     frameState = { ...frameState, [cardId]: "loading" };
     trackFrameStart(cardId);
@@ -322,7 +328,8 @@
   async function commitCards(sessionId: string | null, nextCards: readonly CanvasCard[]) {
     const clean = sanitizeCanvasCards(nextCards);
     cards = clean;
-    if (!sessionId) return;
+    // Saving before the board has loaded would replace it with these cards alone.
+    if (!sessionId || boardLoadedFor !== sessionId) return;
     const seq = ++saveSeq;
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/canvas`, {
@@ -363,8 +370,12 @@
     const hash = artifactHashes[artifactId];
     return `/api/artifacts/${encodeURIComponent(artifactId)}/preview?inline=1&shared=1&rt=3${hash ? `&v=${encodeURIComponent(hash)}` : ""}`;
   }
+  let boardLoadedFor: string | null = null;
+  let boardLoading: Promise<void> = Promise.resolve();
+
   async function loadSessionCanvas(sessionId: string | null) {
     const epoch = ++fetchEpoch;
+    boardLoadedFor = null;
     picker = null;
     addMenuOpen = false;
     pickerError = null;
@@ -393,6 +404,7 @@
       } | null;
       if (epoch !== fetchEpoch) return;
       cards = sanitizeCanvasCards(body?.result?.cards);
+      if (Array.isArray(body?.result?.cards)) boardLoadedFor = sessionId;
       artifactHashes = body?.result?.artifactHashes && typeof body.result.artifactHashes === "object" ? body.result.artifactHashes : {};
     } catch {
       if (epoch === fetchEpoch) {
@@ -613,6 +625,66 @@
     } finally {
       browserPendingBoot = { ...browserPendingBoot, [card.id]: false };
     }
+  }
+
+  // ── chat links ──────────────────────────────────────────────────────
+  const KITESURF_CARD_ID = "browser:kitesurf";
+  type PagePicture = { url: string; src?: string; error?: string };
+  let pagePicture = $state<PagePicture | null>(null);
+
+  async function loadPagePicture(url: string) {
+    const request: PagePicture = { url };
+    pagePicture = request;
+    let next: PagePicture;
+    try {
+      const res = await fetch("/api/browser/preview", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url, width: Math.min(1280, Math.max(390, boardEl?.clientWidth ?? 1000)), fullPage: true }),
+      });
+      const body = (await res.json().catch(() => null)) as { result?: { dataUrl?: string }; error?: { message?: string } } | null;
+      next = res.ok && body?.result?.dataUrl
+        ? { url, src: body.result.dataUrl }
+        : { url, error: body?.error?.message || `Kitesurf could not open this page (HTTP ${res.status})` };
+    } catch (err) {
+      next = { url, error: err instanceof Error ? err.message : String(err) };
+    }
+    if (pagePicture?.url === url && !pagePicture.src) pagePicture = next;
+  }
+
+  $effect(() => {
+    const card = open ? cards.find((c) => c.id === KITESURF_CARD_ID && !c.collapsed) : undefined;
+    if (card?.url && card.url !== pagePicture?.url) void loadPagePicture(card.url);
+  });
+
+  /** One card per kind of browser, reused by every link so the board never fills up. */
+  async function openLink({ url, mode }: OpenLinkDetail) {
+    const sessionId = activeSessionId;
+    if (!sessionId) return;
+    if (!open) {
+      open = true;
+      persistPanelLayout();
+    }
+    await boardLoading;
+    if (sessionId !== activeSessionId) return;
+    const id = mode === "kitesurf" ? KITESURF_CARD_ID : "browser:browser";
+    const existing = cards.find((c) => c.id === id);
+    if (mode === "container") {
+      if (existing) {
+        browserUrlDrafts = { ...browserUrlDrafts, [id]: url };
+        const card = { ...existing, url, collapsed: false };
+        void commitCards(sessionId, addCanvasCard({ cards }, card).cards);
+        void sendBrowserCommand(card, { action: "open", url });
+      } else {
+        void attachLiveBrowserCard("browser", url);
+      }
+    } else {
+      const card: CanvasCard = { size: defaultCanvasCardSize("browser"), ...existing, id, kind: "browser", title: new URL(url).hostname, url, collapsed: false };
+      void commitCards(sessionId, addCanvasCard({ cards }, card).cards);
+    }
+    await tick();
+    boardEl?.querySelector(`[data-card-id="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
   function attachWidgetCard(art: WidgetOption) {
@@ -887,7 +959,7 @@
   }
 
   $effect(() => {
-    void loadSessionCanvas(activeSessionId);
+    boardLoading = loadSessionCanvas(activeSessionId);
   });
 
   $effect(() => {
@@ -926,6 +998,7 @@
       if (!targetId || targetId !== activeSessionId) return;
       if (Array.isArray(payload?.cards)) {
         cards = sanitizeCanvasCards(payload.cards);
+        boardLoadedFor = targetId;
         if (fullscreenCardId && !cards.some((c) => c.id === fullscreenCardId)) {
           fullscreenCardId = null;
         }
@@ -962,12 +1035,15 @@
     window.addEventListener("resize", onResize, { passive: true });
     window.addEventListener("my-ax:artifacts-toggle", onToggle);
     window.addEventListener("my-ax:artifacts-open", onOpen);
+    const onOpenLink = (event: Event) => void openLink((event as CustomEvent<OpenLinkDetail>).detail);
+    window.addEventListener(OPEN_LINK_EVENT, onOpenLink);
     window.addEventListener("keydown", onKeydown);
     return () => {
       stopCanvasLive();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("my-ax:artifacts-toggle", onToggle);
       window.removeEventListener("my-ax:artifacts-open", onOpen);
+      window.removeEventListener(OPEN_LINK_EVENT, onOpenLink);
       window.removeEventListener("keydown", onKeydown);
       document.documentElement.style.setProperty("--artifacts-dock-width", "0px");
     };
@@ -1168,6 +1244,22 @@
               onerror={() => { frameState = { ...frameState, [card.id]: "slow" }; }}
             ></iframe>
           {/key}
+        {/if}
+      </div>
+    {:else if card.id === KITESURF_CARD_ID && card.url}
+      {@const url = card.url}
+      <div class="artifact-browser" data-page-picture={url}>
+        <div class="artifact-browser__bar">
+          <div class="artifact-browser__url truncate flex items-center">{url}</div>
+          <button type="button" class="artifact-browser__live" onclick={() => void openLink({ url, mode: "container" })}>Open live</button>
+          <a href={url} target="_blank" rel="noopener noreferrer" class="artifact-browser__btn" title="Open on this device" aria-label="Open on this device">↗</a>
+        </div>
+        {#if pagePicture?.url === url && pagePicture.src}
+          <div class="artifact-page-picture"><img src={pagePicture.src} alt={`Picture of ${url}`} /></div>
+        {:else if pagePicture?.url === url && pagePicture.error}
+          <div class="artifact-browser__err" role="alert">{pagePicture.error}</div>
+        {:else}
+          <div class="artifact-card__fallback" role="status">Opening page…</div>
         {/if}
       </div>
     {:else if card.recordingId}
@@ -2381,6 +2473,27 @@
     opacity: 0.4;
     cursor: default;
   }
+  .artifact-browser__live {
+    flex: none;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg);
+    font-size: 11.5px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .artifact-browser__live:hover { background: var(--bg); }
+  .artifact-page-picture {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .artifact-page-picture img { display: block; width: 100%; height: auto; }
   .artifact-browser__form {
     flex: 1;
     min-width: 0;
