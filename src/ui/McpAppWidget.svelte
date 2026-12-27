@@ -29,6 +29,8 @@
     | {
         kind: "tools/call";
         rpcId: string | number | null;
+        server: string;
+        sessionId: string | null;
         tool: string;
         arguments: Record<string, unknown>;
         approvalId: string;
@@ -37,6 +39,7 @@
     | {
         kind: "ui/message";
         rpcId: string | number | null;
+        sessionId: string | null;
         text: string;
       }
     | {
@@ -72,6 +75,15 @@
   let pinned = $state(false);
   let statusNote = $state<string | null>(null);
   let pendingApproval = $state<PendingApproval | null>(null);
+
+  /** What the owner is reading stays on the card until they answer it; a second request is refused. */
+  function askOwner(request: PendingApproval) {
+    if (pendingApproval) {
+      sendRpcError(request.rpcId, -32002, "Another request is waiting for the owner.");
+      return;
+    }
+    pendingApproval = request;
+  }
   // Latest compact model context pushed by the app via ui/update-model-context.
   // Stored (not posted to chat) so the next chat turn / host can read it on demand.
   let modelContext = $state<McpAppModelContext | null>(null);
@@ -151,28 +163,31 @@
     rpcId: string | number | null,
     method: "tools/call" | "resources/read",
     params: Record<string, unknown>,
-    approvalId?: string,
+    approved?: { server: string; sessionId: string | null; approvalId: string },
   ) {
+    const target = approved ?? { server, sessionId: readTabSession() };
     try {
       const res = await fetch("/api/mcp-apps/call", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ server, method, params, approvalId, sessionId: readTabSession() || undefined }),
+        body: JSON.stringify({ server: target.server, method, params, approvalId: approved?.approvalId, sessionId: target.sessionId || undefined }),
       });
       const body = await res.json().catch(() => null);
       if (res.status === 409 && body?.result?.requiresApproval && method === "tools/call") {
-        pendingApproval = {
+        askOwner({
           kind: "tools/call",
           approvalId: String(body.result.approvalId ?? ""),
           rpcId,
+          server: target.server,
+          sessionId: target.sessionId,
           tool: String(params.name ?? "tool"),
           host: body.result.host === true,
           arguments:
             params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
               ? (params.arguments as Record<string, unknown>)
               : {},
-        };
+        });
         return;
       }
       if (!res.ok || !body?.ok) {
@@ -190,11 +205,11 @@
     if (!req) return;
     pendingApproval = null;
     if (req.kind === "tools/call") {
-      await proxyMcpCall(req.rpcId, "tools/call", { name: req.tool, arguments: req.arguments }, req.approvalId);
+      await proxyMcpCall(req.rpcId, "tools/call", { name: req.tool, arguments: req.arguments }, req);
       return;
     }
     if (req.kind === "ui/message") {
-      const sid = readTabSession();
+      const sid = req.sessionId;
       if (!sid) {
         sendRpcError(req.rpcId, -32000, "No active session.");
         return;
@@ -364,7 +379,7 @@
         sendRpcError(rpcId, -32602, "Message text is required.");
         return;
       }
-      pendingApproval = { kind: "ui/message", rpcId, text: text.trim().slice(0, 4000) };
+      askOwner({ kind: "ui/message", rpcId, sessionId: readTabSession(), text: text.trim().slice(0, 4000) });
       return;
     }
 
@@ -374,7 +389,7 @@
         sendRpcError(rpcId, -32602, "Only https:// links are allowed.");
         return;
       }
-      pendingApproval = { kind: "ui/open-link", rpcId, url: rawUrl };
+      askOwner({ kind: "ui/open-link", rpcId, url: rawUrl });
     }
   }
 
@@ -523,13 +538,14 @@
       <div class="mcp-app__gate-text">
         {#if pendingApproval.kind === "tools/call"}
           <strong>Allow tool call?</strong>
-          <span>{pendingApproval.host ? `my-ax host action (from ${server})` : server} · <code>{pendingApproval.tool}</code></span>
+          <span>{pendingApproval.host ? `my-ax host action (from ${pendingApproval.server})` : pendingApproval.server} · <code>{pendingApproval.tool}</code></span>
+          <pre>{JSON.stringify(pendingApproval.arguments, null, 2)}</pre>
         {:else if pendingApproval.kind === "ui/message"}
           <strong>Allow app to post into chat?</strong>
-          <span>{pendingApproval.text.slice(0, 140)}</span>
+          <pre>{pendingApproval.text}</pre>
         {:else}
           <strong>Open external link?</strong>
-          <span>{pendingApproval.url}</span>
+          <pre>{pendingApproval.url}</pre>
         {/if}
       </div>
       <div class="mcp-app__gate-actions">
@@ -571,6 +587,7 @@
   .mcp-app__gate { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-top: 1px solid color-mix(in srgb, var(--brand) 45%, var(--line)); background: color-mix(in srgb, var(--brand) 8%, var(--bg-alt)); }
   .mcp-app__gate-text { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--fg); min-width: 0; }
   .mcp-app__gate-text span { color: var(--fg-mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mcp-app__gate-text pre { margin: 0; max-height: 160px; overflow: auto; font-size: 11.5px; color: var(--fg-mut); white-space: pre-wrap; overflow-wrap: anywhere; }
   .mcp-app__gate-actions { display: flex; gap: 6px; flex: none; }
   .mcp-app__note { margin: 0; padding: 6px 12px; font-size: 11.5px; color: var(--fg-mut); border-top: 1px solid var(--line); }
 </style>
