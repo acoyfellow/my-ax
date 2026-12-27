@@ -70,3 +70,9 @@ test("the session list still says 500 when the database stays down", async () =>
   assert.equal(response.status, 500);
   assert.match(JSON.stringify(await response.json()), /overloaded/);
 });
+
+test("short database trouble is told apart from real mistakes", async () => {
+  const { isTransientD1Error } = await import("./d1-read");
+  for (const message of ["D1_ERROR: storage caused object to be reset.", "D1_ERROR: Cannot resolve D1 DB due to transient issue on remote node.", "D1_ERROR: Network connection lost."]) assert.equal(isTransientD1Error(new Error(message)), true, message);
+  for (const message of ["D1_ERROR: no such column: nope", "D1_ERROR: UNIQUE constraint failed", "boom"]) assert.equal(isTransientD1Error(new Error(message)), false, message);
+});

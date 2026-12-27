@@ -1,6 +1,6 @@
 import { withRetry } from "./rpc/retry";
 
-const TRANSIENT_D1 = /D1 DB is overloaded|D1 DB exceeded its CPU time limit and was reset|D1 DB storage operation exceeded timeout|D1 DB reset because its code was updated|Network connection lost/i;
+const TRANSIENT_D1 = /D1 DB is overloaded|D1 DB exceeded its CPU time limit and was reset|D1 DB storage operation exceeded timeout|D1 DB reset because its code was updated|Network connection lost|storage caused object to be reset|Cannot resolve D1 DB due to transient issue|D1 read \w+ timed out/i;
 
 export function isTransientD1Error(error: unknown): boolean {
   return TRANSIENT_D1.test(error instanceof Error ? error.message : String(error));
