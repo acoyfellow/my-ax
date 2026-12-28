@@ -223,3 +223,36 @@ test("Signet 1-tap Ed25519 override bridge: proposes, mints single-use sgo1 toke
   assert.equal(replay.status, 403);
   assert.equal(replay.headers.get("x-signet-rule"), "override-replay-detected");
 });
+
+test("Signet multi-provider: sharedProviderLimit enforces monotonic scope narrowing & disjoint refusal for CF, GitLab, Spore", async () => {
+  const { sharedProviderLimit } = await import("./signet-providers");
+
+  // Unscoped makers -> null (no restriction)
+  assert.equal(sharedProviderLimit("cloudflare", [{ scope: ["notes"] }]), null);
+
+  // One scoped maker + one unscoped maker -> keeps the scoped maker's limit (never widens!)
+  assert.deepEqual(
+    sharedProviderLimit("cloudflare", [{ scope: ["cf:account:acc-1", "cf:zone:z-1"] }, { scope: [] }]),
+    ["account:acc-1", "zone:z-1"],
+  );
+
+  // Disjoint Cloudflare accounts -> [] (caller refuses creating child chat)
+  assert.deepEqual(
+    sharedProviderLimit("cloudflare", [{ scope: ["cf:account:acc-1"] }, { scope: ["cf:account:acc-2"] }]),
+    [],
+  );
+
+  // Glob narrowing for GitLab & Spore
+  assert.deepEqual(
+    sharedProviderLimit("gitlab", [{ scope: ["gitlab:cf/*"] }, { scope: ["gitlab:cf/feedback-api"] }]),
+    ["cf/feedback-api"],
+  );
+  assert.deepEqual(
+    sharedProviderLimit("spore", [{ scope: ["spore:acoyfellow/*"] }, { scope: ["https://spore.customer0.dev/acoyfellow/my-ax"] }]),
+    ["acoyfellow/my-ax"],
+  );
+  assert.deepEqual(
+    sharedProviderLimit("spore", [{ scope: ["spore:acoyfellow/my-ax"] }, { scope: ["spore:other/repo"] }]),
+    [],
+  );
+});

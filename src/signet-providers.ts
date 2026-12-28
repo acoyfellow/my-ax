@@ -386,3 +386,104 @@ export function createSignetProviderHandler(options: SignetProviderHandlerOption
     });
   };
 }
+
+// ---------------------------------------------------------------------------
+// Monotonic scope extraction & intersection (mirrors sharedRepoLimit in chat-policy.ts)
+// ---------------------------------------------------------------------------
+
+/**
+ * Extract provider-scoped entries from a chat's `scope` array:
+ * - cloudflare: `cf:account:<id>`, `cf:zone:<id>`, `account:<id>`, `zone:<id>`
+ * - gitlab: `gitlab:<group/repo>` or `gitlab:<group/*>` or `https://gitlab.../group/repo`
+ * - spore: `spore:<owner/repo>` or `spore:<owner/*>` or `https://spore.customer0.dev/owner/repo`
+ */
+export function extractProviderScopesFromScope(
+  provider: SignetProviderId,
+  scope: readonly string[],
+): string[] {
+  const out = new Set<string>();
+  for (const raw of scope) {
+    const entry = raw.trim().toLowerCase();
+    if (!entry) continue;
+    if (provider === "cloudflare") {
+      const m = entry.match(/^(?:cf:)?(account|zone):([a-z0-9._-]+|\*)$/);
+      if (m) out.add(`${m[1]}:${m[2]}`);
+    } else if (provider === "gitlab") {
+      if (entry.startsWith("gitlab:")) {
+        const rest = entry.slice(7).replace(/^\/+|\/+$/g, "");
+        if (/^[a-z0-9._-]+(?:\/[a-z0-9._-]+|\/\*)+$/.test(rest)) out.add(rest);
+      } else if (/^https?:\/\/[^/]*gitlab[^/]*\//i.test(entry)) {
+        try {
+          const u = new URL(entry);
+          const path = u.pathname.replace(/^\/+|\/+$|\.git$/g, "").toLowerCase();
+          if (path.includes("/")) out.add(path);
+        } catch { /* ignore */ }
+      }
+    } else if (provider === "spore") {
+      if (entry.startsWith("spore:")) {
+        const rest = entry.slice(6).replace(/^\/+|\/+$|\.git$/g, "");
+        if (/^[a-z0-9._-]+\/(?:[a-z0-9._-]+|\*)$/.test(rest)) out.add(rest);
+      } else if (/^https?:\/\/spore\.customer0\.dev\//i.test(entry)) {
+        try {
+          const u = new URL(entry);
+          const segs = u.pathname.split("/").filter(Boolean);
+          if (segs.length >= 2) {
+            out.add(`${segs[0]!.toLowerCase()}/${segs[1]!.replace(/\.git$/i, "").toLowerCase()}`);
+          }
+        } catch { /* ignore */ }
+      }
+    }
+  }
+  return [...out];
+}
+
+function scopeMatchesPattern(candidate: string, pattern: string): boolean {
+  if (candidate === pattern) return true;
+  if (pattern.endsWith("/*")) {
+    const prefix = pattern.slice(0, -1);
+    return candidate.startsWith(prefix) && candidate.length > prefix.length;
+  }
+  if (pattern.endsWith(":*")) {
+    const prefix = pattern.slice(0, -1);
+    return candidate.startsWith(prefix) && candidate.length > prefix.length;
+  }
+  return false;
+}
+
+/**
+ * Symmetric monotonic intersection of two provider scope lists:
+ * - `["acoyfellow/*"] ∩ ["acoyfellow/my-ax"]` -> `["acoyfellow/my-ax"]`
+ * - `["account:a1"] ∩ ["account:a2"]` -> `[]` (disjoint -> fail closed)
+ */
+export function intersectProviderScopes(
+  a: readonly string[],
+  b: readonly string[],
+): string[] {
+  const normA = [...new Set(a.map((v) => v.trim().toLowerCase()).filter(Boolean))];
+  const normB = [...new Set(b.map((v) => v.trim().toLowerCase()).filter(Boolean))];
+  const out = new Set<string>();
+  for (const x of normA) {
+    if (normB.some((y) => scopeMatchesPattern(x, y))) out.add(x);
+  }
+  for (const y of normB) {
+    if (normA.some((x) => scopeMatchesPattern(y, x))) out.add(y);
+  }
+  return [...out];
+}
+
+/**
+ * Mirrors `sharedRepoLimit(makers)` in `src/chat-policy.ts`:
+ * - Returns `null` if none of the makers restricts this provider.
+ * - Returns the narrowed shared scopes if one or more makers restrict this provider.
+ * - Returns `[]` if makers have disjoint scopes (caller must refuse creating the child chat).
+ */
+export function sharedProviderLimit(
+  provider: SignetProviderId,
+  makers: ReadonlyArray<{ scope: readonly string[] }>,
+): string[] | null {
+  const limits = makers
+    .map((maker) => extractProviderScopesFromScope(provider, maker.scope))
+    .filter((scopes) => scopes.length > 0);
+  if (limits.length === 0) return null;
+  return limits.reduce((a, b) => intersectProviderScopes(a, b));
+}
