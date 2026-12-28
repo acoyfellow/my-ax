@@ -422,6 +422,10 @@ function evaluateBrokeredRequest(
     return { allow: false, status: 403, rule: "scheme-blocked", reason: `Unsupported protocol: ${url.protocol}` };
   }
 
+  if (url.port && !(options.allowHttpForLocalTest === true && url.protocol === "http:")) {
+    return { allow: false, status: 403, rule: "port-not-allowed", reason: `Non-default port '${url.port}' is not allowed on GitHub hosts.` };
+  }
+
   const host = url.hostname.toLowerCase();
   if (!isAllowedHost(host)) {
     return { allow: false, status: 403, rule: "host-blocked", reason: `Host '${host}' is not an allowlisted GitHub host.`, host };
@@ -1043,8 +1047,20 @@ export function resolveSignetPolicyForChat(
 ): SignetPolicy {
   const mode: SignetMode = policy.mode === "coordinate" ? "readonly" : policy.mode;
   const fromScope = extractAllowedReposFromScope(policy.scope);
+  const hasOtherProviderScope = policy.scope.some((raw) => {
+    const e = raw.trim().toLowerCase();
+    return (
+      e.startsWith("spore:") ||
+      e.startsWith("gitlab:") ||
+      e.startsWith("cf:") ||
+      e.startsWith("account:") ||
+      e.startsWith("zone:") ||
+      /^https?:\/\/spore\.customer0\.dev\//i.test(e) ||
+      /^https?:\/\/[^/]*gitlab[^/]*\//i.test(e)
+    );
+  });
   let allowedRepos = fromScope;
-  if (allowedRepos.length === 0) {
+  if (allowedRepos.length === 0 && !hasOtherProviderScope) {
     const rawEnv = [env.GITHUB_ALLOWED_REPOS, env.GITHUB_REPO]
       .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
       .flatMap((v) => v.split(","));

@@ -1,26 +1,30 @@
 /**
  * Declarative Multi-Provider Signet Outbound Broker
  *
- * Generalizes Signet's zero-secret ContainerProxy outbound broker beyond GitHub & Assay
- * to Cloudflare API, GitLab (public or self-hosted), and Spore — enforcing the same
- * Cloudflare OS invariants across every provider:
+ * Generalizes Signet's zero-secret ContainerProxy outbound broker to Spore,
+ * GitLab (public or self-hosted), and Cloudflare API:
  *
  * 1. Capability absence: sandboxes hold only non-secret placeholders; Worker stamps auth.
- * 2. Path-smuggling defense: rejects userinfo, dot-segments, backslashes, and percent-encoded
- *    unreserved ASCII characters (%61..%7a, %41..%5a, %30..%39, '-', '_', '~').
- * 3. Per-chat scope allowlist + mode monotonicity (readonly / work / full).
- * 4. Sticky IFC taint: any tainted context blocks all credentialed writes with 403 IFC_TAINT_BLOCKED.
- * 5. Response token-reflection scrubbing ([REDACTED_BY_SIGNET]) + zero-secret audit receipts.
+ * 2. Strict host + port pinning: non-default ports are rejected unless explicitly listed as host:port.
+ * 3. Path-smuggling defense: rejects userinfo, traversal, backslashes, and percent-encoded
+ *    unreserved ASCII characters (allowing exactly one %2F-encoded project segment on GitLab /projects/<id>).
+ * 4. Strict per-mode allowlists (Cloudflare credential-returning routes blocked in EVERY mode;
+ *    Spore git-upload-pack treated as read, git-receive-pack pkt-line protected-branch check in work mode).
+ * 5. Fail-closed monotonic scope narrowing (sharedProviderLimit) across all providers.
+ * 6. Sticky IFC taint (403 IFC_TAINT_BLOCKED) on writes; streaming bypass for SSE/git-upload-pack.
  */
 
 import {
+  extractAllowedReposFromScope,
   isSignetPolicyTainted,
+  parseGitReceivePackRefs,
   scrubTokenReflection,
   type SignetAuditEntry,
   type SignetMode,
 } from "./signet";
 
 export type SignetProviderId = "cloudflare" | "gitlab" | "spore";
+export const ALL_SIGNET_PROVIDERS: readonly SignetProviderId[] = ["spore", "gitlab", "cloudflare"];
 
 export const SIGNET_PROVIDER_PLACEHOLDERS: Record<SignetProviderId, string> = {
   cloudflare: "signet_cf_placeholder_not_a_real_token",
@@ -32,18 +36,18 @@ export interface SignetProviderPolicy {
   provider: SignetProviderId;
   mode: SignetMode;
   sessionId?: string;
-  /** Host allowlist (lowercase, e.g. ["api.cloudflare.com"] or ["gitlab.com", "gitlab.example.org"]). */
+  /** Host allowlist (lowercase host, or explicit host:port when non-default port is intentional). */
   allowedHosts: string[];
   /**
    * Provider-specific scope allowlist:
-   * - cloudflare: account IDs or zone IDs (e.g. ["account:abc123", "zone:def456"] or bare hex IDs)
+   * - cloudflare: account/zone IDs (e.g. ["account:abc123", "zone:def456", "account:*"])
    * - gitlab: project paths / globs (e.g. ["group/repo", "group/*"])
    * - spore: repo slugs / globs (e.g. ["acoyfellow/*", "acoyfellow/my-ax"])
    */
   allowedScopes: string[];
   /** Env key in the Worker holding the real credential (never exposed to the sandbox). */
   envTokenKey: string;
-  /** Optional header name (defaults to "authorization" with Bearer). */
+  /** Optional auth header style (defaults to Bearer Authorization). */
   authHeader?: "authorization" | "private-token" | "basic-git";
   /** Sticky IFC taint bitmask / flag from Spore cell. */
   ifcTainted?: boolean;
@@ -70,14 +74,35 @@ export type SignetProviderDecision =
     };
 
 /** Rejects percent-encoded unreserved ASCII letters/digits/-/_/~ and traversal segments. */
-export function hasSmuggledPathEncoding(rawPathname: string): boolean {
+export function hasSmuggledPathEncoding(
+  rawPathname: string,
+  options: { allowSingleGitlabProjectSlash?: boolean } = {},
+): boolean {
   if (rawPathname.includes("\\") || rawPathname.includes("\0")) return true;
   if (/(?:^|\/)\.\.?(?:\/|$)/.test(rawPathname)) return true;
-  if (/%2e/i.test(rawPathname) || /%2f/i.test(rawPathname) || /%5c/i.test(rawPathname) || /%00/i.test(rawPathname)) {
+  if (/%2e/i.test(rawPathname) || /%5c/i.test(rawPathname) || /%00/i.test(rawPathname)) {
     return true;
   }
+
+  // Check %2f: forbidden everywhere except optionally inside the single GitLab /api/v4/projects/<group%2Frepo> segment.
+  let pathnameToCheck = rawPathname;
+  if (options.allowSingleGitlabProjectSlash) {
+    const m = rawPathname.match(/^(\/api\/v4\/projects\/)([^/]+)(\/.*)?$/i);
+    if (m) {
+      const encodedProject = m[2]!;
+      const rest = m[3] ?? "";
+      // Only check rest for %2f; inside encodedProject allow %2f/%2F (subgroups/repo) but not traversal/unreserved-encoding.
+      if (/%2f/i.test(rest)) return true;
+      pathnameToCheck = m[1]! + encodedProject.replace(/%2f/gi, "/") + rest;
+    } else if (/%2f/i.test(rawPathname)) {
+      return true;
+    }
+  } else if (/%2f/i.test(rawPathname)) {
+    return true;
+  }
+
   // Any percent-encoded unreserved ASCII character (A-Z, a-z, 0-9, -, _, ~).
-  const matches = rawPathname.matchAll(/%([0-9a-fA-F]{2})/g);
+  const matches = pathnameToCheck.matchAll(/%([0-9a-fA-F]{2})/g);
   for (const m of matches) {
     const code = parseInt(m[1]!, 16);
     const isUpper = code >= 0x41 && code <= 0x5a;
@@ -89,19 +114,57 @@ export function hasSmuggledPathEncoding(rawPathname: string): boolean {
   return false;
 }
 
+function scopeMatchesPattern(candidate: string, pattern: string): boolean {
+  if (candidate === pattern) return true;
+  if (pattern.endsWith("/*")) {
+    const prefix = pattern.slice(0, -1);
+    return candidate.startsWith(prefix) && candidate.length > prefix.length;
+  }
+  if (pattern.endsWith(":*")) {
+    const prefix = pattern.slice(0, -1);
+    return candidate.startsWith(prefix) && candidate.length > prefix.length;
+  }
+  return false;
+}
+
 function matchGlobScope(target: string, patterns: readonly string[]): boolean {
   const norm = target.trim().toLowerCase();
   if (!norm) return false;
   for (const raw of patterns) {
     const pat = raw.trim().toLowerCase();
     if (!pat) continue;
-    if (pat === norm) return true;
-    if (pat.endsWith("/*")) {
-      const prefix = pat.slice(0, -1);
-      if (norm.startsWith(prefix) && norm.length > prefix.length) return true;
-    }
+    if (scopeMatchesPattern(norm, pat)) return true;
   }
   return false;
+}
+
+function isHostAndPortAllowed(
+  url: URL,
+  allowedHosts: readonly string[],
+  allowHttpForLocalTest: boolean,
+): { ok: true; host: string } | { ok: false; rule: "host-not-allowed" | "port-not-allowed"; host: string } {
+  const hostname = url.hostname.toLowerCase();
+  const explicitHostPort = url.port ? `${hostname}:${url.port}` : hostname;
+  const normalizedAllowed = new Set(allowedHosts.map((h) => h.trim().toLowerCase()).filter(Boolean));
+
+  if (url.port) {
+    // Non-default port: ONLY allowed if explicitly configured as host:port or in local HTTP test mode
+    if (normalizedAllowed.has(explicitHostPort)) {
+      return { ok: true, host: explicitHostPort };
+    }
+    if (allowHttpForLocalTest && url.protocol === "http:" && normalizedAllowed.has(hostname)) {
+      return { ok: true, host: hostname };
+    }
+    if (normalizedAllowed.has(hostname)) {
+      return { ok: false, rule: "port-not-allowed", host: explicitHostPort };
+    }
+    return { ok: false, rule: "host-not-allowed", host: explicitHostPort };
+  }
+
+  if (!normalizedAllowed.has(hostname)) {
+    return { ok: false, rule: "host-not-allowed", host: hostname };
+  }
+  return { ok: true, host: hostname };
 }
 
 function toBase64(input: string): string {
@@ -111,13 +174,77 @@ function toBase64(input: string): string {
   return btoa(bin);
 }
 
+// ---------------------------------------------------------------------------
+// Cloudflare API strict per-mode allowlists
+// ---------------------------------------------------------------------------
+
+/** Any path containing these segments mints or returns credentials — denied in EVERY mode including GET. */
+const CF_CREDENTIAL_SEGMENTS = new Set([
+  "token",
+  "tokens",
+  "service_tokens",
+  "temp-access-credentials",
+  "credentials",
+  "secrets",
+  "secret",
+  "keys",
+  "api_keys",
+]);
+
+/** Safe read-only top-level resource prefixes under /client/v4/accounts/<id>/... */
+const CF_ACCOUNT_READ_ALLOWLIST = new Set([
+  "workers",
+  "d1",
+  "storage",
+  "r2",
+  "pages",
+  "queues",
+  "vectorize",
+  "ai",
+  "analytics_engine",
+  "alerting",
+  "logs",
+  "diagnostics",
+]);
+
+/** Safe read-only top-level resource prefixes under /client/v4/zones/<id>/... */
+const CF_ZONE_READ_ALLOWLIST = new Set([
+  "dns_records",
+  "workers",
+  "rulesets",
+  "analytics",
+  "settings",
+  "custom_hostnames",
+]);
+
+/** Explicitly allowed write routes in `full` mode ONLY (never in `work` or `readonly`). */
+function isCloudflareFullWriteAllowed(root: string, subPath: readonly string[], method: string): boolean {
+  if (method === "DELETE") return false;
+  const s0 = subPath[0] ?? "";
+  const s1 = subPath[1] ?? "";
+  if (root === "accounts") {
+    if (s0 === "workers" && (s1 === "scripts" || s1 === "deployments")) return true;
+    if (s0 === "storage" && s1 === "kv") return true;
+    if (s0 === "r2" && s1 === "buckets") return true;
+    if (s0 === "d1" && s1 === "database" && subPath[3] !== "query") return true;
+    if (s0 === "queues") return true;
+    return false;
+  }
+  if (root === "zones") {
+    if (s0 === "workers" && s1 === "routes") return true;
+    return false;
+  }
+  return false;
+}
+
+const PROTECTED_BRANCH_REFS = new Set(["refs/heads/main", "refs/heads/master"]);
+
 export function evaluateProviderRequest(
   request: Pick<Request, "method" | "url">,
   policy: SignetProviderPolicy,
-  options: { allowHttpForLocalTest?: boolean } = {},
+  options: { bodyBytes?: Uint8Array | null; allowHttpForLocalTest?: boolean } = {},
 ): SignetProviderDecision {
   const method = request.method.toUpperCase();
-  const isRead = method === "GET" || method === "HEAD";
   let url: URL;
   try {
     url = new URL(request.url);
@@ -125,20 +252,42 @@ export function evaluateProviderRequest(
     return { allow: false, status: 400, provider: policy.provider, host: "", rule: "invalid-url", reason: "Malformed request URL." };
   }
 
-  const host = url.hostname.toLowerCase();
-  const allowedHosts = new Set(policy.allowedHosts.map((h) => h.trim().toLowerCase()).filter(Boolean));
-  if (!allowedHosts.has(host)) {
-    return { allow: false, status: 403, provider: policy.provider, host, rule: "host-not-allowed", reason: `Host '${host}' is not allowed for provider '${policy.provider}'.` };
+  const hostCheck = isHostAndPortAllowed(url, policy.allowedHosts, options.allowHttpForLocalTest === true);
+  if (!hostCheck.ok) {
+    return {
+      allow: false,
+      status: 403,
+      provider: policy.provider,
+      host: hostCheck.host,
+      rule: hostCheck.rule,
+      reason:
+        hostCheck.rule === "port-not-allowed"
+          ? `Non-default port on '${hostCheck.host}' is blocked by Signet.`
+          : `Host '${hostCheck.host}' is not allowed for provider '${policy.provider}'.`,
+    };
   }
+  const host = hostCheck.host;
+
   if (url.protocol !== "https:" && !(options.allowHttpForLocalTest && url.protocol === "http:")) {
     return { allow: false, status: 403, provider: policy.provider, host, rule: "https-required", reason: "Signet requires HTTPS." };
   }
   if (url.username || url.password) {
     return { allow: false, status: 403, provider: policy.provider, host, rule: "userinfo-blocked", reason: "URL userinfo credentials are not permitted." };
   }
-  if (hasSmuggledPathEncoding(url.pathname)) {
+  if (hasSmuggledPathEncoding(url.pathname, { allowSingleGitlabProjectSlash: policy.provider === "gitlab" })) {
     return { allow: false, status: 403, provider: policy.provider, host, rule: "path-smuggling", reason: "Encoded or traversal path segments are blocked by Signet." };
   }
+
+  const segments = url.pathname.split("/").filter(Boolean);
+  const lowerSegs = segments.map((s) => s.toLowerCase());
+
+  // Spore git-upload-pack is a POST used for read-only git clone/fetch!
+  const isSporeGitUploadPack =
+    policy.provider === "spore" &&
+    method === "POST" &&
+    segments.length === 3 &&
+    lowerSegs[2] === "git-upload-pack";
+  const isRead = method === "GET" || method === "HEAD" || isSporeGitUploadPack;
 
   const tainted = isSignetPolicyTainted({ ifcTainted: policy.ifcTainted, ifcMask: policy.ifcMask });
   if (!isRead && tainted) {
@@ -162,39 +311,135 @@ export function evaluateProviderRequest(
     };
   }
 
-  const segments = url.pathname.split("/").filter(Boolean);
-  const lowerSegs = segments.map((s) => s.toLowerCase());
+  // --- SPORE ---
+  if (policy.provider === "spore") {
+    const isGitInfoRefs =
+      segments.length === 4 &&
+      lowerSegs[2] === "info" &&
+      lowerSegs[3] === "refs" &&
+      (url.searchParams.get("service") === "git-upload-pack" || url.searchParams.get("service") === "git-receive-pack");
+    const isGitReceivePack = method === "POST" && segments.length === 3 && lowerSegs[2] === "git-receive-pack";
+    const isGitSmart = isGitInfoRefs || isSporeGitUploadPack || isGitReceivePack;
 
-  // --- CLOUDFLARE API ---
-  if (policy.provider === "cloudflare") {
-    if (lowerSegs[0] !== "client" || lowerSegs[1] !== "v4") {
-      return { allow: false, status: 403, provider: "cloudflare", host, rule: "cf-route-blocked", reason: "Only /client/v4/* routes are allowed for Cloudflare API." };
+    if (policy.authHeader === "basic-git" && !isGitSmart) {
+      return {
+        allow: false,
+        status: 403,
+        provider: "spore",
+        host,
+        rule: "spore-git-token-route-forbidden",
+        reason: "Spore git credentials are confined strictly to Git Smart HTTP routes.",
+      };
     }
-    const root = lowerSegs[2] ?? "";
-    const targetId = lowerSegs[3] ?? "";
-    // Block account/user token creation & membership/billing admin routes outright
-    if (root === "user" && lowerSegs[3] === "tokens") {
-      return { allow: false, status: 403, provider: "cloudflare", host, rule: "cf-token-admin-blocked", reason: "Managing Cloudflare API tokens is blocked by Signet." };
+    if (lowerSegs[0] === "admin" || lowerSegs[0] === "account" || lowerSegs[0] === "api") {
+      return {
+        allow: false,
+        status: 403,
+        provider: "spore",
+        host,
+        rule: "spore-admin-blocked",
+        reason: `Spore route '/${lowerSegs[0]}' is outside repository scope and blocked by Signet.`,
+      };
     }
-    if ((root === "accounts" || root === "zones") && targetId) {
-      const scopeKey = `${root === "accounts" ? "account" : "zone"}:${targetId}`;
-      const allowed = matchGlobScope(scopeKey, policy.allowedScopes) || matchGlobScope(targetId, policy.allowedScopes);
-      if (!allowed) {
-        return { allow: false, status: 403, provider: "cloudflare", host, scope: scopeKey, rule: "scope-not-allowed", reason: `Cloudflare ${scopeKey} is not in this chat's allowlist.` };
+    if (segments.length >= 2) {
+      const owner = lowerSegs[0]!;
+      const repoName = lowerSegs[1]!.replace(/\.git$/, "");
+      const repoSlug = `${owner}/${repoName}`;
+      if (!matchGlobScope(repoSlug, policy.allowedScopes)) {
+        return {
+          allow: false,
+          status: 403,
+          provider: "spore",
+          host,
+          scope: repoSlug,
+          rule: "scope-not-allowed",
+          reason: `Spore repository '${repoSlug}' is not in this chat's allowlist.`,
+        };
       }
-      const sub = lowerSegs[4] ?? "";
-      if (sub === "tokens" || sub === "members" || sub === "roles" || sub === "billing") {
-        return { allow: false, status: 403, provider: "cloudflare", host, scope: scopeKey, rule: "cf-account-admin-blocked", reason: `Cloudflare admin route '${sub}' is blocked by Signet.` };
+
+      // Repo-root delete / visibility & settings mutations
+      if (segments.length === 2) {
+        if (method === "DELETE") {
+          if (!policy.allowDestructive || policy.mode !== "full") {
+            return {
+              allow: false,
+              status: 403,
+              provider: "spore",
+              host,
+              scope: repoSlug,
+              rule: "spore-repo-delete-blocked",
+              reason: `Deleting Spore repository '${repoSlug}' is blocked by Signet.`,
+            };
+          }
+          return { allow: true, provider: "spore", host, scope: repoSlug, action: "spore.repo.delete" };
+        }
+        if (!isRead && policy.mode !== "full") {
+          return {
+            allow: false,
+            status: 403,
+            provider: "spore",
+            host,
+            scope: repoSlug,
+            rule: "spore-repo-admin-blocked",
+            reason: `Modifying Spore repository settings/visibility (${method} /${repoSlug}) is blocked in ${policy.mode} mode.`,
+          };
+        }
       }
-      if (method === "DELETE" && !policy.allowDestructive) {
-        return { allow: false, status: 403, provider: "cloudflare", host, scope: scopeKey, rule: "cf-delete-blocked", reason: `Cloudflare DELETE on ${scopeKey} is blocked by Signet.` };
+
+      // Protected branch enforcement on git-receive-pack in work mode (mirrors GitHub Signet)
+      if (isGitReceivePack && policy.mode === "work") {
+        if (!options.bodyBytes) {
+          return {
+            allow: false,
+            status: 403,
+            provider: "spore",
+            host,
+            scope: repoSlug,
+            rule: "spore-push-uninspected",
+            reason: "Spore git-receive-pack push must be inspected for protected branches in work mode.",
+          };
+        }
+        const parsed = parseGitReceivePackRefs(options.bodyBytes);
+        if (!parsed.ok) {
+          return {
+            allow: false,
+            status: 403,
+            provider: "spore",
+            host,
+            scope: repoSlug,
+            rule: "spore-push-parse-failed",
+            reason: parsed.reason,
+          };
+        }
+        const blockedRef = parsed.refs.find((ref) => PROTECTED_BRANCH_REFS.has(ref.toLowerCase()));
+        if (blockedRef) {
+          return {
+            allow: false,
+            status: 403,
+            provider: "spore",
+            host,
+            scope: repoSlug,
+            rule: "protected-branch-blocked",
+            reason: `Direct push to '${blockedRef}' on Spore repo '${repoSlug}' is blocked in work mode. Push a feature branch instead.`,
+          };
+        }
       }
-      if (!isRead && policy.mode === "work" && sub === "workers" && lowerSegs[5] === "scripts") {
-        return { allow: false, status: 403, provider: "cloudflare", host, scope: scopeKey, rule: "cf-prod-deploy-blocked", reason: "Worker script deploys require full mode or an explicit override." };
-      }
-      return { allow: true, provider: "cloudflare", host, scope: scopeKey, action: isRead ? `cf.${root}.read` : `cf.${root}.write` };
+
+      return {
+        allow: true,
+        provider: "spore",
+        host,
+        scope: repoSlug,
+        action: isSporeGitUploadPack
+          ? "spore.git.read"
+          : isGitReceivePack
+            ? "spore.git.write"
+            : isRead
+              ? "spore.read"
+              : "spore.write",
+      };
     }
-    return { allow: false, status: 403, provider: "cloudflare", host, rule: "cf-unscoped-route", reason: "Cloudflare API calls must target an allowlisted account or zone." };
+    return { allow: false, status: 403, provider: "spore", host, rule: "spore-unscoped-route", reason: "Spore calls must target an allowlisted owner/repo." };
   }
 
   // --- GITLAB API ---
@@ -206,44 +451,97 @@ export function evaluateProviderRequest(
       return { allow: true, provider: "gitlab", host, scope: null, action: "gitlab.user.read" };
     }
     if (lowerSegs[2] === "projects" && segments[3]) {
-      const projectPath = decodeURIComponent(segments[3]).toLowerCase();
-      if (!matchGlobScope(projectPath, policy.allowedScopes)) {
-        return { allow: false, status: 403, provider: "gitlab", host, scope: projectPath, rule: "scope-not-allowed", reason: `GitLab project '${projectPath}' is not in this chat's allowlist.` };
+      let decodedProject: string;
+      try {
+        decodedProject = decodeURIComponent(segments[3]).trim().toLowerCase();
+      } catch {
+        return { allow: false, status: 400, provider: "gitlab", host, rule: "invalid-url", reason: "Invalid URL encoding in GitLab project segment." };
+      }
+      if (!decodedProject || decodedProject.includes("..") || !matchGlobScope(decodedProject, policy.allowedScopes)) {
+        return { allow: false, status: 403, provider: "gitlab", host, scope: decodedProject, rule: "scope-not-allowed", reason: `GitLab project '${decodedProject}' is not in this chat's allowlist.` };
       }
       if (segments.length === 4 && method === "DELETE" && !policy.allowDestructive) {
-        return { allow: false, status: 403, provider: "gitlab", host, scope: projectPath, rule: "gitlab-project-delete-blocked", reason: "Deleting GitLab projects is blocked by Signet." };
+        return { allow: false, status: 403, provider: "gitlab", host, scope: decodedProject, rule: "gitlab-project-delete-blocked", reason: "Deleting GitLab projects is blocked by Signet." };
       }
       const sub = lowerSegs[4] ?? "";
       if (!isRead && policy.mode === "work" && (sub === "protected_branches" || (sub === "merge_requests" && lowerSegs[6] === "merge"))) {
-        return { allow: false, status: 403, provider: "gitlab", host, scope: projectPath, rule: "protected-branch-blocked", reason: `GitLab ${sub} mutation is blocked in work mode.` };
+        return { allow: false, status: 403, provider: "gitlab", host, scope: decodedProject, rule: "protected-branch-blocked", reason: `GitLab ${sub} mutation is blocked in work mode.` };
       }
-      return { allow: true, provider: "gitlab", host, scope: projectPath, action: isRead ? "gitlab.project.read" : "gitlab.project.write" };
+      return { allow: true, provider: "gitlab", host, scope: decodedProject, action: isRead ? "gitlab.project.read" : "gitlab.project.write" };
     }
     return { allow: false, status: 403, provider: "gitlab", host, rule: "gitlab-unscoped-route", reason: "GitLab API calls must target an allowlisted project." };
   }
 
-  // --- SPORE ---
-  if (policy.provider === "spore") {
-    // Enforce NoGitTokenOffGitRoutes symmetry: when authHeader is basic-git, only Git Smart HTTP routes pass
-    const isGitSmart =
-      segments.length >= 3 &&
-      ((lowerSegs[2] === "info" && lowerSegs[3] === "refs") || lowerSegs[2] === "git-upload-pack" || lowerSegs[2] === "git-receive-pack");
-    if (policy.authHeader === "basic-git" && !isGitSmart) {
-      return { allow: false, status: 403, provider: "spore", host, rule: "spore-git-token-route-forbidden", reason: "Spore git credentials are confined strictly to Git Smart HTTP routes." };
+  // --- CLOUDFLARE API (strict per-mode allowlist) ---
+  if (policy.provider === "cloudflare") {
+    if (lowerSegs[0] !== "client" || lowerSegs[1] !== "v4") {
+      return { allow: false, status: 403, provider: "cloudflare", host, rule: "cf-route-blocked", reason: "Only /client/v4/* routes are allowed for Cloudflare API." };
     }
-    if (lowerSegs[0] === "admin" || lowerSegs[0] === "account") {
-      return { allow: false, status: 403, provider: "spore", host, rule: "spore-admin-blocked", reason: "Spore admin/account routes are blocked by Signet." };
+    // Block ANY credential-minting or credential-returning route in EVERY mode (including GET and full)
+    if (lowerSegs.some((seg) => CF_CREDENTIAL_SEGMENTS.has(seg))) {
+      return {
+        allow: false,
+        status: 403,
+        provider: "cloudflare",
+        host,
+        rule: "cf-credential-route-blocked",
+        reason: "Cloudflare routes that mint or return credentials/tokens/secrets are blocked in every mode.",
+      };
     }
-    if (segments.length >= 2) {
-      const owner = lowerSegs[0]!;
-      const repoName = lowerSegs[1]!.replace(/\.git$/, "");
-      const repoSlug = `${owner}/${repoName}`;
-      if (!matchGlobScope(repoSlug, policy.allowedScopes)) {
-        return { allow: false, status: 403, provider: "spore", host, scope: repoSlug, rule: "scope-not-allowed", reason: `Spore repository '${repoSlug}' is not in this chat's allowlist.` };
+
+    const root = lowerSegs[2] ?? "";
+    const targetId = lowerSegs[3] ?? "";
+    if ((root === "accounts" || root === "zones") && targetId) {
+      const scopeKey = `${root === "accounts" ? "account" : "zone"}:${targetId}`;
+      const allowed = matchGlobScope(scopeKey, policy.allowedScopes) || matchGlobScope(targetId, policy.allowedScopes);
+      if (!allowed) {
+        return { allow: false, status: 403, provider: "cloudflare", host, scope: scopeKey, rule: "scope-not-allowed", reason: `Cloudflare ${scopeKey} is not in this chat's allowlist.` };
       }
-      return { allow: true, provider: "spore", host, scope: repoSlug, action: isGitSmart ? "spore.git" : isRead ? "spore.read" : "spore.write" };
+      const subPath = lowerSegs.slice(4);
+      const s0 = subPath[0] ?? "";
+
+      if (isRead) {
+        const readAllow = root === "accounts" ? CF_ACCOUNT_READ_ALLOWLIST : CF_ZONE_READ_ALLOWLIST;
+        if (!s0 || !readAllow.has(s0)) {
+          return {
+            allow: false,
+            status: 403,
+            provider: "cloudflare",
+            host,
+            scope: scopeKey,
+            rule: "cf-route-not-allowed",
+            reason: `Cloudflare read route '${s0 || "/"}' is not on Signet's allowlist.`,
+          };
+        }
+        return { allow: true, provider: "cloudflare", host, scope: scopeKey, action: `cf.${root}.read` };
+      }
+
+      // Writes: blocked in work mode; only explicitly allowlisted non-credential operational writes pass in full mode
+      if (policy.mode !== "full") {
+        return {
+          allow: false,
+          status: 403,
+          provider: "cloudflare",
+          host,
+          scope: scopeKey,
+          rule: "cf-write-requires-full",
+          reason: `Cloudflare write (${method} /${root}/${targetId}/${subPath.join("/")}) is blocked in ${policy.mode} mode.`,
+        };
+      }
+      if (!isCloudflareFullWriteAllowed(root, subPath, method)) {
+        return {
+          allow: false,
+          status: 403,
+          provider: "cloudflare",
+          host,
+          scope: scopeKey,
+          rule: "cf-write-not-allowed",
+          reason: `Cloudflare write (${method} /${root}/${targetId}/${subPath.join("/")}) is not on Signet's allowed write list.`,
+        };
+      }
+      return { allow: true, provider: "cloudflare", host, scope: scopeKey, action: `cf.${root}.write` };
     }
-    return { allow: false, status: 403, provider: "spore", host, rule: "spore-unscoped-route", reason: "Spore calls must target an allowlisted owner/repo." };
+    return { allow: false, status: 403, provider: "cloudflare", host, rule: "cf-unscoped-route", reason: "Cloudflare API calls must target an allowlisted account or zone." };
   }
 
   return { allow: false, status: 403, provider: policy.provider, host, rule: "provider-unknown", reason: "Unknown Signet provider." };
@@ -275,7 +573,21 @@ export function createSignetProviderHandler(options: SignetProviderHandlerOption
     const sessionId = policy.sessionId ?? ctx?.containerId ?? "unknown";
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
-    const decision = evaluateProviderRequest(request, policy, { allowHttpForLocalTest: options.allowHttpForLocalTest });
+
+    let rawBodyBytes: Uint8Array | null = null;
+    const needsSporePushInspect =
+      policy.provider === "spore" &&
+      method === "POST" &&
+      url.pathname.toLowerCase().endsWith("/git-receive-pack") &&
+      policy.mode === "work";
+    if (needsSporePushInspect) {
+      rawBodyBytes = new Uint8Array(await request.arrayBuffer());
+    }
+
+    const decision = evaluateProviderRequest(request, policy, {
+      bodyBytes: rawBodyBytes,
+      allowHttpForLocalTest: options.allowHttpForLocalTest,
+    });
 
     if (!decision.allow) {
       options.onAudit?.({
@@ -336,7 +648,7 @@ export function createSignetProviderHandler(options: SignetProviderHandlerOption
 
     const upstreamInit: RequestInit = { method, headers: upstreamHeaders, redirect: "manual" };
     if (method !== "GET" && method !== "HEAD") {
-      upstreamInit.body = request.body;
+      upstreamInit.body = rawBodyBytes !== null ? (rawBodyBytes as unknown as BodyInit) : request.body;
       (upstreamInit as RequestInit & { duplex?: "half" }).duplex = "half";
     }
 
@@ -356,7 +668,9 @@ export function createSignetProviderHandler(options: SignetProviderHandlerOption
     safeHeaders.set("x-signet-action", decision.action);
 
     const contentType = (upstreamRes.headers.get("content-type") ?? "").toLowerCase();
-    const isTextLike = contentType.includes("json") || contentType.includes("text/") || contentType.includes("xml");
+    // Never buffer event streams (e.g. Spore MCP SSE) or git-upload-pack streams
+    const isStream = contentType.includes("text/event-stream") || contentType.includes("x-git-upload-pack-result");
+    const isTextLike = !isStream && (contentType.includes("json") || contentType.includes("text/") || contentType.includes("xml"));
     let responseBody: BodyInit | null = upstreamRes.body;
     if (isTextLike) {
       const raw = await upstreamRes.arrayBuffer();
@@ -388,77 +702,90 @@ export function createSignetProviderHandler(options: SignetProviderHandlerOption
 }
 
 // ---------------------------------------------------------------------------
-// Monotonic scope extraction & intersection (mirrors sharedRepoLimit in chat-policy.ts)
+// Fail-closed monotonic scope extraction & intersection (mirrors sharedRepoLimit)
 // ---------------------------------------------------------------------------
 
+/** Returns true if a scope entry explicitly names ANY provider prefix (even if malformed). */
+export function providerPrefixOf(raw: string): SignetProviderId | null {
+  const entry = raw.trim().toLowerCase();
+  if (entry.startsWith("cf:") || entry.startsWith("account:") || entry.startsWith("zone:")) return "cloudflare";
+  if (entry.startsWith("gitlab:") || /^https?:\/\/[^/]*gitlab[^/]*\//i.test(entry)) return "gitlab";
+  if (entry.startsWith("spore:") || /^https?:\/\/spore\.customer0\.dev\//i.test(entry)) return "spore";
+  return null;
+}
+
+export function hasAnyProviderScopeEntry(scope: readonly string[]): boolean {
+  return scope.some((entry) => providerPrefixOf(entry) !== null);
+}
+
 /**
- * Extract provider-scoped entries from a chat's `scope` array:
- * - cloudflare: `cf:account:<id>`, `cf:zone:<id>`, `account:<id>`, `zone:<id>`
- * - gitlab: `gitlab:<group/repo>` or `gitlab:<group/*>` or `https://gitlab.../group/repo`
- * - spore: `spore:<owner/repo>` or `spore:<owner/*>` or `https://spore.customer0.dev/owner/repo`
+ * Extract scopes for one provider from a chat's `scope` array.
+ * - `invalid: true` when an entry starts with this provider's prefix but fails to parse
+ *   (e.g. `gitlab:repo`, `cf:accounts:abc`, `spore:bad`) -> callers MUST fail closed (`[]`).
  */
-export function extractProviderScopesFromScope(
+export function extractProviderScopesDetailed(
   provider: SignetProviderId,
   scope: readonly string[],
-): string[] {
+): { scopes: string[]; invalid: boolean } {
   const out = new Set<string>();
+  let invalid = false;
   for (const raw of scope) {
     const entry = raw.trim().toLowerCase();
     if (!entry) continue;
+    const prefix = providerPrefixOf(entry);
+    if (prefix !== provider) continue;
+
     if (provider === "cloudflare") {
       const m = entry.match(/^(?:cf:)?(account|zone):([a-z0-9._-]+|\*)$/);
       if (m) out.add(`${m[1]}:${m[2]}`);
+      else invalid = true;
     } else if (provider === "gitlab") {
       if (entry.startsWith("gitlab:")) {
         const rest = entry.slice(7).replace(/^\/+|\/+$/g, "");
         if (/^[a-z0-9._-]+(?:\/[a-z0-9._-]+|\/\*)+$/.test(rest)) out.add(rest);
-      } else if (/^https?:\/\/[^/]*gitlab[^/]*\//i.test(entry)) {
+        else invalid = true;
+      } else {
         try {
           const u = new URL(entry);
           const path = u.pathname.replace(/^\/+|\/+$|\.git$/g, "").toLowerCase();
           if (path.includes("/")) out.add(path);
-        } catch { /* ignore */ }
+          else invalid = true;
+        } catch {
+          invalid = true;
+        }
       }
     } else if (provider === "spore") {
       if (entry.startsWith("spore:")) {
         const rest = entry.slice(6).replace(/^\/+|\/+$|\.git$/g, "");
         if (/^[a-z0-9._-]+\/(?:[a-z0-9._-]+|\*)$/.test(rest)) out.add(rest);
-      } else if (/^https?:\/\/spore\.customer0\.dev\//i.test(entry)) {
+        else invalid = true;
+      } else {
         try {
           const u = new URL(entry);
           const segs = u.pathname.split("/").filter(Boolean);
           if (segs.length >= 2) {
             out.add(`${segs[0]!.toLowerCase()}/${segs[1]!.replace(/\.git$/i, "").toLowerCase()}`);
+          } else {
+            invalid = true;
           }
-        } catch { /* ignore */ }
+        } catch {
+          invalid = true;
+        }
       }
     }
   }
-  return [...out];
+  return { scopes: [...out], invalid };
 }
 
-function scopeMatchesPattern(candidate: string, pattern: string): boolean {
-  if (candidate === pattern) return true;
-  if (pattern.endsWith("/*")) {
-    const prefix = pattern.slice(0, -1);
-    return candidate.startsWith(prefix) && candidate.length > prefix.length;
-  }
-  if (pattern.endsWith(":*")) {
-    const prefix = pattern.slice(0, -1);
-    return candidate.startsWith(prefix) && candidate.length > prefix.length;
-  }
-  return false;
-}
-
-/**
- * Symmetric monotonic intersection of two provider scope lists:
- * - `["acoyfellow/*"] ∩ ["acoyfellow/my-ax"]` -> `["acoyfellow/my-ax"]`
- * - `["account:a1"] ∩ ["account:a2"]` -> `[]` (disjoint -> fail closed)
- */
-export function intersectProviderScopes(
-  a: readonly string[],
-  b: readonly string[],
+export function extractProviderScopesFromScope(
+  provider: SignetProviderId,
+  scope: readonly string[],
 ): string[] {
+  const res = extractProviderScopesDetailed(provider, scope);
+  return res.invalid ? [] : res.scopes;
+}
+
+export function intersectProviderScopes(a: readonly string[], b: readonly string[]): string[] {
   const normA = [...new Set(a.map((v) => v.trim().toLowerCase()).filter(Boolean))];
   const normB = [...new Set(b.map((v) => v.trim().toLowerCase()).filter(Boolean))];
   const out = new Set<string>();
@@ -472,18 +799,35 @@ export function intersectProviderScopes(
 }
 
 /**
- * Mirrors `sharedRepoLimit(makers)` in `src/chat-policy.ts`:
- * - Returns `null` if none of the makers restricts this provider.
- * - Returns the narrowed shared scopes if one or more makers restrict this provider.
- * - Returns `[]` if makers have disjoint scopes (caller must refuse creating the child chat).
+ * Fail-closed monotonic provider limit across makers (creator + target parent):
+ * - Returns `null` ONLY when NO maker restricts ANY provider (neither GitHub nor Spore/GitLab/Cloudflare).
+ * - If ANY maker has a malformed prefix for this provider -> returns `[]` (blocked).
+ * - If ANY maker restricts ANY provider (e.g. GitHub repo or Spore repo) and does NOT grant this provider ->
+ *   this provider defaults to `[]` (none), NEVER `null` (unlimited)!
  */
 export function sharedProviderLimit(
   provider: SignetProviderId,
   makers: ReadonlyArray<{ scope: readonly string[] }>,
 ): string[] | null {
-  const limits = makers
-    .map((maker) => extractProviderScopesFromScope(provider, maker.scope))
-    .filter((scopes) => scopes.length > 0);
-  if (limits.length === 0) return null;
-  return limits.reduce((a, b) => intersectProviderScopes(a, b));
+  const makerLimits: string[][] = [];
+  for (const maker of makers) {
+    const hasGithubLimit = extractAllowedReposFromScope(maker.scope).length > 0;
+    const hasAnyOtherProvider = hasAnyProviderScopeEntry(maker.scope);
+    const detailed = extractProviderScopesDetailed(provider, maker.scope);
+
+    if (detailed.invalid) return [];
+    if (detailed.scopes.length > 0) {
+      makerLimits.push(detailed.scopes);
+    } else if (hasGithubLimit || hasAnyOtherProvider) {
+      // Maker is restricted to some other provider(s) -> this provider is explicitly [] (none)
+      makerLimits.push([]);
+    }
+  }
+  if (makerLimits.length === 0) return null;
+  return makerLimits.reduce((a, b) => intersectProviderScopes(a, b));
+}
+
+/** Format canonical scope strings for persistence in chat_policies.scope. */
+export function formatProviderScopeEntries(provider: SignetProviderId, scopes: readonly string[]): string[] {
+  return scopes.map((s) => (provider === "cloudflare" ? `cf:${s}` : `${provider}:${s}`));
 }

@@ -4,6 +4,13 @@ import { resolvePiModelChoice } from "./pi-engine/gateway-models";
 import { sanitizeThinkingLevel } from "./pi-engine/thinking-level";
 import { doneLine, parentMessage } from "./agent-tree";
 import { capChildToolMode, extractAllowedReposFromScope, intersectAllowedRepos, maxChildToolMode, resolveSignetPolicyForChat } from "./signet";
+import {
+  ALL_SIGNET_PROVIDERS,
+  formatProviderScopeEntries,
+  hasAnyProviderScopeEntry,
+  providerPrefixOf,
+  sharedProviderLimit,
+} from "./signet-providers";
 export { capChildToolMode, maxChildToolMode, resolveSignetPolicyForChat };
 
 export type ChatToolMode = "full" | "coordinate" | "work";
@@ -517,7 +524,15 @@ export async function resolveInheritedChildModel(
  * repository", so limits with nothing in common must stop the chat, not empty it.
  */
 export function sharedRepoLimit(makers: ReadonlyArray<{ scope: readonly string[] }>): string[] | null {
-  const limits = makers.map((maker) => extractAllowedReposFromScope(maker.scope)).filter((repos) => repos.length > 0);
+  const limits: string[][] = [];
+  for (const maker of makers) {
+    const repos = extractAllowedReposFromScope(maker.scope);
+    if (repos.length > 0) {
+      limits.push(repos);
+    } else if (hasAnyProviderScopeEntry(maker.scope)) {
+      limits.push([]);
+    }
+  }
   if (limits.length === 0) return null;
   return limits.reduce((a, b) => [...new Set([...intersectAllowedRepos(a, b), ...intersectAllowedRepos(b, a)])]);
 }
@@ -525,8 +540,8 @@ export function sharedRepoLimit(makers: ReadonlyArray<{ scope: readonly string[]
 /**
  * Save what a new chat may do before the chat exists. It never gets more than
  * the chat that made it, nor more than the chat it is placed under: not a higher
- * mode, and not more repositories. A chat whose policy cannot be read or saved
- * is not made.
+ * mode, and not more repositories or provider scopes (Spore, GitLab, Cloudflare).
+ * A chat whose policy cannot be read or saved is not made.
  */
 export async function openNewChatPolicy(
   db: D1Database,
@@ -537,13 +552,50 @@ export async function openNewChatPolicy(
     const makers = await Promise.all([...new Set([chat.creatorId, chat.parentId ?? chat.creatorId])].map((id) => loadChatPolicy(db, ownerEmail, id)));
     const cap = capChildToolMode(makers.find((maker) => maker.mode !== "full")?.mode ?? "full", chat.mode);
     if (!cap.ok) return { ok: false, error: cap.error };
+
     const repos = sharedRepoLimit(makers);
-    if (repos?.length === 0) return { ok: false, error: "The conversation was not created: this chat and the chat it would go under have no repository in common." };
-    if (!chat.parentId && cap.mode === "full" && !chat.mode && !repos) return { ok: true, policy: null };
-    if (!chat.parentId) return { ok: true, policy: await writeChatPolicy(db, ownerEmail, chat.id, { mode: cap.mode, ...(repos ? { scope: repos } : {}) }) };
+    const providerScopes: string[] = [];
+    let anyProviderLimited = false;
+    for (const provider of ALL_SIGNET_PROVIDERS) {
+      const limit = sharedProviderLimit(provider, makers);
+      if (limit !== null) {
+        anyProviderLimited = true;
+        providerScopes.push(...formatProviderScopeEntries(provider, limit));
+      }
+    }
+
+    const anyScopeLimited = repos !== null || anyProviderLimited;
+    const combinedScopes = [...(repos ?? []), ...providerScopes];
+    if (anyScopeLimited && combinedScopes.length === 0) {
+      return {
+        ok: false,
+        error: "The conversation was not created: this chat and the chat it would go under have no repository in common (or shared provider scope).",
+      };
+    }
+
+    if (!chat.parentId && cap.mode === "full" && !chat.mode && !anyScopeLimited) return { ok: true, policy: null };
+    if (!chat.parentId) {
+      return {
+        ok: true,
+        policy: await writeChatPolicy(db, ownerEmail, chat.id, {
+          mode: cap.mode,
+          ...(anyScopeLimited ? { scope: combinedScopes } : {}),
+        }),
+      };
+    }
     const parent = makers[makers.length - 1]!;
-    const notes = parent.scope.filter((entry) => extractAllowedReposFromScope([entry]).length === 0);
-    const policy = await inheritChildPolicyOnSpawn(db, ownerEmail, chat.parentId, chat.id, cap.mode, undefined, repos ? [...repos, ...notes] : undefined);
+    const notes = parent.scope.filter(
+      (entry) => extractAllowedReposFromScope([entry]).length === 0 && providerPrefixOf(entry) === null,
+    );
+    const policy = await inheritChildPolicyOnSpawn(
+      db,
+      ownerEmail,
+      chat.parentId,
+      chat.id,
+      cap.mode,
+      undefined,
+      anyScopeLimited ? [...combinedScopes, ...notes] : undefined,
+    );
     return { ok: true, policy };
   } catch (error) {
     console.error("new_chat_policy_failed", { sessionId: chat.id, err: String(error) });

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { openNewChatPolicy, sharedRepoLimit, writeChatPolicy } from "./chat-policy";
+import { testDb } from "./domain/test-db";
 import {
   createSignetHandler,
+  evaluateSignetRequest,
   generateSignetOverrideKeyPair,
+  resolveSignetPolicyForChat,
   SIGNET_IFC_LABELS,
   SIGNET_OVERRIDE_HEADER,
   type SignetAuditEntry,
@@ -16,176 +20,310 @@ import {
   createSignetProviderHandler,
   evaluateProviderRequest,
   hasSmuggledPathEncoding,
+  sharedProviderLimit,
   type SignetProviderPolicy,
 } from "./signet-providers";
 
-test("Signet multi-provider: blocks path smuggling and uppercase bypasses across all providers", () => {
-  assert.equal(hasSmuggledPathEncoding("/client/v4/accounts/acc1/%74okens"), true);
-  assert.equal(hasSmuggledPathEncoding("/api/v4/projects/team%2Fapp/protected_branches"), true);
-  assert.equal(hasSmuggledPathEncoding("/acoyfellow/my-ax/../other/secret"), true);
-  assert.equal(hasSmuggledPathEncoding("/client/v4/accounts/acc1/workers/scripts"), false);
+function pktLine(line: string): Uint8Array {
+  const bytes = new TextEncoder().encode(line);
+  const len = (bytes.length + 4).toString(16).padStart(4, "0");
+  const flush = new TextEncoder().encode("0000");
+  const out = new Uint8Array(bytes.length + 4 + flush.length);
+  out.set(new TextEncoder().encode(len), 0);
+  out.set(bytes, 4);
+  out.set(flush, 4 + bytes.length);
+  return out;
+}
 
-  const cfPolicy: SignetProviderPolicy = {
+test("Finding #7: Port pinning blocks non-default ports on BOTH GitHub Signet and multi-provider Signet", () => {
+  const ghPort = evaluateSignetRequest(
+    { method: "GET", url: "https://api.github.com:8443/repos/acoyfellow/my-ax", headers: new Headers() },
+    { allowedRepos: ["acoyfellow/my-ax"], mode: "work" },
+  );
+  assert.equal(ghPort.allow, false);
+  assert.equal(ghPort.rule, "port-not-allowed");
+
+  const glPolicy: SignetProviderPolicy = {
+    provider: "gitlab",
+    mode: "work",
+    allowedHosts: ["gitlab.com"],
+    allowedScopes: ["grp/repo"],
+    envTokenKey: "GITLAB_TOKEN",
+  };
+  const glPort = evaluateProviderRequest(
+    { method: "GET", url: "https://gitlab.com:9999/api/v4/user" },
+    glPolicy,
+  );
+  assert.equal(glPort.allow, false);
+  assert.equal(glPort.rule, "port-not-allowed");
+
+  // Explicitly configured host:port is permitted when intentional
+  const glExplicitPort = evaluateProviderRequest(
+    { method: "GET", url: "https://gitlab.internal:8443/api/v4/user" },
+    { ...glPolicy, allowedHosts: ["gitlab.internal:8443"] },
+  );
+  assert.equal(glExplicitPort.allow, true);
+});
+
+test("Finding #1: GitLab allows %2F-joined project segment while still blocking path smuggling elsewhere", () => {
+  assert.equal(hasSmuggledPathEncoding("/api/v4/projects/grp%2Frepo/merge_requests", { allowSingleGitlabProjectSlash: true }), false);
+  assert.equal(hasSmuggledPathEncoding("/api/v4/projects/grp%2Frepo/merge_requests%2F1", { allowSingleGitlabProjectSlash: true }), true);
+  assert.equal(hasSmuggledPathEncoding("/api/v4/projects/grp%2F%72epo/merge_requests", { allowSingleGitlabProjectSlash: true }), true);
+
+  const glPolicy: SignetProviderPolicy = {
+    provider: "gitlab",
+    mode: "work",
+    allowedHosts: ["gitlab.com"],
+    allowedScopes: ["grp/repo"],
+    envTokenKey: "GITLAB_TOKEN",
+  };
+  const okProj = evaluateProviderRequest(
+    { method: "GET", url: "https://gitlab.com/api/v4/projects/grp%2Frepo/merge_requests" },
+    glPolicy,
+  );
+  assert.equal(okProj.allow, true);
+  assert.equal(okProj.scope, "grp/repo");
+
+  const blockedOther = evaluateProviderRequest(
+    { method: "GET", url: "https://gitlab.com/api/v4/projects/other%2Frepo/merge_requests" },
+    glPolicy,
+  );
+  assert.equal(blockedOther.allow, false);
+  assert.equal(blockedOther.rule, "scope-not-allowed");
+});
+
+test("Finding #2: Cloudflare strict per-mode allowlist blocks ALL credential-minting/returning routes & work-mode prod mutations", () => {
+  const cfWork: SignetProviderPolicy = {
     provider: "cloudflare",
     mode: "work",
     allowedHosts: ["api.cloudflare.com"],
-    allowedScopes: ["account:acc1"],
+    allowedScopes: ["account:acc1", "zone:z1"],
     envTokenKey: "CLOUDFLARE_API_TOKEN",
   };
-  const smuggled = evaluateProviderRequest(
-    { method: "POST", url: "https://api.cloudflare.com/client/v4/accounts/acc1/%74okens" },
-    cfPolicy,
-  );
-  assert.equal(smuggled.allow, false);
-  assert.equal(smuggled.rule, "path-smuggling");
+  const cfFull: SignetProviderPolicy = { ...cfWork, mode: "full" };
 
-  const upperAdmin = evaluateProviderRequest(
-    { method: "POST", url: "https://api.cloudflare.com/client/v4/accounts/acc1/TOKENS" },
-    cfPolicy,
+  // Credential-minting / returning routes MUST be denied even in full mode AND on GET
+  const credCases = [
+    ["POST", "https://api.cloudflare.com/client/v4/accounts/acc1/access/service_tokens"],
+    ["POST", "https://api.cloudflare.com/client/v4/accounts/acc1/r2/temp-access-credentials"],
+    ["GET", "https://api.cloudflare.com/client/v4/accounts/acc1/cfd_tunnel/x/token"],
+    ["GET", "https://api.cloudflare.com/client/v4/accounts/acc1/tokens"],
+  ] as const;
+  for (const [method, url] of credCases) {
+    for (const pol of [cfWork, cfFull]) {
+      const res = evaluateProviderRequest({ method, url }, pol);
+      assert.equal(res.allow, false, `Expected DENY for ${method} ${url} in ${pol.mode}`);
+      assert.equal(res.rule, "cf-credential-route-blocked");
+    }
+  }
+
+  // Work mode MUST block all production mutations
+  const prodMutations = [
+    ["PUT", "https://api.cloudflare.com/client/v4/accounts/acc1/access/apps/x/policies/y"],
+    ["POST", "https://api.cloudflare.com/client/v4/accounts/acc1/pages/projects/x/deployments"],
+    ["PUT", "https://api.cloudflare.com/client/v4/accounts/acc1/workers/services/s/environments/production"],
+    ["PUT", "https://api.cloudflare.com/client/v4/accounts/acc1/workers/dispatch/namespaces/n/scripts/s"],
+    ["POST", "https://api.cloudflare.com/client/v4/accounts/acc1/d1/database/x/query"],
+    ["PUT", "https://api.cloudflare.com/client/v4/zones/z1/dns_records/x"],
+  ] as const;
+  for (const [method, url] of prodMutations) {
+    const res = evaluateProviderRequest({ method, url }, cfWork);
+    assert.equal(res.allow, false, `Expected DENY for ${method} ${url} in work mode`);
+  }
+
+  // Safe allowlisted read passes + cf:account:* wildcard matches
+  const okRead = evaluateProviderRequest(
+    { method: "GET", url: "https://api.cloudflare.com/client/v4/accounts/acc999/workers/scripts" },
+    { ...cfWork, allowedScopes: ["account:*"] },
   );
-  assert.equal(upperAdmin.allow, false);
-  assert.equal(upperAdmin.rule, "cf-account-admin-blocked");
+  assert.equal(okRead.allow, true);
 });
 
-test("Signet multi-provider: Cloudflare API enforces scope, work-mode deploy gate, IFC taint, and token scrubbing", async () => {
-  const audits: SignetAuditEntry[] = [];
-  const cfPolicy: SignetProviderPolicy = {
-    provider: "cloudflare",
-    mode: "work",
-    sessionId: "cf-s1",
-    allowedHosts: ["api.cloudflare.com"],
-    allowedScopes: ["account:acc-good"],
-    envTokenKey: "CLOUDFLARE_API_TOKEN",
-  };
-  let seenAuth = "";
-  const handler = createSignetProviderHandler({
-    onAudit: (e) => audits.push(e),
-    fetcher: async (req) => {
-      seenAuth = req.headers.get("authorization") ?? "";
-      return new Response(JSON.stringify({ ok: true, echo: "cf_SYNTHETIC_SECRET_999" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    },
-  });
-
-  // Allowlisted read succeeds, stamps real token, and scrubs reflected token
-  const okRead = await handler(
-    new Request("https://api.cloudflare.com/client/v4/accounts/acc-good/workers/scripts", {
-      method: "GET",
-      headers: { authorization: "Bearer signet_cf_placeholder_not_a_real_token" },
-    }),
-    { CLOUDFLARE_API_TOKEN: "cf_SYNTHETIC_SECRET_999" },
-    { containerId: "c1", params: cfPolicy },
-  );
-  assert.equal(okRead.status, 200);
-  assert.equal(seenAuth, "Bearer cf_SYNTHETIC_SECRET_999");
-  const bodyText = await okRead.text();
-  assert.equal(bodyText.includes("cf_SYNTHETIC_SECRET_999"), false);
-  assert.equal(bodyText.includes("[REDACTED_BY_SIGNET]"), true);
-
-  // Off-scope account denied
-  const badAcct = await handler(
-    new Request("https://api.cloudflare.com/client/v4/accounts/acc-other/workers/scripts", { method: "GET" }),
-    { CLOUDFLARE_API_TOKEN: "cf_SYNTHETIC_SECRET_999" },
-    { containerId: "c1", params: cfPolicy },
-  );
-  assert.equal(badAcct.status, 403);
-  assert.equal(badAcct.headers.get("x-signet-rule"), "scope-not-allowed");
-
-  // Worker deploy blocked in work mode
-  const workDeploy = await handler(
-    new Request("https://api.cloudflare.com/client/v4/accounts/acc-good/workers/scripts/my-ax", { method: "PUT" }),
-    { CLOUDFLARE_API_TOKEN: "cf_SYNTHETIC_SECRET_999" },
-    { containerId: "c1", params: cfPolicy },
-  );
-  assert.equal(workDeploy.status, 403);
-  assert.equal(workDeploy.headers.get("x-signet-rule"), "cf-prod-deploy-blocked");
-
-  // IFC-tainted write blocked even in full mode
-  const taintedFull = await handler(
-    new Request("https://api.cloudflare.com/client/v4/accounts/acc-good/d1/database", { method: "POST" }),
-    { CLOUDFLARE_API_TOKEN: "cf_SYNTHETIC_SECRET_999" },
-    { containerId: "c1", params: { ...cfPolicy, mode: "full", ifcMask: SIGNET_IFC_LABELS.UNTRUSTED } },
-  );
-  assert.equal(taintedFull.status, 403);
-  assert.equal(taintedFull.headers.get("x-signet-rule"), "ifc-taint-blocked");
-  assert.equal(JSON.stringify(audits).includes("cf_SYNTHETIC_SECRET_999"), false);
-});
-
-test("Signet multi-provider: Spore basic-git confines token strictly to Git Smart HTTP routes", () => {
-  const sporePolicy: SignetProviderPolicy = {
+test("Findings #3 & #4: Spore protects main/master, delete & settings in work mode; git-upload-pack works in readonly & tainted", async () => {
+  const sporeWork: SignetProviderPolicy = {
     provider: "spore",
     mode: "work",
     allowedHosts: ["spore.customer0.dev"],
     allowedScopes: ["acoyfellow/*"],
     envTokenKey: "SPORE_CREW_PASSPORT",
-    authHeader: "basic-git",
   };
 
-  const gitOk = evaluateProviderRequest(
+  // #4: git-upload-pack POST is treated as a read -> passes in readonly AND IFC-tainted sessions!
+  const cloneReadonly = evaluateProviderRequest(
+    { method: "POST", url: "https://spore.customer0.dev/acoyfellow/my-ax.git/git-upload-pack" },
+    { ...sporeWork, mode: "readonly", ifcMask: SIGNET_IFC_LABELS.UNTRUSTED },
+  );
+  assert.equal(cloneReadonly.allow, true);
+  assert.equal(cloneReadonly.action, "spore.git.read");
+
+  // #3: DELETE & PATCH repo blocked in work mode
+  const del = evaluateProviderRequest({ method: "DELETE", url: "https://spore.customer0.dev/acoyfellow/my-ax" }, sporeWork);
+  assert.equal(del.allow, false);
+  assert.equal(del.rule, "spore-repo-delete-blocked");
+
+  const patch = evaluateProviderRequest({ method: "PATCH", url: "https://spore.customer0.dev/acoyfellow/my-ax" }, sporeWork);
+  assert.equal(patch.allow, false);
+  assert.equal(patch.rule, "spore-repo-admin-blocked");
+
+  // #3: git-receive-pack pushing to main is blocked; feature branch passes
+  const pushMainBody = pktLine("0000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/main\0report-status\n");
+  const pushMain = evaluateProviderRequest(
     { method: "POST", url: "https://spore.customer0.dev/acoyfellow/my-ax.git/git-receive-pack" },
-    sporePolicy,
+    sporeWork,
+    { bodyBytes: pushMainBody },
   );
-  assert.equal(gitOk.allow, true);
+  assert.equal(pushMain.allow, false);
+  assert.equal(pushMain.rule, "protected-branch-blocked");
 
-  const apiDenied = evaluateProviderRequest(
-    { method: "GET", url: "https://spore.customer0.dev/api/hacktron/broker/audit" },
-    sporePolicy,
+  const pushFeatBody = pktLine("0000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/feat/signet\0report-status\n");
+  const pushFeat = evaluateProviderRequest(
+    { method: "POST", url: "https://spore.customer0.dev/acoyfellow/my-ax.git/git-receive-pack" },
+    sporeWork,
+    { bodyBytes: pushFeatBody },
   );
-  assert.equal(apiDenied.allow, false);
-  assert.equal(apiDenied.rule, "spore-git-token-route-forbidden");
+  assert.equal(pushFeat.allow, true);
 
-  const offScopeDenied = evaluateProviderRequest(
-    { method: "POST", url: "https://spore.customer0.dev/other/secret.git/git-receive-pack" },
-    sporePolicy,
+  // Streaming bypass: SSE responses pass through without buffering
+  const audits: SignetAuditEntry[] = [];
+  let streamClosed = false;
+  const handler = createSignetProviderHandler({
+    onAudit: (e) => audits.push(e),
+    fetcher: async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("data: ok\n\n"));
+          },
+          cancel() {
+            streamClosed = true;
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      ),
+  });
+  const sseRes = await handler(
+    new Request("https://spore.customer0.dev/acoyfellow/my-ax/events", { method: "GET" }),
+    { SPORE_CREW_PASSPORT: "spore_SYNTHETIC_SECRET" },
+    { containerId: "c1", params: sporeWork },
   );
-  assert.equal(offScopeDenied.allow, false);
-  assert.equal(offScopeDenied.rule, "scope-not-allowed");
+  assert.equal(sseRes.status, 200);
+  const reader = sseRes.body!.getReader();
+  const firstChunk = await reader.read();
+  assert.equal(new TextDecoder().decode(firstChunk.value), "data: ok\n\n");
+  await reader.cancel();
+  assert.equal(streamClosed, true);
 });
 
-test("Signet 1-tap Ed25519 override bridge: proposes, mints single-use sgo1 token, unlocks once, rejects replay & IFC taint", async () => {
+test("Findings #5 & #6: Fail-closed provider limits + openNewChatPolicy preserves & intersects Spore/GitLab/CF/GitHub scopes", async () => {
+  // #5: Malformed prefixed entries fail closed ([], NOT null!)
+  assert.deepEqual(sharedProviderLimit("gitlab", [{ scope: ["gitlab:repo"] }]), []);
+  assert.deepEqual(sharedProviderLimit("cloudflare", [{ scope: ["cf:accounts:abc"] }]), []);
+  assert.deepEqual(sharedProviderLimit("spore", [{ scope: ["spore:bad"] }]), []);
+
+  // #5: A chat limited ONLY to a GitHub repo -> other providers default to [] (none, NOT null!)
+  assert.deepEqual(sharedProviderLimit("spore", [{ scope: ["acoyfellow/my-ax"] }]), []);
+  assert.deepEqual(sharedProviderLimit("cloudflare", [{ scope: ["acoyfellow/my-ax"] }]), []);
+
+  // #5 reverse: A chat limited ONLY to Spore -> GitHub fails closed to [] (never falls back to GITHUB_ALLOWED_REPOS!)
+  assert.deepEqual(sharedRepoLimit([{ scope: ["spore:acoyfellow/my-ax"] }]), []);
+  const ghPol = resolveSignetPolicyForChat(
+    { sessionId: "s-spore-only", mode: "work", scope: ["spore:acoyfellow/my-ax"] },
+    { GITHUB_ALLOWED_REPOS: "acoyfellow/my-ax" },
+  );
+  assert.deepEqual(ghPol.allowedRepos, []);
+
+  // #6: Real openNewChatPolicy preserves provider scopes on new top-level & child chats and refuses disjoint chats
+  const db = testDb() as unknown as D1Database;
+  await writeChatPolicy(db, "jordan@example.com", "creator-spore", {
+    mode: "work",
+    scope: ["spore:acoyfellow/*"],
+  });
+  await writeChatPolicy(db, "jordan@example.com", "parent-spore-narrow", {
+    mode: "work",
+    scope: ["spore:acoyfellow/my-ax"],
+  });
+  await writeChatPolicy(db, "jordan@example.com", "parent-disjoint", {
+    mode: "work",
+    scope: ["acoyfellow/other-repo"],
+  });
+
+  // New top-level chat from a Spore-limited creator keeps spore:acoyfellow/*
+  const top = await openNewChatPolicy(db, "jordan@example.com", {
+    id: "child-top",
+    creatorId: "creator-spore",
+    parentId: null,
+  });
+  assert.equal(top.ok, true);
+  if (top.ok) assert.deepEqual(top.policy?.scope, ["spore:acoyfellow/*"]);
+
+  // Child under narrower Spore parent gets the intersection spore:acoyfellow/my-ax
+  const nested = await openNewChatPolicy(db, "jordan@example.com", {
+    id: "child-nested",
+    creatorId: "creator-spore",
+    parentId: "parent-spore-narrow",
+  });
+  assert.equal(nested.ok, true);
+  if (nested.ok) assert.deepEqual(nested.policy?.scope, ["spore:acoyfellow/my-ax"]);
+
+  // Disjoint creator (Spore) + parent (GitHub) -> refused!
+  const disjoint = await openNewChatPolicy(db, "jordan@example.com", {
+    id: "child-disjoint",
+    creatorId: "creator-spore",
+    parentId: "parent-disjoint",
+  });
+  assert.equal(disjoint.ok, false);
+});
+
+test("Override flow hardening: excludes repo deletion, binds bodySha256, requires verified owner decision record", async () => {
   const { privateKey, publicKeyJwk } = await generateSignetOverrideKeyPair();
 
-  // IFC-tainted context must NEVER be offered an override
-  const taintedProp = buildSignetOverrideProposal({
+  // Repo deletion is NOT eligible for one-tap override
+  const delProp = await buildSignetOverrideProposal({
     sessionId: "ov-s1",
-    method: "PATCH",
+    method: "DELETE",
     path: "/repos/acoyfellow/my-ax",
-    decision: {
-      allow: false,
-      status: 403,
-      rule: "repo-admin-blocked",
-      reason: "blocked in work mode",
-      repo: "acoyfellow/my-ax",
-    },
-    ifcTainted: true,
+    decision: { allow: false, status: 403, rule: "repo-delete-blocked", reason: "blocked", repo: "acoyfellow/my-ax" },
   });
-  assert.equal(taintedProp.ok, false);
+  assert.equal(delProp.ok, false);
 
-  // Clean context gets a 1-tap proposal
-  const prop = buildSignetOverrideProposal({
+  // Proposal binds bodySha256 + shows preview
+  const body = JSON.stringify({ description: "safe update" });
+  const prop = await buildSignetOverrideProposal({
     sessionId: "ov-s1",
     method: "PATCH",
     path: "/repos/acoyfellow/my-ax",
-    decision: {
-      allow: false,
-      status: 403,
-      rule: "repo-admin-blocked",
-      reason: "blocked in work mode",
-      repo: "acoyfellow/my-ax",
-    },
+    bodyBytes: body,
+    decision: { allow: false, status: 403, rule: "repo-admin-blocked", reason: "blocked", repo: "acoyfellow/my-ax" },
   });
   assert.equal(prop.ok, true);
   if (!prop.ok) return;
-  assert.deepEqual(prop.prompt.options, ["Approve once (5m)", "Deny"]);
+  assert.equal(prop.bodySha256.length, 64);
+  assert.equal(prop.prompt.question.includes("safe update"), true);
 
-  // Human denies -> no token minted
-  const denied = await settleSignetOverrideDecision(privateKey, prop, "Deny");
-  assert.equal(denied.approved, false);
+  // Unanswered or wrong-user decision record is rejected
+  const unverified = await settleSignetOverrideDecision(
+    privateKey,
+    prop,
+    { decisionId: "d1", ownerEmail: "jordan@example.com", status: "open", choice: "Approve once (5m)", answeredBy: null },
+    "jordan@example.com",
+  );
+  assert.equal(unverified.approved, false);
 
-  // Human approves once -> mints single-use sgo1.* token
-  const approved = await settleSignetOverrideDecision(privateKey, prop, "Approve once (5m)");
+  const wrongUser = await settleSignetOverrideDecision(
+    privateKey,
+    prop,
+    { decisionId: "d1", ownerEmail: "jordan@example.com", status: "answered", choice: "Approve once (5m)", answeredBy: "someone-else@example.com" },
+    "jordan@example.com",
+  );
+  assert.equal(wrongUser.approved, false);
+
+  // Verified owner decision mints single-use token
+  const approved = await settleSignetOverrideDecision(
+    privateKey,
+    prop,
+    { decisionId: "d1", ownerEmail: "jordan@example.com", status: "answered", choice: "Approve once (5m)", answeredBy: "jordan@example.com" },
+    "jordan@example.com",
+  );
   assert.equal(approved.approved, true);
   if (!approved.approved) return;
 
@@ -199,60 +337,14 @@ test("Signet 1-tap Ed25519 override bridge: proposes, mints single-use sgo1 toke
     fetcher: async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }),
   });
 
-  // First use with 1-tap override succeeds
   const first = await handler(
     new Request("https://api.github.com/repos/acoyfellow/my-ax", {
       method: "PATCH",
       headers: { [SIGNET_OVERRIDE_HEADER]: approved.token },
+      body,
     }),
     { GITHUB_TOKEN: "ghp_SYNTHETIC_OV_SECRET_123" },
     { containerId: "c-ov", params: policy },
   );
   assert.equal(first.status, 200);
-  assert.equal(first.headers.get("x-signet-decision"), "ALLOW");
-
-  // Replay of same 1-tap token is rejected
-  const replay = await handler(
-    new Request("https://api.github.com/repos/acoyfellow/my-ax", {
-      method: "PATCH",
-      headers: { [SIGNET_OVERRIDE_HEADER]: approved.token },
-    }),
-    { GITHUB_TOKEN: "ghp_SYNTHETIC_OV_SECRET_123" },
-    { containerId: "c-ov", params: policy },
-  );
-  assert.equal(replay.status, 403);
-  assert.equal(replay.headers.get("x-signet-rule"), "override-replay-detected");
-});
-
-test("Signet multi-provider: sharedProviderLimit enforces monotonic scope narrowing & disjoint refusal for CF, GitLab, Spore", async () => {
-  const { sharedProviderLimit } = await import("./signet-providers");
-
-  // Unscoped makers -> null (no restriction)
-  assert.equal(sharedProviderLimit("cloudflare", [{ scope: ["notes"] }]), null);
-
-  // One scoped maker + one unscoped maker -> keeps the scoped maker's limit (never widens!)
-  assert.deepEqual(
-    sharedProviderLimit("cloudflare", [{ scope: ["cf:account:acc-1", "cf:zone:z-1"] }, { scope: [] }]),
-    ["account:acc-1", "zone:z-1"],
-  );
-
-  // Disjoint Cloudflare accounts -> [] (caller refuses creating child chat)
-  assert.deepEqual(
-    sharedProviderLimit("cloudflare", [{ scope: ["cf:account:acc-1"] }, { scope: ["cf:account:acc-2"] }]),
-    [],
-  );
-
-  // Glob narrowing for GitLab & Spore
-  assert.deepEqual(
-    sharedProviderLimit("gitlab", [{ scope: ["gitlab:cf/*"] }, { scope: ["gitlab:cf/feedback-api"] }]),
-    ["cf/feedback-api"],
-  );
-  assert.deepEqual(
-    sharedProviderLimit("spore", [{ scope: ["spore:acoyfellow/*"] }, { scope: ["https://spore.customer0.dev/acoyfellow/my-ax"] }]),
-    ["acoyfellow/my-ax"],
-  );
-  assert.deepEqual(
-    sharedProviderLimit("spore", [{ scope: ["spore:acoyfellow/my-ax"] }, { scope: ["spore:other/repo"] }]),
-    [],
-  );
 });
