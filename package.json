@@ -213,7 +213,7 @@
     "agents-pi": "npm:agents@0.34.0",
     "ai": "7.0.159",
     "alchemy": "2.0.0-beta.87",
-    "cloudterm": "github:acoyfellow/cloudterm#v0.0.14",
+    "cloudterm": "github:acoyfellow/cloudterm#337168712d9150d0452617839ad0bcc176ffdf6f",
     "dompurify": "3.5.0",
     "effect": "^4.2.1",
     "highlight.js": "11.10.0",
