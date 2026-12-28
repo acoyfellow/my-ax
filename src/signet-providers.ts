@@ -63,6 +63,7 @@ export type SignetProviderDecision =
       host: string;
       scope: string | null;
       action: string;
+      injectAuth?: boolean;
     }
   | {
       allow: false;
@@ -328,6 +329,16 @@ export function evaluateProviderRequest(
     const isGitSmart = isGitInfoUpload || isGitInfoReceive || isSporeGitUploadPack || isGitReceivePack;
 
     if (policy.authHeader === "basic-git" && !isGitSmart) {
+      if (method === "GET" || method === "HEAD") {
+        return {
+          allow: true,
+          provider: "spore",
+          host,
+          scope: null,
+          action: "public.read",
+          injectAuth: false,
+        };
+      }
       return {
         allow: false,
         status: 403,
@@ -748,12 +759,14 @@ export function createSignetProviderHandler(options: SignetProviderHandlerOption
     upstreamHeaders.delete("cookie");
     upstreamHeaders.delete("x-forwarded-for");
 
-    if (policy.authHeader === "private-token") {
-      upstreamHeaders.set("private-token", realToken);
-    } else if (policy.authHeader === "basic-git") {
-      upstreamHeaders.set("authorization", `Basic ${toBase64(`crew-passport:${realToken}`)}`);
-    } else {
-      upstreamHeaders.set("authorization", `Bearer ${realToken}`);
+    if (decision.injectAuth !== false) {
+      if (policy.authHeader === "private-token") {
+        upstreamHeaders.set("private-token", realToken);
+      } else if (policy.authHeader === "basic-git") {
+        upstreamHeaders.set("authorization", `Basic ${toBase64(`crew-passport:${realToken}`)}`);
+      } else {
+        upstreamHeaders.set("authorization", `Bearer ${realToken}`);
+      }
     }
 
     const upstreamInit: RequestInit = { method, headers: upstreamHeaders, redirect: "manual" };

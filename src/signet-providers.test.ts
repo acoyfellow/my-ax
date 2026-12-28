@@ -515,3 +515,51 @@ test("Spore Signet wiring: resolveSporeSignetPolicyForChat (fail-closed) + Works
   const handlers = (WorkspaceObject as unknown as { outboundHandlers?: Record<string, unknown> }).outboundHandlers;
   assert.equal(typeof handlers?.signetSpore, "function");
 });
+
+test("Spore basic-git mode allows unauthenticated public GET/HEAD without injecting credentials, while still blocking non-GET non-git routes", async () => {
+  const policy: SignetProviderPolicy = {
+    provider: "spore",
+    mode: "work",
+    sessionId: "sess-public-get",
+    allowedHosts: ["spore.customer0.dev"],
+    allowedScopes: ["acoyfellow/*"],
+    envTokenKey: "SPORE_CREW_PASSPORT",
+    authHeader: "basic-git",
+  };
+  const dGet = evaluateProviderRequest(new Request("https://spore.customer0.dev/api/version", { method: "GET" }), policy);
+  assert.equal(dGet.allow, true);
+  if (dGet.allow) {
+    assert.equal(dGet.action, "public.read");
+    assert.equal(dGet.injectAuth, false);
+  }
+  const dHead = evaluateProviderRequest(new Request("https://spore.customer0.dev/acoyfellow/my-ax", { method: "HEAD" }), policy);
+  assert.equal(dHead.allow, true);
+  if (dHead.allow) assert.equal(dHead.injectAuth, false);
+
+  const dPost = evaluateProviderRequest(new Request("https://spore.customer0.dev/acoyfellow/my-ax/exec", { method: "POST" }), policy);
+  assert.equal(dPost.allow, false);
+  if (!dPost.allow) assert.equal(dPost.rule, "spore-git-token-route-forbidden");
+
+  const dDel = evaluateProviderRequest(new Request("https://spore.customer0.dev/acoyfellow/my-ax", { method: "DELETE" }), policy);
+  assert.equal(dDel.allow, false);
+  if (!dDel.allow) assert.equal(dDel.rule, "spore-git-token-route-forbidden");
+
+  // Verify upstream fetch does NOT receive Authorization on public GET
+  let seenAuth: string | null = "UNSET";
+  const handler = createSignetProviderHandler({
+    fetcher: async (req) => {
+      seenAuth = req.headers.get("authorization");
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+  const res = await handler(
+    new Request("https://spore.customer0.dev/api/version", {
+      method: "GET",
+      headers: { authorization: "Bearer should-be-stripped" },
+    }),
+    { SPORE_CREW_PASSPORT: "spk_test_secret_never_leak" },
+    { params: policy },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(seenAuth, null);
+});
