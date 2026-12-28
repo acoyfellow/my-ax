@@ -24,6 +24,8 @@
   import {
     addCanvasCard,
     defaultCanvasCardSize,
+    effectiveCanvasCardStatus,
+    groupAndSortCanvasCards,
     nextTerminalCardId,
     removeCanvasCard,
     reorderCanvasCards,
@@ -31,6 +33,7 @@
     updateCanvasCard,
     type CanvasCard,
     type CanvasCardKind,
+    type CanvasSortMode,
   } from "../canvas-board";
   import {
     BENTO_GAP_PX,
@@ -366,7 +369,100 @@
   }
 
   let fetchEpoch = 0;
+  const CANVAS_SORT_KEY = "my-ax:canvas-sort";
+  function readSavedSort(): CanvasSortMode {
+    if (typeof localStorage === "undefined") return "newest";
+    const v = localStorage.getItem(CANVAS_SORT_KEY);
+    return v === "kind" || v === "status" || v === "newest" ? v : "newest";
+  }
+
+  let sortMode = $state<CanvasSortMode>(readSavedSort());
+  let earlierOpen = $state(false);
+  let menuCardId = $state<string | null>(null);
+  let undoNotice = $state<{ text: string; restore: () => void } | null>(null);
+  let undoTimer: ReturnType<typeof setTimeout> | null = null;
+  let clockNowMs = $state(Date.now());
+
+  function setSortMode(next: CanvasSortMode) {
+    sortMode = next;
+    menuCardId = null;
+    if (typeof localStorage !== "undefined") {
+      try { localStorage.setItem(CANVAS_SORT_KEY, next); } catch {}
+    }
+  }
+
+  function showUndo(text: string, restore: () => void) {
+    if (undoTimer) clearTimeout(undoTimer);
+    undoNotice = { text, restore };
+    undoTimer = setTimeout(() => {
+      undoNotice = null;
+      undoTimer = null;
+    }, 8_000);
+  }
+
   let artifactHashes = $state<Record<string, string>>({});
+  let cardDates = $state<Record<string, string>>({});
+  let cardMissionStatuses = $state<Record<string, string>>({});
+
+  const mergedMissionStatuses = $derived.by(() => {
+    const out: Record<string, string> = { ...cardMissionStatuses };
+    for (const card of cards) {
+      const mid = extractMissionIdFromCard(card);
+      if (mid && missionStatusById.has(mid)) {
+        out[card.id] = missionStatusById.get(mid)!;
+      }
+    }
+    return out;
+  });
+
+  const groupedCards = $derived(
+    groupAndSortCanvasCards(cards, sortMode, clockNowMs, cardDates, mergedMissionStatuses),
+  );
+
+  function kindLabel(card: CanvasCard): string {
+    if (extractMissionIdFromCard(card)) return "Mission";
+    switch (card.kind) {
+      case "app":
+      case "mcp_app":
+        return "App";
+      case "widget":
+        return "Widget";
+      case "browser":
+        return "Browser";
+      case "embed":
+        return "Preview";
+      case "computer":
+        return "Computer";
+      case "terminal":
+        return "Terminal";
+    }
+  }
+
+  function cardUpdatedIso(card: CanvasCard): string | undefined {
+    return card.updatedAt ?? cardDates[card.id];
+  }
+
+  function formatRelativeAge(iso: string | undefined): string {
+    if (!iso) return "";
+    const ts = Date.parse(iso);
+    if (!Number.isFinite(ts)) return "";
+    const mins = Math.max(0, Math.round((clockNowMs - ts) / 60_000));
+    if (mins < 1) return "now";
+    if (mins < 60) return `${mins} min`;
+    const hours = Math.round(mins / 60);
+    if (hours < 24) return `${hours} h`;
+    return `${Math.round(hours / 24)} d`;
+  }
+
+  function cardSubtitle(card: CanvasCard, missionVis: MissionStatusPresentation | null): string {
+    const eff = effectiveCanvasCardStatus(card, mergedMissionStatuses[card.id]);
+    if (eff === "waiting") return card.statusText || "Waiting for you";
+    if (eff === "checked") return card.statusText || "Checked";
+    if (eff === "done") return card.statusText || "Finished";
+    if (missionVis) return missionVis.pillLabel;
+    return card.statusText || kindLabel(card);
+  }
+
   function widgetCardPreviewSrc(artifactId: string): string {
     if (typeof window !== "undefined") installWidgetRuntimeHost(window);
     const hash = artifactHashes[artifactId];
@@ -383,9 +479,16 @@
     pickerError = null;
     fullscreenCardId = null;
 
+    menuCardId = null;
+    earlierOpen = false;
+    undoNotice = null;
+    clockNowMs = Date.now();
+
     if (!sessionId) {
       cards = [];
       artifactHashes = {};
+      cardDates = {};
+      cardMissionStatuses = {};
       loading = false;
       return;
     }
@@ -399,19 +502,30 @@
       if (!response.ok) {
         cards = [];
         artifactHashes = {};
+        cardDates = {};
+        cardMissionStatuses = {};
         return;
       }
       const body = (await response.json().catch(() => null)) as {
-        result?: { cards?: unknown; artifactHashes?: Record<string, string> };
+        result?: {
+          cards?: unknown;
+          artifactHashes?: Record<string, string>;
+          cardDates?: Record<string, string>;
+          missionStatuses?: Record<string, string>;
+        };
       } | null;
       if (epoch !== fetchEpoch) return;
       cards = sanitizeCanvasCards(body?.result?.cards);
       if (Array.isArray(body?.result?.cards)) boardLoadedFor = sessionId;
       artifactHashes = body?.result?.artifactHashes && typeof body.result.artifactHashes === "object" ? body.result.artifactHashes : {};
+      cardDates = body?.result?.cardDates && typeof body.result.cardDates === "object" ? body.result.cardDates : {};
+      cardMissionStatuses = body?.result?.missionStatuses && typeof body.result.missionStatuses === "object" ? body.result.missionStatuses : {};
     } catch {
       if (epoch === fetchEpoch) {
         cards = [];
         artifactHashes = {};
+        cardDates = {};
+        cardMissionStatuses = {};
       }
     } finally {
       if (epoch === fetchEpoch) loading = false;
@@ -704,11 +818,55 @@
 
   function removeCard(card: CanvasCard) {
     if (!activeSessionId) return;
+    const prevCards = cards;
+    const sid = activeSessionId;
+    menuCardId = null;
     if (fullscreenCardId === card.id) fullscreenCardId = null;
     if (card.kind === "browser" && card.liveSessionId) {
       void fetch(`/api/browser/sessions/${encodeURIComponent(card.liveSessionId)}`, { method: "DELETE", credentials: "include" }).catch(() => {});
     }
-    void commitCards(activeSessionId, removeCanvasCard({ cards }, card.id).state.cards);
+    void commitCards(sid, removeCanvasCard({ cards }, card.id).state.cards);
+    showUndo(`Removed ${card.title}.`, () => {
+      undoNotice = null;
+      void commitCards(sid, prevCards);
+    });
+  }
+
+  function togglePin(card: CanvasCard) {
+    if (!activeSessionId) return;
+    menuCardId = null;
+    const nextPinned = !card.pinned;
+    const next = updateCanvasCard({ cards }, card.id, {
+      pinned: nextPinned,
+      ...(nextPinned ? { archived: false } : {}),
+    }).state.cards;
+    void commitCards(activeSessionId, next);
+  }
+
+  function toggleArchive(card: CanvasCard, isCurrentlyEarlier: boolean) {
+    if (!activeSessionId) return;
+    const prevCards = cards;
+    const sid = activeSessionId;
+    menuCardId = null;
+    if (isCurrentlyEarlier) {
+      const next = updateCanvasCard({ cards }, card.id, {
+        archived: false,
+        updatedAt: new Date().toISOString(),
+      }).state.cards;
+      clockNowMs = Date.now();
+      void commitCards(sid, next);
+      return;
+    }
+    const next = updateCanvasCard({ cards }, card.id, {
+      archived: true,
+      pinned: false,
+      collapsed: true,
+    }).state.cards;
+    void commitCards(sid, next);
+    showUndo(`${card.title} is in Earlier.`, () => {
+      undoNotice = null;
+      void commitCards(sid, prevCards);
+    });
   }
 
   function clearAllCards() {
@@ -746,6 +904,7 @@
 
   function toggleCollapse(card: CanvasCard) {
     if (!activeSessionId) return;
+    menuCardId = null;
     const next = updateCanvasCard({ cards }, card.id, { collapsed: !card.collapsed }).state.cards;
     void commitCards(activeSessionId, next);
   }
@@ -1024,6 +1183,8 @@
       } else if (event.key === "Escape") {
         if (fullscreenCardId) {
           fullscreenCardId = null;
+        } else if (menuCardId) {
+          menuCardId = null;
         } else if (addMenuOpen) {
           addMenuOpen = false;
         } else if (picker) {
@@ -1591,7 +1752,196 @@
     </div>
   {/if}
 
-  <div class="artifact-drawer__scroll" data-empty={cards.length === 0 ? "1" : "0"} onclick={() => { if (addMenuOpen) addMenuOpen = false; }}>
+{#snippet cardTile(card: CanvasCard, inEarlier: boolean)}
+  {@const size = effectiveCardSize(card)}
+  {@const isResizingThis = cardResize.phase === "dragging" && cardResize.sessionId === card.id}
+  {@const liveHeightPx = cardHeightDrag && cardHeightDrag.cardId === card.id ? cardHeightDrag.currentHeightPx : undefined}
+  {@const layout = computeCanvasCardLayout(card, boardCols, size, liveHeightPx)}
+  {@const missionVis = missionPresentationForCard(card)}
+  {@const effStatus = effectiveCanvasCardStatus(card, mergedMissionStatuses[card.id])}
+  {@const subtitle = cardSubtitle(card, missionVis)}
+  {@const ageLabel = card.pinned ? "Kept" : formatRelativeAge(cardUpdatedIso(card))}
+  {@const canReload = card.kind === "app" || card.kind === "browser" || card.kind === "embed" || card.kind === "mcp_app" || card.kind === "widget"}
+  {@const menuOpen = menuCardId === card.id}
+  <li
+    class="artifact-card"
+    role="region"
+    aria-label={card.title}
+    data-card-id={card.id}
+    data-card-kind={card.kind}
+    data-card-status={effStatus}
+    data-mission-status={missionVis?.status}
+    data-collapsed={card.collapsed ? "1" : "0"}
+    data-menu-open={menuOpen ? "1" : "0"}
+    data-resizing={isResizingThis ? "1" : "0"}
+    data-dragging={dragId === card.id ? "1" : "0"}
+    data-drag-over={dragOverId === card.id && dragId !== card.id ? "1" : "0"}
+    data-bento-size={formatBentoSpec(size)}
+    style={layout.style}
+    ondragover={(e) => onCardDragOver(e, card)}
+    ondrop={(e) => onCardDrop(e, card)}
+    ondragend={onCardDragEnd}
+  >
+    <header
+      class="artifact-card__head"
+      draggable={cardResize.phase !== "dragging"}
+      ondragstart={(e) => onCardDragStart(e, card)}
+    >
+      <button
+        type="button"
+        class="artifact-card__main"
+        aria-expanded={!card.collapsed}
+        onclick={() => toggleCollapse(card)}
+      >
+        {#if missionVis}
+          <span
+            class="artifact-card__icon artifact-card__icon--mission"
+            data-mission-tone={missionVis.tone}
+            data-mission-status={missionVis.status}
+            role="img"
+            title={missionVis.ariaLabel}
+            aria-label={missionVis.ariaLabel}
+          >{@render missionStatusIcon(missionVis)}</span>
+        {:else}
+          <span class="artifact-card__icon">{@render kindIcon(card.kind)}</span>
+        {/if}
+        <span class="artifact-card__text">
+          <span class="artifact-card__name" title={card.title}>{card.title}</span>
+          <span class="artifact-card__line" data-status={effStatus}>
+            {#if effStatus === "waiting"}
+              <i class="artifact-card__await-dot" aria-hidden="true"></i>
+            {:else if effStatus === "checked"}
+              <svg class="artifact-card__check-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7" /></svg>
+            {/if}
+            <span class="truncate">{subtitle}</span>
+          </span>
+        </span>
+        {#if ageLabel}
+          <span class="artifact-card__when">{ageLabel}</span>
+        {/if}
+      </button>
+      <button
+        type="button"
+        class="artifact-card__more"
+        data-card-menu-toggle={card.id}
+        aria-label={`More for ${card.title}`}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onclick={(e) => { e.stopPropagation(); menuCardId = menuOpen ? null : card.id; }}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
+      </button>
+    </header>
+
+    {#if menuOpen}
+      <div class="artifact-card__menu" role="menu" tabindex="-1" data-card-menu={card.id} onclick={(e) => e.stopPropagation()} onkeydown={(e) => { if (e.key === "Escape") menuCardId = null; }}>
+        <button type="button" role="menuitem" onclick={() => togglePin(card)}>
+          {card.pinned ? "Stop keeping at top" : "Keep at the top"}
+        </button>
+        {#if canReload}
+          <button type="button" role="menuitem" data-card-reload={card.id} onclick={() => { menuCardId = null; reloadFrame(card.id); }}>
+            Refresh
+          </button>
+        {/if}
+        <button type="button" role="menuitem" onclick={() => { menuCardId = null; fullscreenCardId = card.id; }}>
+          Full screen
+        </button>
+        <button type="button" role="menuitem" onclick={() => toggleArchive(card, inEarlier)}>
+          {inEarlier ? "Bring back" : "Put away"}
+        </button>
+        {#if cardPopOutTarget(card)}
+          <button type="button" role="menuitem" data-card-popout onclick={(e) => { menuCardId = null; void handleCardPopOut(card, e); }}>
+            Pop out
+          </button>
+        {/if}
+        {#if card.kind === "widget" && card.artifactId}
+          <button type="button" role="menuitem" data-card-install onclick={(e) => { menuCardId = null; handleWidgetInstall(card.artifactId!, e); }}>
+            Install app
+          </button>
+        {:else if personalAppPwaHref(card)}
+          <a class="artifact-card__menu-link" role="menuitem" data-card-install href={personalAppPwaHref(card)!} target="_blank" rel="noopener" onclick={() => { menuCardId = null; }}>
+            Install app
+          </a>
+        {/if}
+        <button type="button" role="menuitem" class="artifact-card__menu-danger" onclick={() => removeCard(card)}>
+          Remove
+        </button>
+      </div>
+    {/if}
+
+    {#if screenPickerFor === card.id && availableScreens.length > 0}
+      <div class="artifact-screen-picker" role="menu">
+        {#each availableScreens as screen (screen.id)}
+          <button type="button" role="menuitem" onclick={() => void sendCardToScreen(card, screen)}>
+            <span>{screen.label}</span>
+            <span class="artifact-picker__meta">{screen.width}×{screen.height}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    {#if open && !card.collapsed}
+      {#if card.proof && card.proof.length > 0}
+        <div class="artifact-card__proof" data-card-proof>
+          <p class="artifact-card__proof-lead">What was checked</p>
+          <ul>
+            {#each card.proof as line}
+              <li>{line}</li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+      <div class="artifact-card__body">
+        {@render cardBody(card, false)}
+      </div>
+
+      <button
+        type="button"
+        class="bento-handle bento-handle--bottom"
+        tabindex={-1}
+        aria-hidden="true"
+        onpointerdown={(e) => startCardResize(e, card, "bottom")}
+        onpointermove={moveCardResize}
+        onpointerup={endCardResize}
+        onpointercancel={cancelCardResize}
+      ></button>
+      <button
+        type="button"
+        class="bento-handle bento-handle--corner"
+        aria-label={`Resize ${card.title} (${formatBentoLabel(size, boardCols)}). Drag or use arrow keys, press R to reset.`}
+        title={`Drag to resize (${formatBentoLabel(size, boardCols)})`}
+        onpointerdown={(e) => startCardResize(e, card, "both")}
+        onpointermove={moveCardResize}
+        onpointerup={endCardResize}
+        onpointercancel={cancelCardResize}
+        onkeydown={(e) => onResizeHandleKeydown(e, card)}
+      ></button>
+    {/if}
+
+    {#if open && isResizingThis}
+      <span class="artifact-size-pill" aria-live="polite">{card.collapsed ? (size.full ? "Full" : `${resolvedBentoCols(size, boardCols)}/${boardCols}`) : formatBentoLabel(size, boardCols)}</span>
+    {/if}
+
+    {#if open && boardCols > 1}
+      <button
+        type="button"
+        class="bento-handle bento-handle--right"
+        data-collapsed-handle={card.collapsed ? "1" : "0"}
+        tabindex={card.collapsed ? 0 : -1}
+        aria-hidden={card.collapsed ? undefined : "true"}
+        aria-label={card.collapsed ? `Resize ${card.title} width (${size.full ? "Full" : `${resolvedBentoCols(size, boardCols)} of ${boardCols} columns`}). Drag or use Left/Right arrows, press R to reset.` : undefined}
+        title={card.collapsed ? `Drag to resize width (${size.full ? "Full" : `${resolvedBentoCols(size, boardCols)}/${boardCols}`})` : undefined}
+        onpointerdown={(e) => startCardResize(e, card, "right")}
+        onpointermove={moveCardResize}
+        onpointerup={endCardResize}
+        onpointercancel={cancelCardResize}
+        onkeydown={card.collapsed ? (e) => onResizeHandleKeydown(e, card) : undefined}
+      ></button>
+    {/if}
+  </li>
+{/snippet}
+
+  <div class="artifact-drawer__scroll" data-empty={cards.length === 0 ? "1" : "0"} onclick={() => { if (addMenuOpen) addMenuOpen = false; if (menuCardId) menuCardId = null; }}>
     {#if cards.length === 0 && !loading}
       <div class="canvas-empty" data-testid="artifact-board-empty">
         <div class="canvas-empty__grid">
@@ -1617,208 +1967,75 @@
           </button>
         </div>
       </div>
-    {:else}
-      <ol
-        bind:this={boardEl}
-        class="artifact-board"
-        data-testid="artifact-board"
-        data-board-cols={boardCols}
-      >
-        {#each cards as card (card.id)}
-          {@const size = effectiveCardSize(card)}
-          {@const isResizingThis = cardResize.phase === "dragging" && cardResize.sessionId === card.id}
-          {@const liveHeightPx = cardHeightDrag && cardHeightDrag.cardId === card.id ? cardHeightDrag.currentHeightPx : undefined}
-          {@const layout = computeCanvasCardLayout(card, boardCols, size, liveHeightPx)}
-          {@const missionVis = missionPresentationForCard(card)}
-          <li
-            class="artifact-card"
-            role="region"
-            aria-label={card.title}
-            data-card-id={card.id}
-            data-card-kind={card.kind}
-            data-mission-status={missionVis?.status}
-            data-collapsed={card.collapsed ? "1" : "0"}
-            data-resizing={isResizingThis ? "1" : "0"}
-            data-dragging={dragId === card.id ? "1" : "0"}
-            data-drag-over={dragOverId === card.id && dragId !== card.id ? "1" : "0"}
-            data-bento-size={formatBentoSpec(size)}
-            style={layout.style}
-            ondragover={(e) => onCardDragOver(e, card)}
-            ondrop={(e) => onCardDrop(e, card)}
-            ondragend={onCardDragEnd}
-          >
-            <header
-              class="artifact-card__head"
-              draggable={cardResize.phase !== "dragging"}
-              ondragstart={(e) => onCardDragStart(e, card)}
-            >
-              <span class="artifact-card__grip" title="Drag to reorder" aria-hidden="true">
-                <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="4" r="1.2"/><circle cx="11" cy="4" r="1.2"/><circle cx="5" cy="8" r="1.2"/><circle cx="11" cy="8" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="11" cy="12" r="1.2"/></svg>
-              </span>
-              {#if missionVis}
-                <span
-                  class="artifact-card__icon artifact-card__icon--mission"
-                  data-mission-tone={missionVis.tone}
-                  data-mission-status={missionVis.status}
-                  role="img"
-                  title={missionVis.ariaLabel}
-                  aria-label={missionVis.ariaLabel}
-                >{@render missionStatusIcon(missionVis)}</span>
-              {:else}
-                <span class="artifact-card__icon">{@render kindIcon(card.kind)}</span>
-              {/if}
-              <span class="artifact-card__name" title={card.title}>{card.title}</span>
-              {#if missionVis}
-                <span class="artifact-card__kind artifact-card__kind--mission" data-mission-tone={missionVis.tone} title={missionVis.ariaLabel}>{missionVis.pillLabel}</span>
-              {:else}
-                <span class="artifact-card__kind">{card.kind}</span>
-              {/if}
-              <div class="artifact-card__actions">
-                {#if card.kind === "app" || card.kind === "browser" || card.kind === "embed" || card.kind === "mcp_app" || card.kind === "widget"}
-                  <button
-                    type="button"
-                    class="artifact-card__action"
-                    title="Reload panel"
-                    aria-label="Reload {card.title}"
-                    data-card-reload={card.id}
-                    onclick={(e) => { e.stopPropagation(); reloadFrame(card.id); }}
-                  >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-                  </button>
-                {/if}
-                {#if card.kind === "widget" && card.artifactId}
-                  <button
-                    type="button"
-                    class="artifact-card__btn"
-                    data-card-install
-                    title="Install as standalone app"
-                    aria-label={`Install ${card.title} as app`}
-                    onclick={(e) => handleWidgetInstall(card.artifactId!, e)}
-                  >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  </button>
-                {:else if personalAppPwaHref(card)}
-                  <a
-                    class="artifact-card__btn"
-                    data-card-install
-                    href={personalAppPwaHref(card)!}
-                    target="_blank"
-                    rel="noopener"
-                    title="Open & install standalone PWA"
-                    aria-label={`Open ${card.title} PWA`}
-                    onclick={(e) => e.stopPropagation()}
-                  >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  </a>
-                {/if}
-                {#if cardPopOutTarget(card)}
-                  <button
-                    type="button"
-                    class="artifact-card__btn"
-                    data-card-popout
-                    title={supportsMultiScreenPlacement() ? "Pop out (Shift-click to pick monitor)" : "Pop out window"}
-                    aria-label={`Pop out ${card.title}`}
-                    onclick={(e) => void handleCardPopOut(card, e)}
-                  >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg>
-                  </button>
-                {/if}
-                <button
-                  type="button"
-                  class="artifact-card__btn"
-                  title={card.collapsed ? "Expand card" : "Collapse card"}
-                  aria-label={card.collapsed ? `Expand ${card.title}` : `Collapse ${card.title}`}
-                  onclick={() => toggleCollapse(card)}
-                >
-                  {#if card.collapsed}
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                  {:else}
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
-                  {/if}
-                </button>
-                <button
-                  type="button"
-                  class="artifact-card__btn"
-                  title="Fullscreen"
-                  aria-label={`Fullscreen ${card.title}`}
-                  onclick={() => { fullscreenCardId = card.id; }}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-                </button>
-                <button
-                  type="button"
-                  class="artifact-card__btn"
-                  title="Remove from board"
-                  aria-label={`Remove ${card.title}`}
-                  onclick={() => removeCard(card)}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-                </button>
-              </div>
-            </header>
+    {:else if cards.length > 0}
+      {#if cards.length > 1}
+        <div class="canvas-sort" role="group" aria-label="Sort panels" data-canvas-sort>
+          {#each [["newest", "Newest"], ["kind", "Kind"], ["status", "Status"]] as [mode, label] (mode)}
+            <button
+              type="button"
+              class="canvas-sort__btn"
+              aria-pressed={sortMode === mode}
+              onclick={() => setSortMode(mode as CanvasSortMode)}
+            >{label}</button>
+          {/each}
+        </div>
+      {/if}
 
-            {#if screenPickerFor === card.id && availableScreens.length > 0}
-              <div class="artifact-screen-picker" role="menu">
-                {#each availableScreens as screen (screen.id)}
-                  <button type="button" role="menuitem" onclick={() => void sendCardToScreen(card, screen)}>
-                    <span>{screen.label}</span>
-                    <span class="artifact-picker__meta">{screen.width}×{screen.height}</span>
-                  </button>
-                {/each}
-              </div>
-            {/if}
+      {#if groupedCards.waiting.length > 0}
+        <h3 class="canvas-section__title" data-canvas-section="waiting">Waiting for you</h3>
+        <ol class="artifact-board" data-board-cols={boardCols} data-section="waiting">
+          {#each groupedCards.waiting as card (card.id)}
+            {@render cardTile(card, false)}
+          {/each}
+        </ol>
+      {/if}
 
-            {#if open && !card.collapsed}
-              <div class="artifact-card__body">
-                {@render cardBody(card, false)}
-              </div>
+      {#if groupedCards.now.length > 0}
+        {#if groupedCards.waiting.length > 0 || groupedCards.earlier.length > 0}
+          <h3 class="canvas-section__title" data-canvas-section="now">Now</h3>
+        {/if}
+        <ol
+          bind:this={boardEl}
+          class="artifact-board"
+          data-testid="artifact-board"
+          data-board-cols={boardCols}
+          data-section="now"
+        >
+          {#each groupedCards.now as card (card.id)}
+            {@render cardTile(card, false)}
+          {/each}
+        </ol>
+      {:else}
+        <ol bind:this={boardEl} class="artifact-board artifact-board--empty" data-testid="artifact-board" data-board-cols={boardCols}></ol>
+      {/if}
 
-              <button
-                type="button"
-                class="bento-handle bento-handle--bottom"
-                tabindex={-1}
-                aria-hidden="true"
-                onpointerdown={(e) => startCardResize(e, card, "bottom")}
-                onpointermove={moveCardResize}
-                onpointerup={endCardResize}
-                onpointercancel={cancelCardResize}
-              ></button>
-              <button
-                type="button"
-                class="bento-handle bento-handle--corner"
-                aria-label={`Resize ${card.title} (${formatBentoLabel(size, boardCols)}). Drag or use arrow keys, press R to reset.`}
-                title={`Drag to resize (${formatBentoLabel(size, boardCols)})`}
-                onpointerdown={(e) => startCardResize(e, card, "both")}
-                onpointermove={moveCardResize}
-                onpointerup={endCardResize}
-                onpointercancel={cancelCardResize}
-                onkeydown={(e) => onResizeHandleKeydown(e, card)}
-              ></button>
-            {/if}
+      {#if groupedCards.earlier.length > 0}
+        <button
+          type="button"
+          class="canvas-earlier"
+          data-canvas-earlier
+          aria-expanded={earlierOpen}
+          onclick={() => { earlierOpen = !earlierOpen; menuCardId = null; }}
+        >
+          <span>Earlier</span>
+          <span class="canvas-earlier__count">{groupedCards.earlier.length}</span>
+          <svg class="canvas-earlier__chev" data-open={earlierOpen ? "1" : "0"} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+        </button>
+        {#if earlierOpen}
+          <ol class="artifact-board" data-board-cols={boardCols} data-section="earlier">
+            {#each groupedCards.earlier as card (card.id)}
+              {@render cardTile(card, true)}
+            {/each}
+          </ol>
+        {/if}
+      {/if}
 
-            {#if open && isResizingThis}
-              <span class="artifact-size-pill" aria-live="polite">{card.collapsed ? (size.full ? "Full" : `${resolvedBentoCols(size, boardCols)}/${boardCols}`) : formatBentoLabel(size, boardCols)}</span>
-            {/if}
-
-            {#if open && boardCols > 1}
-              <button
-                type="button"
-                class="bento-handle bento-handle--right"
-                data-collapsed-handle={card.collapsed ? "1" : "0"}
-                tabindex={card.collapsed ? 0 : -1}
-                aria-hidden={card.collapsed ? undefined : "true"}
-                aria-label={card.collapsed ? `Resize ${card.title} width (${size.full ? "Full" : `${resolvedBentoCols(size, boardCols)} of ${boardCols} columns`}). Drag or use Left/Right arrows, press R to reset.` : undefined}
-                title={card.collapsed ? `Drag to resize width (${size.full ? "Full" : `${resolvedBentoCols(size, boardCols)}/${boardCols}`})` : undefined}
-                onpointerdown={(e) => startCardResize(e, card, "right")}
-                onpointermove={moveCardResize}
-                onpointerup={endCardResize}
-                onpointercancel={cancelCardResize}
-                onkeydown={card.collapsed ? (e) => onResizeHandleKeydown(e, card) : undefined}
-              ></button>
-            {/if}
-          </li>
-        {/each}
-      </ol>
+      {#if undoNotice}
+        <div class="canvas-undo" role="status" data-canvas-undo>
+          <span class="truncate">{undoNotice.text}</span>
+          <button type="button" onclick={undoNotice.restore}>Undo</button>
+        </div>
+      {/if}
     {/if}
   </div>
 </aside>
@@ -2234,11 +2451,20 @@
     background: var(--bg);
     overflow: hidden;
   }
+  .artifact-card[data-card-status="waiting"] {
+    border-color: var(--await, #d9a400);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--await, #d9a400) 45%, transparent);
+  }
   .artifact-card[data-collapsed="1"] {
-    min-height: 36px;
-    height: 36px;
-    max-height: 36px;
+    min-height: 60px;
+    height: 60px;
+    max-height: 60px;
     align-self: start;
+  }
+  .artifact-card[data-collapsed="1"][data-menu-open="1"] {
+    height: auto !important;
+    max-height: none !important;
+    z-index: 6;
   }
   .artifact-board:not([data-board-cols="1"]) .artifact-card[data-collapsed="1"] .artifact-card__head {
     padding-right: 14px;
@@ -2261,30 +2487,231 @@
     outline-offset: -1px;
     z-index: 4;
   }
+  .canvas-sort {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+  .canvas-sort__btn {
+    height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--fg-mut);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .canvas-sort__btn[aria-pressed="true"] {
+    background: var(--bg-alt);
+    color: var(--fg);
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .canvas-section__title {
+    margin: 14px 4px 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--fg-mut);
+  }
+  .canvas-section__title:first-of-type {
+    margin-top: 4px;
+  }
+  .artifact-board--empty {
+    display: none;
+  }
   .artifact-card__head {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 8px;
+    align-items: stretch;
     border-bottom: 1px solid var(--line);
     background: var(--bg-alt);
     flex: none;
     min-width: 0;
-    min-height: 34px;
+    min-height: 58px;
     overflow: hidden;
   }
   .artifact-card[data-collapsed="1"] .artifact-card__head {
     border-bottom: 0;
     flex: none;
-    height: 34px;
-    min-height: 34px;
+    height: 58px;
+    min-height: 58px;
   }
-  .artifact-card__grip {
-    display: inline-flex;
+  .artifact-card__main {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 58px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 4px 8px 12px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .artifact-card__text {
+    flex: 1 1 0;
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .artifact-card__line {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12.5px;
     color: var(--fg-mut);
-    opacity: 0.55;
-    cursor: grab;
+    min-width: 0;
+  }
+  .artifact-card__line[data-status="waiting"] {
+    color: var(--fg);
+  }
+  .artifact-card__await-dot {
     flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--await, #e0b000);
+  }
+  .artifact-card__check-icon {
+    flex: none;
+    color: var(--good);
+  }
+  .artifact-card__when {
+    flex: none;
+    font-size: 12px;
+    color: var(--fg-mut);
+    font-variant-numeric: tabular-nums;
+    padding-right: 2px;
+  }
+  .artifact-card__more {
+    flex: none;
+    width: 44px;
+    min-height: 58px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    background: transparent;
+    color: var(--fg-mut);
+    cursor: pointer;
+  }
+  .artifact-card__more:hover {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 5%, transparent);
+  }
+  .artifact-card__menu {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding: 6px 8px 8px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-alt);
+  }
+  .artifact-card__menu button,
+  .artifact-card__menu-link {
+    min-height: 40px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    text-decoration: none;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  .artifact-card__menu button:hover,
+  .artifact-card__menu-link:hover {
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .artifact-card__menu-danger {
+    color: var(--bad) !important;
+  }
+  .artifact-card__proof {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-alt);
+    font-size: 12.5px;
+    color: var(--fg);
+  }
+  .artifact-card__proof-lead {
+    margin: 0 0 4px;
+    font-weight: 600;
+    color: var(--fg-mut);
+  }
+  .artifact-card__proof ul {
+    margin: 0;
+    padding-left: 16px;
+    list-style: disc;
+    display: grid;
+    gap: 2px;
+  }
+  .canvas-earlier {
+    width: 100%;
+    min-height: 48px;
+    margin: 12px 0 8px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg-alt);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .canvas-earlier__count {
+    flex: 1;
+    font-weight: 400;
+    color: var(--fg-mut);
+  }
+  .canvas-earlier__chev {
+    transition: transform 160ms ease;
+    color: var(--fg-mut);
+  }
+  .canvas-earlier__chev[data-open="1"] {
+    transform: rotate(180deg);
+  }
+  .canvas-undo {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 0 4px 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg-alt);
+    font-size: 13px;
+    color: var(--fg);
+  }
+  .canvas-undo span {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .canvas-undo button {
+    min-height: 40px;
+    padding: 0 12px;
+    border: 0;
+    background: transparent;
+    color: var(--brand);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .canvas-earlier__chev {
+      transition: none;
+    }
   }
   .artifact-card__icon {
     position: relative;
@@ -2370,29 +2797,6 @@
   .artifact-card__kind--mission[data-mission-tone="bad"] {
     color: var(--bad);
     border-color: color-mix(in srgb, var(--bad) 42%, var(--line));
-  }
-  .artifact-card__actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    flex: 0 0 auto;
-  }
-  .artifact-card__btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--fg-mut);
-    cursor: pointer;
-    text-decoration: none;
-  }
-  .artifact-card__btn:hover {
-    background: var(--bg);
-    color: var(--fg);
   }
   .artifact-screen-picker {
     display: flex;

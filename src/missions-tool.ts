@@ -28,6 +28,7 @@ async function pinMissionBoardToCanvas(
       title: `Mission: ${mission.title}`,
       url: mission.boardUrl,
       size: defaultCanvasCardSize("app"),
+      updatedAt: new Date().toISOString(),
     },
   );
   await saveSessionCanvas(ctx.env, ctx.identity, ctx.sessionId, next.cards, { open: true });

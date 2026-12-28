@@ -20,7 +20,7 @@ import { cancelJobSchedule, type JobRow } from "../jobs";
 import { parsePinSizeValue } from "../session-pin-size";
 import { buildSeismographMap, type SpanSample } from "../seismograph";
 import { clearSessionTilePanel, patchSessionTileState, readSessionTilePanel, saveSessionTilePanel } from "../tile-panel-tools";
-import { readSessionCanvas, saveSessionCanvas } from "../canvas-tools";
+import { enrichSessionCanvasMeta, readSessionCanvas, saveSessionCanvas } from "../canvas-tools";
 import { listNamedComputers } from "../named-computer";
 import { parseTileState } from "../tile-panel";
 import { readD1 } from "../d1-read";
@@ -634,23 +634,11 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
   });
 
   app.get("/api/sessions/:id/canvas", async (c) => {
-    const board = await readSessionCanvas(c.env, c.get("identity"), c.req.param("id"));
+    const identity = c.get("identity");
+    const board = await readSessionCanvas(c.env, identity, c.req.param("id"));
     if (!board) return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "NOT_FOUND", message: "session not found or not owned" }, next_actions: [] }, 404);
-    const artifactHashes: Record<string, string> = {};
-    try {
-      const widgetIds = [...new Set(board.cards.map((card) => (card.kind === "widget" && card.artifactId ? card.artifactId : "")).filter(Boolean))];
-      if (widgetIds.length > 0) {
-        const placeholders = widgetIds.map(() => "?").join(", ");
-        const email = c.get("identity").email.trim().toLowerCase();
-        const rows = await c.env.DB.prepare(
-          `SELECT id, source_hash FROM artifacts WHERE owner_email = ? AND id IN (${placeholders})`,
-        ).bind(email, ...widgetIds).all<{ id: string; source_hash: string }>();
-        for (const row of rows.results ?? []) {
-          if (row.id && row.source_hash) artifactHashes[row.id] = row.source_hash;
-        }
-      }
-    } catch {}
-    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { ...board, artifactHashes }, next_actions: [] });
+    const meta = await enrichSessionCanvasMeta(c.env, identity.email, board.cards);
+    return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { ...board, ...meta }, next_actions: [] });
   });
 
   app.put("/api/sessions/:id/canvas", async (c) => {

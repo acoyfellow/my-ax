@@ -4,7 +4,8 @@ import { recordComputer } from "./computer-records";
 import { getUserAgent } from "./agent-stub";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "./domain/Session/Session.store";
 import {
-  addCanvasCard,
+  addCanvasCardWithMeta,
+  cleanIsoTimestamp,
   closeAllCanvasCards,
   defaultCanvasCardSize,
   isSafeEmbedUrl,
@@ -55,6 +56,100 @@ export async function readSessionCanvas(
   const row = await ownedCanvasRow(env, identity.email, sessionId);
   if (!row) return null;
   return { sessionId: row.id, cards: parseCanvasBoard(row.canvas_json).cards };
+}
+
+const PAPP_URL_RE = /^\/p\/([a-z0-9-]+)(?:\/|$)/i;
+const MISSION_URL_RE = /\/missions\/(msn_[^/?#]+)\/board(?:[/?#]|$)/;
+
+/**
+ * Derive real timestamps and mission status for cards saved before cards carried
+ * their own dates. Read-only enrichment; never invents a date or status.
+ */
+export async function enrichSessionCanvasMeta(
+  env: Env,
+  ownerEmail: string,
+  cards: readonly CanvasCard[],
+): Promise<{
+  artifactHashes: Record<string, string>;
+  cardDates: Record<string, string>;
+  missionStatuses: Record<string, string>;
+}> {
+  const email = ownerEmail.trim().toLowerCase();
+  const artifactHashes: Record<string, string> = {};
+  const cardDates: Record<string, string> = {};
+  const missionStatuses: Record<string, string> = {};
+
+  const widgetIds = [...new Set(cards.map((c) => (c.kind === "widget" && c.artifactId ? c.artifactId : "")).filter(Boolean))];
+  const pappSlugs = new Map<string, string[]>();
+  const missionIds = new Map<string, string[]>();
+  for (const c of cards) {
+    if (c.id.startsWith("papp:")) {
+      const slug = c.id.slice(5);
+      if (slug) pappSlugs.set(slug, [...(pappSlugs.get(slug) ?? []), c.id]);
+    } else if (c.kind === "app" && c.url) {
+      const m = PAPP_URL_RE.exec(c.url);
+      if (m?.[1]) pappSlugs.set(m[1], [...(pappSlugs.get(m[1]) ?? []), c.id]);
+    }
+    const mm = c.kind === "app" && c.url ? MISSION_URL_RE.exec(c.url) : null;
+    if (mm?.[1]) missionIds.set(mm[1], [...(missionIds.get(mm[1]) ?? []), c.id]);
+  }
+
+  await Promise.all([
+    (async () => {
+      if (widgetIds.length === 0) return;
+      try {
+        const ph = widgetIds.map(() => "?").join(", ");
+        const rows = await env.DB.prepare(
+          `SELECT id, source_hash, updated_at, created_at FROM artifacts WHERE owner_email = ? AND id IN (${ph})`,
+        ).bind(email, ...widgetIds).all<{ id: string; source_hash: string; updated_at?: string; created_at?: string }>();
+        const byId = new Map((rows.results ?? []).map((r) => [r.id, r]));
+        for (const c of cards) {
+          if (c.kind !== "widget" || !c.artifactId) continue;
+          const row = byId.get(c.artifactId);
+          if (!row) continue;
+          if (row.source_hash) artifactHashes[row.id] = row.source_hash;
+          const iso = cleanIsoTimestamp(row.updated_at ?? row.created_at);
+          if (iso && !c.updatedAt) cardDates[c.id] = iso;
+        }
+      } catch {}
+    })(),
+    (async () => {
+      const slugs = [...pappSlugs.keys()];
+      if (slugs.length === 0) return;
+      try {
+        const ph = slugs.map(() => "?").join(", ");
+        const rows = await env.DB.prepare(
+          `SELECT slug, updated_at, created_at FROM personal_apps WHERE owner_email = ? AND slug IN (${ph})`,
+        ).bind(email, ...slugs).all<{ slug: string; updated_at?: string; created_at?: string }>();
+        for (const row of rows.results ?? []) {
+          const iso = cleanIsoTimestamp(row.updated_at ?? row.created_at);
+          if (!iso) continue;
+          for (const cid of pappSlugs.get(row.slug) ?? []) {
+            if (!cardDates[cid]) cardDates[cid] = iso;
+          }
+        }
+      } catch {}
+    })(),
+    (async () => {
+      const mids = [...missionIds.keys()];
+      if (mids.length === 0) return;
+      try {
+        const ph = mids.map(() => "?").join(", ");
+        const rows = await env.DB.prepare(
+          `SELECT id, status, updated_at, created_at FROM missions WHERE owner_email = ? AND id IN (${ph})`,
+        ).bind(email, ...mids).all<{ id: string; status?: string; updated_at?: string; created_at?: string }>();
+        for (const row of rows.results ?? []) {
+          const iso = cleanIsoTimestamp(row.updated_at ?? row.created_at);
+          for (const cid of missionIds.get(row.id) ?? []) {
+            if (iso && !cardDates[cid]) cardDates[cid] = iso;
+            if (row.status) missionStatuses[cid] = row.status;
+          }
+        }
+      } catch {}
+    })(),
+  ]);
+
+  return { artifactHashes, cardDates, missionStatuses };
 }
 
 export async function saveSessionCanvas(
@@ -118,6 +213,28 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
       collapsed: {
         type: "boolean",
         description: "Collapse or expand a panel when action is update.",
+      },
+      pinned: {
+        type: "boolean",
+        description: "Keep this panel at the top of Now so it never auto-moves to Earlier.",
+      },
+      archived: {
+        type: "boolean",
+        description: "Move this panel into the folded Earlier shelf without deleting it (false brings it back to Now).",
+      },
+      status: {
+        type: "string",
+        enum: ["waiting", "checked", "done", "plain"],
+        description: "Panel status. Use 'waiting' when owner input is needed; 'checked' ONLY alongside real proof lines.",
+      },
+      statusText: {
+        type: "string",
+        description: "Short status line (e.g. the question waiting on the owner).",
+      },
+      proof: {
+        type: "array",
+        items: { type: "string" },
+        description: "Real verification lines proving what was checked (up to 6). Required for status='checked'.",
       },
       computerId: {
         type: "string",
@@ -183,10 +300,22 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
     if (action === "update") {
       const target = typeof args.id === "string" ? args.id.trim() : "";
       if (!target) return JSON.stringify({ ok: false, error: "id is required for update" });
+      const touchesContent =
+        args.title !== undefined ||
+        args.status !== undefined ||
+        args.statusText !== undefined ||
+        args.proof !== undefined ||
+        args.archived === false;
       const res = updateCanvasCard(state, target, {
         title: args.title,
         size: args.size,
         collapsed: args.collapsed,
+        pinned: args.pinned,
+        archived: args.archived,
+        status: args.status,
+        statusText: args.statusText,
+        proof: args.proof,
+        ...(touchesContent ? { updatedAt: new Date().toISOString() } : {}),
       });
       if (!res.updated) return JSON.stringify({ ok: false, error: `No panel matched "${target}"`, cards: state.cards });
       const saved = await saveSessionCanvas(ctx.env, ctx.identity, sessionId, res.state.cards);
@@ -314,10 +443,27 @@ export const CANVAS_BOARD_TOOL: ToolDef = {
         card = { id: `widget:${artifactId}`, kind: "widget", title, artifactId, size };
       }
 
-      const next = addCanvasCard(state, card);
+      const enrichedCard: CanvasCard = {
+        ...card,
+        updatedAt: new Date().toISOString(),
+        ...(args.pinned === true ? { pinned: true } : {}),
+        ...(args.archived === true ? { archived: true } : {}),
+        ...(typeof args.status === "string" ? { status: args.status as CanvasCard["status"] } : {}),
+        ...(typeof args.statusText === "string" ? { statusText: args.statusText } : {}),
+        ...(Array.isArray(args.proof) ? { proof: args.proof.map(String) } : {}),
+      };
+      const added = addCanvasCardWithMeta(state, enrichedCard);
       const shouldOpen = typeof args.open === "boolean" ? args.open : true;
-      const saved = await saveSessionCanvas(ctx.env, ctx.identity, sessionId, next.cards, { open: shouldOpen });
-      return JSON.stringify({ ok: true, action, added: card, count: saved?.cards.length ?? 0, cards: saved?.cards ?? [] });
+      const saved = await saveSessionCanvas(ctx.env, ctx.identity, sessionId, added.state.cards, { open: shouldOpen });
+      return JSON.stringify({
+        ok: true,
+        action,
+        added: added.card,
+        replaced: added.replaced,
+        ...(added.evicted ? { evicted: { id: added.evicted.id, title: added.evicted.title } } : {}),
+        count: saved?.cards.length ?? 0,
+        cards: saved?.cards ?? [],
+      });
     }
 
     return JSON.stringify({ ok: false, error: `Unknown action: ${action}` });

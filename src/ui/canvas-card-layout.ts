@@ -4,7 +4,7 @@ import type { CanvasCard } from "../canvas-board";
 export const CANVAS_ROW_TRACK_PX = 36;
 export const CANVAS_ROW_GAP_PX = 8;
 export const CANVAS_ROW_PITCH_PX = CANVAS_ROW_TRACK_PX + CANVAS_ROW_GAP_PX;
-export const CANVAS_COLLAPSED_HEIGHT_PX = 36;
+export const CANVAS_COLLAPSED_HEIGHT_PX = 60;
 export const CANVAS_MIN_EXPANDED_HEIGHT_PX = 120;
 export const CANVAS_APP_DEFAULT_ROW_SPAN = 12;
 
@@ -39,13 +39,15 @@ export function computeCanvasCardLayout(
   const gridColumn = effectiveSize.full || cols === 1 ? "1 / -1" : `span ${clampedCols}`;
 
   if (card.collapsed) {
-    const gridRow = cols === 1 ? "auto" : "span 1";
+    const rowSpan = cols === 1 ? 1 : 2;
+    const gridRow = cols === 1 ? "auto" : `span ${rowSpan}`;
+    const reservedHeightPx = cols === 1 ? CANVAS_COLLAPSED_HEIGHT_PX : canvasTrackHeightPx(rowSpan);
     return {
       gridColumn,
       gridRow,
-      rowSpan: 1,
+      rowSpan,
       heightPx: CANVAS_COLLAPSED_HEIGHT_PX,
-      reservedHeightPx: CANVAS_COLLAPSED_HEIGHT_PX,
+      reservedHeightPx,
       collapsed: true,
       style: `grid-column: ${gridColumn}; grid-row: ${gridRow}; height: ${CANVAS_COLLAPSED_HEIGHT_PX}px; min-height: ${CANVAS_COLLAPSED_HEIGHT_PX}px; max-height: ${CANVAS_COLLAPSED_HEIGHT_PX}px; align-self: start;`,
     };

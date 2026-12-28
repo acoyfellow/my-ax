@@ -24,6 +24,7 @@ async function pinAppCardToCanvas(
       title: app.title,
       url: app.liveUrl,
       size: defaultCanvasCardSize("app"),
+      updatedAt: new Date().toISOString(),
     },
   );
   await saveSessionCanvas(ctx.env, ctx.identity, ctx.sessionId, next.cards, { open: true });
