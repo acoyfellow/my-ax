@@ -154,7 +154,7 @@ test("surfaceAmberDecision persists decision bounds + desk card and resumeAmberP
   const boardBefore = await ownerDeskGet(env, OWNER.email);
   assert.equal(boardBefore.cards.some((c) => c.id === amberDeskCardId("deploy-prod") && c.status === "pending"), true);
 
-  const calls: Array<{ server: string; tool: string; args: Record<string, unknown> }> = [];
+  const calls: unknown[] = [];
   const resumed = await resumeAmberProgram(
     env,
     OWNER,
@@ -162,19 +162,15 @@ test("surfaceAmberDecision persists decision bounds + desk card and resumeAmberP
     "Ship now",
     "ask",
     {
-      connectorCallByName: async (server, tool, args) => {
-        calls.push({ server, tool, args });
+      connectorAnswerAmber: async (args) => {
+        calls.push(args);
         return JSON.stringify({ id: "deploy-prod", outcome: { _tag: "Finished", result: "\"shipped\"" } });
       },
     },
   );
 
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], {
-    server: "amber",
-    tool: "amber_answer",
-    args: { id: "deploy-prod", answer: '"Ship now"' },
-  });
+  assert.deepEqual(calls[0], { id: "deploy-prod", answer: '"Ship now"' });
   assert.match(resumed, /Finished/);
 
   const boardAfter = await ownerDeskGet(env, OWNER.email);

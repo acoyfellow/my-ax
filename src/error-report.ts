@@ -10,13 +10,6 @@ export interface ErrorReportInput {
   versionId?: string;
 }
 
-export interface FiledErrorIssue {
-  number: number;
-  url: string;
-  fingerprint: string;
-  created: boolean;
-}
-
 const FINGERPRINT_RE = /^[a-f0-9]{16}$/;
 const MAX_MESSAGE = 240;
 const MAX_STACK = 1500;
@@ -85,23 +78,8 @@ export function parseErrorReportInput(raw: unknown): ErrorReportInput | null {
   };
 }
 
-export function formatAutoIssueTitle(input: Pick<ErrorReportInput, "message">): string {
+export function errorReportTitle(input: Pick<ErrorReportInput, "message">): string {
   return `bug: ${normalizeErrorMessage(input.message)}`;
-}
-
-export function formatAutoIssueBody(input: ErrorReportInput, fingerprint: string): string {
-  const site = stackFingerprintSite(input.stack ?? "");
-  return [
-    "## Auto error report",
-    "",
-    `fingerprint: \`${fingerprint}\``,
-    `origin: ${input.origin}`,
-    `message: ${normalizeErrorMessage(input.message)}`,
-    ...(site !== "unknown" ? [`site: ${site}`] : []),
-    "",
-    "This issue was opened by My AX from a live error. One fingerprint is one issue.",
-    "This report opts in a ready PR. The factory opens the head branch and the pull request.",
-  ].join("\n");
 }
 
 export function isErrorFingerprint(value: string): boolean {

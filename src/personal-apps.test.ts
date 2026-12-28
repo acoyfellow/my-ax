@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "./app-env";
 import { sqliteD1 } from "./fsm/sqlite-d1";
 import {
+  applyPersonalAppStateOps,
   deletePersonalApp,
   getPersonalApp,
   listPersonalApps,
@@ -34,6 +35,14 @@ function createStatefulTestDb() {
     ${MIGRATION_0054}
   `;
   const d1 = sqliteD1(schema);
+  // D1 runs one batch at a time; the in-memory stand-in would interleave them.
+  const runBatch = d1.batch;
+  let last: Promise<unknown> = Promise.resolve();
+  d1.batch = (statements) => {
+    const next = last.then(() => runBatch(statements));
+    last = next.catch(() => undefined);
+    return next;
+  };
   return { db: d1 as unknown as D1Database, sqlite: d1.raw };
 }
 
@@ -52,6 +61,10 @@ function createInProcessLoader() {
         fetch: async (request: Request) => {
           const spec = await factory();
           assert.equal(spec.globalOutbound, null, "personal app isolate must run with globalOutbound: null");
+          // Measured on workerd: Latin-1 strings cost 1 byte per character, and one
+          // character outside Latin-1 makes the whole string cost 2.
+          const envBytes = Object.values(spec.env ?? {}).reduce<number>((sum, value) => sum + String(value).length * (/[^\u0000-\u00ff]/.test(String(value)) ? 2 : 1), 0);
+          if (envBytes > 1_048_576) throw new Error(`Dynamic Worker env size (${envBytes} bytes) exceeds the maximum allowed size of 1048576 bytes.`);
           const rawSdk = spec.modules["myax:app"];
           assert.ok(rawSdk && typeof rawSdk === "object" && typeof rawSdk.js === "string", "virtual module myax:app must use explicit { js } descriptor for Cloudflare Worker Loader");
           const sdkSource = rawSdk.js;
@@ -82,7 +95,8 @@ function createInProcessLoader() {
           const ops = sdk.__drainMyAxStateOps();
           if (ops.length === 0) return response;
           const headers = new Headers(response.headers);
-          headers.set("x-myax-app-state-ops", JSON.stringify(ops));
+          // workerd carries UTF-8 in header values; Node only takes Latin-1, so escape here.
+          headers.set("x-myax-app-state-ops", JSON.stringify(ops).replace(/[^\u0000-\u007f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`));
           return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
         },
       }),
@@ -241,4 +255,141 @@ test("personal_app tool creates, steers KV, and resolves a safe inline widget", 
 
   const indexSource = readFileSync(new URL("./index.tsx", import.meta.url), "utf8");
   assert.match(indexSource, /app\.use\("\/p\/\*",\s*accessMiddleware\(\)\)/);
+});
+
+const STORE_APP = `
+  import { kv, json, html } from "myax:app";
+  export default {
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === "/api/save") {
+        const body = await request.json().catch(() => null);
+        if (!body) return json({ ok: false }, { status: 400 });
+        for (const [key, value] of Object.entries(body)) await kv.put(key, value);
+        return json({ ok: true });
+      }
+      if (url.pathname === "/api/drop") { await kv.delete(url.searchParams.get("key")); return json({ ok: true }); }
+      return html("<h1>" + (await kv.list()).length + "</h1>");
+    }
+  };
+`;
+const OVERLOADED = "D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.";
+
+async function storeApp() {
+  const { db, sqlite } = createStatefulTestDb();
+  await upsertPersonalApp(db, OWNER_A.email, { slug: "store", title: "Store", files: { "worker.js": STORE_APP } });
+  const save = (request: ReturnType<typeof createApp>, body: unknown) => request("/p/store/live/api/save", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { db, sqlite, save, request: createApp(db, OWNER_A) };
+}
+
+function breaking(db: D1Database, pattern: RegExp, message: string, times = Infinity): D1Database {
+  let left = times;
+  const real = db as unknown as { prepare(sql: string): Record<string, unknown>; batch(statements: unknown[]): Promise<unknown> };
+  const wrap = (sql: string, statement: Record<string, unknown>): Record<string, unknown> => {
+    const guard = (name: string) => async () => {
+      if (pattern.test(sql) && left-- > 0) throw new Error(message);
+      return (statement[name] as () => Promise<unknown>)();
+    };
+    return { run: guard("run"), first: guard("first"), all: guard("all"), bind: (...values: unknown[]) => wrap(sql, (statement.bind as (...v: unknown[]) => Record<string, unknown>)(...values)) };
+  };
+  return { prepare: (sql: string) => wrap(sql, real.prepare(sql)), batch: (statements: unknown[]) => real.batch(statements) } as unknown as D1Database;
+}
+
+test("a personal app answers 503 for database overload and 500 for other server errors, wherever they happen", async () => {
+  const { db, save } = await storeApp();
+  for (const pattern of [/FROM personal_apps/, /SELECT .*FROM personal_app_kv/, /INSERT INTO personal_app_kv/]) {
+    const busy = await save(createApp(breaking(db, pattern, OVERLOADED), OWNER_A), { a: 1 });
+    assert.equal(busy.status, 503, `${pattern}: ${await busy.clone().text()}`);
+    assert.ok(busy.headers.get("retry-after"));
+    const broken = await save(createApp(breaking(db, pattern, "D1_ERROR: no such column: nope"), OWNER_A), { a: 1 });
+    assert.equal(broken.status, 500, String(pattern));
+  }
+  assert.deepEqual(await readPersonalAppKv(db, OWNER_A.email, "store"), {});
+});
+
+test("a short overload while loading an app is retried and the save goes through", async () => {
+  const { db, save } = await storeApp();
+  assert.equal((await save(createApp(breaking(db, /FROM personal_apps/, OVERLOADED, 1), OWNER_A), { a: 1 })).status, 200);
+  assert.deepEqual(await readPersonalAppKv(db, OWNER_A.email, "store"), { a: 1 });
+});
+
+test("real bad requests keep 400 and a missing app keeps 404, but overload is never shown as missing", async () => {
+  const { db, request } = await storeApp();
+  assert.equal((await request("/p/%21%21/live/")).status, 400);
+  assert.equal((await request("/p/store/live/api/save", { method: "POST", body: "not json" })).status, 400);
+  assert.equal((await request("/api/personal-apps", { method: "POST", body: JSON.stringify({ slug: "x", files: {} }) })).status, 400);
+  assert.equal((await request("/p/nope/live/")).status, 404);
+  const busy = createApp(breaking(db, /personal_apps/, OVERLOADED), OWNER_A);
+  for (const path of ["/p/store", "/p/store/manifest.webmanifest", "/p/store/icon.svg", "/api/personal-apps/store", "/api/personal-apps/store/kv"]) assert.equal((await busy(path)).status, 503, path);
+});
+
+test("a write that would overfill an app is refused whole, says so plainly, and the app keeps working", async () => {
+  const { db, save, request } = await storeApp();
+  const chunk = "x".repeat(240_000);
+  assert.equal((await save(request, { a: chunk, b: chunk, c: chunk, d: chunk })).status, 200);
+  const refused = await save(request, { small: 1, e: chunk });
+  assert.equal(refused.status, 413);
+  assert.match(((await refused.json()) as { error: string }).error, /saved data is full.*Nothing was saved/);
+  assert.deepEqual(Object.keys(await readPersonalAppKv(db, OWNER_A.email, "store")), ["a", "b", "c", "d"]);
+  assert.equal((await request("/p/store/live/")).status, 200);
+  assert.equal((await save(request, { a: "short" })).status, 200);
+  assert.equal((await save(request, { e: chunk })).status, 200);
+});
+
+test("key names, escaping and wide characters all count, and an app at the limit still opens", async () => {
+  const fills: Array<[string, (i: number) => [string, string]]> = [
+    ["key names", (i) => [`${String(i).padStart(3, "0")}${"\"".repeat(190)}`, "v".repeat(9_000)]],
+    ["escaping", (i) => [`k${i}`, "\u0001\n\"".repeat(4_000)]],
+    ["emoji", (i) => [`k${i}`, `${"a".repeat(30_000)}\u{1F600}`]],
+    ["wide text", (i) => [`k${i}`, "\u6f22".repeat(10_000)]],
+  ];
+  for (const [name, entry] of fills) {
+    const { db, request } = await storeApp();
+    let refused = false;
+    for (let i = 0; i < 400 && !refused; i++) {
+      const [key, value] = entry(i);
+      await applyPersonalAppStateOps(db, OWNER_A.email, "store", [{ op: "put", key, value }]).catch((error: Error) => { refused = true; assert.match(error.message, /saved data is full/); });
+    }
+    assert.ok(refused, `${name} never hit the limit`);
+    const page = await request("/p/store/live/");
+    assert.equal(page.status, 200, `${name}: ${await page.text()}`);
+  }
+});
+
+test("one emoji does not halve the room an app has, and the app reads it back unchanged", async () => {
+  const { db, save, request } = await storeApp();
+  const big = "x".repeat(200_000);
+  assert.equal((await save(request, { a: big, b: big, c: big, note: "hi \u{1F600} \u6f22" })).status, 200);
+  assert.equal((await request("/p/store/live/")).status, 200);
+  assert.equal((await readPersonalAppKv(db, OWNER_A.email, "store")).note, "hi \u{1F600} \u6f22");
+});
+
+test("an app that is already too big says why and can be shrunk", async () => {
+  const { db, sqlite, request } = await storeApp();
+  for (let i = 0; i < 6; i++) sqlite.prepare("INSERT INTO personal_app_kv (owner_email, app_slug, key, value_json, updated_at) VALUES (?, 'store', ?, ?, '2026-01-01')").run(OWNER_A.email, `k${i}`, JSON.stringify("x".repeat(200_000)));
+  const stuck = await request("/p/store/live/");
+  assert.equal(stuck.status, 507);
+  assert.match(await stuck.text(), /too much saved data to start/);
+  const put = (body: unknown) => request("/api/personal-apps/store/kv", { method: "PUT", body: JSON.stringify(body) });
+  assert.equal((await put({ entries: { extra: "x".repeat(1_000) } })).status, 413);
+  assert.equal((await put({ entries: { k0: "x" } })).status, 200);
+  assert.equal((await put({ deleteKeys: ["k1"] })).status, 200);
+  assert.equal((await request("/p/store/live/")).status, 200);
+  assert.equal(Object.keys(await readPersonalAppKv(db, OWNER_A.email, "store")).length, 5);
+});
+
+test("two writes at once cannot overfill an app together", async () => {
+  const { db, request } = await storeApp();
+  const chunk = "x".repeat(200_000);
+  await applyPersonalAppStateOps(db, OWNER_A.email, "store", ["a", "b", "c", "d"].map((key) => ({ op: "put", key, value: chunk })));
+  const results = await Promise.allSettled(["e", "f", "g"].map((key) => applyPersonalAppStateOps(db, OWNER_A.email, "store", [{ op: "put", key, value: "y".repeat(150_000) }])));
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal((await request("/p/store/live/")).status, 200);
+});
+
+test("a refused starter-data write leaves the existing app untouched", async () => {
+  const { db } = await storeApp();
+  const seedData = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`k${i}`, "x".repeat(200_000)]));
+  await assert.rejects(() => upsertPersonalApp(db, OWNER_A.email, { slug: "store", title: "New title", files: { "worker.js": "broken" }, seedData }), /saved data is full/);
+  assert.equal((await getPersonalApp(db, OWNER_A.email, "store"))?.title, "Store");
 });

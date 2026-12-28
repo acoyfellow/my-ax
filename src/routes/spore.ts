@@ -3,6 +3,7 @@ import type { AppEnv } from "../app-env";
 import type { ApiResponse } from "../types";
 import { parseCanvasBoard } from "../canvas-board";
 import { saveSessionCanvas } from "../canvas-tools";
+import { containLivePage, liveTabShell, withoutLogin } from "../live-page";
 import {
   appendSporeReceipt,
   createSporeCheckpoint,
@@ -281,6 +282,8 @@ export function registerSporeRoutes(app: Hono<AppEnv>) {
   const serveLive = async (c: Context<AppEnv>) => {
     const sessionId = c.req.param("id") ?? "";
     if (!sessionId || !(await assertOwnedSession(c, sessionId))) return notFound(c);
+    const shell = liveTabShell(c.req.raw);
+    if (shell) return shell;
     const reqUrl = new URL(c.req.url);
     const marker = "/live";
     const idx = reqUrl.pathname.indexOf(marker);
@@ -290,11 +293,11 @@ export function registerSporeRoutes(app: Hono<AppEnv>) {
       env: c.env,
       boxName: sessionId.slice(0, 12),
       fileMap,
-      request: c.req.raw,
+      request: new Request(c.req.raw, { headers: withoutLogin(c.req.raw.headers) }),
       subpath,
       origin: reqUrl.origin,
     });
-    return stampVersionHeader(res, resolveDeployVersion(c.env));
+    return stampVersionHeader(await containLivePage(c.req.raw, res), resolveDeployVersion(c.env));
   };
 
   app.all("/api/sessions/:id/live", (c) => c.redirect(`${c.req.path}/`, 301));

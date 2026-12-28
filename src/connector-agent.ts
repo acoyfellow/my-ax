@@ -6,6 +6,7 @@ import { healthFromDiscovery, summarizeConnectorError, type ConnectorHealth } fr
 import { getBuiltinConnectors, type Connector } from "./connectors";
 import { resolveBridgeOrigin } from "./bridge-origin";
 import { safePublicHttpUrl } from "./public-url";
+import { checkMcpAppApproval } from "./mcp-app-approval";
 import type { Env } from "./types";
 
 type ConnectorAgentState = { identity?: AccessIdentity; tokenDigests?: Record<string, string> };
@@ -59,6 +60,11 @@ export async function callMcpWithReconnectRetry<T>(params: {
     });
     return await params.invoke(nextServerId);
   }
+}
+
+/** Answering Amber is the owner's decision, so no agent, app or explorer call may do it. */
+export function isAmberAnswerTool(serverName: string, toolName: string): boolean {
+  return /amber[^a-z0-9]*answer/i.test(toolName) || (/^answer$/i.test(toolName.trim()) && /amber/i.test(serverName));
 }
 
 async function digestToken(token: string): Promise<string> {
@@ -181,7 +187,8 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
   > {
     await this.ensureNativeMcp();
     const servers = this.getMcpServers().servers;
-    return this.mcp.listTools().map((catalogTool) => {
+    const agentTools = this.mcp.listTools().filter((catalogTool) => !isAmberAnswerTool(servers[catalogTool.serverId]?.name ?? "", catalogTool.name));
+    return agentTools.map((catalogTool) => {
       const extra = catalogTool as unknown as { _meta?: Record<string, unknown>; annotations?: Record<string, unknown> };
       return {
         name: `${(servers[catalogTool.serverId]?.name ?? catalogTool.serverId).replace(/[^a-zA-Z0-9_]/g, "_")}__${catalogTool.name}`.slice(0, 64),
@@ -273,6 +280,25 @@ export class ConnectorAgent extends Agent<Env, ConnectorAgentState> {
 
   async connectorCall(serverId: string, toolName: string, args: Record<string, unknown>, callId?: string): Promise<string> {
     await this.ensureNativeMcp();
+    if (isAmberAnswerTool(this.getMcpServers().servers[serverId]?.name ?? "", toolName)) {
+      throw new Error("Only the owner can answer an Amber question, on its decision card.");
+    }
+    return this.runConnectorCall(serverId, toolName, args, callId);
+  }
+
+  /** Only for an answer the owner gave on a decision card. */
+  async connectorAnswerAmber(args: { id: string; answer: unknown }): Promise<string> {
+    await this.ensureNativeMcp();
+    const serverId = this.findServerIdByName("amber");
+    if (!serverId) throw new Error('MCP "amber" is not connected');
+    return this.runConnectorCall(serverId, "amber_answer", args);
+  }
+
+  async connectorAppApproval(call: string, approvalId: string | null): Promise<string | null> {
+    return checkMcpAppApproval(this.ctx.storage.kv, call, approvalId);
+  }
+
+  private async runConnectorCall(serverId: string, toolName: string, args: Record<string, unknown>, callId?: string): Promise<string> {
     const id = callId ?? crypto.randomUUID();
     const controller = new AbortController();
     this.activeCalls.set(id, controller);

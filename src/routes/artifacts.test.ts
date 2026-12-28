@@ -61,17 +61,17 @@ test("the preview is never cached as immutable, so a source edit reaches a brows
   const cacheControl = response.headers.get("Cache-Control") ?? "";
   assert.doesNotMatch(cacheControl, /immutable/);
   assert.match(cacheControl, /no-cache/);
-  assert.equal(response.headers.get("ETag"), `"a-r3"`);
+  assert.equal(response.headers.get("ETag"), `"a-r4"`);
 });
 
 test("a browser revalidating an unchanged widget gets 304, and an edited widget gets the new version", async () => {
   const state = { sourceHash: "a" };
   const app = appWith(state);
-  const unchanged = await app.request(`/api/artifacts/${ID}/preview`, { headers: { "If-None-Match": `"a-r3"` } });
+  const unchanged = await app.request(`/api/artifacts/${ID}/preview`, { headers: { "If-None-Match": `"a-r4"` } });
   assert.equal(unchanged.status, 304);
   state.sourceHash = "b";
-  const edited = await app.request(`/api/artifacts/${ID}/preview`, { headers: { "If-None-Match": `"a-r3"` } });
+  const edited = await app.request(`/api/artifacts/${ID}/preview`, { headers: { "If-None-Match": `"a-r4"` } });
   assert.equal(edited.status, 200);
-  assert.equal(edited.headers.get("ETag"), `"b-r3"`);
+  assert.equal(edited.headers.get("ETag"), `"b-r4"`);
   assert.match(await edited.text(), /W\(\) \{ return \\?%22b%22|return%20%22b%22/);
 });

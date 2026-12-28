@@ -5,6 +5,7 @@ export interface ScoutFindingInput {
   detail: string;
   actual?: string;
   expected?: string;
+  count: number;
 }
 
 export interface ParsedScoutReport {
@@ -21,7 +22,27 @@ export interface ScoutAttentionPayload {
   body: string;
   href: string;
   dedupeKey: string;
+  count: number;
   sessionId?: string;
+}
+
+const APP_PATH_RE = /^\/p\/([a-z0-9][a-z0-9-]{0,63})(?:\/live)?(?=\/|$)/i;
+// A browser's list of failures. Text inside one error may hold "; " too, so split
+// only where the next failure visibly begins.
+const NEXT_PROBLEM_RE = /; (?=(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) \S+ -> |(?:console|window|rejection): )/;
+const REQUEST_RE = /^([A-Z]+) (\S+) -> (\w+)$/;
+const ID_SEGMENT_RE = /\/(?:[0-9a-f]{8}-[0-9a-f-]{27,}|[0-9a-f]{16,}|[a-z]+_[0-9a-f]{8,}|\d+)(?=\/|$)/gi;
+
+export function scoutAppSlug(pathname: string): string | null {
+  return APP_PATH_RE.exec(pathname)?.[1].toLowerCase() ?? null;
+}
+
+function normalizeProblem(detail: string, app: string | null): string {
+  const request = REQUEST_RE.exec(detail);
+  if (!request) return detail;
+  let path = request[2].split("?")[0].replace(ID_SEGMENT_RE, "/:id");
+  if (app && scoutAppSlug(path) === app) path = path.replace(APP_PATH_RE, "") || "/";
+  return `${request[1]} ${path} -> ${request[3]}`;
 }
 
 const VALID_ID_RE = /^[a-z0-9_.:-]{2,64}$/i;
@@ -51,7 +72,7 @@ export function parseScoutReport(raw: unknown): ParsedScoutReport | null {
   const obj = raw as Record<string, unknown>;
   const rawFindings = Array.isArray(obj.findings) ? obj.findings : [];
   const findings: ScoutFindingInput[] = [];
-  for (const item of rawFindings.slice(0, 6)) {
+  for (const item of rawFindings.slice(0, 12)) {
     if (!item || typeof item !== "object") continue;
     const f = item as Record<string, unknown>;
     const id = cleanLine(f.id, 64);
@@ -59,8 +80,10 @@ export function parseScoutReport(raw: unknown): ParsedScoutReport | null {
     const severity = f.severity === "high" || f.severity === "medium" || f.severity === "low" ? f.severity : "high";
     const title = cleanLine(f.title || id, 120);
     const detail = cleanLine(f.detail || f.actual || title, 320);
+    const count = Math.min(10_000, Math.max(1, Math.floor(Number(f.count) || 1)));
     findings.push({
       id,
+      count,
       title,
       severity,
       detail,
@@ -88,19 +111,39 @@ export function parseScoutReport(raw: unknown): ParsedScoutReport | null {
 export function buildScoutAttentionPayloads(report: ParsedScoutReport): ScoutAttentionPayload[] {
   const href = safeRelativeHref(report.pathname, report.search);
   const versionTag = report.gitSha.slice(0, 12);
-  return report.findings
-    .filter((f) => f.severity === "high")
-    .map((finding) => {
+  const app = scoutAppSlug(report.pathname);
+  const payloads = new Map<string, ScoutAttentionPayload>();
+  for (const finding of report.findings) {
+    if (finding.severity !== "high") continue;
+    for (const part of finding.detail.split(NEXT_PROBLEM_RE)) {
+      const detail = normalizeProblem(part, app);
       const detailKey = finding.id === "no_storage_write_storm"
-        ? finding.detail.split("last key: ").pop()?.split(":")[0].slice(0, 48)
-        : finding.detail.slice(0, 120);
-      const fingerprint = shortFnv(`${finding.id}|${detailKey}`);
-      return {
-        title: `Scout caught ${finding.id}`,
-        body: `${finding.detail} (v:${versionTag}${report.stateHash ? ` · #${report.stateHash}` : ""})`,
+        ? detail.split("last key: ").pop()?.split(":")[0].slice(0, 48)
+        : detail.slice(0, 160);
+      const dedupeKey = `scout:${versionTag}:${finding.id}:${shortFnv(`${app ?? ""}|${finding.id}|${detailKey}`)}`;
+      const known = payloads.get(dedupeKey);
+      if (known) {
+        known.count += finding.count;
+        continue;
+      }
+      payloads.set(dedupeKey, {
+        title: `Scout caught ${finding.id}${app ? ` in ${app}` : ""}`,
+        body: `${app ? `${app}: ` : ""}${detail.slice(0, 140)} (v:${versionTag}${report.stateHash ? ` · #${report.stateHash}` : ""})`,
         href,
-        dedupeKey: `scout:${versionTag}:${finding.id}:${fingerprint}`,
+        dedupeKey,
+        count: finding.count,
         ...(report.sessionId ? { sessionId: report.sessionId } : {}),
-      };
-    });
+      });
+    }
+  }
+  return [...payloads.values()];
+}
+
+export function withScoutCount(body: string, count: number): string {
+  return count > 1 ? `${count}× ${body}`.slice(0, 200) : body;
+}
+
+export function addScoutCount(storedBody: string, more: number): string {
+  const known = /^(\d+)× /.exec(storedBody);
+  return withScoutCount(known ? storedBody.slice(known[0].length) : storedBody, Number(known?.[1] ?? 1) + more);
 }

@@ -1,3 +1,5 @@
+import { loadChatPolicy, writeChatPolicy } from "../chat-policy";
+import { readD1 } from "../d1-read";
 import { cloneSporeStateAtTurn } from "../spore/cell";
 import { SESSION_SQL, sessionWrite, type SessionStoreDb } from "../domain/Session/Session.store";
 import type { Hono } from "hono";
@@ -68,6 +70,8 @@ export async function forkPiChat(env: AppEnv["Bindings"], email: string, sourceI
   });
   const forkId = crypto.randomUUID();
   const name = `Fork · ${sourceName}`.slice(0, 200);
+  const { mode, scope } = await loadChatPolicy(env.DB, owner, sourceId);
+  if (mode !== "full" || scope.length > 0) await writeChatPolicy(env.DB, owner, forkId, { mode, scope });
   await sessionWrite(env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [forkId, name, owner]);
   try {
     const messageCount = await rpc.command("PiChat.seedFromFork", async () => {
@@ -166,7 +170,7 @@ export function registerPiEngineRoutes(app: Hono<AppEnv>) {
     const chatId = c.req.param("id");
     if (!PI_CHAT_ID_PATTERN.test(chatId)) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);
     const email = c.get("identity").email.toLowerCase();
-    const ownership = c.env.DB.prepare("SELECT id, engine FROM sessions WHERE id = ? AND owner_email = ?").bind(chatId, email).first<{ id: string; engine: string | null }>();
+    const ownership = readD1("live_owner", () => c.env.DB.prepare("SELECT id, engine FROM sessions WHERE id = ? AND owner_email = ?").bind(chatId, email).first<{ id: string; engine: string | null }>());
     const loading = rpc.query("PiChat.slimLive", () => getAgentByName((c.env as unknown as PiEnv).PI_CHAT, piChatObjectName(email, chatId)).then((stub) => stub.slimLiveFor({ email }, chatId)));
     const [row, view] = await Promise.all([ownership, loading.catch(() => null)]);
     if (!row) return c.json({ ok: false, error: { code: "NOT_FOUND", message: "chat not found" } }, 404);

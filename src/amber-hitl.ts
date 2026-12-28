@@ -299,7 +299,7 @@ export async function resumeAmberProgram(
   programId: string,
   choice: string,
   callName?: "ask" | "change",
-  connectorOverride?: AmberConnectorCaller,
+  connectorOverride?: { connectorAnswerAmber(args: { id: string; answer: unknown }): Promise<string> },
 ): Promise<string> {
   const caller =
     connectorOverride ??
@@ -309,10 +309,7 @@ export async function resumeAmberProgram(
     })());
 
   const answer = formatAmberAnswerPayload(choice, callName);
-  const rawResult = await caller.connectorCallByName("amber", "amber_answer", {
-    id: programId,
-    answer,
-  });
+  const rawResult = await caller.connectorAnswerAmber({ id: programId, answer });
 
   await ownerDeskRemove(env, identity.email.toLowerCase(), amberDeskCardId(programId)).catch(() => undefined);
   return rawResult;

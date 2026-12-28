@@ -164,12 +164,11 @@ desk status keeps known values and falls back to pending
 scheme-relative and overlong hrefs are rejected; github.com is kept
 ```
 
-## File An Issue, Then A Ready PR
+## Error Reports Stay Private
 
-A live client or server error may open the issue through `POST /api/errors`.
-One fingerprint is one issue. Desk gets a card. The hook writes one loop board.
-A sweep closes same-fingerprint duplicates. If `bot/issue-<n>` exists, the
-Worker opens a ready PR. Review and audit never approve or merge. You merge.
+A live client or server error is saved in your own database through
+`POST /api/errors`. One fingerprint is one row, and Desk gets a card. My AX
+never posts it to GitHub. To act on one, open an issue yourself.
 Hunt-only ticks file one issue and stop. See [docs/hunt.md](./hunt.md).
 
 ## Query Your Own Speed, Cost & Errors

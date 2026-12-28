@@ -23,6 +23,7 @@ import { clearSessionTilePanel, patchSessionTileState, readSessionTilePanel, sav
 import { readSessionCanvas, saveSessionCanvas } from "../canvas-tools";
 import { listNamedComputers } from "../named-computer";
 import { parseTileState } from "../tile-panel";
+import { readD1 } from "../d1-read";
 import { requireOwnedSession, SessionOwnershipCheckError } from "../session-ownership";
 import { databaseLayer } from "../effect/database";
 import { PinLimitError } from "../session-pinning";
@@ -33,6 +34,7 @@ import { writeUsage } from "../usage-meter";
 import { amberEnabled, setAmber } from "../amber";
 import { clearRefusal, lookupSession, refuseIfRoot, ROOT_STABLE_NAME } from "../root-session";
 import {
+  CHAT_POLICY_UNAVAILABLE,
   buildPolicyContextSection,
   inheritChildPolicyOnSpawn,
   isChatTitleLocked,
@@ -42,6 +44,7 @@ import {
   resolveInheritedChildModel,
   validateChatPolicyPatch,
   writeChatPolicy,
+  type ChatPolicyPatch,
 } from "../chat-policy";
 import { normalizeTargetParentId, reparentSession } from "../session-reparent";
 
@@ -116,16 +119,16 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
       // stays ordered by recency exactly as before.
       const pinned = before
         ? []
-        : ((await c.env.DB.prepare(
+        : ((await readD1("sessions_pinned", () => c.env.DB.prepare(
             `SELECT id, name, status, created_at, updated_at, last_read_at, last_unread_at, pinned, pin_rank, pin_size, engine, amber, parent_id AS parent_session_id, tile_artifact_id, tile_state_json, (SELECT COUNT(*) FROM jobs WHERE jobs.session_id = sessions.id AND jobs.owner_email = sessions.owner_email AND jobs.status = 'active') AS active_jobs FROM sessions WHERE owner_email = ? AND pinned = 1 AND ${archiveFilter} ORDER BY pin_rank ASC, updated_at DESC LIMIT 100`,
-          ).bind(email).all()).results ?? []) as Array<Record<string, unknown>>;
+          ).bind(email).all())).results ?? []) as Array<Record<string, unknown>>;
       const query = before
         ? `SELECT id, name, status, created_at, updated_at, last_read_at, last_unread_at, pinned, pin_rank, pin_size, engine, amber, parent_id AS parent_session_id, tile_artifact_id, tile_state_json, (SELECT COUNT(*) FROM jobs WHERE jobs.session_id = sessions.id AND jobs.owner_email = sessions.owner_email AND jobs.status = 'active') AS active_jobs FROM sessions WHERE owner_email = ? AND pinned = 0 AND ${archiveFilter} AND updated_at < ? ORDER BY updated_at DESC LIMIT ?`
         : `SELECT id, name, status, created_at, updated_at, last_read_at, last_unread_at, pinned, pin_rank, pin_size, engine, amber, parent_id AS parent_session_id, tile_artifact_id, tile_state_json, (SELECT COUNT(*) FROM jobs WHERE jobs.session_id = sessions.id AND jobs.owner_email = sessions.owner_email AND jobs.status = 'active') AS active_jobs FROM sessions WHERE owner_email = ? AND pinned = 0 AND ${archiveFilter} ORDER BY updated_at DESC LIMIT ?`;
       const stmt = before
         ? c.env.DB.prepare(query).bind(email, before, limit)
         : c.env.DB.prepare(query).bind(email, limit);
-      const result = await stmt.all();
+      const result = await readD1("sessions_page", () => stmt.all());
       const unpinned = (result.results ?? []) as Array<{ updated_at: string }>;
       if (pinned.length > 0) {
         try {
@@ -159,9 +162,9 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
         }
       }
       const sessions = [...pinned, ...unpinned];
-      const activeMissions = await c.env.DB.prepare(
+      const activeMissions = await readD1("sessions_missions", () => c.env.DB.prepare(
         "SELECT session_id, parent_session_id FROM missions WHERE owner_email = ? AND status = 'running'",
-      ).bind(email).all<{session_id:string|null; parent_session_id:string|null}>();
+      ).bind(email).all<{session_id:string|null; parent_session_id:string|null}>());
       const runningSessions = new Set(activeMissions.results.flatMap(m => [m.session_id, m.parent_session_id]).filter(Boolean));
       for (const row of sessions as Array<Record<string, unknown>>) {
         row.mission_running = runningSessions.has(String(row.id));
@@ -857,6 +860,24 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
       }, 400);
     }
 
+    let policyPatch: ChatPolicyPatch | null = null;
+    if (body.policy && typeof body.policy === "object" && !Array.isArray(body.policy)) {
+      const checked = validateChatPolicyPatch(body.policy as Record<string, unknown>);
+      if (!checked.ok) {
+        return c.json<ApiResponse>({
+          ok: false,
+          command: "POST /api/sessions",
+          error: { code: "INVALID_POLICY", message: checked.error },
+          next_actions: [],
+        }, 400);
+      }
+      policyPatch = checked.patch;
+    }
+    const policyUnavailable = (error: unknown) => {
+      console.error("new_chat_policy_failed", { err: String(error) });
+      return c.json<ApiResponse>({ ok: false, command: "POST /api/sessions", error: { code: "POLICY_UNAVAILABLE", message: CHAT_POLICY_UNAVAILABLE }, next_actions: [] }, 503);
+    };
+
     let id: string = crypto.randomUUID();
     const requestedName = typeof body.name === "string" ? body.name.replace(/\s+/g, " ").trim().slice(0, 200) : "";
     let name = requestedName || `Session ${id.slice(0, 8)}`;
@@ -883,6 +904,11 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
           next_actions: [],
         }, 503);
       }
+      try {
+        if (policyPatch) await writeChatPolicy(c.env.DB, identity.email, id, policyPatch);
+      } catch (error) {
+        return policyUnavailable(error);
+      }
     } else {
       const requestedParentId = typeof body.parentId === "string" ? body.parentId.trim() : "";
       if (requestedParentId) {
@@ -898,27 +924,21 @@ export function registerSessionRoutes(app: Hono<AppEnv>) {
             next_actions: [],
           }, 404);
         }
+      }
+      try {
+        if (requestedParentId) await inheritChildPolicyOnSpawn(c.env.DB, identity.email, requestedParentId, id);
+        if (policyPatch) await writeChatPolicy(c.env.DB, identity.email, id, policyPatch);
+      } catch (error) {
+        return policyUnavailable(error);
+      }
+      if (requestedParentId) {
         await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S05_OPEN, [id, name, identity.email, requestedParentId]);
-        await inheritChildPolicyOnSpawn(c.env.DB, identity.email, requestedParentId, id).catch(() => undefined);
       } else {
         try {
           await sessionWrite(c.env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [id, name, identity.email]);
         } catch {
         }
       }
-    }
-
-    if (body.policy && typeof body.policy === "object" && !Array.isArray(body.policy)) {
-      const checked = validateChatPolicyPatch(body.policy as Record<string, unknown>);
-      if (!checked.ok) {
-        return c.json<ApiResponse>({
-          ok: false,
-          command: "POST /api/sessions",
-          error: { code: "INVALID_POLICY", message: checked.error },
-          next_actions: [],
-        }, 400);
-      }
-      await writeChatPolicy(c.env.DB, identity.email, id, checked.patch).catch(() => undefined);
     }
 
     if (created) writeUsage(c.env, { name: "session_created", owner: identity.email, sessionId: id });

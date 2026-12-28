@@ -170,12 +170,13 @@ export class MessageQueue {
 export type MessageQueueReleaseHost = {
   /** True while a turn is running or being stopped. */
   busy(): Promise<boolean>;
-  submit(turn: QueuedTurn): Promise<unknown>;
+  /** `joining` puts the message into the turn that is running instead of starting one. */
+  submit(turn: QueuedTurn, joining: boolean): Promise<unknown>;
   changed(): void;
   failed(turn: QueuedTurn, message: string): void;
 };
 
-/** Hands waiting messages to the agent once no turn is running. Works with no browser connected. */
+/** Hands waiting messages to the agent at a pause in the turn, or once no turn is running. Works with no browser connected. */
 export class MessageQueueRelease {
   private chain: Promise<void> = Promise.resolve();
 
@@ -187,20 +188,27 @@ export class MessageQueueRelease {
     return this.chain;
   }
 
-  private async release(retry: boolean): Promise<void> {
+  /** The running turn is between two steps: hand over what is waiting, to be read before the next step. */
+  join(): Promise<void> {
+    this.chain = this.chain.then(() => this.release(false, true)).catch((error) => console.error("pi_message_queue_failed", { err: String(error) }));
+    return this.chain;
+  }
+
+  private async release(retry: boolean, joining = false): Promise<void> {
     if (!this.queue.size || (this.queue.blocked && !retry)) return;
-    if (await this.host.busy()) return;
+    if (!joining && await this.host.busy()) return;
     const turn = this.queue.claim();
     if (!turn) return;
     try {
-      await this.host.submit(turn);
+      await this.host.submit(turn, joining);
       this.queue.sent();
       this.host.changed();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.queue.failed(message);
       this.host.changed();
-      this.host.failed(turn, message);
+      // The turn it would have joined goes on, and its end tries this message again.
+      if (!joining) this.host.failed(turn, message);
     }
   }
 }

@@ -73,3 +73,13 @@ test("Sessions.svelte attaches click and prefetch on outer row/tile without doub
   assert.match(sessions, /:global\(\.session-row__main\) \{[^}]*align-self:\s*center;[^}]*height:\s*auto;/);
   assert.match(sessions, /:global\(\.session-tile \.session-row__status\) \{[^}]*top:\s*12px;/);
 });
+
+test("every conversation row in the list shows its time, on phones and while hovered, and a long name gives way to it", () => {
+  const style = readFileSync(new URL("./Sessions.svelte", import.meta.url), "utf8").split("<style")[1];
+  const hiding = [...style.matchAll(/([^{}]*\.session-row__meta[^{}]*)\{([^{}]*)\}/g)]
+    .filter(([, , body]) => /visibility:\s*hidden|display:\s*none|opacity:\s*0\b/.test(body))
+    .flatMap(([, selectors]) => selectors.split(/,\s*(?=:global)/))
+    .filter((selector) => !/:global\(\.session-tile\b/.test(selector));
+  assert.deepEqual(hiding, []);
+  assert.match(style, /:global\(\.session-row__meta\) \{[^}]*flex:\s*none;/);
+});

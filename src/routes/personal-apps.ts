@@ -6,6 +6,7 @@ import {
   deletePersonalApp,
   getPersonalApp,
   listPersonalApps,
+  personalAppErrorStatus,
   personalAppIconSvg,
   personalAppPwaHtml,
   personalAppWebManifest,
@@ -14,9 +15,21 @@ import {
   upsertPersonalApp,
   type PersonalAppStateOp,
 } from "../personal-apps";
+import { containLivePage, liveTabShell } from "../live-page";
 
 function badRequest(c: Context<AppEnv>, code: string, message: string) {
   return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code, message }, next_actions: [] }, 400);
+}
+
+const FAILURE_CODES = { 413: "PERSONAL_APP_STORAGE_FULL", 500: "PERSONAL_APP_SERVER_ERROR", 503: "TEMPORARILY_UNAVAILABLE" } as const;
+
+function failed(c: Context<AppEnv>, badRequestCode: string, error: unknown) {
+  const status = personalAppErrorStatus(error);
+  const message = error instanceof Error ? error.message : String(error);
+  if (status === 400) return badRequest(c, badRequestCode, message);
+  if (status !== 413) console.error("personal_app_failed", { path: c.req.path, status, err: message });
+  if (status === 503) c.header("retry-after", "5");
+  return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: FAILURE_CODES[status], message }, next_actions: [] }, status);
 }
 
 function notFound(c: Context<AppEnv>, slug: string) {
@@ -69,7 +82,7 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
       });
       return c.json<ApiResponse>({ ok: true, command: "POST /api/personal-apps", result: { app: saved }, next_actions: [] }, 201);
     } catch (error) {
-      return badRequest(c, "PERSONAL_APP_INVALID", error instanceof Error ? error.message : String(error));
+      return failed(c, "PERSONAL_APP_INVALID", error);
     }
   });
 
@@ -81,7 +94,7 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
       const kv = await readPersonalAppKv(c.env.DB, c.get("identity").email, slug);
       return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { app: record, kv }, next_actions: [] });
     } catch (error) {
-      return badRequest(c, "BAD_SLUG", error instanceof Error ? error.message : String(error));
+      return failed(c, "BAD_SLUG", error);
     }
   });
 
@@ -92,7 +105,7 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
       if (!deleted) return notFound(c, slug);
       return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { deleted: true, slug }, next_actions: [] });
     } catch (error) {
-      return badRequest(c, "BAD_SLUG", error instanceof Error ? error.message : String(error));
+      return failed(c, "BAD_SLUG", error);
     }
   });
 
@@ -104,7 +117,7 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
       const kv = await readPersonalAppKv(c.env.DB, c.get("identity").email, slug);
       return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { slug: record.slug, kv }, next_actions: [] });
     } catch (error) {
-      return badRequest(c, "BAD_SLUG", error instanceof Error ? error.message : String(error));
+      return failed(c, "BAD_SLUG", error);
     }
   });
 
@@ -133,7 +146,7 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
       const kv = await readPersonalAppKv(c.env.DB, c.get("identity").email, slug);
       return c.json<ApiResponse>({ ok: true, command: c.req.path, result: { slug: record.slug, applied, kv }, next_actions: [] });
     } catch (error) {
-      return badRequest(c, "KV_UPDATE_FAILED", error instanceof Error ? error.message : String(error));
+      return failed(c, "KV_UPDATE_FAILED", error);
     }
   });
 
@@ -155,8 +168,8 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
           "Cache-Control": "private, no-store",
         },
       });
-    } catch {
-      return notFound(c, slug);
+    } catch (error) {
+      return personalAppErrorStatus(error) === 400 ? notFound(c, slug) : failed(c, "BAD_SLUG", error);
     }
   });
 
@@ -172,8 +185,8 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
           "Cache-Control": "private, max-age=3600",
         },
       });
-    } catch {
-      return notFound(c, slug);
+    } catch (error) {
+      return personalAppErrorStatus(error) === 400 ? notFound(c, slug) : failed(c, "BAD_SLUG", error);
     }
   });
 
@@ -186,7 +199,9 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
       const marker = "/live";
       const idx = reqUrl.pathname.indexOf(marker);
       const subpath = idx >= 0 ? reqUrl.pathname.slice(idx + marker.length) || "/" : "/";
-      return servePersonalAppLive({
+      const shell = liveTabShell(c.req.raw);
+      if (shell) return shell;
+      const res = await servePersonalAppLive({
         env: c.env,
         ownerEmail: c.get("identity").email,
         app: record,
@@ -194,8 +209,9 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
         subpath,
         origin: reqUrl.origin,
       });
+      return containLivePage(c.req.raw, res);
     } catch (error) {
-      return badRequest(c, "PERSONAL_APP_RUN_ERROR", error instanceof Error ? error.message : String(error));
+      return failed(c, "PERSONAL_APP_RUN_ERROR", error);
     }
   };
 
@@ -214,8 +230,8 @@ export function registerPersonalAppRoutes(app: Hono<AppEnv>) {
           "Cache-Control": "private, no-store",
         },
       });
-    } catch {
-      return notFound(c, slug);
+    } catch (error) {
+      return personalAppErrorStatus(error) === 400 ? notFound(c, slug) : failed(c, "BAD_SLUG", error);
     }
   });
 }

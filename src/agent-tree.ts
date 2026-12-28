@@ -52,6 +52,11 @@ export function parentMessage(childId: string, childName: string, line: string):
 
 export type WaitOutcome = { done: boolean; answer: string };
 
+/** The wait ended early so the owner's message can be read. */
+export function waitCutShort(childName: string): WaitOutcome {
+  return { done: false, answer: `${childName} is still working. This wait ended early because the owner sent a message, which comes next. Deal with that first, then call wait_child again if you still need the result.` };
+}
+
 export function waitOutcome(childName: string, running: boolean, lastAnswer: string, seconds: number, failure: string | null = null): WaitOutcome {
   if (!running && failure) return { done: true, answer: `${childName} stopped with an error: ${failure}` };
   if (!running && lastAnswer) return { done: true, answer: lastAnswer };

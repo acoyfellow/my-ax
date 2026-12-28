@@ -5,6 +5,8 @@
   import DelegationGroup from "./DelegationGroup.svelte";
   import McpAppWidget from "./McpAppWidget.svelte";
   import { recordingAvailable, resolveToolResultWidget } from "./tool-result-widgets";
+  import { LIVE_PAGE_SANDBOX } from "../live-page";
+  import { installLivePageHost } from "./live-page-host";
   import { installWidgetRuntimeHost } from "./widget-runtime-host";
 
   let { result, toolName = "tool" }: { result: unknown; toolName?: string } = $props();
@@ -20,12 +22,13 @@
   let reusableToolMessage = $state("");
 
   function inlineSrc(src: string): string {
-    return src + (src.includes("?") ? "&" : "?") + "inline=1&shared=1&rt=3";
+    return src + (src.includes("?") ? "&" : "?") + "inline=1&shared=1&rt=4";
   }
 
   onMount(() => {
     if (typeof window === "undefined") return;
     installWidgetRuntimeHost(window);
+    installLivePageHost(window);
   });
 
   let savedBodyOverflow: string | null = null;
@@ -297,7 +300,8 @@
       src={widget.liveUrl}
       title={widget.title}
       loading="lazy"
-      sandbox="allow-scripts allow-forms allow-same-origin"
+      sandbox={LIVE_PAGE_SANDBOX}
+      allowfullscreen
       referrerpolicy="no-referrer"
     ></iframe>
   </div>

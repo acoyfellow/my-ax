@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildClientErrorReport } from "./client-error-report";
-import { errorFingerprint, formatAutoIssueBody, parseErrorReportInput } from "../error-report";
+import { errorFingerprint, parseErrorReportInput, stackFingerprintSite } from "../error-report";
 
 test("a client error report carries the session so it can be root caused", () => {
   const report = buildClientErrorReport("Agent completed without a visible response. Please retry.", undefined, "sess-abc");
@@ -13,7 +13,7 @@ test("a client error report omits an absent session and stack", () => {
   assert.deepEqual(report, { message: "boom" });
 });
 
-test("a stack gives the filed issue a site instead of an unknown one", async () => {
+test("a stack gives the report a site instead of an unknown one", async () => {
   const withoutStack = parseErrorReportInput({ origin: "client", ...buildClientErrorReport("Agent completed without a visible response. Please retry.", undefined, "s") });
   const withStack = parseErrorReportInput({
     origin: "client",
@@ -28,8 +28,8 @@ test("a stack gives the filed issue a site instead of an unknown one", async () 
   const fpWithout = await errorFingerprint(withoutStack);
   const fpWith = await errorFingerprint(withStack);
 
-  assert.doesNotMatch(formatAutoIssueBody(withoutStack, fpWithout), /^site:/m, "no stack means no site to act on");
-  assert.match(formatAutoIssueBody(withStack, fpWith), /^site: Chat\.svelte$/m);
+  assert.equal(stackFingerprintSite(withoutStack.stack ?? ""), "unknown", "no stack means no site to act on");
+  assert.equal(stackFingerprintSite(withStack.stack ?? ""), "Chat.svelte");
 
   assert.notEqual(fpWithout, fpWith, "a report with a site must not collide with the siteless one");
 });

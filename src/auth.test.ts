@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AccessError, normalizeAccessIssuer, resolveAccessIssuerForTest, verifyAccessRequest } from "./auth";
+import { AccessError, normalizeAccessIssuer, resolveAccessIssuerForTest, verifyAccessForHook, verifyAccessRequest } from "./auth";
 
 function unsignedJwt(payload: Record<string, unknown>) {
   const enc = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -82,4 +82,23 @@ test("prod-like blank Access config does not bypass dev email", async () => {
     }),
     (err) => err instanceof AccessError && err.tag === "NoAccessJwt",
   );
+});
+
+test("user and hook authentication require an explicit nonblank Access audience", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("unexpected JWKS request"); });
+  const issuer = "https://issuer.example.test";
+  const req = new Request("https://app.example.test/api", {
+    headers: { "Cf-Access-Jwt-Assertion": unsignedJwt({ iss: issuer, aud: ["app"] }) },
+  });
+  for (const CF_ACCESS_AUD of [undefined, "", "  "]) {
+    const env = { CF_ACCESS_ISS: issuer, CF_ACCESS_AUD };
+    for (const verify of [verifyAccessRequest, verifyAccessForHook]) {
+      await assert.rejects(verify(req, env), (err) => err instanceof AccessError && err.tag === "InvalidAccessAudience");
+    }
+  }
+  // Missing configuration must not opt a local runtime into the explicit blank dev bypass.
+  await assert.rejects(verifyAccessRequest(new Request("http://localhost/api"), {
+    ENVIRONMENT: "dev", DEV_USER_EMAIL: "local@example.test", CF_ACCESS_ISS: "",
+  }), (err) => err instanceof AccessError && err.tag === "NoAccessJwt");
+  assert.equal(fetch.mock.callCount(), 0);
 });

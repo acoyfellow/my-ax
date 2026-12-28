@@ -22,6 +22,12 @@ async function openConnector(c: { env: AppEnv["Bindings"]; get: (key: "identity"
   return rpc.command("Connector.open", () => getConnectorAgent(c.env, c.get("identity")));
 }
 
+async function checkApproval(agent: Awaited<ReturnType<typeof openConnector>>, call: unknown[], approvalId: string | null) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(call)));
+  const digest = [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return rpc.command("Connector.appApproval", () => agent.connectorAppApproval(digest, approvalId));
+}
+
 const SAFE_SESSION_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
 function str(value: unknown, max: number): string {
@@ -102,14 +108,14 @@ export function registerMcpAppRoutes(app: Hono<AppEnv>) {
 
   app.post("/api/mcp-apps/call", async (c) => {
     const body = await c.req
-      .json<{ server?: unknown; method?: unknown; params?: unknown; approved?: unknown; sessionId?: unknown }>()
+      .json<{ server?: unknown; method?: unknown; params?: unknown; approvalId?: unknown; sessionId?: unknown }>()
       .catch(() => ({} as Record<string, unknown>));
     const server = sanitizeMcpServerName(body.server);
     const method = typeof body.method === "string" ? body.method : "";
     const params = body.params && typeof body.params === "object" && !Array.isArray(body.params)
       ? (body.params as Record<string, unknown>)
       : {};
-    const approved = body.approved === true;
+    const approvalId = str(body.approvalId, 64) || null;
     const sessionId = typeof body.sessionId === "string" && SAFE_SESSION_ID_RE.test(body.sessionId) ? body.sessionId : null;
 
     if (!server) {
@@ -125,21 +131,24 @@ export function registerMcpAppRoutes(app: Hono<AppEnv>) {
             403,
           );
         }
-        if (myaxHostToolNeedsApproval(hostTool.name, approved)) {
+        const hostArgs = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
+          ? (params.arguments as Record<string, unknown>)
+          : {};
+        const askId = myaxHostToolNeedsApproval(hostTool.name, false)
+          ? await checkApproval(await openConnector(c), [sessionId, server, hostTool.name, hostArgs], approvalId)
+          : null;
+        if (askId) {
           return c.json<ApiResponse>(
             {
               ok: false,
               command: c.req.path,
               error: { code: "APPROVAL_REQUIRED", message: `MCP App "${server}" wants to run my-ax host action "${hostTool.name}". Approve to continue.` },
-              result: { requiresApproval: true, server, toolName: hostTool.name, host: true },
+              result: { requiresApproval: true, approvalId: askId, server, toolName: hostTool.name, host: true },
               next_actions: [],
             },
             409,
           );
         }
-        const hostArgs = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
-          ? (params.arguments as Record<string, unknown>)
-          : {};
         const result = await runMyaxHostTool(c, hostTool.name, hostArgs, sessionId);
         return c.json<ApiResponse>({ ok: true, command: c.req.path, result, next_actions: [] });
       }
@@ -160,7 +169,13 @@ export function registerMcpAppRoutes(app: Hono<AppEnv>) {
           return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "BAD_TOOL", message: "Tool name is required." }, next_actions: [] }, 400);
         }
         const annotations = await rpc.query("Connector.toolAnnotations", () => agent.connectorToolAnnotations(server, toolName), 15_000);
-        if (!isReadOnlyMcpTool(annotations) && !approved) {
+        const toolArgs = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
+          ? (params.arguments as Record<string, unknown>)
+          : {};
+        const askId = isReadOnlyMcpTool(annotations)
+          ? null
+          : await checkApproval(agent, [sessionId, server, toolName, toolArgs], approvalId);
+        if (askId) {
           return c.json<ApiResponse>(
             {
               ok: false,
@@ -169,15 +184,12 @@ export function registerMcpAppRoutes(app: Hono<AppEnv>) {
                 code: "APPROVAL_REQUIRED",
                 message: `MCP App wants to run "${toolName}" on "${server}". Approve to continue.`,
               },
-              result: { requiresApproval: true, server, toolName },
+              result: { requiresApproval: true, approvalId: askId, server, toolName },
               next_actions: [],
             },
             409,
           );
         }
-        const toolArgs = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
-          ? (params.arguments as Record<string, unknown>)
-          : {};
         const raw = await rpc.command("Connector.call", () => agent.connectorCallByName(server, toolName, toolArgs), 60_000);
         let parsed: unknown = raw;
         try {

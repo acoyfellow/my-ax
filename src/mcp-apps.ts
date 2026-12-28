@@ -122,6 +122,7 @@ export function buildMcpAppCsp(csp?: McpAppCspConfig): string {
     `base-uri ${baseUriVal}`,
     "form-action 'none'",
     "frame-ancestors 'self'",
+    "sandbox allow-scripts allow-forms allow-pointer-lock",
   ].join("; ");
 }
 

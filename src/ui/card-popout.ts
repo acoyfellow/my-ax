@@ -1,3 +1,5 @@
+import { LIVE_PAGE_SANDBOX } from "../live-page";
+import { installLivePageHost } from "./live-page-host";
 import { installWidgetMediaHost } from "./widget-media-host";
 import type { CanvasCard } from "../canvas-board";
 
@@ -45,7 +47,7 @@ export function cardPopOutTarget(card: CanvasCard): { src: string; sandbox: stri
     }
   }
   if (card.kind === "app" && card.url) {
-    return { src: card.url, sandbox: "allow-scripts allow-forms allow-same-origin" };
+    return { src: card.url, sandbox: LIVE_PAGE_SANDBOX };
   }
   if (card.kind === "widget" && card.artifactId) {
     return { src: `/api/artifacts/${encodeURIComponent(card.artifactId)}/preview?inline=1`, sandbox: "allow-scripts" };
@@ -114,6 +116,10 @@ export async function popOutCanvasCard(
       if (target.sandbox) iframe.setAttribute("sandbox", target.sandbox);
       iframe.setAttribute("referrerpolicy", "no-referrer");
       if (card.kind === "widget") installWidgetMediaHost(pip);
+      if (card.kind === "app") {
+        installLivePageHost(pip);
+        iframe.allowFullscreen = true;
+      }
       doc.body.appendChild(iframe);
       return "pip";
     } catch {}

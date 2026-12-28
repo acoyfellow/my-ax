@@ -177,7 +177,7 @@
       data-ready={ready ? "1" : "0"}
       data-dragging={dragging ? "1" : "0"}
       data-tile-panel-id={artifactId}
-      src={`/api/artifacts/${encodeURIComponent(artifactId)}/preview?tile=1&shared=1&rt=3${sourceHash ? `&v=${encodeURIComponent(sourceHash)}` : ""}`}
+      src={`/api/artifacts/${encodeURIComponent(artifactId)}/preview?tile=1&shared=1&rt=4${sourceHash ? `&v=${encodeURIComponent(sourceHash)}` : ""}`}
       title={`${title} panel`}
       loading="lazy"
       sandbox="allow-scripts"

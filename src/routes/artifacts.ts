@@ -14,7 +14,7 @@ export const ARTIFACT_SVELTE_RUNTIME = `self-hosted:svelte@${ARTIFACT_SVELTE_VER
 
 // The page around a widget's own code: bump when the runtime or the CSP changes, or a
 // browser that kept a widget would answer its own 304 with the old ones.
-const PREVIEW_REV = "r3";
+const PREVIEW_REV = "r4";
 const previewTag = (sourceHash: string) => `"${sourceHash}-${PREVIEW_REV}"`;
 /** The source a browser already holds, if it holds it with today's page around it. */
 const heldSource = (tag?: string) => (tag?.endsWith(`-${PREVIEW_REV}"`) ? tag.replace(`-${PREVIEW_REV}"`, '"') : null);
@@ -125,7 +125,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>) {
       : artifactPreview(lookup.manifest, { inline: c.req.query("inline") === "1", shared });
     return c.html(html, 200, {
       ...cacheHeaders,
-      "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; connect-src 'none'; img-src data: blob:; media-src blob:; font-src 'none'; object-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'",
+      "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; connect-src 'none'; img-src data: blob:; media-src blob:; font-src 'none'; object-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-downloads allow-forms allow-popups allow-popups-to-escape-sandbox",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
     });

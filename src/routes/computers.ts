@@ -2,6 +2,8 @@ import type { Context } from "hono";
 import type { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import type { ApiResponse } from "../types";
+import { containScreen } from "../computer-screen-page";
+import { withoutLogin } from "../live-page";
 import { normalizeComputerId, screenContainerPath } from "../computer-id";
 import { buildComputerBrowserCommand, isBrowserOnlyComputer, parseComputerBrowserAction } from "../computer-browser";
 import { COMPUTER_SCREEN_PORT, deleteComputer, ensureBrowserDisplay, ensureComputerDisplay, getComputerRow, getNamedComputer, getNamedComputerStub, listNamedComputers, recordComputer, renameComputer, snapshotNamedComputer } from "../named-computer";
@@ -40,21 +42,26 @@ async function proxyScreen(c: Context<AppEnv>) {
       return sandbox;
     };
 
-    const upstream = new Request(screenUpstreamUrl(c.req.url, rest), c.req.raw);
+    // The computer runs agent code, so it never gets the owner's login.
+    const screenRequest = () => {
+      const request = new Request(screenUpstreamUrl(c.req.url, rest), c.req.raw);
+      return new Request(request, { headers: withoutLogin(request.headers) });
+    };
+    const upstream = screenRequest();
     if (isSubresource) {
       const { sandbox } = getNamedComputerStub(c.env, c.get("identity"), computerId);
       try {
-        if (isWs) return sandbox.wsConnect(upstream, COMPUTER_SCREEN_PORT);
-        return await sandbox.containerFetch(upstream, COMPUTER_SCREEN_PORT);
+        if (isWs) return await containScreen(rest, await sandbox.wsConnect(upstream, COMPUTER_SCREEN_PORT));
+        return await containScreen(rest, await sandbox.containerFetch(upstream, COMPUTER_SCREEN_PORT));
       } catch {
         const booted = await ensureReady();
-        if (isWs) return booted.wsConnect(new Request(screenUpstreamUrl(c.req.url, rest), c.req.raw), COMPUTER_SCREEN_PORT);
-        return await booted.containerFetch(new Request(screenUpstreamUrl(c.req.url, rest), c.req.raw), COMPUTER_SCREEN_PORT);
+        if (isWs) return await containScreen(rest, await booted.wsConnect(screenRequest(), COMPUTER_SCREEN_PORT));
+        return await containScreen(rest, await booted.containerFetch(screenRequest(), COMPUTER_SCREEN_PORT));
       }
     }
 
     const sandbox = await ensureReady();
-    return await sandbox.containerFetch(upstream, COMPUTER_SCREEN_PORT);
+    return await containScreen(rest, await sandbox.containerFetch(upstream, COMPUTER_SCREEN_PORT));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return c.json<ApiResponse>({

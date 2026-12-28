@@ -74,6 +74,7 @@ import { selectLivePageConnection, type PageConnectionState } from "../page-conn
 import { DEFAULT_OWNER_INSTRUCTIONS, getOwnerInstructions } from "../owner-instructions";
 import { Effect } from "effect";
 import { runKillableWorkspaceShell } from "../killable-shell";
+import { queuePauseExtension } from "./message-queue-pause";
 import { stoppableRegistry, toolStopExtension, ToolStops, type ToolStopReason } from "./tool-stop";
 import { buildConversationSearchQuery } from "../conversation-search";
 import { createAI } from "agents-pi/models/pi-ai";
@@ -252,6 +253,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       installGatewayModels(models, this.env, { persistentReasoning: this.persistentReasoning });
       const scrub = (t: string) => scrubSecrets(t, collectRuntimeSecrets(this.env)).text;
       this.registry.install(toolStopExtension(this.toolStops));
+      this.registry.install(queuePauseExtension({ betweenSteps: () => this.joinQueuedMessages(), beforeNextTurn: () => this.joinQueuedMessages({ onlyIfPassedOver: true }) }));
       this.registry.install(chatWorkspaceExtension(() => this.chatWorkspace(), PI_ENGINE_INSTRUCTIONS, scrub));
       this.registry.install(siblingWorkspaceExtension(() => createWorkspaceDirectory(this.env, this.identity().email, { openChat: openPiChat, forkChat: forkPiChat, workspace: workspaceFor, publish: (change) => publishWorkspaceChange(this.env, this.identity().email, change) }), () => this.chatId(), async (path, content) => (await this.chatWorkspace()).writeFile(path, content)));
       this.registry.install(machineToolsExtension(() => this.machineRunner(), scrub, async (path, content) => (await this.chatWorkspace()).writeFile(path, content)));
@@ -328,7 +330,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         await this.ensureEventStream();
         return liveDoc(await this.currentView()).run !== undefined || this.stopping > 0;
       },
-      submit: (turn) => this.submitWithLayers(turn),
+      submit: (turn, joining) => this.submitWithLayers(turn, false, joining),
       changed: () => this.broadcastMessageQueue(),
       failed: (turn, message) => {
         this.activeLayerTurn?.stop();
@@ -343,11 +345,21 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     this.ctx.waitUntil(this.keepAliveWhile(() => this.messageQueueRelease.run(options)));
   }
 
+  /**
+   * Put waiting messages into the running turn. Without this they wait for the chat to go idle, which a long turn or a
+   * steady flow of messages from other chats can put off for good: the engine starts the next turn as this one ends.
+   */
+  private async joinQueuedMessages(options: { onlyIfPassedOver?: boolean } = {}): Promise<void> {
+    if (!this.messageQueue.size || this.stopping) return;
+    if (options.onlyIfPassedOver && !inboxLength(await this.currentView())) return;
+    await this.messageQueueRelease.join();
+  }
+
   private broadcastMessageQueue(): void {
     this.broadcast(JSON.stringify({ type: "pi_queue", session: this.state?.chatId, queue: this.messageQueue.view() }));
   }
 
-  /** Hold a message until the current turn ends. The release runs here, so no tab has to stay open. */
+  /** Hold a message until the turn pauses between steps or ends. The release runs here, so no tab has to stay open. */
   async queueMessage(input: QueuedMessageInput): Promise<{ queue: MessageQueueView; rejected: string | null }> {
     try {
       imageReferences(input.attachments ?? [], this.identity());
@@ -796,16 +808,17 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     }
   }
 
-  private async submitWithLayers(frame:{text?:string;operationId?:string;attachments?:Attachment[];model?:string;reasoning?:unknown;layers?:unknown},voice=false) {
+  private async submitWithLayers(frame:{text?:string;operationId?:string;attachments?:Attachment[];model?:string;reasoning?:unknown;layers?:unknown},voice=false,joining=false) {
     const effective = resolveEffectiveSettings(this.readAgentSettings(), { model: frame.model as string | undefined, reasoning: frame.reasoning as string | undefined, layers: frame.layers });
-    const layers = effective.layers;
+    // A message that joins the running turn starts no opener or router of its own.
+    const layers = joining ? [] : effective.layers;
     const turnId = typeof frame.operationId === "string" && frame.operationId ? frame.operationId : crypto.randomUUID();
     const activeChatId = this.state?.chatId ?? "unbound";
     const aiBinding = this.env.AI as unknown as LayerAiBinding | undefined;
     const routerIdx = layers.findIndex((id) => id === "clef-2-router" || id === "clef-router");
     const routerLayerId = routerIdx >= 0 ? layers[routerIdx] : null;
     const requestedModel = effective.model ? effective.model : (await this.live()).model;
-    this.activeLayerTurn?.stop();
+    if (!joining) this.activeLayerTurn?.stop();
     let targetModel = effective.model;
     let routedModel: string | null = null;
     let routerDecision: Awaited<ReturnType<typeof runClefJointRouter>> | null = null;
@@ -879,11 +892,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       const skip = routerDecision ? new Set([routerIdx + 1]) : undefined;
       const completeModel = createLayerModelCompleter(this.env);
       this.ctx.waitUntil(controller.start(aiBinding, frame.text ?? "", this.emitLayerFrame, undefined, skip, completeModel).catch(() => {}));
-    } else {
+    } else if (!joining) {
       this.activeLayerTurn = null;
     }
     await this.applyThinkingLevel(effective.reasoning);
-    return this.submitInput(frame.text??'',frame.attachments??[],frame.operationId,voice);
+    return this.submitInput(frame.text??'',frame.attachments??[],frame.operationId,voice,joining);
   }
 
   private voiceTurnLines=new Map<string,string[]>();
@@ -935,13 +948,13 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     if (current !== choice.id) await this.setModel(choice.provider, choice.id);
   }
 
-  async submitInput(text: string, attachments: Attachment[], operationId?: string,voice=false): Promise<PiChatSubmitResult> {
+  async submitInput(text: string, attachments: Attachment[], operationId?: string,voice=false,joining=false): Promise<PiChatSubmitResult> {
     await this.ensureAvailableModel();
     const images = imageReferences(attachments,this.identity());
     const content = images.length ? [{ type: "text" as const, text: text || "Describe the attached image." }, ...images] : text;
     await this.ensureEventStream();
-    await this.refreshMcpTools();
-    const receipt = await this.harness.submit(content, { whenBusy: "followUp", ...(voice && operationId ? {entry:{kind:'voice.user',data:{voiceId:operationId}}}:{}), ...(operationId ? { operationId } : {}) });
+    if (!joining) await this.refreshMcpTools();
+    const receipt = await this.harness.submit(content, { whenBusy: joining ? "steer" : "followUp", ...(voice && operationId ? {entry:{kind:'voice.user',data:{voiceId:operationId}}}:{}), ...(operationId ? { operationId } : {}) });
     this.progressSample = undefined;
     await this.publishCurrentRunStatus();
     await this.armTurnWatchdog();
@@ -1047,6 +1060,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       scope: { kind: "chat", chatId },
       sandboxOnly: false,
       signal,
+      ownerWaiting: () => this.messageQueue.size > 0 && !this.messageQueue.blocked,
       broadcast: (message) => this.broadcast(message),
       callPage: (verb, args, opts) => this.callPage(verb, args, opts),
       runSavedRecipe: async (body) => {
