@@ -2,7 +2,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import { AgentDoc, CompactionTask, defineExtension, hook, type HookApi } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
 import type { ContextPolicySettings } from "../context-management";
-import { SUMMARY_MAX_TOKENS } from "./compaction-policy";
+import { summaryLimit } from "./compaction-policy";
 
 export const FIRST_MESSAGE_CAP = 800;
 export const TRUNCATION_MARKER = "\n[... truncated]";
@@ -119,7 +119,7 @@ async function summarize(compaction: CompactionInput, api: HookApi, context: Con
   if (model === undefined) return undefined;
   const now = api.now();
   const messages: Message[] = [{ role: "user", content: [{ type: "text", text: summarizerPrompt(compaction.messages, instructions) }], timestamp: now }];
-  const maxTokens = Math.min(SUMMARY_MAX_TOKENS, model.maxTokens > 0 ? model.maxTokens : SUMMARY_MAX_TOKENS);
+  const maxTokens = Math.min(summaryLimit(model.contextWindow), model.maxTokens > 0 ? model.maxTokens : Number.POSITIVE_INFINITY);
   const reply = await api.models.completeSimple(model, { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages }, { maxTokens, cacheRetention: "none" });
   if (reply.stopReason !== "stop" || reply.content.some((block) => block.type === "toolCall")) return undefined;
   const text = reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n").trim();

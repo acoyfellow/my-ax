@@ -111,3 +111,31 @@ test("real harness compaction keeps the exact first user message in the compacte
   assert.ok(summarizerPrompts[0]!.includes("migrate the billing service"));
   await harness.close(context);
 });
+
+test("a long summary on a large-window model is written once, not cut off and written again", async () => {
+  const context = BACKGROUND_CONTEXT;
+  const faux = fauxProvider({ models: [{ id: "big", contextWindow: 1_000_000, maxTokens: 64_000 }] });
+  const limits: number[] = [];
+  const needed = 17_000;
+  const summarizer = (_ctx: unknown, options?: { maxTokens?: number }) => {
+    limits.push(options?.maxTokens ?? 0);
+    return fauxAssistantMessage("## Goal\nlong summary", { stopReason: (options?.maxTokens ?? 0) >= needed ? "stop" : "length" });
+  };
+  faux.setResponses([() => fauxAssistantMessage("ack 1"), () => fauxAssistantMessage("ack 2"), () => fauxAssistantMessage("ack 3"), summarizer, summarizer]);
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const registry = createRegistry();
+  registry.install(compactionQualityExtension());
+  const settings = { compaction: { enabled: true, keepRecentTokens: 50, reserveTokens: 750_000, backgroundTokens: 30_000 } };
+  const harness = await Harness.open(new MemoryStorage(), { models, registry, settings }, context);
+  const model = faux.getModel();
+  const root = await harness.root(context, { agent: { model: { provider: model.provider, modelId: model.id } } });
+  const filler = "lorem ipsum dolor sit amet ".repeat(40);
+  for (const text of ["first", `second ${filler}`, `third ${filler}`]) {
+    const submission = await root.submit({ type: "input", content: text }, context);
+    assert.equal((await submission.wait(context)).status, "done");
+  }
+  await harness.waitForTask(await root.compact(undefined, context), context);
+  assert.equal(limits.length, 1, `summary requests: ${limits.join(", ")}`);
+  await harness.close(context);
+});

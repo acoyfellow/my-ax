@@ -6411,7 +6411,7 @@
         {#if piCompacting}
           <div class="msg ctx-chat-banner" data-compacting-banner role="status" aria-live="polite">
             <span class="ctx-chat-banner__dot" aria-hidden="true"></span>
-            <span class="ctx-chat-banner__text">Compacting conversation{taskElapsedText ? ` · ${taskElapsedText}` : "…"}</span>
+            <span class="ctx-chat-banner__text">Compacting conversation…</span>
             <span class="ctx-chat-banner__sub">Summarizing older turns, keeping recent context</span>
             <button type="button" class="ctx-chat-banner__link" onclick={() => { const id = currentSessionId(); if (id) window.dispatchEvent(new CustomEvent("my-ax:agent-settings-open", { detail: { sessionId: id, title: sessionState.title, section: "context" } })); }}>
               Inspect
@@ -6420,9 +6420,9 @@
         {/if}
 
         {#if (turnIsLive && taskElapsedText) || thinkingVisible}
-          <div class="msg msg-duration msg-duration--running" data-task-timer role="status" aria-label={piCompacting ? (taskElapsedText ? `Compacting conversation for ${taskElapsedText}` : "Compacting conversation") : (taskElapsedText ? `Running for ${taskElapsedText}` : "Agent is thinking")} aria-live="off">
+          <div class="msg msg-duration msg-duration--running" data-task-timer role="status" aria-label={taskElapsedText ? `Running for ${taskElapsedText}` : "Agent is thinking"} aria-live="off">
             <span class="agent-thinking" aria-hidden="true"><span class="agent-thinking__dot"></span><span class="agent-thinking__dot"></span><span class="agent-thinking__dot"></span></span>
-            {#if piCompacting}<span>{taskElapsedText ? `Compacting conversation · ${taskElapsedText}` : "Compacting conversation…"}</span>{:else if taskElapsedText}<span>Running for {taskElapsedText}</span>{/if}
+            {#if taskElapsedText}<span>Running for {taskElapsedText}</span>{/if}
             {#if liveLayerHostId !== null && liveFrontVoice}
               <span class="layer-voice-sep" aria-hidden="true">·</span>
               {#key liveFrontVoice}
