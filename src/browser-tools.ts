@@ -8,6 +8,8 @@ import { formatKilledByOwner } from "./killable-shell";
 
 const MAX_PREVIEW = 2_000;
 const REPLAY_SETTLE_MS = 700;
+/** An interactive session outlives the tool call. Browser Run closes it after this long without activity, same as the canvas browser card. */
+export const INTERACTIVE_KEEP_ALIVE_MS = 600_000;
 
 export type BrowserRunEngine = "kitesurf" | "chromium";
 
@@ -21,6 +23,8 @@ export interface BrowserRunResult {
   textPreview?: string;
   sessionId?: string;
   liveViewUrl?: string;
+  /** Set only when the session was left open: idle time before Browser Run closes it. */
+  keepAliveMs?: number;
   recorded: boolean;
   recordingFormat: "rrweb";
   note: string;
@@ -158,10 +162,15 @@ export const BROWSER_OPEN_TOOL: ToolDef = {
 
     const canRecord = Boolean(ctx.env.BROWSER_API_TOKEN);
     const shouldRecord = mode === "replay" && canRecord;
-    const browser = await puppeteer.launch(ctx.env.BROWSER, shouldRecord ? { recording: true } : undefined);
+    const browser = await puppeteer.launch(
+      ctx.env.BROWSER,
+      shouldRecord ? { recording: true } : mode === "interactive" ? { keep_alive: INTERACTIVE_KEEP_ALIVE_MS } : undefined,
+    );
     const sessionId = browser.sessionId();
     const closeBrowser = () => { void browser.close().catch(() => browser.disconnect()); };
     signal?.addEventListener("abort", closeBrowser, { once: true });
+    // True only once a working Live View is about to be handed back. Every other way out closes the session.
+    let handedOver = false;
     try {
       if (signal?.aborted) return formatKilledByOwner({ tool: "browser_open", elapsedMs: Date.now() - startedAt, terminated: true });
       const page = await browser.newPage();
@@ -192,6 +201,9 @@ export const BROWSER_OPEN_TOOL: ToolDef = {
           const lv = await runtime.getLiveView(sessionId, { mode: "tab" });
           if (lv?.devtoolsFrontendUrl) liveViewUrl = lv.devtoolsFrontendUrl;
         } catch {}
+        if (liveViewUrl) await page.setRequestInterception(false);
+        if (signal?.aborted) return formatKilledByOwner({ tool: "browser_open", elapsedMs: Date.now() - startedAt, terminated: true });
+        handedOver = Boolean(liveViewUrl);
       }
 
       let replayUrl: string | undefined;
@@ -223,11 +235,14 @@ export const BROWSER_OPEN_TOOL: ToolDef = {
         textPreview,
         sessionId,
         liveViewUrl,
+        ...(handedOver ? { keepAliveMs: INTERACTIVE_KEEP_ALIVE_MS } : {}),
         recorded: shouldRecord && Boolean(replayUrl),
         recordingFormat: "rrweb",
         note: shouldRecord && replayUrl
           ? "Rendered and recorded by Cloudflare Browser Run Chromium."
-          : "Rendered by Cloudflare Browser Run Chromium (fast snapshot without recording delay).",
+          : handedOver
+            ? "Rendered by Cloudflare Browser Run Chromium. The Live View stays open until 10 minutes pass without activity."
+            : "Rendered by Cloudflare Browser Run Chromium (fast snapshot without recording delay).",
         ...(shouldRecord && replayUrl ? { replayMotion: "inspection-scroll" as const, replayUrl } : {}),
         screenshotSrc,
       } satisfies BrowserRunResult);
@@ -249,7 +264,8 @@ export const BROWSER_OPEN_TOOL: ToolDef = {
       } satisfies BrowserRunResult);
     } finally {
       signal?.removeEventListener("abort", closeBrowser);
-      await browser.close().catch(() => browser.disconnect());
+      if (handedOver) await browser.disconnect();
+      else await browser.close().catch(() => browser.disconnect());
     }
   },
 };
