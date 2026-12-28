@@ -96,13 +96,9 @@ export class WorkspaceObject extends DiskSandbox {
     return true;
   }
 
-  async configureSignet(policy: SignetPolicy): Promise<boolean> {
+  async configureSignet(policy: SignetPolicy, sporePolicy: SignetProviderPolicy | null = null): Promise<boolean> {
     this.signetPolicy = policy;
-    return this.syncSignetOutboundHosts();
-  }
-
-  async configureSporeSignet(policy: SignetProviderPolicy | null): Promise<boolean> {
-    this.signetSporePolicy = policy;
+    this.signetSporePolicy = sporePolicy;
     return this.syncSignetOutboundHosts();
   }
 

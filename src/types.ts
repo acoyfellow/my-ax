@@ -108,6 +108,9 @@ declare global {
       LLM_SPECIAL_GATEWAY_TOKEN?: string;
 
       GITHUB_TOKEN?: string;
+      SPORE_CREW_PASSPORT?: string;
+      SPORE_ALLOWED_REPOS?: string;
+      SPORE_HOST?: string;
       GITHUB_REPO?: string;
       GITHUB_ALLOWED_REPOS?: string;
 

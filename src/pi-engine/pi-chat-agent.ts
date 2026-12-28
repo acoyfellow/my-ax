@@ -1397,11 +1397,11 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
         const ws = await this.chatWorkspaceObject();
         const chatPolicy = await readChatPolicy(this.env.DB, this.identity().email, this.chatId());
         const ifc = await currentSporeIfcState(this.env.DB, this.identity().email, this.chatId()).catch(() => ({ mask: 0 }));
-        const brokered = await ws.configureSignet(resolveSignetPolicyForChat(chatPolicy, this.env, { ifcMask: ifc.mask, ifcTainted: ifc.mask !== 0 }));
-        const sporeEnv = this.env as unknown as { SPORE_CREW_PASSPORT?: string; SPORE_ALLOWED_REPOS?: string; SPORE_HOST?: string };
-        if (sporeEnv.SPORE_CREW_PASSPORT?.trim()) {
-          await ws.configureSporeSignet(resolveSporeSignetPolicyForChat(chatPolicy, sporeEnv, { ifcMask: ifc.mask, ifcTainted: ifc.mask !== 0 }));
-        }
+        const ifcExtra = { ifcMask: ifc.mask, ifcTainted: ifc.mask !== 0 };
+        const sporePolicy = this.env.SPORE_CREW_PASSPORT?.trim()
+          ? resolveSporeSignetPolicyForChat(chatPolicy, this.env, ifcExtra)
+          : null;
+        const brokered = await ws.configureSignet(resolveSignetPolicyForChat(chatPolicy, this.env, ifcExtra), sporePolicy);
         if (signal) return runKillableWorkspaceShell(ws, command, { cwd: WORKSPACE_HOME, timeoutMs, env: this.toolEnv(brokered), signal });
         const result = await ws.shell(command, { cwd: WORKSPACE_HOME, timeout: timeoutMs, env: this.toolEnv(brokered) });
         return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode };
