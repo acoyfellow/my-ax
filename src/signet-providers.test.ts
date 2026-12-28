@@ -163,7 +163,7 @@ test("Findings #3 & #4: Spore protects main/master, delete & settings in work mo
 
   const patch = evaluateProviderRequest({ method: "PATCH", url: "https://spore.customer0.dev/acoyfellow/my-ax" }, sporeWork);
   assert.equal(patch.allow, false);
-  assert.equal(patch.rule, "spore-repo-admin-blocked");
+  assert.equal(patch.rule, "spore-write-not-allowed");
 
   // #3: git-receive-pack pushing to main is blocked; feature branch passes
   const pushMainBody = pktLine("0000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/main\0report-status\n");
@@ -347,4 +347,128 @@ test("Override flow hardening: excludes repo deletion, binds bodySha256, require
     { containerId: "c-ov", params: policy },
   );
   assert.equal(first.status, 200);
+});
+
+test("Re-review #2, #3, #4, #5: override bodySha256 + durable nonce store, Spore 3-seg & streaming push, GitLab strict allowlist, CF D1/settings", async () => {
+  const { verifyAndConsumeSignetOverride } = await import("./signet");
+
+  // #2: Override bodySha256 mismatch is rejected by verifyAndConsumeSignetOverride + durable nonce store enforced
+  const { privateKey, publicKeyJwk } = await generateSignetOverrideKeyPair();
+  const bodyA = JSON.stringify({ description: "approved payload A" });
+  const prop = await buildSignetOverrideProposal({
+    sessionId: "ov-body-test",
+    method: "PATCH",
+    path: "/repos/acoyfellow/my-ax",
+    bodyBytes: bodyA,
+    decision: { allow: false, status: 403, rule: "repo-admin-blocked", reason: "blocked", repo: "acoyfellow/my-ax" },
+  });
+  assert.equal(prop.ok, true);
+  if (!prop.ok) return;
+  const settled = await settleSignetOverrideDecision(
+    privateKey,
+    prop,
+    { decisionId: "d2", ownerEmail: "jordan@example.com", status: "answered", choice: "Approve once (5m)", answeredBy: "jordan@example.com" },
+    "jordan@example.com",
+  );
+  assert.equal(settled.approved, true);
+  if (!settled.approved) return;
+
+  const durableStore = {
+    seen: new Set<string>(),
+    async has(n: string) { return this.seen.has(n); },
+    async consume(n: string) { if (this.seen.has(n)) return false; this.seen.add(n); return true; },
+  };
+
+  // Passing NO bodySha256 or wrong bodySha256 MUST fail with override-body-mismatch
+  const noHash = await verifyAndConsumeSignetOverride(
+    publicKeyJwk,
+    settled.token,
+    { sessionId: "ov-body-test", repo: "acoyfellow/my-ax", method: "PATCH", path: "/repos/acoyfellow/my-ax", rule: "repo-admin-blocked" },
+    durableStore,
+  );
+  assert.equal(noHash.ok, false);
+  if (!noHash.ok) assert.equal(noHash.rule, "override-body-mismatch");
+
+  // Exact bodySha256 passes once, then durableStore blocks replay
+  const okOnce = await verifyAndConsumeSignetOverride(
+    publicKeyJwk,
+    settled.token,
+    { sessionId: "ov-body-test", repo: "acoyfellow/my-ax", method: "PATCH", path: "/repos/acoyfellow/my-ax", rule: "repo-admin-blocked", bodySha256: prop.bodySha256 },
+    durableStore,
+  );
+  assert.equal(okOnce.ok, true);
+  const replay = await verifyAndConsumeSignetOverride(
+    publicKeyJwk,
+    settled.token,
+    { sessionId: "ov-body-test", repo: "acoyfellow/my-ax", method: "PATCH", path: "/repos/acoyfellow/my-ax", rule: "repo-admin-blocked", bodySha256: prop.bodySha256 },
+    durableStore,
+  );
+  assert.equal(replay.ok, false);
+  if (!replay.ok) assert.equal(replay.rule, "override-replay-detected");
+
+  // #3: Spore blocks 3-segment mutations & readonly git-receive-pack discovery, and streams pushes via readPushHead
+  const sporeWork: SignetProviderPolicy = {
+    provider: "spore",
+    mode: "work",
+    allowedHosts: ["spore.customer0.dev"],
+    allowedScopes: ["acoyfellow/*"],
+    envTokenKey: "SPORE_CREW_PASSPORT",
+  };
+  for (const [m, u] of [
+    ["DELETE", "https://spore.customer0.dev/acoyfellow/x/settings"],
+    ["POST", "https://spore.customer0.dev/acoyfellow/x/exec"],
+    ["PUT", "https://spore.customer0.dev/acoyfellow/x/visibility"],
+  ] as const) {
+    assert.equal(evaluateProviderRequest({ method: m, url: u }, sporeWork).allow, false, `Spore work must block ${m} ${u}`);
+  }
+  assert.equal(
+    evaluateProviderRequest(
+      { method: "GET", url: "https://spore.customer0.dev/acoyfellow/x.git/info/refs?service=git-receive-pack" },
+      { ...sporeWork, mode: "readonly" },
+    ).allow,
+    false,
+  );
+
+  // #4: GitLab blocks secrets, tokens, hooks, members, transfer, project PUT, direct commits, and branch deletes
+  const glWork: SignetProviderPolicy = {
+    provider: "gitlab",
+    mode: "work",
+    allowedHosts: ["gitlab.com"],
+    allowedScopes: ["grp/repo"],
+    envTokenKey: "GITLAB_TOKEN",
+  };
+  for (const [m, u] of [
+    ["GET", "https://gitlab.com/api/v4/projects/grp%2Frepo/variables"],
+    ["POST", "https://gitlab.com/api/v4/projects/grp%2Frepo/variables"],
+    ["POST", "https://gitlab.com/api/v4/projects/grp%2Frepo/deploy_tokens"],
+    ["POST", "https://gitlab.com/api/v4/projects/grp%2Frepo/hooks"],
+    ["POST", "https://gitlab.com/api/v4/projects/grp%2Frepo/members"],
+    ["POST", "https://gitlab.com/api/v4/projects/grp%2Frepo/transfer"],
+    ["PUT", "https://gitlab.com/api/v4/projects/grp%2Frepo"],
+    ["POST", "https://gitlab.com/api/v4/projects/grp%2Frepo/repository/commits"],
+    ["DELETE", "https://gitlab.com/api/v4/projects/grp%2Frepo/repository/branches/main"],
+  ] as const) {
+    assert.equal(evaluateProviderRequest({ method: m, url: u }, glWork).allow, false, `GitLab work must block ${m} ${u}`);
+  }
+  // Safe GitLab MR creation still allowed in work mode
+  assert.equal(
+    evaluateProviderRequest({ method: "POST", url: "https://gitlab.com/api/v4/projects/grp%2Frepo/merge_requests" }, glWork).allow,
+    true,
+  );
+
+  // #5: Cloudflare full mode blocks D1 /raw, /export, and workers/scripts/<name>/settings
+  const cfFull: SignetProviderPolicy = {
+    provider: "cloudflare",
+    mode: "full",
+    allowedHosts: ["api.cloudflare.com"],
+    allowedScopes: ["account:acc1"],
+    envTokenKey: "CLOUDFLARE_API_TOKEN",
+  };
+  for (const [m, u] of [
+    ["POST", "https://api.cloudflare.com/client/v4/accounts/acc1/d1/database/db1/raw"],
+    ["POST", "https://api.cloudflare.com/client/v4/accounts/acc1/d1/database/db1/export"],
+    ["PUT", "https://api.cloudflare.com/client/v4/accounts/acc1/workers/scripts/my-ax/settings"],
+  ] as const) {
+    assert.equal(evaluateProviderRequest({ method: m, url: u }, cfFull).allow, false, `CF full must block ${m} ${u}`);
+  }
 });

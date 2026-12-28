@@ -287,7 +287,7 @@ const MAX_PUSH_HEAD_BYTES = 1024 * 1024;
  * Reads only the branch list at the front of a push, then hands on the whole body as a stream.
  * A push can be larger than a Worker's memory, so the pack behind the list must never be collected.
  */
-async function readPushHead(body: ReadableStream<Uint8Array>): Promise<{ head: Uint8Array; body: ReadableStream<Uint8Array> }> {
+export async function readPushHead(body: ReadableStream<Uint8Array>): Promise<{ head: Uint8Array; body: ReadableStream<Uint8Array> }> {
   const reader = body.getReader();
   let head: Uint8Array = new Uint8Array();
   let ended = false;
@@ -767,6 +767,8 @@ export interface SignetHandlerOptions {
   fetcher?: (request: Request) => Promise<Response>;
   onAudit?: (entry: SignetAuditEntry) => void;
   resolveToken?: (env: Record<string, unknown>, policy: SignetPolicy) => string | null;
+  /** Optional durable nonce store for single-use Ed25519 overrides (D1/DO-backed in prod). */
+  nonceStore?: SignetNonceStoreLike;
   allowHttpForLocalTest?: boolean;
 }
 
@@ -849,6 +851,16 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
     ]);
 
     if (!effectiveDecision.allow && rawOverride && policy.overridePublicKeyJwk && OVERRIDABLE_RULES.has(effectiveDecision.rule)) {
+      let bodySha256: string | null = null;
+      if (method !== "GET" && method !== "HEAD") {
+        if (rawBodyBytes === null && request.body) {
+          rawBodyBytes = new Uint8Array(await request.arrayBuffer());
+        }
+        const buf = new Uint8Array(rawBodyBytes ? rawBodyBytes.byteLength : 0);
+        if (rawBodyBytes) buf.set(rawBodyBytes);
+        const digest = await crypto.subtle.digest("SHA-256", buf);
+        bodySha256 = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      }
       const check = await verifyAndConsumeSignetOverride(
         policy.overridePublicKeyJwk,
         rawOverride,
@@ -858,9 +870,10 @@ export function createSignetHandler(options: SignetHandlerOptions = {}) {
           method,
           path: url.pathname,
           rule: effectiveDecision.rule,
+          bodySha256,
           ifcTainted: isSignetPolicyTainted(policy),
         },
-        usedOverrideNonces,
+        options.nonceStore ?? usedOverrideNonces,
       );
       if (check.ok) {
         effectiveDecision = {
@@ -1164,6 +1177,11 @@ export async function mintSignetOverride(
   return `sgo1.${payloadB64}.${toB64Url(new Uint8Array(sigBuf))}`;
 }
 
+export interface SignetNonceStoreLike {
+  has(nonce: string): Promise<boolean> | boolean;
+  consume(nonce: string, expSecs: number): Promise<boolean> | boolean;
+}
+
 export async function verifyAndConsumeSignetOverride(
   publicKeyJwk: JsonWebKey,
   token: string,
@@ -1173,10 +1191,11 @@ export async function verifyAndConsumeSignetOverride(
     method: string;
     path: string;
     rule: string;
+    bodySha256?: string | null;
     ifcTainted?: boolean;
     nowSecs?: number;
   },
-  usedNonces: Set<string>,
+  usedNonces: Set<string> | SignetNonceStoreLike,
 ): Promise<{ ok: true; claims: SignetOverrideClaims } | { ok: false; rule: string; reason: string }> {
   if (expected.ifcTainted) {
     return {
@@ -1236,10 +1255,31 @@ export async function verifyAndConsumeSignetOverride(
   if ((expected.rule === "repo-delete-blocked" || expected.rule === "repo-delete-mode-blocked") && claims.action !== "repo.delete") {
     return { ok: false, rule: "override-action-mismatch", reason: "Repository deletion override must explicitly specify action='repo.delete'." };
   }
-  if (usedNonces.has(claims.nonce)) {
-    return { ok: false, rule: "override-replay-detected", reason: "Signet override token was already consumed (single-use)." };
+  const shaMatch = claims.action.match(/:sha256:([a-f0-9]{12,64})$/i);
+  if (shaMatch) {
+    const expectedPrefix = shaMatch[1]!.toLowerCase();
+    const actualHash = (expected.bodySha256 ?? "").trim().toLowerCase();
+    if (!actualHash || !actualHash.startsWith(expectedPrefix)) {
+      return {
+        ok: false,
+        rule: "override-body-mismatch",
+        reason: "Signet override token is bound to a different request body hash.",
+      };
+    }
   }
-  usedNonces.add(claims.nonce);
+  if (usedNonces instanceof Set) {
+    if (usedNonces.has(claims.nonce)) {
+      return { ok: false, rule: "override-replay-detected", reason: "Signet override token was already consumed (single-use)." };
+    }
+    usedNonces.add(claims.nonce);
+  } else {
+    if (await usedNonces.has(claims.nonce)) {
+      return { ok: false, rule: "override-replay-detected", reason: "Signet override token was already consumed (single-use)." };
+    }
+    if (!(await usedNonces.consume(claims.nonce, claims.exp))) {
+      return { ok: false, rule: "override-replay-detected", reason: "Signet override token was already consumed (single-use)." };
+    }
+  }
   return { ok: true, claims };
 }
 

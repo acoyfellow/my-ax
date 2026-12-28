@@ -18,6 +18,7 @@ import {
   extractAllowedReposFromScope,
   isSignetPolicyTainted,
   parseGitReceivePackRefs,
+  readPushHead,
   scrubTokenReflection,
   type SignetAuditEntry,
   type SignetMode,
@@ -223,11 +224,16 @@ function isCloudflareFullWriteAllowed(root: string, subPath: readonly string[], 
   const s0 = subPath[0] ?? "";
   const s1 = subPath[1] ?? "";
   if (root === "accounts") {
-    if (s0 === "workers" && (s1 === "scripts" || s1 === "deployments")) return true;
+    if (s0 === "workers" && s1 === "scripts") {
+      return subPath.length === 3 && subPath[3] === undefined;
+    }
+    if (s0 === "workers" && s1 === "deployments") return true;
     if (s0 === "storage" && s1 === "kv") return true;
-    if (s0 === "r2" && s1 === "buckets") return true;
-    if (s0 === "d1" && s1 === "database" && subPath[3] !== "query") return true;
-    if (s0 === "queues") return true;
+    if (s0 === "r2" && s1 === "buckets" && subPath.length <= 3) return true;
+    if (s0 === "d1" && s1 === "database") {
+      return method === "POST" && subPath.length === 2;
+    }
+    if (s0 === "queues" && subPath.length <= 3) return true;
     return false;
   }
   if (root === "zones") {
@@ -311,15 +317,15 @@ export function evaluateProviderRequest(
     };
   }
 
-  // --- SPORE ---
+  // --- SPORE (explicit route allowlist) ---
   if (policy.provider === "spore") {
-    const isGitInfoRefs =
-      segments.length === 4 &&
-      lowerSegs[2] === "info" &&
-      lowerSegs[3] === "refs" &&
-      (url.searchParams.get("service") === "git-upload-pack" || url.searchParams.get("service") === "git-receive-pack");
+    const svc = url.searchParams.get("service");
+    const isGitInfoUpload =
+      method === "GET" && segments.length === 4 && lowerSegs[2] === "info" && lowerSegs[3] === "refs" && svc === "git-upload-pack";
+    const isGitInfoReceive =
+      method === "GET" && segments.length === 4 && lowerSegs[2] === "info" && lowerSegs[3] === "refs" && svc === "git-receive-pack";
     const isGitReceivePack = method === "POST" && segments.length === 3 && lowerSegs[2] === "git-receive-pack";
-    const isGitSmart = isGitInfoRefs || isSporeGitUploadPack || isGitReceivePack;
+    const isGitSmart = isGitInfoUpload || isGitInfoReceive || isSporeGitUploadPack || isGitReceivePack;
 
     if (policy.authHeader === "basic-git" && !isGitSmart) {
       return {
@@ -357,92 +363,114 @@ export function evaluateProviderRequest(
         };
       }
 
-      // Repo-root delete / visibility & settings mutations
-      if (segments.length === 2) {
-        if (method === "DELETE") {
-          if (!policy.allowDestructive || policy.mode !== "full") {
+      if (isGitInfoReceive && (policy.mode === "readonly" || tainted)) {
+        return {
+          allow: false,
+          status: 403,
+          provider: "spore",
+          host,
+          scope: repoSlug,
+          rule: tainted ? "ifc-taint-blocked" : "readonly-write-blocked",
+          reason: "Spore git-receive-pack negotiation is blocked in readonly/tainted sessions.",
+        };
+      }
+
+      const sub = lowerSegs.slice(2);
+      const SPORE_FORBIDDEN_SUBPATHS = new Set(["exec", "settings", "visibility", "secrets", "tokens", "credentials", "members", "hooks"]);
+      if (sub.some((s) => SPORE_FORBIDDEN_SUBPATHS.has(s))) {
+        return {
+          allow: false,
+          status: 403,
+          provider: "spore",
+          host,
+          scope: repoSlug,
+          rule: "spore-route-forbidden",
+          reason: `Spore route '/${repoSlug}/${sub.join("/")}' is blocked by Signet.`,
+        };
+      }
+
+      if (method === "DELETE") {
+        if (!policy.allowDestructive || policy.mode !== "full") {
+          return {
+            allow: false,
+            status: 403,
+            provider: "spore",
+            host,
+            scope: repoSlug,
+            rule: "spore-repo-delete-blocked",
+            reason: `DELETE on Spore path '/${repoSlug}/${sub.join("/")}' is blocked by Signet.`,
+          };
+        }
+        return { allow: true, provider: "spore", host, scope: repoSlug, action: "spore.repo.delete" };
+      }
+
+      if (isGitInfoUpload || isSporeGitUploadPack) {
+        return { allow: true, provider: "spore", host, scope: repoSlug, action: "spore.git.read" };
+      }
+      if (isGitInfoReceive) {
+        return { allow: true, provider: "spore", host, scope: repoSlug, action: "spore.git.write" };
+      }
+      if (isGitReceivePack) {
+        if (policy.mode === "work") {
+          if (!options.bodyBytes) {
             return {
               allow: false,
               status: 403,
               provider: "spore",
               host,
               scope: repoSlug,
-              rule: "spore-repo-delete-blocked",
-              reason: `Deleting Spore repository '${repoSlug}' is blocked by Signet.`,
+              rule: "spore-push-uninspected",
+              reason: "Spore git-receive-pack push must be inspected for protected branches in work mode.",
             };
           }
-          return { allow: true, provider: "spore", host, scope: repoSlug, action: "spore.repo.delete" };
+          const parsed = parseGitReceivePackRefs(options.bodyBytes);
+          if (!parsed.ok) {
+            return {
+              allow: false,
+              status: 403,
+              provider: "spore",
+              host,
+              scope: repoSlug,
+              rule: "spore-push-parse-failed",
+              reason: parsed.reason,
+            };
+          }
+          const blockedRef = parsed.refs.find((ref) => PROTECTED_BRANCH_REFS.has(ref.toLowerCase()));
+          if (blockedRef) {
+            return {
+              allow: false,
+              status: 403,
+              provider: "spore",
+              host,
+              scope: repoSlug,
+              rule: "protected-branch-blocked",
+              reason: `Direct push to '${blockedRef}' on Spore repo '${repoSlug}' is blocked in work mode. Push a feature branch instead.`,
+            };
+          }
         }
-        if (!isRead && policy.mode !== "full") {
-          return {
-            allow: false,
-            status: 403,
-            provider: "spore",
-            host,
-            scope: repoSlug,
-            rule: "spore-repo-admin-blocked",
-            reason: `Modifying Spore repository settings/visibility (${method} /${repoSlug}) is blocked in ${policy.mode} mode.`,
-          };
-        }
+        return { allow: true, provider: "spore", host, scope: repoSlug, action: "spore.git.write" };
       }
 
-      // Protected branch enforcement on git-receive-pack in work mode (mirrors GitHub Signet)
-      if (isGitReceivePack && policy.mode === "work") {
-        if (!options.bodyBytes) {
-          return {
-            allow: false,
-            status: 403,
-            provider: "spore",
-            host,
-            scope: repoSlug,
-            rule: "spore-push-uninspected",
-            reason: "Spore git-receive-pack push must be inspected for protected branches in work mode.",
-          };
-        }
-        const parsed = parseGitReceivePackRefs(options.bodyBytes);
-        if (!parsed.ok) {
-          return {
-            allow: false,
-            status: 403,
-            provider: "spore",
-            host,
-            scope: repoSlug,
-            rule: "spore-push-parse-failed",
-            reason: parsed.reason,
-          };
-        }
-        const blockedRef = parsed.refs.find((ref) => PROTECTED_BRANCH_REFS.has(ref.toLowerCase()));
-        if (blockedRef) {
-          return {
-            allow: false,
-            status: 403,
-            provider: "spore",
-            host,
-            scope: repoSlug,
-            rule: "protected-branch-blocked",
-            reason: `Direct push to '${blockedRef}' on Spore repo '${repoSlug}' is blocked in work mode. Push a feature branch instead.`,
-          };
-        }
+      if (isRead) {
+        return { allow: true, provider: "spore", host, scope: repoSlug, action: "spore.read" };
       }
-
-      return {
-        allow: true,
-        provider: "spore",
-        host,
-        scope: repoSlug,
-        action: isSporeGitUploadPack
-          ? "spore.git.read"
-          : isGitReceivePack
-            ? "spore.git.write"
-            : isRead
-              ? "spore.read"
-              : "spore.write",
-      };
+      if (policy.mode !== "full") {
+        return {
+          allow: false,
+          status: 403,
+          provider: "spore",
+          host,
+          scope: repoSlug,
+          rule: "spore-write-not-allowed",
+          reason: `Spore write (${method} /${repoSlug}/${sub.join("/")}) is not on the work-mode allowlist.`,
+        };
+      }
+      return { allow: true, provider: "spore", host, scope: repoSlug, action: "spore.write" };
     }
     return { allow: false, status: 403, provider: "spore", host, rule: "spore-unscoped-route", reason: "Spore calls must target an allowlisted owner/repo." };
   }
 
-  // --- GITLAB API ---
+  // --- GITLAB API (strict allowlist) ---
   if (policy.provider === "gitlab") {
     if (lowerSegs[0] !== "api" || lowerSegs[1] !== "v4") {
       return { allow: false, status: 403, provider: "gitlab", host, rule: "gitlab-route-blocked", reason: "Only /api/v4/* routes are allowed for GitLab." };
@@ -460,14 +488,93 @@ export function evaluateProviderRequest(
       if (!decodedProject || decodedProject.includes("..") || !matchGlobScope(decodedProject, policy.allowedScopes)) {
         return { allow: false, status: 403, provider: "gitlab", host, scope: decodedProject, rule: "scope-not-allowed", reason: `GitLab project '${decodedProject}' is not in this chat's allowlist.` };
       }
-      if (segments.length === 4 && method === "DELETE" && !policy.allowDestructive) {
-        return { allow: false, status: 403, provider: "gitlab", host, scope: decodedProject, rule: "gitlab-project-delete-blocked", reason: "Deleting GitLab projects is blocked by Signet." };
+
+      const subPath = lowerSegs.slice(4);
+      const s0 = subPath[0] ?? "";
+      const GL_FORBIDDEN_SUBS = new Set([
+        "variables",
+        "deploy_tokens",
+        "deploy_keys",
+        "access_tokens",
+        "hooks",
+        "members",
+        "transfer",
+        "protected_branches",
+        "protected_tags",
+        "runners",
+      ]);
+      if (subPath.some((seg) => GL_FORBIDDEN_SUBS.has(seg))) {
+        return {
+          allow: false,
+          status: 403,
+          provider: "gitlab",
+          host,
+          scope: decodedProject,
+          rule: "gitlab-secret-or-admin-blocked",
+          reason: `GitLab route '/projects/${decodedProject}/${subPath.join("/")}' is blocked in every mode.`,
+        };
       }
-      const sub = lowerSegs[4] ?? "";
-      if (!isRead && policy.mode === "work" && (sub === "protected_branches" || (sub === "merge_requests" && lowerSegs[6] === "merge"))) {
-        return { allow: false, status: 403, provider: "gitlab", host, scope: decodedProject, rule: "protected-branch-blocked", reason: `GitLab ${sub} mutation is blocked in work mode.` };
+
+      if (method === "DELETE") {
+        return {
+          allow: false,
+          status: 403,
+          provider: "gitlab",
+          host,
+          scope: decodedProject,
+          rule: "gitlab-delete-blocked",
+          reason: `GitLab DELETE on '${decodedProject}/${subPath.join("/")}' is blocked by Signet.`,
+        };
       }
-      return { allow: true, provider: "gitlab", host, scope: decodedProject, action: isRead ? "gitlab.project.read" : "gitlab.project.write" };
+
+      const GL_SAFE_READ_SUBS = new Set(["", "issues", "merge_requests", "repository", "pipelines", "jobs", "releases", "labels", "milestones"]);
+      if (isRead) {
+        if (!GL_SAFE_READ_SUBS.has(s0)) {
+          return {
+            allow: false,
+            status: 403,
+            provider: "gitlab",
+            host,
+            scope: decodedProject,
+            rule: "gitlab-route-not-allowed",
+            reason: `GitLab read route '${s0}' is not on Signet's allowlist.`,
+          };
+        }
+        return { allow: true, provider: "gitlab", host, scope: decodedProject, action: "gitlab.project.read" };
+      }
+
+      if (policy.mode === "work") {
+        const isSafeIssueOrMrWrite =
+          (s0 === "issues" || s0 === "merge_requests") &&
+          !subPath.includes("merge") &&
+          (method === "POST" || method === "PUT");
+        if (!isSafeIssueOrMrWrite) {
+          return {
+            allow: false,
+            status: 403,
+            provider: "gitlab",
+            host,
+            scope: decodedProject,
+            rule: "gitlab-write-not-allowed",
+            reason: `GitLab write (${method} /projects/${decodedProject}/${subPath.join("/")}) is blocked in work mode.`,
+          };
+        }
+        return { allow: true, provider: "gitlab", host, scope: decodedProject, action: "gitlab.project.write" };
+      }
+
+      const GL_FULL_WRITE_SUBS = new Set(["issues", "merge_requests", "releases", "repository", "labels", "milestones"]);
+      if (!GL_FULL_WRITE_SUBS.has(s0)) {
+        return {
+          allow: false,
+          status: 403,
+          provider: "gitlab",
+          host,
+          scope: decodedProject,
+          rule: "gitlab-write-not-allowed",
+          reason: `GitLab write (${method} /projects/${decodedProject}/${subPath.join("/")}) is not on Signet's allowlist.`,
+        };
+      }
+      return { allow: true, provider: "gitlab", host, scope: decodedProject, action: "gitlab.project.write" };
     }
     return { allow: false, status: 403, provider: "gitlab", host, rule: "gitlab-unscoped-route", reason: "GitLab API calls must target an allowlisted project." };
   }
@@ -574,18 +681,21 @@ export function createSignetProviderHandler(options: SignetProviderHandlerOption
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
 
-    let rawBodyBytes: Uint8Array | null = null;
+    let pushHeadBytes: Uint8Array | null = null;
+    let forwardBody: ReadableStream<Uint8Array> | null = request.body;
     const needsSporePushInspect =
       policy.provider === "spore" &&
       method === "POST" &&
       url.pathname.toLowerCase().endsWith("/git-receive-pack") &&
       policy.mode === "work";
-    if (needsSporePushInspect) {
-      rawBodyBytes = new Uint8Array(await request.arrayBuffer());
+    if (needsSporePushInspect && request.body) {
+      const inspected = await readPushHead(request.body);
+      pushHeadBytes = inspected.head;
+      forwardBody = inspected.body;
     }
 
     const decision = evaluateProviderRequest(request, policy, {
-      bodyBytes: rawBodyBytes,
+      bodyBytes: pushHeadBytes,
       allowHttpForLocalTest: options.allowHttpForLocalTest,
     });
 
@@ -648,7 +758,7 @@ export function createSignetProviderHandler(options: SignetProviderHandlerOption
 
     const upstreamInit: RequestInit = { method, headers: upstreamHeaders, redirect: "manual" };
     if (method !== "GET" && method !== "HEAD") {
-      upstreamInit.body = rawBodyBytes !== null ? (rawBodyBytes as unknown as BodyInit) : request.body;
+      upstreamInit.body = forwardBody;
       (upstreamInit as RequestInit & { duplex?: "half" }).duplex = "half";
     }
 
