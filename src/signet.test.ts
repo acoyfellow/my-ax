@@ -614,7 +614,7 @@ test("Signet: the workspace registers its handlers with the container library", 
   const { WorkspaceObject } = await import("./workspace-object");
   // An own property means the library's setter was bypassed: nothing registered, every command fails.
   assert.equal(Object.hasOwn(WorkspaceObject, "outboundHandlers"), false);
-  assert.deepEqual(Object.keys((WorkspaceObject as unknown as { outboundHandlers: object }).outboundHandlers).sort(), ["signet", "signetAssay"]);
+  assert.deepEqual(Object.keys((WorkspaceObject as unknown as { outboundHandlers: object }).outboundHandlers).sort(), ["signet", "signetAssay", "signetSpore"]);
 });
 
 test("Signet GraphQL hardening: blocks decoy variables, inline off-list, multi-repo, aliases, fragments, and unusual var names", async () => {

@@ -941,3 +941,47 @@ export function sharedProviderLimit(
 export function formatProviderScopeEntries(provider: SignetProviderId, scopes: readonly string[]): string[] {
   return scopes.map((s) => (provider === "cloudflare" ? `cf:${s}` : `${provider}:${s}`));
 }
+
+export const SIGNET_SPORE_DEFAULT_HOST = "spore.customer0.dev";
+
+export function resolveSporeSignetPolicyForChat(
+  policy: { sessionId: string; mode: "coordinate" | "work" | "full"; scope: readonly string[] },
+  env: { SPORE_ALLOWED_REPOS?: string; SPORE_HOST?: string },
+  extra: { ifcMask?: number; ifcTainted?: boolean } = {},
+): SignetProviderPolicy {
+  const mode: SignetMode = policy.mode === "coordinate" ? "readonly" : policy.mode;
+  const host = (env.SPORE_HOST ?? SIGNET_SPORE_DEFAULT_HOST).trim().toLowerCase() || SIGNET_SPORE_DEFAULT_HOST;
+  const detailed = extractProviderScopesDetailed("spore", policy.scope);
+  const hasGithubLimit = extractAllowedReposFromScope(policy.scope).length > 0;
+  const hasOtherProvider = hasAnyProviderScopeEntry(policy.scope);
+
+  let allowedScopes: string[];
+  if (detailed.invalid) {
+    allowedScopes = [];
+  } else if (detailed.scopes.length > 0) {
+    allowedScopes = detailed.scopes;
+  } else if (hasGithubLimit || hasOtherProvider) {
+    // Chat is scoped to another provider without granting Spore -> fail closed!
+    allowedScopes = [];
+  } else {
+    const rawEnv = (env.SPORE_ALLOWED_REPOS ?? "")
+      .split(",")
+      .map((v) => v.trim().toLowerCase())
+      .filter((v) => /^[a-z0-9._-]+\/(?:[a-z0-9._-]+|\*)$/.test(v));
+    allowedScopes = [...new Set(rawEnv)];
+  }
+
+  const ifcMask = typeof extra.ifcMask === "number" ? extra.ifcMask : 0;
+  const ifcTainted = extra.ifcTainted === true || ifcMask !== 0;
+
+  return {
+    provider: "spore",
+    mode,
+    sessionId: policy.sessionId,
+    allowedHosts: [host],
+    allowedScopes,
+    envTokenKey: "SPORE_CREW_PASSPORT",
+    authHeader: "basic-git",
+    ...(ifcTainted ? { ifcTainted: true, ifcMask } : {}),
+  };
+}

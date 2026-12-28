@@ -10,6 +10,7 @@ import { publishWorkspaceChange } from "./workspace-hub-client";
 import { bytesToBase64Chunked } from "./dropped-files";
 import { buildAssayBrokeredSandboxEnv, mintAssayRelayToken, resolveAssayRelaySecret } from "./assay-relay";
 import { createSignetAssayHandler, createSignetHandler, readSignetAuditLog, recordSignetAudit, SIGNET_GITHUB_HOSTS, type SignetAssayPolicy, type SignetAuditEntry, type SignetPolicy } from "./signet";
+import { createSignetProviderHandler, type SignetProviderPolicy } from "./signet-providers";
 import type { BackgroundProcessInfo, Env } from "./types";
 import { workspaceSandboxId, type WorkspaceScope } from "./workspace-policy";
 
@@ -36,12 +37,14 @@ export class WorkspaceObject extends DiskSandbox {
   private brokerTrusted = false;
   private signetAssayHost: string | null = null;
   private signetAssayPolicy: SignetAssayPolicy | null = null;
+  private signetSporePolicy: SignetProviderPolicy | null = null;
 
   // The library collects handlers through a setter on the parent class. A `static outboundHandlers = {}` field
   // defines a new property instead of calling it, so nothing is registered and every command fails.
   static {
     this.outboundHandlers = {
       signet: createSignetHandler({ onAudit: recordSignetAudit }),
+      signetSpore: createSignetProviderHandler({ onAudit: recordSignetAudit }),
       signetAssay: createSignetAssayHandler({
         onAudit: recordSignetAudit,
         mintToken: async (envRecord, policy) => {
@@ -82,6 +85,11 @@ export class WorkspaceObject extends DiskSandbox {
     if (this.signetAssayHost && this.signetAssayPolicy) {
       hosts[this.signetAssayHost] = { method: "signetAssay", params: this.signetAssayPolicy };
     }
+    if (this.signetSporePolicy) {
+      for (const host of this.signetSporePolicy.allowedHosts) {
+        hosts[host] = { method: "signetSpore", params: this.signetSporePolicy };
+      }
+    }
     if (Object.keys(hosts).length > 0) {
       await this.setOutboundByHosts(hosts);
     }
@@ -93,6 +101,11 @@ export class WorkspaceObject extends DiskSandbox {
     return this.syncSignetOutboundHosts();
   }
 
+  async configureSporeSignet(policy: SignetProviderPolicy | null): Promise<boolean> {
+    this.signetSporePolicy = policy;
+    return this.syncSignetOutboundHosts();
+  }
+
   async getSignetStatus(limit = 25): Promise<{
     active: boolean;
     mode: string;
@@ -100,6 +113,8 @@ export class WorkspaceObject extends DiskSandbox {
     ifcTainted: boolean;
     ifcMask: number;
     assayBrokered: boolean;
+    sporeBrokered: boolean;
+    allowedSporeRepos: string[];
     recentDecisions: SignetAuditEntry[];
   }> {
     const p = this.signetPolicy;
@@ -110,6 +125,8 @@ export class WorkspaceObject extends DiskSandbox {
       ifcTainted: Boolean(p?.ifcTainted || (p?.ifcMask ?? 0) !== 0),
       ifcMask: p?.ifcMask ?? 0,
       assayBrokered: Boolean(this.signetAssayHost),
+      sporeBrokered: Boolean(this.signetSporePolicy),
+      allowedSporeRepos: this.signetSporePolicy?.allowedScopes ?? [],
       recentDecisions: readSignetAuditLog(p?.sessionId, limit),
     };
   }

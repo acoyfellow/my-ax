@@ -296,14 +296,15 @@ export const OPEN_ISSUE_SESSION_TOOL: ToolDef = {
     ).bind(email, name).first<{ id: string; name: string }>();
     const sessionId = existing?.id ?? crypto.randomUUID();
     const created = !existing;
-    const { mode } = await loadChatPolicy(ctx.env.DB, email, sessionId);
-    const repos = created ? sharedRepoLimit([await loadChatPolicy(ctx.env.DB, email, ctx.sessionId)]) : null;
-    if (repos?.length === 0) {
+    const callerRepos = sharedRepoLimit([await loadChatPolicy(ctx.env.DB, email, ctx.sessionId)]);
+    if (callerRepos?.length === 0) {
       return JSON.stringify({
         ok: false,
-        error: "The issue session was not created: this chat is not allowed to access GitHub repositories.",
+        error: "The issue session was not opened: this chat is not allowed to access GitHub repositories.",
       });
     }
+    const { mode } = await loadChatPolicy(ctx.env.DB, email, sessionId);
+    const repos = created ? callerRepos : null;
     await writeChatPolicy(ctx.env.DB, email, sessionId, { mode: mode === "coordinate" ? mode : "work", ...(repos ? { scope: repos } : {}) });
     if (created) {
       await sessionWrite(ctx.env.DB as unknown as SessionStoreDb, SESSION_SQL.S01_OPEN, [sessionId, name, email]);

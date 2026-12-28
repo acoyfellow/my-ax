@@ -472,3 +472,46 @@ test("Re-review #2, #3, #4, #5: override bodySha256 + durable nonce store, Spore
     assert.equal(evaluateProviderRequest({ method: m, url: u }, cfFull).allow, false, `CF full must block ${m} ${u}`);
   }
 });
+
+test("Spore Signet wiring: resolveSporeSignetPolicyForChat (fail-closed) + WorkspaceObject registers signetSpore handler", async () => {
+  const { resolveSporeSignetPolicyForChat } = await import("./signet-providers");
+
+  // Explicit Spore scope -> honored with basic-git + IFC propagation
+  const explicit = resolveSporeSignetPolicyForChat(
+    { sessionId: "sp-1", mode: "work", scope: ["spore:acoyfellow/my-ax"] },
+    { SPORE_ALLOWED_REPOS: "acoyfellow/*" },
+    { ifcMask: SIGNET_IFC_LABELS.UNTRUSTED },
+  );
+  assert.equal(explicit.provider, "spore");
+  assert.equal(explicit.authHeader, "basic-git");
+  assert.deepEqual(explicit.allowedHosts, ["spore.customer0.dev"]);
+  assert.deepEqual(explicit.allowedScopes, ["acoyfellow/my-ax"]);
+  assert.equal(explicit.ifcTainted, true);
+
+  // GitHub-only scoped chat -> Spore fails closed to [] (never falls back to SPORE_ALLOWED_REPOS)
+  const ghOnly = resolveSporeSignetPolicyForChat(
+    { sessionId: "sp-2", mode: "work", scope: ["acoyfellow/my-ax"] },
+    { SPORE_ALLOWED_REPOS: "acoyfellow/*" },
+  );
+  assert.deepEqual(ghOnly.allowedScopes, []);
+
+  // Malformed spore: prefix -> fails closed to []
+  const malformed = resolveSporeSignetPolicyForChat(
+    { sessionId: "sp-3", mode: "work", scope: ["spore:bad"] },
+    { SPORE_ALLOWED_REPOS: "acoyfellow/*" },
+  );
+  assert.deepEqual(malformed.allowedScopes, []);
+
+  // Unrestricted chat -> uses SPORE_ALLOWED_REPOS
+  const fallback = resolveSporeSignetPolicyForChat(
+    { sessionId: "sp-4", mode: "coordinate", scope: [] },
+    { SPORE_ALLOWED_REPOS: "acoyfellow/my-ax, acoyfellow/spore" },
+  );
+  assert.equal(fallback.mode, "readonly");
+  assert.deepEqual(fallback.allowedScopes, ["acoyfellow/my-ax", "acoyfellow/spore"]);
+
+  // WorkspaceObject registers signetSpore in outboundHandlers
+  const { WorkspaceObject } = await import("./workspace-object");
+  const handlers = (WorkspaceObject as unknown as { outboundHandlers?: Record<string, unknown> }).outboundHandlers;
+  assert.equal(typeof handlers?.signetSpore, "function");
+});
