@@ -113,6 +113,8 @@ declare global {
       SPORE_HOST?: string;
       GITHUB_REPO?: string;
       GITHUB_ALLOWED_REPOS?: string;
+      /** Comma-separated hosts Bloodterm may not open, for every owner: "evil.com,*.ads.example". */
+      BLOODTERM_BLOCKLIST?: string;
 
       RIG_PIPELINE_ENABLED?: string;
       RIG_DEPLOY_TRIGGER_URL?: string;

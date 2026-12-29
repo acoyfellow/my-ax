@@ -565,9 +565,9 @@ test("Signet Gap 3 (Assay relay broker): sandbox gets placeholder only; Worker s
   assert.equal(okBody.includes("SYNTHETIC_PAYLOAD"), false);
   assert.equal(okBody.includes("[REDACTED_BY_SIGNET]"), true);
 
-  // Wrong path on same origin blocked
+  // Wrong path on same origin blocked when the request asks to be brokered
   const badPath = await assayHandler(
-    new Request("https://my-ax.example.com/api/admin/secrets", { method: "GET" }),
+    new Request("https://my-ax.example.com/api/admin/secrets", { method: "GET", headers: { authorization: `Bearer ${SIGNET_ASSAY_PLACEHOLDER_TOKEN}` } }),
     {},
     { params: { allowedOrigin: "https://my-ax.example.com", ownerEmail: "owner@example.com" } },
   );
@@ -582,6 +582,104 @@ test("Signet Gap 3 (Assay relay broker): sandbox gets placeholder only; Worker s
   );
   assert.equal(tainted.status, 403);
   assert.equal(tainted.headers.get("x-signet-rule"), "ifc-taint-blocked");
+});
+
+const ASSAY_POLICY = { allowedOrigin: "https://my-ax.example.com", allowedPathPrefix: "/api/assay/relay", ownerEmail: "owner@example.com" };
+
+function assayProbe(params: object = ASSAY_POLICY) {
+  const sent: Request[] = [];
+  const audits: SignetAuditEntry[] = [];
+  let minted = 0;
+  const handler = createSignetAssayHandler({
+    mintToken: async () => { minted += 1; return "synthetic-relay-token-value"; },
+    fetcher: async (req) => { sent.push(req); return new Response("<h1>real page</h1>", { status: 302, headers: { "content-type": "text/html", location: "/login", "set-cookie": "a=b" } }); },
+    onAudit: (entry) => audits.push(entry),
+  });
+  const call = (url: string, init: RequestInit = {}) => handler(new Request(url, init), {}, { params });
+  return { call, sent, audits, minted: () => minted };
+}
+
+test("Signet Assay: a plain page load on the relay's host passes through with no token, tainted or not", async () => {
+  for (const ifcTainted of [false, true]) {
+    const probe = assayProbe({ ...ASSAY_POLICY, ifcTainted });
+    const urls = ["https://my-ax.example.com/", "https://my-ax.example.com/?session=a%2Fb", "https://my-ax.example.com/api/health", "https://my-ax.example.com/api/assay/relayed", "http://my-ax.example.com/"];
+    for (const url of urls) {
+      for (const method of ["GET", "HEAD"]) {
+        const res = await probe.call(url, { method, headers: { accept: "text/html", cookie: "site=1" } });
+        assert.equal(res.status, 302, `${method} ${url}`);
+        assert.equal(await res.text(), "<h1>real page</h1>");
+        assert.deepEqual([res.headers.get("location"), res.headers.get("set-cookie")], ["/login", "a=b"], "the real answer comes back unchanged");
+        const upstream = probe.sent.at(-1)!;
+        assert.deepEqual([upstream.url, upstream.method, upstream.redirect], [url, method, "manual"]);
+        assert.deepEqual(Object.fromEntries(upstream.headers), { accept: "text/html", cookie: "site=1" });
+      }
+    }
+    assert.equal(probe.minted(), 0, "no token is even made");
+    assert.equal(probe.audits.length, urls.length * 2);
+    assert.ok(probe.audits.every((entry) => entry.decision === "ALLOW" && entry.rule === "public.read"));
+  }
+});
+
+test("Signet Assay: writes, logins, placeholders and other hosts get no way around the allowlist", async () => {
+  const home = "https://my-ax.example.com/";
+  const blocked: Array<[string, RequestInit]> = [
+    ...["POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map((method): [string, RequestInit] => [home, { method }]),
+    [home, { headers: { authorization: `Bearer ${SIGNET_ASSAY_PLACEHOLDER_TOKEN}` } }],
+    [home, { headers: { authorization: "Bearer mar1.forged.token" } }],
+    [home, { headers: { authorization: "" } }],
+    [home, { headers: { "proxy-authorization": "Basic x" } }],
+    [home, { headers: { "x-api-key": SIGNET_ASSAY_PLACEHOLDER_TOKEN } }],
+    [home, { headers: { cookie: `t=${SIGNET_PLACEHOLDER_TOKEN}` } }],
+    [home, { headers: { "cf-access-jwt-assertion": "forged" } }],
+    [home, { headers: { [SIGNET_OVERRIDE_HEADER]: "forged" } }],
+    [`${home}?key=${SIGNET_ASSAY_PLACEHOLDER_TOKEN}`, {}],
+    [`${home}api/assay/%72elay/v1/models`, {}],
+    [`${home}api//assay/relay/v1/models`, {}],
+    [`${home}API/assay/Relay/v1/models`, {}],
+    ["https://my-ax.example.com:8443/", {}],
+    ["https://evil.example/", {}],
+  ];
+  const probe = assayProbe();
+  const tainted = assayProbe({ ...ASSAY_POLICY, ifcTainted: true });
+  for (const [url, init] of blocked) {
+    const name = `${init.method ?? "GET"} ${url} ${JSON.stringify(init.headers ?? {})}`;
+    const res = await probe.call(url, init);
+    assert.deepEqual([res.status, res.headers.get("x-signet-rule")], [403, "assay-route-blocked"], name);
+    const taintedRes = await tainted.call(url, init);
+    assert.deepEqual([taintedRes.status, taintedRes.headers.get("x-signet-rule")], [403, "ifc-taint-blocked"], name);
+  }
+  for (const method of ["GET", "HEAD", "POST"]) {
+    for (const path of ["api/assay/relay", "api/assay/relay/v1/models"]) {
+      const res = await tainted.call(home + path, { method });
+      assert.deepEqual([res.status, res.headers.get("x-signet-rule")], [403, "ifc-taint-blocked"], `${method} ${path}`);
+    }
+  }
+  assert.deepEqual([probe.sent.length, probe.minted(), tainted.sent.length, tainted.minted()], [0, 0, 0, 0]);
+
+  const relay = await probe.call(`${home}api/assay/relay/v1/models`);
+  assert.equal(relay.headers.get("x-signet-action"), "assay.relay");
+  assert.equal(probe.sent[0].headers.get("authorization"), "Bearer synthetic-relay-token-value", "a relay read is still brokered");
+});
+
+test("Signet: browsing public github.com pages never uses the GitHub token", async () => {
+  let asked = 0;
+  const sent: Request[] = [];
+  const handler = createSignetHandler({
+    resolveToken: () => { asked += 1; return "synthetic-real-token-value"; },
+    fetcher: async (req) => { sent.push(req); return new Response("page"); },
+  });
+  const pages = ["", "any/public-repo", "any/public-repo/issues/1", "any/public-repo/blob/main/a%20b.ts", "search?q=repo%3Aany%2Fx", "acoyfellow/hand", "acoyfellow/hand/issues"];
+  for (const page of pages) {
+    const res = await handler(new Request(`https://github.com/${page}`, { headers: { accept: "text/html" } }), {}, { params: { ...BASE_POLICY, ifcTainted: true } });
+    assert.equal(res.status, 200, page);
+    assert.equal(sent.at(-1)!.headers.get("authorization"), null, page);
+  }
+  assert.equal(asked, 0);
+  for (const [method, url] of [["POST", "https://github.com/any/public-repo/issues"], ["POST", "https://github.com/any/public-repo.git/git-receive-pack"], ["PATCH", "https://api.github.com/repos/any/public-repo"]]) {
+    const res = await handler(new Request(url, { method, headers: { authorization: `token ${SIGNET_PLACEHOLDER_TOKEN}` } }), {}, { params: BASE_POLICY });
+    assert.equal(res.status, 403, `${method} ${url}`);
+  }
+  assert.deepEqual([sent.length, asked], [pages.length, 0]);
 });
 
 test("Signet dogfood: resolveSignetPolicyForChat propagates live Spore ifcMask & audit ring stores zero secrets", async () => {

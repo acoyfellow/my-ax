@@ -1302,6 +1302,34 @@ export interface SignetAssayHandlerOptions {
   onAudit?: (entry: SignetAuditEntry) => void;
 }
 
+/** Headers that carry a login, or that only something asking to be brokered would send. */
+const BROKERED_HEADER_RE = /^(?:(?:proxy-)?authorization$|cf-access-|x-signet-)/;
+
+/**
+ * A page load that asks for nothing from the broker: GET or HEAD on the relay's own host, outside the relay,
+ * with no login and no placeholder. It goes on without a token, so it reaches what a signed-out visitor could.
+ */
+function isPlainPublicRead(request: Request, policy: SignetAssayPolicy): boolean {
+  if (request.method !== "GET" && request.method !== "HEAD") return false;
+  const sent = [request.url, ...[...request.headers].flat()];
+  if ([...request.headers.keys()].some((name) => BROKERED_HEADER_RE.test(name))) return false;
+  if (sent.some((text) => text.includes(SIGNET_PLACEHOLDER_TOKEN) || text.includes(SIGNET_ASSAY_PLACEHOLDER_TOKEN))) return false;
+  let url: URL;
+  let allowed: URL;
+  try {
+    url = new URL(request.url);
+    allowed = new URL(policy.allowedOrigin);
+  } catch {
+    return false;
+  }
+  if (!/^https?:$/.test(url.protocol) || url.hostname !== allowed.hostname || url.port !== allowed.port) return false;
+  // Any other spelling of the relay path still gets the strict checks.
+  if (hasPathSmuggling(url.pathname, request.url)) return false;
+  const relay = (policy.allowedPathPrefix ?? "/api/assay/relay").replace(/\/+$/, "").toLowerCase();
+  const path = url.pathname.toLowerCase();
+  return path !== relay && !path.startsWith(`${relay}/`);
+}
+
 export function createSignetAssayHandler(options: SignetAssayHandlerOptions) {
   const runFetch = options.fetcher ?? ((req: Request) => fetch(req));
   return async function signetAssayHandler(
@@ -1316,6 +1344,25 @@ export function createSignetAssayHandler(options: SignetAssayHandlerOptions) {
         { ok: false, broker: "signet-assay", rule: "assay-policy-missing", error: "Assay Signet policy missing." },
         { status: 403, headers: { "cache-control": "no-store", "x-signet-decision": "DENY" } },
       );
+    }
+    if (isPlainPublicRead(request, policy)) {
+      const headers = new Headers(request.headers);
+      headers.delete("authorization");
+      headers.delete("proxy-authorization");
+      const url = new URL(request.url);
+      const answer = await runFetch(new Request(request.url, { method: request.method, headers, redirect: "manual" }));
+      options.onAudit?.({
+        ts: Date.now(),
+        sessionId: policy.sessionId ?? ctx?.containerId ?? "unknown",
+        method: request.method,
+        host: url.hostname,
+        path: url.pathname,
+        repo: null,
+        decision: "ALLOW",
+        rule: "public.read",
+        status: answer.status,
+      });
+      return answer;
     }
     if (policy.ifcTainted) {
       return Response.json(

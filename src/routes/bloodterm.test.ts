@@ -5,13 +5,14 @@ import { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import { BLOODTERM_PORT } from "../bloodterm";
 import { BLOODTERM_RELEASE } from "../bloodterm-release.generated";
+import { testDb } from "../domain/test-db";
 import { requestOriginGuard } from "../request-origin-guard";
 import { registerBloodtermRoutes, type BloodtermHost } from "./bloodterm";
 
 const ROOT = "https://ax.test/api/workspace/bloodterm";
 const LOGIN = { cookie: "CF_Authorization=fake", authorization: "Bearer fake", "cf-access-jwt-assertion": "fake", "cf-access-authenticated-user-email": "alice@example.com" };
 
-function setup({ exits = [0], answer = () => Response.json({ ok: true }) }: { exits?: number[]; answer?: (request: Request) => Response } = {}) {
+function setup({ exits = [0], answer = () => Response.json({ ok: true }), env = {}, email = "alice@example.com" }: { exits?: number[]; answer?: (request: Request) => Response; env?: object; email?: string } = {}) {
   const log: string[] = [];
   const seen: Array<{ request: Request; port: number }> = [];
   const reply = (kind: string) => async (request: Request, port: number) => { log.push(kind); seen.push({ request, port }); return answer(request); };
@@ -23,10 +24,10 @@ function setup({ exits = [0], answer = () => Response.json({ ok: true }) }: { ex
   };
   const app = new Hono<AppEnv>();
   app.use("*", requestOriginGuard(() => []));
-  app.use("*", async (c, next) => { c.set("identity", { email: "alice@example.com", sub: "alice" }); await next(); });
+  app.use("*", async (c, next) => { c.set("identity", { email, sub: "alice" }); await next(); });
   const owners: string[] = [];
   registerBloodtermRoutes(app, BLOODTERM_RELEASE, async (c) => { owners.push(c.get("identity").email); return host; });
-  return { log, seen, owners, call: (path: string, init: RequestInit = {}) => app.request(`${ROOT}${path}`, init) };
+  return { log, seen, owners, call: (path: string, init: RequestInit = {}) => app.request(`${ROOT}${path}`, init, env) };
 }
 
 test("the bare address gains its slash, which the page's relative links need", async () => {
@@ -92,6 +93,64 @@ test("data calls reach bloodterm at its own root paths, without the owner's logi
   assert.equal(await request.text(), '{"op":"view"}');
   assert.equal(health.request.url, `http://localhost:${BLOODTERM_PORT}/healthz`);
   for (const { request } of app.seen) for (const name of Object.keys(LOGIN)) assert.equal(request.headers.get(name), null, name);
+});
+
+const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body), headers: { origin: "https://ax.test" } });
+const put = (body: unknown) => ({ ...post(body), method: "PUT" });
+
+test("a blocked address gets a 403 before the Sandbox wakes; every other address goes through unchanged", async () => {
+  const app = setup({ env: { BLOODTERM_BLOCKLIST: "evil.com,*.ads.example" } });
+  for (const [url, host] of [["https://evil.com/x", "evil.com"], ["a.ads.example", "a.ads.example"], ["http://169.254.169.254/", "169.254.169.254"], ["localhost:8080", "localhost"]]) {
+    for (const op of ["open", "go"]) {
+      const answer = await app.call("/api/op?tab=abc", post({ op, id: 1, url }));
+      assert.equal(answer.status, 403, url);
+      assert.deepEqual(await answer.json(), { ok: false, error: `Blocked by Bloodterm blocklist: ${host}` });
+    }
+  }
+  assert.deepEqual(app.log, []);
+  const allowed = { op: "open", url: "https://my-ax.example.com/é" };
+  assert.equal((await app.call("/api/op?tab=abc", post(allowed))).status, 200);
+  assert.deepEqual(app.log, ["shell", "http"]);
+  assert.equal(await app.seen[0].request.text(), JSON.stringify(allowed));
+});
+
+test("the owner changes the list at runtime, for themselves only, without waking the Sandbox", async () => {
+  const env = { DB: testDb(), BLOODTERM_BLOCKLIST: "env.test,not a host" };
+  const app = setup({ env });
+  const list = async (answer: Response) => (await answer.json() as { hosts: string[] }).hosts;
+  const visit = async (who: typeof app, url: string) => (await who.call("/api/op", post({ op: "open", url }))).status;
+  assert.equal(await visit(app, "https://evil.com"), 200);
+  const saved = await app.call("/blocklist", put({ hosts: ["Evil.com", "evil.com", "*.ads.example"] }));
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await list(saved), ["evil.com", "*.ads.example"]);
+  const shown = await (await app.call("/blocklist")).json() as Record<string, string[]>;
+  assert.deepEqual([shown.hosts, shown.env, shown.envIgnored], [["evil.com", "*.ads.example"], ["env.test"], ["not a host"]]);
+  assert.ok(shown.builtIn.includes("169.254.0.0/16"));
+  assert.deepEqual([await visit(app, "https://evil.com"), await visit(app, "https://env.test")], [403, 403]);
+
+  const bob = setup({ env, email: "bob@example.com" });
+  assert.deepEqual(await list(await bob.call("/blocklist")), []);
+  assert.deepEqual([await visit(bob, "https://evil.com"), await visit(bob, "https://env.test")], [200, 403]);
+
+  assert.deepEqual(await list(await app.call("/blocklist", put({ hosts: [] }))), []);
+  assert.deepEqual([await visit(app, "https://evil.com"), await visit(app, "http://10.0.0.1")], [200, 403]);
+  assert.equal(app.log.filter((entry) => entry === "http").length, 2);
+});
+
+test("a bad list is refused whole, other sites cannot change it, and an unreadable one stops navigation", async () => {
+  const env = { DB: testDb() };
+  const app = setup({ env });
+  await app.call("/blocklist", put({ hosts: ["evil.com"] }));
+  for (const body of [null, {}, { hosts: "evil.com" }, { hosts: [1] }, { hosts: ["ok.test", "https://bad.test"] }, { hosts: Array.from({ length: 501 }, (_, i) => `h${i}.test`) }]) assert.equal((await app.call("/blocklist", put(body))).status, 400);
+  assert.equal((await app.call("/blocklist", { ...put({ hosts: [] }), headers: { origin: "https://evil.test" } })).status, 403);
+  assert.equal((await app.call("/blocklist", { method: "DELETE" })).status, 405);
+  assert.deepEqual((await (await app.call("/blocklist")).json() as { hosts: string[] }).hosts, ["evil.com"]);
+  assert.equal((await setup().call("/blocklist", put({ hosts: [] }))).status, 503);
+
+  env.DB.exec("UPDATE owner_preferences SET value_json = 'broken'");
+  assert.equal((await app.call("/api/op", post({ op: "open", url: "https://ok.test" }))).status, 502);
+  assert.equal((await app.call("/blocklist")).status, 500);
+  assert.deepEqual(app.log, []);
 });
 
 test("what the Sandbox answers cannot run here or act on this origin", async () => {

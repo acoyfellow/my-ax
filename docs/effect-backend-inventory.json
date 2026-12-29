@@ -2,18 +2,18 @@
   "version": 1,
   "generatedBy": "scripts/effect-backend-inventory.mjs",
   "summary": {
-    "total": 1412,
+    "total": 1417,
     "classifications": {
-      "static-evidence": 548,
+      "static-evidence": 550,
       "runtime-adapter": 124,
-      "effect-program": 195,
-      "plain-typescript": 363,
-      "frontend-generated": 182
+      "effect-program": 196,
+      "plain-typescript": 364,
+      "frontend-generated": 183
     },
     "statuses": {
-      "accepted": 1217,
+      "accepted": 1221,
       "migrated": 27,
-      "pending": 168
+      "pending": 169
     }
   },
   "entries": [
@@ -960,6 +960,18 @@
       "reason": "test or fixture"
     },
     {
+      "path": "src/bloodterm-blocklist.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/bloodterm-blocklist.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/bloodterm-card.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -976,6 +988,12 @@
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
+    },
+    {
+      "path": "src/bloodterm-socket.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "src/bloodterm.test.ts",
@@ -6355,6 +6373,18 @@
     },
     {
       "path": "src/ui/cosm-live-feed.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/cosmic-circuit.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/cosmic-circuit.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"

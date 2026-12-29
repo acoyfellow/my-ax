@@ -1,7 +1,9 @@
 import type { Context, Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import { BLOODTERM_PORT, ensureBloodterm, type BloodtermRelease, type BloodtermWorkspace } from "../bloodterm";
+import { BUILT_IN_BLOCKLIST, envBlocklist, MAX_BLOCKLIST_HOSTS, parseBlocklist, readOwnerBlocklist, refuseBlockedNavigation, writeOwnerBlocklist } from "../bloodterm-blocklist";
 import { BLOODTERM_PATH } from "../bloodterm-card";
+import { joinSockets } from "../bloodterm-socket";
 import { containedHeaders, withoutLogin } from "../live-page";
 
 export type BloodtermHost = BloodtermWorkspace & {
@@ -45,6 +47,30 @@ export function registerBloodtermRoutes(app: Hono<AppEnv>, release: BloodtermRel
   const root = BLOODTERM_PATH.slice(0, -1);
   app.get(root, (c) => c.redirect(`${BLOODTERM_PATH}${new URL(c.req.url).search}`, 302));
 
+  const ownerHosts = async (c: Context<AppEnv>) => (c.env?.DB ? readOwnerBlocklist(c.env.DB, c.get("identity").email) : []);
+  const blockedHosts = async (c: Context<AppEnv>) => [...envBlocklist(c.env?.BLOODTERM_BLOCKLIST).hosts, ...(await ownerHosts(c))];
+
+  app.on(["GET", "PUT"], `${root}/blocklist`, async (c) => {
+    const fail = (status: 400 | 500 | 503, code: string, message: string) =>
+      c.json({ ok: false, command: c.req.path, error: { code, message }, next_actions: [] }, status, PAGE_HEADERS);
+    try {
+      if (c.req.method === "PUT") {
+        if (!c.env?.DB) return fail(503, "NO_DATABASE", "The blocklist cannot be saved here");
+        const body = await c.req.json<{ hosts?: unknown } | null>().catch(() => null);
+        const entries = body?.hosts;
+        if (!Array.isArray(entries) || !entries.every((entry): entry is string => typeof entry === "string")) return fail(400, "INVALID_BLOCKLIST", 'Send {"hosts": ["evil.com", "*.ads.example"]}');
+        const { hosts, invalid } = parseBlocklist(entries);
+        if (invalid.length) return fail(400, "INVALID_BLOCKLIST", `Not a host: ${invalid.join(", ")}`);
+        if (hosts.length > MAX_BLOCKLIST_HOSTS) return fail(400, "INVALID_BLOCKLIST", `At most ${MAX_BLOCKLIST_HOSTS} hosts fit`);
+        await writeOwnerBlocklist(c.env.DB, c.get("identity").email, hosts);
+      }
+      const env = envBlocklist(c.env?.BLOODTERM_BLOCKLIST);
+      return c.json({ ok: true, hosts: await ownerHosts(c), env: env.hosts, envIgnored: env.invalid, builtIn: BUILT_IN_BLOCKLIST }, 200, PAGE_HEADERS);
+    } catch (error) {
+      return fail(500, "BLOCKLIST_FAILED", error instanceof Error ? error.message : String(error));
+    }
+  });
+
   app.all(`${root}/*`, async (c) => {
     const url = new URL(c.req.url);
     const path = url.pathname.slice(root.length);
@@ -69,21 +95,29 @@ export function registerBloodtermRoutes(app: Hono<AppEnv>, release: BloodtermRel
     if (path === "/ws") {
       if (!isSocket) return refuse(426, "UPGRADE_REQUIRED", "This address needs a WebSocket upgrade");
     } else if (path === "/healthz" ? !reading : path === "/api/op" ? c.req.method !== "POST" : true) {
-      return path === "/healthz" || path === "/api/op"
+      return path === "/healthz" || path === "/api/op" || path === "/blocklist"
         ? refuse(405, "METHOD_NOT_ALLOWED", `${c.req.method} does not work here`)
         : refuse(404, "NOT_FOUND", "Bloodterm has no such address");
     }
 
     try {
+      const refuseNavigation = (message: string) => refuseBlockedNavigation(message, () => blockedHosts(c));
+      const body = path === "/api/op" ? await c.req.arrayBuffer() : null;
+      const refusal = body && (await refuseNavigation(new TextDecoder().decode(body)));
+      if (refusal) return c.json({ ok: false, error: refusal.error }, 403, PAGE_HEADERS);
+
       const host = await open(c);
       await ensureBloodterm(host, release);
-      const request = new Request(`http://localhost:${BLOODTERM_PORT}${path}${url.search}`, c.req.raw);
+      const target = `http://localhost:${BLOODTERM_PORT}${path}${url.search}`;
+      const request = body ? new Request(target, { method: "POST", headers: c.req.raw.headers, body }) : new Request(target, c.req.raw);
       const upstream = new Request(request, { headers: withoutLogin(request.headers) });
       if (path === "/ws") {
         const answer = await host.wsConnect(upstream, BLOODTERM_PORT);
         if (!answer.webSocket) return refuse(502, "BLOODTERM_FAILED", `Bloodterm refused the socket with ${answer.status}`);
+        const { 0: client, 1: server } = new WebSocketPair();
+        joinSockets(server, answer.webSocket, refuseNavigation);
         // Built fresh so the Sandbox cannot set cookies on the handshake.
-        return new Response(null, { status: 101, webSocket: answer.webSocket });
+        return new Response(null, { status: 101, webSocket: client });
       }
       const answer = await host.containerFetch(upstream, BLOODTERM_PORT);
       return new Response(answer.body, { status: answer.status, headers: containedHeaders(answer.headers, "sandbox") });
