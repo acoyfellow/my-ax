@@ -122,8 +122,8 @@ function browserRun() {
 }
 const starts = (app) => app.calls.filter(([method, path]) => method === "POST" && path === "/api/browser/sessions").map(([, , body]) => body.url);
 const closed = (app) => app.calls.filter(([method]) => method === "DELETE").map(([, path]) => path);
-const engineOf = (app, id) => app.tile(id).querySelector('[data-browser-engine][aria-pressed="true"]')?.dataset.browserEngine ?? null;
-const pick = (app, id, engine) => app.tile(id).querySelector(`[data-browser-engine="${engine}"]`).click();
+const engineOf = (app, id) => app.tile(id).querySelector("[data-browser-engine-select]")?.value ?? null;
+const pick = (app, id, engine) => { const sel = app.tile(id).querySelector("[data-browser-engine-select]"); sel.value = engine; sel.dispatchEvent(new app.w.Event("change", { bubbles: true })); };
 const frameSrc = (app, id) => app.tile(id).querySelector("iframe")?.getAttribute("src") ?? null;
 const openBrowser = (app) => app.w.document.querySelector('[data-canvas-quick="browser"]').click();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));

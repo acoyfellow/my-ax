@@ -2125,7 +2125,9 @@
           <span class="artifact-card__icon">{@render kindIcon(card.kind)}</span>
         {/if}
         <span class="artifact-card__name">{card.title}</span>
-        <span class="artifact-card__tag">{typeTag}</span>
+        {#if !browserEngineOf(card)}
+          <span class="artifact-card__tag">{typeTag}</span>
+        {/if}
         {#if effStatus === "waiting"}
           <i class="artifact-card__await-dot" title={card.statusText || "Waiting for you"} aria-label={card.statusText || "Waiting for you"}></i>
         {:else if effStatus === "checked"}
@@ -2138,19 +2140,23 @@
       <div class="artifact-card__actions">
         {#if !card.collapsed && browserEngineOf(card)}
           {@const active = cardEngine(card)}
-          <span class="artifact-card__engine" role="group" aria-label="Browser engine" data-browser-engine-toggle>
-            {#each BROWSER_ENGINES as engine (engine.id)}
-              <button
-                type="button"
-                class="artifact-card__engine-btn"
-                data-browser-engine={engine.id}
-                data-active={active === engine.id ? "1" : "0"}
-                aria-pressed={active === engine.id}
-                title={engine.about}
-                onclick={(e) => { e.stopPropagation(); switchBrowserEngine(card, engine.id); }}
-              >{engine.label}</button>
-            {/each}
-          </span>
+          <label class="artifact-card__engine-wrap" data-browser-engine-toggle onclick={(e) => e.stopPropagation()}>
+            <select
+              class="artifact-card__engine-select"
+              aria-label="Browser engine"
+              data-browser-engine-select
+              value={active}
+              onchange={(e) => {
+                e.stopPropagation();
+                switchBrowserEngine(card, e.currentTarget.value as BrowserEngine);
+              }}
+            >
+              {#each BROWSER_ENGINES as engine (engine.id)}
+                <option value={engine.id} data-browser-engine={engine.id}>{engine.label}</option>
+              {/each}
+            </select>
+            <svg class="artifact-card__engine-caret" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </label>
         {/if}
         {#if popOutHref}
           <button
@@ -2978,31 +2984,34 @@
     color: var(--fg-mut);
     opacity: 0.85;
   }
-  .artifact-card__engine {
+  .artifact-card__engine-wrap {
+    position: relative;
     display: inline-flex;
     align-items: center;
-    padding: 1px;
+    margin-right: 2px;
+  }
+  .artifact-card__engine-select {
+    appearance: none;
+    -webkit-appearance: none;
+    height: 22px;
+    padding: 0 20px 0 7px;
     border-radius: 6px;
     border: 1px solid var(--line);
     background: color-mix(in srgb, var(--fg) 4%, transparent);
-    margin-right: 4px;
-  }
-  .artifact-card__engine-btn {
-    border: 0;
-    background: transparent;
-    color: var(--fg-mut);
-    font-size: 10px;
+    color: var(--fg);
+    font-size: 11px;
     font-weight: 600;
     line-height: 1;
-    padding: 3px 6px;
-    border-radius: 5px;
     cursor: pointer;
-    white-space: nowrap;
   }
-  .artifact-card__engine-btn[data-active="1"] {
-    background: var(--bg);
-    color: var(--fg);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+  .artifact-card__engine-select:hover {
+    background: color-mix(in srgb, var(--fg) 8%, transparent);
+  }
+  .artifact-card__engine-caret {
+    position: absolute;
+    right: 6px;
+    pointer-events: none;
+    color: var(--fg-mut);
   }
   .artifact-card__actions {
     flex: none;
