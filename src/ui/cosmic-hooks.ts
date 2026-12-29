@@ -1,5 +1,6 @@
 import type { LiveMessage, LiveTool } from "./cosm-live-feed";
 import type { CosmicRect } from "./cosmic-program-runner";
+import type { CosmicPulse } from "./cosmic-circuit";
 
 export type CosmicHookName =
   | "open" | "close" | "send" | "reply-start" | "reply-end" | "tool-start" | "tool-end"
@@ -18,6 +19,8 @@ export interface CosmicHook {
   tool?: string;
   /** False when a tool or reply failed or was stopped. */
   ok?: boolean;
+  /** Numeric output of the local handwired 16->8 circuit (never carries raw text). */
+  pulse?: CosmicPulse;
 }
 
 interface ChatMessage extends LiveMessage {

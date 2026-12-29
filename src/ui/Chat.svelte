@@ -5,6 +5,7 @@
   import { composerAuraAction, deriveComposerAuraMood } from "./composer-lock-aura";
   import { cosmLiveFeed } from "./cosm-live-feed";
   import { cosmicHooks } from "./cosmic-hooks";
+  import { evaluateCosmicCircuit } from "./cosmic-circuit";
   import { buildAuraMoodSnippet, loadAuraSettingsFromServer, readAuraSettings, subscribeAuraSettings, writeAuraSettings, sampleClefAuraMood, wantsClefRead, type AuraSettings } from "./aura-settings";
   function replyPromptCosmAction(node: HTMLElement, opts: ReplyPromptMountOptions) {
     let cleanup = mountReplyPromptCosm(node, opts);
@@ -3084,7 +3085,7 @@
     pendingFiles = [];
     pendingLargePastes = [];
     composerText = "";
-    cosmicHooks.note("send", { size: display.length });
+    cosmicHooks.note("send", { size: display.length, pulse: evaluateCosmicCircuit(display) });
     pinToLatest(450);
     void tick().then(() => autoGrow());
     const message = { id: `queued-${crypto.randomUUID()}`, display, text: display, attachments, ...piTurnSettings() };
