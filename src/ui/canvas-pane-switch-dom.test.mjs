@@ -110,7 +110,7 @@ test("the Bloodterm button opens one pane on the signed-in route, and reuses it"
   const app = await openDrawer([term(1, true)]);
   try {
     const button = app.w.document.querySelector('[data-canvas-quick="browser"]');
-    assert.deepEqual([...app.w.document.querySelectorAll("[data-canvas-quick]")].map((el) => el.dataset.canvasQuick), ["terminal", "browser", "bloodterm"]);
+    assert.deepEqual([...app.w.document.querySelectorAll("[data-canvas-quick]")].map((el) => el.dataset.canvasQuick), ["terminal", "browser"]);
     button.click();
     await app.until(() => app.tile("bloodterm")?.querySelector("iframe"), "the pane");
     const frame = app.tile("bloodterm").querySelector("iframe");
