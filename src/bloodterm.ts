@@ -73,7 +73,7 @@ for (const [name, text] of Object.entries(JSON.parse(fs.readFileSync(process.env
   fs.mkdirSync(path.dirname(name), { recursive: true });
   fs.writeFileSync(name, text);
 }' >&2 || exit 1
-bun install --frozen-lockfile --production >&2 || exit 1
+(bun install --frozen-lockfile --production || { rm -f bun.lock && bun install --production; }) >&2 || exit 1
 rm -rf "$DIR" && mv "$ROOT/new" "$DIR"
 installed || { echo 'the blood-browser binary for this Sandbox was not installed' >&2; exit 1; }
 )`.replace("bun -e '", `BUNDLE='${bundle}' bun -e '`),
