@@ -697,6 +697,44 @@
     if (card) await showPane(card.id);
   }
 
+  function switchBrowserEngine(card: CanvasCard, engine: "bloodterm" | "chromium") {
+    if (!activeSessionId) return;
+    if (engine === "bloodterm") {
+      if (isBloodtermCard(card)) return;
+      if (card.kind === "browser" && card.liveSessionId) {
+        void fetch(`/api/browser/sessions/${encodeURIComponent(card.liveSessionId)}`, { method: "DELETE", credentials: "include" }).catch(() => {});
+      }
+      const next = cards.map((c) =>
+        c.id === card.id
+          ? {
+              ...c,
+              kind: "embed" as const,
+              title: c.title === "Browser" || c.title === "Live browser" ? "Bloodterm" : c.title,
+              url: BLOODTERM_PATH,
+              computerId: undefined,
+              liveSessionId: undefined,
+              recordingId: undefined,
+            }
+          : c,
+      );
+      void commitCards(activeSessionId, next);
+      return;
+    }
+    if (card.kind === "browser") return;
+    const next = cards.map((c) =>
+      c.id === card.id
+        ? {
+            ...c,
+            kind: "browser" as const,
+            title: c.title === "Bloodterm" ? "Browser" : c.title,
+            url: "https://example.com",
+            computerId: c.computerId || "desk",
+          }
+        : c,
+    );
+    void commitCards(activeSessionId, next);
+  }
+
   const onMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
   let panelEl = $state<HTMLElement | null>(null);
   let lastPaneId: string | null = null;
@@ -1799,18 +1837,11 @@
               <span>Linux desktop display</span>
             </span>
           </button>
-          <button type="button" role="menuitem" onclick={openBrowserPicker}>
+          <button type="button" role="menuitem" data-canvas-add-browser onclick={() => { addMenuOpen = false; void addBloodtermCard(); }}>
             <span class="artifact-add-menu__icon">{@render kindIcon("browser")}</span>
             <span class="artifact-add-menu__copy">
               <strong>Browser</strong>
-              <span>Live interactive browser</span>
-            </span>
-          </button>
-          <button type="button" role="menuitem" data-canvas-add-bloodterm onclick={() => void addBloodtermCard()}>
-            <span class="artifact-add-menu__icon">{@render kindIcon("browser")}</span>
-            <span class="artifact-add-menu__copy">
-              <strong>Bloodterm</strong>
-              <span>Text-first browser in your Sandbox</span>
+              <span>Bloodterm · switch to Chromium anytime</span>
             </span>
           </button>
           <button type="button" role="menuitem" onclick={openWidgetPicker}>
@@ -1866,8 +1897,7 @@
 
     <div class="artifact-drawer__head-actions">
       <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="terminal" disabled={!activeSessionId} title="New terminal" onclick={addTerminalCard}>{@render kindIcon("terminal")}Terminal</button>
-      <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="browser" disabled={!activeSessionId} title="Open a browser" onclick={openBrowserPicker}>{@render kindIcon("browser")}Browser</button>
-      <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="bloodterm" disabled={!activeSessionId} title="Open Bloodterm" onclick={() => void addBloodtermCard()}>{@render kindIcon("browser")}Bloodterm</button>
+      <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="browser" disabled={!activeSessionId} title="Open Browser (Bloodterm · Chromium)" onclick={() => void addBloodtermCard()}>{@render kindIcon("browser")}Browser</button>
       {#if docked}
         <button
           type="button"
@@ -2041,6 +2071,24 @@
         {/if}
       </button>
       <div class="artifact-card__actions">
+        {#if !card.collapsed && (isBloodtermCard(card) || card.kind === "browser")}
+          <span class="artifact-card__engine" role="group" aria-label="Browser engine" data-browser-engine-toggle>
+            <button
+              type="button"
+              class="artifact-card__engine-btn"
+              data-active={isBloodtermCard(card) ? "1" : "0"}
+              aria-pressed={isBloodtermCard(card)}
+              onclick={(e) => { e.stopPropagation(); switchBrowserEngine(card, "bloodterm"); }}
+            >Bloodterm</button>
+            <button
+              type="button"
+              class="artifact-card__engine-btn"
+              data-active={card.kind === "browser" ? "1" : "0"}
+              aria-pressed={card.kind === "browser"}
+              onclick={(e) => { e.stopPropagation(); switchBrowserEngine(card, "chromium"); }}
+            >Chromium</button>
+          </span>
+        {/if}
         {#if popOutHref}
           <button
             type="button"
@@ -2866,6 +2914,32 @@
     flex: none;
     color: var(--fg-mut);
     opacity: 0.85;
+  }
+  .artifact-card__engine {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--fg) 4%, transparent);
+    margin-right: 4px;
+  }
+  .artifact-card__engine-btn {
+    border: 0;
+    background: transparent;
+    color: var(--fg-mut);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .artifact-card__engine-btn[data-active="1"] {
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
   }
   .artifact-card__actions {
     flex: none;
