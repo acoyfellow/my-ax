@@ -18,6 +18,7 @@
 
 Software for one person can do things general-purpose AI products won't:
 
+- **Zero raw Git credentials in sandboxes (Signet).** Containers never receive `GITHUB_TOKEN` or `SPORE_CREW_PASSPORT`. The Worker's outbound proxy (**Signet**) stamps least-privilege credentials outside the container, enforces repo allowlists and protected branches (`main`/`master`), blocks writes on IFC-tainted sessions, and supports body-hash-bound single-use Ed25519 overrides.
 - **One identity owns everything.** Cloudflare Access is the sole trust boundary — browser sessions, **Managed OAuth + Device Flow (RFC 8628)** for CLIs, MCP clients, and headless devices, and per-owner Durable Objects. No inbound ports on any personal machine. See [SECURITY.md](./SECURITY.md).
 - **Zero-container fast path first, full compute when needed.** Lightweight **Spores** (~5 ms Durable Object cells with Plan 9 `/mnt/*` VFS, atomic checkpoints/rewind, `env.LOADER` previews, and `env.BROWSER` CDP), permanent **Personal Apps** (`/p/<slug>`), persistent Linux sandboxes (`/home/user` snapshotted to R2), and outbound-paired personal machines ([`machinectl`](https://github.com/acoyfellow/machinectl)) with CMUX observation.
 - **Voice-first or async — never babysitting a spinner.** Talk full-duplex over WebRTC (`GPT Live 1.2`, `GPT Realtime 2.1`, `Gemini 4 Live`, or Workers AI Flux + Aura-2) with live tool delegation into the active session, or kick off a 24/7 **Autonomous Mission** and return to **Check-in**, **Attention** + Web Push, **Desk**, **Runs**, and **Jobs**.
@@ -33,6 +34,7 @@ Software for one person can do things general-purpose AI products won't:
 | **Spores** | `spore` tool (zero-container DO cell) | Per-conversation VFS (`/mnt/*`), taint-tracked `env.BROWSER`, `env.LOADER` preview | Checkpoints, live app preview, SHA-256 receipts |
 | **Personal Apps** | `personal_app` tool (`/p/<slug>`) | Isolated Worker Loader + atomic D1 KV/collections; owner-gated PWA | Permanent stateful app pinned to the canvas |
 | **Persistent Sandbox** | Container `/home/user`, snapshotted to R2 | Isolated per owner; survives without a laptop | Files, stdout/stderr, process state |
+| **Signet Broker** | Outbound HTTPS proxy on `WorkspaceObject` | Zero raw tokens in container; repo/branch/port/IFC-taint rules enforced in Worker | Brokered GitHub & Spore Git I/O, audit log |
 | **Connected Machines** | Outbound companion ([`machinectl`](https://github.com/acoyfellow/machinectl)) & `cmux_observe` | Runs as the OS user you pick; zero inbound ports; Managed OAuth device login | Exact command, output, live cancel, CMUX tails |
 | **Canvas & Widgets** | `canvas_board`, `create_svelte_artifact`, COSMIC MCP apps | Curated per-conversation right-hand drawer; sandboxed Svelte 5 iframes (`connect-src 'none'`) | Live interactive panels, browsers, terminals, widgets |
 | **Sidebar Tile Panels** | `set_tile_panel`, `update_tile_state`, `read_tile_panel` | Sandboxed Svelte 5 micro-panel per pinned tile | Live mini-dashboards in the sidebar |
@@ -45,6 +47,7 @@ Software for one person can do things general-purpose AI products won't:
 
 - **Frontier + Workers AI catalog.** Routes across Anthropic (`Opus/Sonnet 5.6`, `Opus/Sonnet/Haiku 5.5`, `Fable 5.2`), OpenAI (`GPT-6.3 Astra`, `Sol`, `Terra`, `Luna`), Google (`Gemini 4 Helium`, `Cobalt`, `Neon`, `Hydrogen`, `Argon`, `Carbon`), and Workers AI (`Kimi K3.1 Pro`, `DeepSeek V4.1`, `GLM 5.3`, `Qwen 3.8`, `Inkling 2`, `Gemma 4`).
 - **Autonomous Missions.** Durable Object alarm loop (`mission` tool) with a locked contract, binary proof gate, budget/tick caps, dedicated Pi thread, machine verification receipts (exit 0 + SHA-256 digest / AssayDO chain), and push notifications only on human decisions or verified completion.
+- **Signet & Spore canonical workflow.** Live development runs against a private canonical Git repository on **Spore** (`spore.customer0.dev`). Sandboxes clone and push feature branches (`feat/*`, `fix/*`) through Signet with a least-privilege Spore `crew-passport` (while `main`/`master` are double-blocked in Signet and on Spore), and public GitHub stays a clean one-way distribution mirror gated by `scripts/verify-public-clean.mjs`.
 - **Spores & Personal Apps.** Instant zero-container workspaces (`spore`) with Plan 9-style `/mnt/*` paths, atomic checkpoints/rewind, live Cloudflare Worker previews (`env.LOADER`), and permanent installable PWAs (`personal_app` at `/p/<slug>`).
 - **Canvas & COSMIC.** Per-conversation right-hand board (`canvas_board`) mixing terminals, named computers, live browsers, and compiled Svelte 5 widgets — plus declarative 60 FPS Canvas2D/WebGL2/Kumo UIs via connected COSMIC MCP apps.
 - **Turn traces & `brain_query`.** Every Pi turn writes privacy-safe spans (IDs, timings, tokens, cost, tool/model names, errors — never message content) to Workers Logs and D1 `pi_spans` (90-day retention). Query `slowest_steps`, `tool_usage`, `model_cost`, `errors`, or `chat_timeline` directly in chat, and run `my-ax sync-pi` to include local terminal Pi sessions (`source: "pi-local"`).
@@ -71,6 +74,7 @@ Software for one person can do things general-purpose AI products won't:
 | **Work Code Mode** | 32 KB source cap, 60s wall-clock cap, no ambient network. |
 | **Turn traces (`brain_query`)** | 90-day D1 retention (`pi_spans`), `hours` 1–2160, `limit` 1–50; owner-scoped, no message content or tool args/results stored. |
 | **Workspace** | One shared `/home/user` per owner across chats, snapshotted to R2 (not continuous backup; concurrent edits do not merge). |
+| **Signet** | Non-default ports, repo deletion, protected-branch pushes (`work` mode), and writes from IFC-tainted sessions return `403`; child and issue chats inherit the intersection of parent repo/provider scopes (fail-closed). |
 | **Machine** | Runs as the companion's OS user with no added privilege separation. |
 | **Browser** | Public HTTP(S) only; no local cookies. |
 | **Voice & Push** | Require browser permission and upstream provider availability; failed push keeps its Attention item. |
@@ -82,6 +86,7 @@ Software for one person can do things general-purpose AI products won't:
 ```text
 src/pi-engine/             PiChatAgent DO, gateway + Workers AI catalogs, brain_query + pi_spans, compaction guard
 src/spore/                 Zero-container Spore DO cells, /mnt/* VFS, checkpoints, env.LOADER previews
+src/signet*.ts             Zero-secret GitHub & Spore outbound broker, scope narrowing, Ed25519 overrides
 src/missions*.ts           Autonomous Mission contract, alarm loop, proof verification, AssayDO integration
 src/personal-apps*.ts      Permanent Worker Loader Personal Apps (/p/<slug>) with D1 storage
 src/canvas-*.ts            Per-conversation right-hand Canvas board state and tools
@@ -97,10 +102,26 @@ src/agent-tree*.ts         spawn_child / wait_child, settings pinning, and paral
 src/connector-agent.ts     Owner MCP connections and encrypted OAuth grants
 src/routes/                Authenticated Hono HTTP routes (incl. /brand, /api/voice/*, /api/machines, /api/cosmic)
 src/ui/                    Svelte 5 UI, WebRTC voice client, self-hosted bundles, allowlisted widgets
+scripts/release-spore-to-github.sh  One-way Spore main → GitHub public-clean mirror (dry-run by default)
 scripts/my-ax-oauth.mjs    Managed OAuth RFC 8628 device flow + lock-safe silent refresh
 scripts/my-ax-mcp-proxy.mjs Stdio → Streamable HTTP MCP proxy with auto-refresh
 bin/my-ax.mjs              Terminal chat attach & pi_spans telemetry sync (my-ax sync-pi)
 migrations/                D1 application and projection schemas
+```
+
+---
+
+## Source & Releases (Spore Canonical Flow)
+
+- **Canonical repository:** Private Spore Git repository (`spore.customer0.dev/acoyfellow/my-ax.git`). Production deploys pull from Spore, and chat sandboxes clone/push feature branches through **Signet** with zero raw credentials inside the container.
+- **Public distribution mirror:** GitHub (`github.com/acoyfellow/my-ax`) is a scrubbed, one-way public mirror — never pushed directly without passing `scripts/verify-public-clean.mjs`:
+
+```bash
+# Safe dry-run: fetches Spore main, runs verify-public-clean, prints commit delta
+bash scripts/release-spore-to-github.sh
+
+# Explicit publish after owner review
+bash scripts/release-spore-to-github.sh --apply
 ```
 
 ---
