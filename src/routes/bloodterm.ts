@@ -27,7 +27,7 @@ function pageHeaders(url: URL, type: string): Record<string, string> {
   return {
     ...PAGE_HEADERS,
     "Content-Type": `${type}; charset=utf-8`,
-    "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ${socket} data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`,
+    "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ${socket} data:; frame-ancestors 'self'; img-src data:; base-uri 'none'; form-action 'none'`,
   };
 }
 

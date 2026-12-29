@@ -16,7 +16,7 @@ const commit = git("rev-parse", `${ref}^{commit}`).trim();
 const wanted = /^(?:LICENSE|package\.json|bun\.lock|(?!demo\.test)[\w-]+\.mjs|public\/[\w.-]+)$/;
 const paths = git("ls-tree", "-r", "--name-only", commit).trim().split("\n").filter((path) => wanted.test(path)).sort();
 const files = Object.fromEntries(paths.map((path) => [path, git("show", `${commit}:${path}`)]));
-for (const needed of ["server.mjs", "package.json", "bun.lock", "public/index.html", "public/app.js", "public/style.css"]) {
+for (const needed of ["server.mjs", "policy.mjs", "cookies.mjs", "package.json", "bun.lock", "public/index.html", "public/app.js", "public/style.css"]) {
   if (!(needed in files)) throw new Error(`${needed} is missing from ${commit}`);
 }
 const browser = `blood-browser ${JSON.parse(files["package.json"]).dependencies["@context-dot-dev/blood-browser"]}`;

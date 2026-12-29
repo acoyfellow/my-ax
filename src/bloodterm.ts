@@ -50,7 +50,7 @@ case "$where" in "$ROOT"/*)
 esac
 cd "$DIR" || exit 1
 # None of the Sandbox's tokens, only the certificates it needs to reach the web.
-env -i PATH="$PATH" HOME="$HOME" PORT=${port} \${SSL_CERT_FILE:+SSL_CERT_FILE="$SSL_CERT_FILE"} \${NODE_EXTRA_CA_CERTS:+NODE_EXTRA_CA_CERTS="$NODE_EXTRA_CA_CERTS"} setsid bun server.mjs >"$ROOT/server.out" 2>&1 </dev/null 9>&- &
+env -i PATH="$PATH" HOME="$HOME" PORT=${port} BLOODTERM_DATA_DIR="$HOME/.local/share/bloodterm" \${BLOODTERM_BLOCKLIST:+BLOODTERM_BLOCKLIST="$BLOODTERM_BLOCKLIST"} \${SSL_CERT_FILE:+SSL_CERT_FILE="$SSL_CERT_FILE"} \${NODE_EXTRA_CA_CERTS:+NODE_EXTRA_CA_CERTS="$NODE_EXTRA_CA_CERTS"} setsid bun server.mjs >"$ROOT/server.out" 2>&1 </dev/null 9>&- &
 pid=$!
 echo "$pid" >"$ROOT/pid"
 for _ in $(seq 100); do
