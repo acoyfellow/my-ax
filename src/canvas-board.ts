@@ -7,6 +7,8 @@ import {
 } from "./bento-tile-size";
 
 export const SESSION_CANVAS_FRAME = "session.canvas";
+export const ARTIFACT_UPDATED_FRAME = "artifact.updated";
+export const PERSONAL_APP_UPDATED_FRAME = "personal_app.updated";
 export const MAX_CANVAS_CARDS = 24;
 export const MAX_CANVAS_JSON_BYTES = 64 * 1024;
 export const CANVAS_EARLIER_AGE_MS = 3 * 24 * 60 * 60 * 1000;

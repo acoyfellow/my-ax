@@ -44,7 +44,33 @@ async function broadcastCanvasUpdate(
   options: { open?: boolean } = {},
 ): Promise<void> {
   try {
-    await (await getUserAgent(env, ownerEmail)).announceSessionCanvas(sessionId, cards, options);
+    const meta = await enrichSessionCanvasMeta(env, ownerEmail, cards);
+    await (await getUserAgent(env, ownerEmail)).announceSessionCanvas(sessionId, cards, {
+      ...options,
+      artifactHashes: meta.artifactHashes,
+      cardDates: meta.cardDates,
+    });
+  } catch {}
+}
+
+export async function broadcastArtifactUpdated(
+  env: Env,
+  ownerEmail: string,
+  artifactId: string,
+  sourceHash: string,
+): Promise<void> {
+  try {
+    await (await getUserAgent(env, ownerEmail)).announceArtifactUpdated(artifactId, sourceHash, new Date().toISOString());
+  } catch {}
+}
+
+export async function broadcastPersonalAppUpdated(
+  env: Env,
+  ownerEmail: string,
+  slug: string,
+): Promise<void> {
+  try {
+    await (await getUserAgent(env, ownerEmail)).announcePersonalAppUpdated(slug, new Date().toISOString());
   } catch {}
 }
 
@@ -109,7 +135,7 @@ export async function enrichSessionCanvasMeta(
           if (!row) continue;
           if (row.source_hash) artifactHashes[row.id] = row.source_hash;
           const iso = cleanIsoTimestamp(row.updated_at ?? row.created_at);
-          if (iso && !c.updatedAt) cardDates[c.id] = iso;
+          if (iso && (!c.updatedAt || iso > c.updatedAt)) cardDates[c.id] = iso;
         }
       } catch {}
     })(),
@@ -125,7 +151,7 @@ export async function enrichSessionCanvasMeta(
           const iso = cleanIsoTimestamp(row.updated_at ?? row.created_at);
           if (!iso) continue;
           for (const cid of pappSlugs.get(row.slug) ?? []) {
-            if (!cardDates[cid]) cardDates[cid] = iso;
+            if (!cardDates[cid] || iso > cardDates[cid]) cardDates[cid] = iso;
           }
         }
       } catch {}

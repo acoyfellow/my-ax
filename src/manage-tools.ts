@@ -40,6 +40,8 @@ export const MANAGE_WIDGETS_TOOL: ToolDef = {
     if (args.action === "update_source") {
       const updated = await updateOwnedArtifactSource(ctx.env, ctx.identity, id, text(args.source));
       if (!updated) return JSON.stringify({ ok: false, error: "widget not found" });
+      const { broadcastArtifactUpdated } = await import("./canvas-tools");
+      await broadcastArtifactUpdated(ctx.env, ctx.identity.email, id, updated.sourceHash);
       return ok({ kind: "svelte-artifact", ...updated });
     }
     if (args.action === "delete") return ok({ deleted: await deleteOwnedArtifact(ctx.env, ctx.identity, id) });

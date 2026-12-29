@@ -4,7 +4,7 @@
   import { sessionState } from "@my-ax/store";
   import Terminal from "./Terminal.svelte";
   import { hostContextAction } from "./host-context";
-  import { onOwnerEvent, SESSION_CANVAS_CHANGED } from "./owner-live";
+  import { ARTIFACT_UPDATED, onOwnerEvent, PERSONAL_APP_UPDATED, SESSION_CANVAS_CHANGED } from "./owner-live";
   import { OPEN_LINK_EVENT, type OpenLinkDetail } from "./link-open-client";
   import { cardPopOutTarget, listExternalScreens, popOutCanvasCard, supportsMultiScreenPlacement, type ScreenOption } from "./card-popout";
   import { installWidgetPwa } from "./pwa-launch";
@@ -276,10 +276,21 @@
     frameState = { ...frameState, [cardId]: "loading" };
     trackFrameStart(cardId);
   }
-  function withReloadNonce(rawUrl: string, nonce: number): string {
-    if (!nonce) return rawUrl;
+  function cardLiveRev(card: CanvasCard): string {
+    const nonce = frameNonce[card.id] ?? 0;
+    const parts: string[] = [];
+    if (card.kind === "widget" && card.artifactId && artifactHashes[card.artifactId]) {
+      parts.push(artifactHashes[card.artifactId]!);
+    }
+    if (card.updatedAt) parts.push(card.updatedAt);
+    if (cardDates[card.id]) parts.push(cardDates[card.id]!);
+    if (nonce) parts.push(String(nonce));
+    return parts.join("|");
+  }
+  function withLiveRevision(rawUrl: string, rev: string): string {
+    if (!rev) return rawUrl;
     const sep = rawUrl.includes("?") ? "&" : "?";
-    return `${rawUrl}${sep}_r=${nonce}`;
+    return `${rawUrl}${sep}_r=${encodeURIComponent(rev)}`;
   }
   let pickerError = $state<string | null>(null);
 
@@ -438,8 +449,59 @@
     }
   }
 
+  function tinyKindTag(card: CanvasCard): string {
+    if (extractMissionIdFromCard(card)) return "mission";
+    switch (card.kind) {
+      case "app":
+      case "mcp_app":
+        return "app";
+      case "widget":
+        return "widget";
+      case "browser":
+        return "web";
+      case "embed":
+        return "preview";
+      case "computer":
+        return "mac";
+      case "terminal":
+        return "term";
+    }
+  }
+
   function cardUpdatedIso(card: CanvasCard): string | undefined {
-    return card.updatedAt ?? cardDates[card.id];
+    const a = card.updatedAt;
+    const b = cardDates[card.id];
+    if (a && b) return a >= b ? a : b;
+    return a ?? b;
+  }
+
+  let lastMetaSyncMs = 0;
+  async function syncCanvasMetaQuietly(sessionId: string | null) {
+    if (!sessionId) return;
+    const now = Date.now();
+    if (now - lastMetaSyncMs < 8_000) return;
+    lastMetaSyncMs = now;
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/canvas`, { credentials: "include" });
+      if (!response.ok || sessionId !== activeSessionId) return;
+      const body = (await response.json().catch(() => null)) as {
+        result?: {
+          artifactHashes?: Record<string, string>;
+          cardDates?: Record<string, string>;
+          missionStatuses?: Record<string, string>;
+        };
+      } | null;
+      if (!body?.result || sessionId !== activeSessionId) return;
+      if (body.result.artifactHashes && typeof body.result.artifactHashes === "object") {
+        artifactHashes = { ...artifactHashes, ...body.result.artifactHashes };
+      }
+      if (body.result.cardDates && typeof body.result.cardDates === "object") {
+        cardDates = { ...cardDates, ...body.result.cardDates };
+      }
+      if (body.result.missionStatuses && typeof body.result.missionStatuses === "object") {
+        cardMissionStatuses = { ...cardMissionStatuses, ...body.result.missionStatuses };
+      }
+    } catch {}
   }
 
   function formatRelativeAge(iso: string | undefined): string {
@@ -1158,6 +1220,12 @@
     const stopCanvasLive = onOwnerEvent(SESSION_CANVAS_CHANGED, (payload) => {
       const targetId = typeof payload?.sessionId === "string" ? payload.sessionId : "";
       if (!targetId || targetId !== activeSessionId) return;
+      if (payload?.artifactHashes && typeof payload.artifactHashes === "object") {
+        artifactHashes = { ...artifactHashes, ...(payload.artifactHashes as Record<string, string>) };
+      }
+      if (payload?.cardDates && typeof payload.cardDates === "object") {
+        cardDates = { ...cardDates, ...(payload.cardDates as Record<string, string>) };
+      }
       if (Array.isArray(payload?.cards)) {
         cards = sanitizeCanvasCards(payload.cards);
         boardLoadedFor = targetId;
@@ -1176,6 +1244,40 @@
         void loadMissions();
       }
     });
+    const stopArtifactLive = onOwnerEvent(ARTIFACT_UPDATED, (payload) => {
+      const artifactId = typeof payload?.artifactId === "string" ? payload.artifactId : "";
+      const sourceHash = typeof payload?.sourceHash === "string" ? payload.sourceHash : "";
+      const updatedAt = typeof payload?.updatedAt === "string" ? payload.updatedAt : new Date().toISOString();
+      if (!artifactId) return;
+      if (sourceHash) {
+        artifactHashes = { ...artifactHashes, [artifactId]: sourceHash };
+      }
+      const nextDates = { ...cardDates };
+      for (const c of cards) {
+        if (c.kind === "widget" && c.artifactId === artifactId) nextDates[c.id] = updatedAt;
+      }
+      cardDates = nextDates;
+    });
+    const stopPersonalAppLive = onOwnerEvent(PERSONAL_APP_UPDATED, (payload) => {
+      const slug = typeof payload?.slug === "string" ? payload.slug : "";
+      const updatedAt = typeof payload?.updatedAt === "string" ? payload.updatedAt : new Date().toISOString();
+      if (!slug) return;
+      const prefix = `/p/${slug}/`;
+      const nextDates = { ...cardDates };
+      let matched = false;
+      for (const c of cards) {
+        if (c.id === `papp:${slug}` || (c.kind === "app" && typeof c.url === "string" && c.url.startsWith(prefix))) {
+          nextDates[c.id] = updatedAt;
+          matched = true;
+        }
+      }
+      if (matched) cardDates = nextDates;
+    });
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && open && activeSessionId) {
+        void syncCanvasMetaQuietly(activeSessionId);
+      }
+    };
     const onKeydown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ".") {
         event.preventDefault();
@@ -1202,8 +1304,12 @@
     const onOpenLink = (event: Event) => void openLink((event as CustomEvent<OpenLinkDetail>).detail);
     window.addEventListener(OPEN_LINK_EVENT, onOpenLink);
     window.addEventListener("keydown", onKeydown);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       stopCanvasLive();
+      stopArtifactLive();
+      stopPersonalAppLive();
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("my-ax:artifacts-toggle", onToggle);
       window.removeEventListener("my-ax:artifacts-open", onOpen);
@@ -1444,25 +1550,24 @@
       <div class="artifact-card__fallback">{card.url || "Browser"}</div>
     {/if}
   {:else if card.kind === "embed" && card.url}
+    {@const rev = cardLiveRev(card)}
     <div class="artifact-browser" data-embed-card={card.id}>
       <div class="artifact-browser__bar">
-        <button type="button" class="artifact-browser__btn" title="Reload" aria-label="Reload" onclick={() => reloadFrame(card.id)}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-        </button>
         <div class="artifact-browser__url truncate flex items-center">{card.url}</div>
         <a href={card.url} target="_blank" rel="noopener noreferrer" class="artifact-browser__btn" title="Open in new tab" aria-label="Open in new tab">↗</a>
       </div>
       {#if frameState[card.id] === "slow"}
         <div class="artifact-browser__err" role="status">
           Still loading — this site may block framing (X-Frame-Options/CSP).
-          <a href={card.url} target="_blank" rel="noopener noreferrer" class="underline ml-1">Open directly</a>
+          <button type="button" class="underline ml-1" onclick={() => reloadFrame(card.id)}>Retry</button>
+          <a href={card.url} target="_blank" rel="noopener noreferrer" class="underline ml-2">Open directly</a>
         </div>
       {/if}
-      {#key `${card.url}:${frameNonce[card.id] ?? 0}`}
+      {#key `${card.url}:${rev}`}
         <iframe
           class="artifact-card__frame"
           data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-          src={withReloadNonce(card.url, frameNonce[card.id] ?? 0)}
+          src={withLiveRevision(card.url, rev)}
           title={card.title}
           loading="lazy"
           sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
@@ -1473,11 +1578,12 @@
       {/key}
     </div>
   {:else if card.kind === "app" && card.url}
-    {#key `${card.url}:${frameNonce[card.id] ?? 0}`}
+    {@const rev = cardLiveRev(card)}
+    {#key `${card.url}:${rev}`}
       <iframe
         class="artifact-card__frame"
         data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-        src={withReloadNonce(card.url, frameNonce[card.id] ?? 0)}
+        src={withLiveRevision(card.url, rev)}
         title={card.title}
         loading="lazy"
         sandbox={LIVE_PAGE_SANDBOX}
@@ -1486,11 +1592,12 @@
       ></iframe>
     {/key}
   {:else if card.kind === "mcp_app" && card.url}
-    {#key `${card.url}:${frameNonce[card.id] ?? 0}`}
+    {@const rev = cardLiveRev(card)}
+    {#key `${card.url}:${rev}`}
       <iframe
         class="artifact-card__frame"
         data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-        src={withReloadNonce(card.url, frameNonce[card.id] ?? 0)}
+        src={withLiveRevision(card.url, rev)}
         data-surface-frame="mcp-app"
         title={card.title}
         loading="lazy"
@@ -1500,11 +1607,12 @@
       ></iframe>
     {/key}
   {:else if card.kind === "widget" && card.artifactId}
-    {#key `${card.artifactId}:${frameNonce[card.id] ?? 0}`}
+    {@const rev = cardLiveRev(card)}
+    {#key `${card.artifactId}:${rev}`}
       <iframe
         class="artifact-card__frame"
         data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-        src={withReloadNonce(widgetCardPreviewSrc(card.artifactId), frameNonce[card.id] ?? 0)}
+        src={withLiveRevision(widgetCardPreviewSrc(card.artifactId), rev)}
         data-surface-frame="widget"
         data-artifact-id={card.artifactId}
         title={card.title}
@@ -1759,9 +1867,8 @@
   {@const layout = computeCanvasCardLayout(card, boardCols, size, liveHeightPx)}
   {@const missionVis = missionPresentationForCard(card)}
   {@const effStatus = effectiveCanvasCardStatus(card, mergedMissionStatuses[card.id])}
-  {@const subtitle = cardSubtitle(card, missionVis)}
-  {@const ageLabel = card.pinned ? "Kept" : formatRelativeAge(cardUpdatedIso(card))}
-  {@const canReload = card.kind === "app" || card.kind === "browser" || card.kind === "embed" || card.kind === "mcp_app" || card.kind === "widget"}
+  {@const typeTag = tinyKindTag(card)}
+  {@const popOutHref = cardPopOutTarget(card)}
   {@const menuOpen = menuCardId === card.id}
   <li
     class="artifact-card"
@@ -1805,66 +1912,92 @@
         {:else}
           <span class="artifact-card__icon">{@render kindIcon(card.kind)}</span>
         {/if}
-        <span class="artifact-card__text">
-          <span class="artifact-card__name" title={card.title}>{card.title}</span>
-          <span class="artifact-card__line" data-status={effStatus}>
-            {#if effStatus === "waiting"}
-              <i class="artifact-card__await-dot" aria-hidden="true"></i>
-            {:else if effStatus === "checked"}
-              <svg class="artifact-card__check-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7" /></svg>
-            {/if}
-            <span class="truncate">{subtitle}</span>
-          </span>
-        </span>
-        {#if ageLabel}
-          <span class="artifact-card__when">{ageLabel}</span>
+        <span class="artifact-card__name" title={card.title}>{card.title}</span>
+        <span class="artifact-card__tag">{typeTag}</span>
+        {#if effStatus === "waiting"}
+          <i class="artifact-card__await-dot" title={card.statusText || "Waiting for you"} aria-label={card.statusText || "Waiting for you"}></i>
+        {:else if effStatus === "checked"}
+          <svg class="artifact-card__check-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-label="Checked"><title>Checked</title><path d="M5 13l4 4L19 7" /></svg>
+        {/if}
+        {#if card.pinned}
+          <svg class="artifact-card__pin-mark" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-label="Pinned"><title>Pinned</title><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 0-2H8a1 1 0 0 0 0 2 1 1 0 0 1 1 1z"/></svg>
         {/if}
       </button>
-      <button
-        type="button"
-        class="artifact-card__more"
-        data-card-menu-toggle={card.id}
-        aria-label={`More for ${card.title}`}
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        onclick={(e) => { e.stopPropagation(); menuCardId = menuOpen ? null : card.id; }}
-      >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
-      </button>
+      <div class="artifact-card__actions">
+        {#if popOutHref}
+          <button
+            type="button"
+            class="artifact-card__ico"
+            data-card-popout
+            aria-label={`Open ${card.title}`}
+            title="Open"
+            onclick={(e) => { e.stopPropagation(); menuCardId = null; void handleCardPopOut(card, e); }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="artifact-card__ico"
+            class:is-active={Boolean(card.pinned)}
+            aria-label={card.pinned ? `Unpin ${card.title}` : `Pin ${card.title}`}
+            title={card.pinned ? "Unpin" : "Pin"}
+            onclick={(e) => { e.stopPropagation(); togglePin(card); }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill={card.pinned ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 0-2H8a1 1 0 0 0 0 2 1 1 0 0 1 1 1z"/></svg>
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="artifact-card__ico"
+          aria-label={`Full screen ${card.title}`}
+          title="Full screen"
+          onclick={(e) => { e.stopPropagation(); menuCardId = null; fullscreenCardId = card.id; }}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
+        <button
+          type="button"
+          class="artifact-card__more"
+          class:is-open={menuOpen}
+          data-card-menu-toggle={card.id}
+          aria-label={`More for ${card.title}`}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onclick={(e) => { e.stopPropagation(); menuCardId = menuOpen ? null : card.id; }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+        </button>
+      </div>
     </header>
 
     {#if menuOpen}
       <div class="artifact-card__menu" role="menu" tabindex="-1" data-card-menu={card.id} onclick={(e) => e.stopPropagation()} onkeydown={(e) => { if (e.key === "Escape") menuCardId = null; }}>
-        <button type="button" role="menuitem" onclick={() => togglePin(card)}>
-          {card.pinned ? "Stop keeping at top" : "Keep at the top"}
-        </button>
-        {#if canReload}
-          <button type="button" role="menuitem" data-card-reload={card.id} onclick={() => { menuCardId = null; reloadFrame(card.id); }}>
-            Refresh
-          </button>
-        {/if}
-        <button type="button" role="menuitem" onclick={() => { menuCardId = null; fullscreenCardId = card.id; }}>
-          Full screen
-        </button>
-        <button type="button" role="menuitem" onclick={() => toggleArchive(card, inEarlier)}>
-          {inEarlier ? "Bring back" : "Put away"}
-        </button>
-        {#if cardPopOutTarget(card)}
-          <button type="button" role="menuitem" data-card-popout onclick={(e) => { menuCardId = null; void handleCardPopOut(card, e); }}>
-            Pop out
+        {#if popOutHref}
+          <button type="button" role="menuitem" onclick={() => togglePin(card)}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill={card.pinned ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 0-2H8a1 1 0 0 0 0 2 1 1 0 0 1 1 1z"/></svg>
+            <span>{card.pinned ? "Unpin" : "Pin"}</span>
           </button>
         {/if}
         {#if card.kind === "widget" && card.artifactId}
           <button type="button" role="menuitem" data-card-install onclick={(e) => { menuCardId = null; handleWidgetInstall(card.artifactId!, e); }}>
-            Install app
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Install</span>
           </button>
         {:else if personalAppPwaHref(card)}
           <a class="artifact-card__menu-link" role="menuitem" data-card-install href={personalAppPwaHref(card)!} target="_blank" rel="noopener" onclick={() => { menuCardId = null; }}>
-            Install app
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Install</span>
           </a>
         {/if}
+        <button type="button" role="menuitem" onclick={() => toggleArchive(card, inEarlier)}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="5" rx="1.5"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></svg>
+          <span>{inEarlier ? "Restore" : "Archive"}</span>
+        </button>
+        <div class="artifact-card__menu-sep" role="separator"></div>
         <button type="button" role="menuitem" class="artifact-card__menu-danger" onclick={() => removeCard(card)}>
-          Remove
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+          <span>Remove</span>
         </button>
       </div>
     {/if}
@@ -2455,16 +2588,19 @@
     border-color: var(--await, #d9a400);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--await, #d9a400) 45%, transparent);
   }
+  .artifact-card[data-menu-open="1"] {
+    overflow: visible;
+    z-index: 30;
+  }
   .artifact-card[data-collapsed="1"] {
-    min-height: 60px;
-    height: 60px;
-    max-height: 60px;
+    min-height: 42px;
+    height: 42px;
+    max-height: 42px;
     align-self: start;
   }
   .artifact-card[data-collapsed="1"][data-menu-open="1"] {
-    height: auto !important;
-    max-height: none !important;
-    z-index: 6;
+    overflow: visible;
+    z-index: 30;
   }
   .artifact-board:not([data-board-cols="1"]) .artifact-card[data-collapsed="1"] .artifact-card__head {
     padding-right: 14px;
@@ -2523,28 +2659,31 @@
   }
   .artifact-card__head {
     display: flex;
-    align-items: stretch;
+    align-items: center;
     border-bottom: 1px solid var(--line);
     background: var(--bg-alt);
     flex: none;
     min-width: 0;
-    min-height: 58px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 4px 0 0;
     overflow: hidden;
+    border-radius: 9px 9px 0 0;
   }
   .artifact-card[data-collapsed="1"] .artifact-card__head {
     border-bottom: 0;
-    flex: none;
-    height: 58px;
-    min-height: 58px;
+    height: 40px;
+    min-height: 40px;
+    border-radius: 9px;
   }
   .artifact-card__main {
     flex: 1 1 0;
     min-width: 0;
-    min-height: 58px;
+    height: 40px;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 8px 4px 8px 12px;
+    gap: 7px;
+    padding: 0 4px 0 10px;
     border: 0;
     background: transparent;
     color: inherit;
@@ -2552,27 +2691,31 @@
     text-align: left;
     cursor: pointer;
   }
-  .artifact-card__text {
-    flex: 1 1 0;
+  .artifact-card__name {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     min-width: 0;
-    display: grid;
-    gap: 2px;
+    flex: 0 1 auto;
   }
-  .artifact-card__line {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 12.5px;
+  .artifact-card__tag {
+    flex: none;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    line-height: 1.1;
     color: var(--fg-mut);
-    min-width: 0;
-  }
-  .artifact-card__line[data-status="waiting"] {
-    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
+    padding: 2px 5px;
+    border-radius: 5px;
   }
   .artifact-card__await-dot {
     flex: none;
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     border-radius: 999px;
     background: var(--await, #e0b000);
   }
@@ -2580,58 +2723,92 @@
     flex: none;
     color: var(--good);
   }
-  .artifact-card__when {
+  .artifact-card__pin-mark {
     flex: none;
-    font-size: 12px;
     color: var(--fg-mut);
-    font-variant-numeric: tabular-nums;
-    padding-right: 2px;
+    opacity: 0.85;
   }
+  .artifact-card__actions {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+  }
+  .artifact-card__ico,
   .artifact-card__more {
     flex: none;
-    width: 44px;
-    min-height: 58px;
-    display: grid;
-    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     border: 0;
     background: transparent;
     color: var(--fg-mut);
     cursor: pointer;
+    transition: background 0.12s, color 0.12s;
   }
-  .artifact-card__more:hover {
+  .artifact-card__ico:hover,
+  .artifact-card__ico.is-active,
+  .artifact-card__more:hover,
+  .artifact-card__more.is-open {
     color: var(--fg);
-    background: color-mix(in srgb, var(--fg) 5%, transparent);
+    background: color-mix(in srgb, var(--fg) 7%, transparent);
   }
   .artifact-card__menu {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px;
-    padding: 6px 8px 8px;
-    border-top: 1px solid var(--line);
-    background: var(--bg-alt);
+    position: absolute;
+    top: 38px;
+    right: 6px;
+    z-index: 40;
+    width: 164px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 5px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: var(--bg);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.08);
   }
   .artifact-card__menu button,
   .artifact-card__menu-link {
-    min-height: 40px;
-    padding: 0 10px;
+    width: 100%;
+    height: 32px;
+    padding: 0 8px;
     border: 0;
-    border-radius: 8px;
-    background: var(--bg);
+    border-radius: 7px;
+    background: transparent;
     color: var(--fg);
     font: inherit;
-    font-size: 13px;
+    font-size: 12.5px;
+    font-weight: 500;
     text-align: left;
     text-decoration: none;
     display: flex;
     align-items: center;
+    gap: 9px;
     cursor: pointer;
+  }
+  .artifact-card__menu button svg,
+  .artifact-card__menu-link svg {
+    flex: none;
+    opacity: 0.82;
   }
   .artifact-card__menu button:hover,
   .artifact-card__menu-link:hover {
-    box-shadow: inset 0 0 0 1px var(--line);
+    background: color-mix(in srgb, var(--fg) 7%, transparent);
+  }
+  .artifact-card__menu-sep {
+    height: 1px;
+    background: var(--line);
+    margin: 4px 2px;
   }
   .artifact-card__menu-danger {
     color: var(--bad) !important;
+  }
+  .artifact-card__menu-danger:hover {
+    background: color-mix(in srgb, var(--bad) 10%, transparent) !important;
   }
   .artifact-card__proof {
     padding: 8px 12px;

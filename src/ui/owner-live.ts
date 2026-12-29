@@ -3,6 +3,8 @@ import { createReconnectingSocket, type ReconnectingSocket } from "./reconnectin
 export const MACHINES_CHANGED = "machines.changed";
 export const SESSION_TILE_CHANGED = "session.tile";
 export const SESSION_CANVAS_CHANGED = "session.canvas";
+export const ARTIFACT_UPDATED = "artifact.updated";
+export const PERSONAL_APP_UPDATED = "personal_app.updated";
 export const SCOUT_AUDIT_REQUEST = "scout.audit.request";
 export const SCOUT_AUDIT_RESULT = "scout.audit.result";
 

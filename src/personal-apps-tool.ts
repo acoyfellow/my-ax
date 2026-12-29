@@ -131,6 +131,8 @@ export const PERSONAL_APP_TOOL: ToolDef = {
       await applyPersonalAppStateOps(ctx.env.DB, email, slug, [
         args.deleteKey ? { op: "del", key } : { op: "put", key, value: args.value },
       ]);
+      const { broadcastPersonalAppUpdated } = await import("./canvas-tools");
+      await broadcastPersonalAppUpdated(ctx.env, email, app.slug);
       const kv = await readPersonalAppKv(ctx.env.DB, email, slug);
       return JSON.stringify({ ok: true, slug: app.slug, key, deleted: Boolean(args.deleteKey), kvKeys: Object.keys(kv) });
     }
@@ -199,6 +201,8 @@ export const PERSONAL_APP_TOOL: ToolDef = {
       if (pin) {
         await pinAppCardToCanvas(ctx, saved);
       }
+      const { broadcastPersonalAppUpdated } = await import("./canvas-tools");
+      await broadcastPersonalAppUpdated(ctx.env, email, saved.slug);
 
       const kv = await readPersonalAppKv(ctx.env.DB, email, saved.slug);
       return JSON.stringify({

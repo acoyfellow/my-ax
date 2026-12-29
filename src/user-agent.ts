@@ -1,7 +1,7 @@
 import { Agent, type Connection, type WSMessage } from "agents";
 import { deskAppFrame, deskBoardFrame, filterLiveDeskTargets, LIVE_CHAT_KEY_PREFIX, LIVE_CHAT_TTL_MS } from "./desk-live";
 import { SESSION_TILE_FRAME, type TileStateObject } from "./tile-panel";
-import { SESSION_CANVAS_FRAME, type CanvasCard } from "./canvas-board";
+import { ARTIFACT_UPDATED_FRAME, PERSONAL_APP_UPDATED_FRAME, SESSION_CANVAS_FRAME, type CanvasCard } from "./canvas-board";
 import type { DeskBoard } from "./desk-board";
 import type { DeskApp } from "./desk-app";
 import type { Env } from "./types";
@@ -139,8 +139,27 @@ export class UserAgent extends Agent<Env> {
     this.broadcast(JSON.stringify({ type: SESSION_TILE_FRAME, sessionId, tileArtifactId, tileState }));
   }
 
-  async announceSessionCanvas(sessionId: string, cards: readonly CanvasCard[], options: { open?: boolean } = {}): Promise<void> {
-    this.broadcast(JSON.stringify({ type: SESSION_CANVAS_FRAME, sessionId, cards, open: options.open }));
+  async announceSessionCanvas(
+    sessionId: string,
+    cards: readonly CanvasCard[],
+    options: { open?: boolean; artifactHashes?: Record<string, string>; cardDates?: Record<string, string> } = {},
+  ): Promise<void> {
+    this.broadcast(JSON.stringify({
+      type: SESSION_CANVAS_FRAME,
+      sessionId,
+      cards,
+      open: options.open,
+      ...(options.artifactHashes ? { artifactHashes: options.artifactHashes } : {}),
+      ...(options.cardDates ? { cardDates: options.cardDates } : {}),
+    }));
+  }
+
+  async announceArtifactUpdated(artifactId: string, sourceHash: string, updatedAt: string): Promise<void> {
+    this.broadcast(JSON.stringify({ type: ARTIFACT_UPDATED_FRAME, artifactId, sourceHash, updatedAt }));
+  }
+
+  async announcePersonalAppUpdated(slug: string, updatedAt: string): Promise<void> {
+    this.broadcast(JSON.stringify({ type: PERSONAL_APP_UPDATED_FRAME, slug, updatedAt }));
   }
 
   async registerChatSocket(chatId: string, connected: boolean): Promise<void> {

@@ -4,7 +4,7 @@ import type { CanvasCard } from "../canvas-board";
 export const CANVAS_ROW_TRACK_PX = 36;
 export const CANVAS_ROW_GAP_PX = 8;
 export const CANVAS_ROW_PITCH_PX = CANVAS_ROW_TRACK_PX + CANVAS_ROW_GAP_PX;
-export const CANVAS_COLLAPSED_HEIGHT_PX = 60;
+export const CANVAS_COLLAPSED_HEIGHT_PX = 42;
 export const CANVAS_MIN_EXPANDED_HEIGHT_PX = 120;
 export const CANVAS_APP_DEFAULT_ROW_SPAN = 12;
 

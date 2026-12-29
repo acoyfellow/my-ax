@@ -11,7 +11,7 @@ import type { CanvasCardKind } from "../canvas-board";
 
 const DRAWER_SOURCE = readFileSync(new URL("./ArtifactDrawer.svelte", import.meta.url), "utf8");
 
-test("collapsed canvas cards shrink to exact 60px header height and never overflow reserved tracks for every kind and column count", () => {
+test("collapsed canvas cards shrink to exact 42px header height and never overflow reserved tracks for every kind and column count", () => {
   const kinds: CanvasCardKind[] = ["app", "widget", "browser", "computer", "terminal"];
   for (const kind of kinds) {
     for (const boardCols of [1, 2, 3, 4, 6, 8]) {
@@ -28,8 +28,8 @@ test("collapsed canvas cards shrink to exact 60px header height and never overfl
       assert.equal(layout.rowSpan, boardCols === 1 ? 1 : 2);
       assert.equal(layout.heightPx, CANVAS_COLLAPSED_HEIGHT_PX);
       assert.ok(layout.reservedHeightPx >= layout.heightPx);
-      assert.match(layout.style, /height: 60px;/);
-      assert.match(layout.style, /max-height: 60px;/);
+      assert.match(layout.style, /height: 42px;/);
+      assert.match(layout.style, /max-height: 42px;/);
       assert.equal(layout.gridRow, boardCols === 1 ? "auto" : "span 2");
     }
   }
