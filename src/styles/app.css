@@ -2000,6 +2000,34 @@ body {
 .reply-prompt-strip[data-strip-tone="danger"] {
   border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
 }
+.reply-prompt-strip[data-locked="1"] {
+  border-color: color-mix(in srgb, var(--await, #d9a400) 58%, var(--line));
+}
+.reply-prompt-strip[data-locked="1"] .reply-prompt-strip__dot {
+  background: var(--await, #d9a400);
+}
+.reply-prompt-strip__prompt--jump {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.reply-prompt-strip__prompt--jump:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.reply-prompt-strip__lock {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  color: var(--await, #b45309);
+  background: color-mix(in srgb, var(--await, #d9a400) 14%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .reply-prompt-strip[data-strip-tone="danger"] .reply-prompt-strip__dot {
   background: var(--bad);
 }

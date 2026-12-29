@@ -1,8 +1,8 @@
 import { resolvedBentoCols, type BentoSize } from "../bento-tile-size";
 import type { CanvasCard } from "../canvas-board";
 
-export const CANVAS_ROW_TRACK_PX = 36;
-export const CANVAS_ROW_GAP_PX = 8;
+export const CANVAS_ROW_TRACK_PX = 42;
+export const CANVAS_ROW_GAP_PX = 4;
 export const CANVAS_ROW_PITCH_PX = CANVAS_ROW_TRACK_PX + CANVAS_ROW_GAP_PX;
 export const CANVAS_COLLAPSED_HEIGHT_PX = 42;
 export const CANVAS_MIN_EXPANDED_HEIGHT_PX = 120;
@@ -39,7 +39,7 @@ export function computeCanvasCardLayout(
   const gridColumn = effectiveSize.full || cols === 1 ? "1 / -1" : `span ${clampedCols}`;
 
   if (card.collapsed) {
-    const rowSpan = cols === 1 ? 1 : 2;
+    const rowSpan = 1;
     const gridRow = cols === 1 ? "auto" : `span ${rowSpan}`;
     const reservedHeightPx = cols === 1 ? CANVAS_COLLAPSED_HEIGHT_PX : canvasTrackHeightPx(rowSpan);
     return {

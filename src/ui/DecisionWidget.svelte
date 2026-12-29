@@ -156,8 +156,23 @@
     const onFocus = (event: Event) => {
       if ((event as CustomEvent<{ decisionId?: string }>).detail?.decisionId === decisionId) void load();
     };
+    const onAnswered = (event: Event) => {
+      const detail = (event as CustomEvent<{ decisionId?: string; choice?: string; optimistic?: boolean }>).detail;
+      if (detail?.decisionId !== decisionId) return;
+      if (detail.choice && (view.phase === "open" || view.phase === "error" || view.phase === "sending")) {
+        view = detail.optimistic
+          ? { phase: "sending", question: view.question, options: view.options, choice: detail.choice }
+          : { phase: "answered", question: view.question, choice: detail.choice, answeredAt: new Date().toISOString() };
+      } else if (!detail.optimistic) {
+        void load();
+      }
+    };
     window.addEventListener("my-ax:decision-focus", onFocus);
-    return () => window.removeEventListener("my-ax:decision-focus", onFocus);
+    window.addEventListener("my-ax:decision-answered", onAnswered);
+    return () => {
+      window.removeEventListener("my-ax:decision-focus", onFocus);
+      window.removeEventListener("my-ax:decision-answered", onAnswered);
+    };
   });
 </script>
 

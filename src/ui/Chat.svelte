@@ -1954,6 +1954,31 @@
     autoGrow();
     formEl?.requestSubmit();
   }
+  async function answerLockedDecision(choice: string) {
+    const target = pendingDecision;
+    if (!target) return;
+    const decisionId = target.id;
+    pendingDecision = null;
+    window.dispatchEvent(new CustomEvent("my-ax:decision-answered", { detail: { decisionId, choice, optimistic: true } }));
+    try {
+      const response = await fetch(`/api/decisions/${encodeURIComponent(decisionId)}/respond`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ choice }),
+      });
+      if (response.ok) {
+        window.dispatchEvent(new CustomEvent("my-ax:decision-answered", { detail: { decisionId, choice } }));
+      } else {
+        window.dispatchEvent(new CustomEvent("my-ax:decision-reopen", { detail: { decisionId } }));
+        void refreshPendingDecision(currentSessionId());
+      }
+    } catch {
+      window.dispatchEvent(new CustomEvent("my-ax:decision-reopen", { detail: { decisionId } }));
+      void refreshPendingDecision(currentSessionId());
+    }
+  }
+
   function modifyPromptChoice() {
     dismissedPrompt = promptKey;
     inputEl?.focus();
@@ -5839,7 +5864,7 @@
     </div>
   {/if}
 
-  {#if pendingDecision && dismissedDecisionId !== pendingDecision.id}
+  {#if pendingDecision && dismissedDecisionId !== pendingDecision.id && !(Array.isArray(pendingDecision.options) && pendingDecision.options.length > 0)}
     <div class="decision-banner relative" data-decision-banner>
     <button type="button" class="decision-banner__close" aria-label="Dismiss question" data-decision-banner-close onclick={() => { if (!pendingDecision) return; const id = pendingDecision.id; dismissedDecisionId = id; pendingDecision = null; void dismissDecisionOnServer(id, fetch); }}>×</button>
     <a bind:this={decisionAuraTargetEl} href={pendingDecision.href} onclick={(event) => { if (!pendingDecision) return; const href = pendingDecision.href; event.preventDefault(); dismissedDecisionId = pendingDecision.id; void focusDecision(pendingDecision.id, decisionFocusEnv()).then((found) => { if (!found && href.startsWith("/")) location.assign(href); }); }} class="decision-aura-card relative mx-3 sm:mx-4 mt-2 flex items-center justify-between gap-3 rounded-lg border border-await/40 bg-await/10 px-3 py-2 text-sm text-fg hover:bg-await/15" aria-label="Reopen pending decision"><canvas class="lock-aura-overlay" aria-hidden="true" use:composerAuraAction={{ target: decisionAuraTargetEl, mood: "approval", surface: "hitl", sessionId: readTabSession() || null }}></canvas>
@@ -6518,6 +6543,33 @@
               },
               onModify: () => { dismissedBaroId = activeBaroLoop.id; inputEl?.focus(); },
               onDismiss: () => { dismissedBaroId = activeBaroLoop.id; },
+            }}
+          ></div>
+        {:else if pendingDecision && dismissedDecisionId !== pendingDecision.id && Array.isArray(pendingDecision.options) && pendingDecision.options.length > 0}
+          <div
+            data-locked-decision={pendingDecision.id}
+            class="w-full min-w-0 max-w-[52rem] mx-auto px-3 sm:px-6 lg:px-8 pt-2"
+            use:replyPromptCosmAction={{
+              spec: {
+                kind: "choice",
+                prompt: pendingDecision.question,
+                options: pendingDecision.options.map((opt) => ({ label: opt, value: opt })),
+              },
+              locked: true,
+              onSend: (val) => void answerLockedDecision(val),
+              onModify: () => {
+                if (pendingDecision) void focusDecision(pendingDecision.id, decisionFocusEnv());
+                inputEl?.focus();
+              },
+              onDismiss: () => {},
+              onJump: () => {
+                if (!pendingDecision) return;
+                const id = pendingDecision.id;
+                const href = pendingDecision.href;
+                void focusDecision(id, decisionFocusEnv()).then((found) => {
+                  if (!found && href.startsWith("/")) location.assign(href);
+                });
+              },
             }}
           ></div>
         {:else if activeReplyPrompt}

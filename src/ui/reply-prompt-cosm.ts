@@ -8,11 +8,13 @@ import { composerAuraAction } from "./composer-lock-aura";
 export interface ReplyPromptMountOptions {
   spec: ReplyPromptSpec;
   tone?: "default" | "danger";
+  locked?: boolean;
   selected?: string[];
   sliderValue?: number;
   onSend: (value: string) => void;
   onModify: () => void;
   onDismiss: () => void;
+  onJump?: () => void;
 }
 
 function escapeAttr(raw: string): string {
@@ -53,6 +55,7 @@ export function renderReplyPromptCosmHtml(
   tone: "default" | "danger" = "default",
   selected: string[] = [],
   sliderValue = spec.slider?.value ?? spec.slider?.min ?? 0,
+  locked = false,
 ): string {
   // Validate/parse via shared COSM pipeline first so every rendered strip stays valid COSM IR.
   void parseCosmTile(buildReplyPromptCosm(spec, tone));
@@ -92,11 +95,17 @@ export function renderReplyPromptCosmHtml(
     body = `<div class="reply-prompt-strip__actions">${btns}${allBtn}<button type="button" class="reply-prompt-strip__btn" data-tone="ghost" data-cosm-action="__modify__">Modify&#8230;</button></div>`;
   }
 
-  return `<section class="reply-prompt-strip" data-reply-prompt="${h(spec.kind)}" data-strip-tone="${h(tone)}" data-cosm-engine="effect-ui" aria-label="${h(aria)}">
+  const rightControl = locked
+    ? `<span class="reply-prompt-strip__lock" title="Locked until answered" aria-label="Locked decision"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>`
+    : `<button type="button" class="reply-prompt-strip__close" aria-label="Dismiss suggested actions" data-cosm-action="__dismiss__">&#215;</button>`;
+  const promptEl = locked
+    ? `<button type="button" class="reply-prompt-strip__prompt reply-prompt-strip__prompt--jump" data-cosm-action="__jump__" title="Jump to decision in thread">${h(spec.prompt)}</button>`
+    : `<span class="reply-prompt-strip__prompt">${h(spec.prompt)}</span>`;
+  return `<section class="reply-prompt-strip" data-reply-prompt="${h(spec.kind)}" data-strip-tone="${h(tone)}"${locked ? ' data-locked="1"' : ""} data-cosm-engine="effect-ui" aria-label="${h(aria)}">
     <div class="reply-prompt-strip__head">
       <span class="reply-prompt-strip__dot" data-kind="${h(spec.kind)}" aria-hidden="true"></span>
-      <span class="reply-prompt-strip__prompt">${h(spec.prompt)}</span>
-      <button type="button" class="reply-prompt-strip__close" aria-label="Dismiss suggested actions" data-cosm-action="__dismiss__">&#215;</button>
+      ${promptEl}
+      ${rightControl}
     </div>
     ${body}
   </section>`;
@@ -115,7 +124,7 @@ export function mountReplyPromptCosm(host: HTMLElement, opts: ReplyPromptMountOp
   const paint = () => {
     auraCleanup?.();
     auraCleanup = null;
-    host.innerHTML = renderReplyPromptCosmHtml(opts.spec, opts.tone ?? "default", selected, sliderValue);
+    host.innerHTML = renderReplyPromptCosmHtml(opts.spec, opts.tone ?? "default", selected, sliderValue, Boolean(opts.locked));
     const strip = host.querySelector<HTMLElement>(".reply-prompt-strip");
     if (strip) {
       const canvas = document.createElement("canvas");
@@ -137,7 +146,8 @@ export function mountReplyPromptCosm(host: HTMLElement, opts: ReplyPromptMountOp
     const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>("button");
     if (!target || !host.contains(target)) return;
     const action = target.dataset.cosmAction;
-    if (action === "__dismiss__") { opts.onDismiss(); return; }
+    if (action === "__dismiss__") { if (!opts.locked) opts.onDismiss(); return; }
+    if (action === "__jump__") { opts.onJump?.(); return; }
     if (action === "__modify__") { opts.onModify(); return; }
     if (action === "__slider__") {
       opts.onSend(`Set to ${sliderValue}${opts.spec.slider?.unit ?? ""}`);

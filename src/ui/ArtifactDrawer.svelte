@@ -2565,9 +2565,9 @@
     padding: 0;
     display: grid;
     grid-template-columns: repeat(var(--board-cols, 1), minmax(0, 1fr));
-    grid-auto-rows: 36px;
+    grid-auto-rows: 42px;
     grid-auto-flow: dense;
-    gap: 8px;
+    gap: 4px;
   }
   .artifact-board[data-board-cols="1"] {
     grid-auto-rows: auto;
@@ -2832,7 +2832,7 @@
   .canvas-earlier {
     width: 100%;
     min-height: 48px;
-    margin: 12px 0 8px;
+    margin: 8px 0 4px;
     padding: 0 14px;
     display: flex;
     align-items: center;

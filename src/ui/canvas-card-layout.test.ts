@@ -25,12 +25,12 @@ test("collapsed canvas cards shrink to exact 42px header height and never overfl
         boardCols,
       );
       assert.equal(layout.collapsed, true);
-      assert.equal(layout.rowSpan, boardCols === 1 ? 1 : 2);
+      assert.equal(layout.rowSpan, 1);
       assert.equal(layout.heightPx, CANVAS_COLLAPSED_HEIGHT_PX);
       assert.ok(layout.reservedHeightPx >= layout.heightPx);
       assert.match(layout.style, /height: 42px;/);
       assert.match(layout.style, /max-height: 42px;/);
-      assert.equal(layout.gridRow, boardCols === 1 ? "auto" : "span 2");
+      assert.equal(layout.gridRow, boardCols === 1 ? "auto" : "span 1");
     }
   }
 });
@@ -73,7 +73,7 @@ test("expanded app cards reserve 520px inside grid tracks instead of overflowing
     );
     assert.equal(layout.rowSpan, CANVAS_APP_DEFAULT_ROW_SPAN);
     assert.equal(layout.reservedHeightPx, canvasTrackHeightPx(CANVAS_APP_DEFAULT_ROW_SPAN));
-    assert.equal(layout.reservedHeightPx, 520);
+    assert.equal(layout.reservedHeightPx, 548);
   }
 });
 
