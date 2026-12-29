@@ -268,11 +268,15 @@ export function addCanvasCardWithMeta(
       ...prev,
       ...raw,
       id: prev.id,
-      // Re-adding or refreshing an existing card brings it out of Earlier unless explicitly archived.
+      // Updating an existing item must retain its outer shape (size, height, collapsed) and position
+      // (order, pinned, archived, updatedAt sort anchor). Explicit layout edits go through updateCanvasCard.
+      size: prev.size,
+      heightPx: prev.heightPx,
+      collapsed: prev.collapsed,
+      pinned: prev.pinned,
       archived: card.archived === true ? true : undefined,
-      pinned: card.pinned !== undefined ? card.pinned : prev.pinned,
-      updatedAt: card.updatedAt ?? nowIso,
-    }) ?? raw;
+      updatedAt: prev.updatedAt ?? raw.updatedAt ?? nowIso,
+    }) ?? prev;
     return {
       state: { cards: state.cards.map((c, i) => (i === existingIdx ? merged : c)) },
       card: merged,

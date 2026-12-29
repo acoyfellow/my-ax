@@ -205,3 +205,58 @@ describe("canvas-board", () => {
     assert.doesNotMatch(SESSION_SQL.S19_CANVAS.sql, /updated_at/i);
   });
 });
+
+describe("canvas item update layout retention", () => {
+  it("retains outer shape and position when updating an existing card", () => {
+    let board = EMPTY_CANVAS_BOARD;
+    board = addCanvasCardWithMeta(
+      board,
+      {
+        id: "papp:demo",
+        kind: "app",
+        title: "Demo v1",
+        url: "/p/demo/live/",
+        size: { cols: 4, rows: 9, full: false },
+        heightPx: 420,
+        collapsed: true,
+        pinned: true,
+        updatedAt: "2026-12-29T10:00:00.000Z",
+      },
+      "2026-12-29T10:00:00.000Z",
+    ).state;
+    board = addCanvasCardWithMeta(
+      board,
+      {
+        id: "widget:other",
+        kind: "widget",
+        title: "Other",
+        artifactId: "other",
+        size: defaultCanvasCardSize("widget"),
+        updatedAt: "2026-12-29T11:00:00.000Z",
+      },
+      "2026-12-29T11:00:00.000Z",
+    ).state;
+
+    // Simulate personal_app(update) / re-pin with default size & newer timestamp
+    const res = addCanvasCardWithMeta(
+      board,
+      {
+        id: "papp:demo",
+        kind: "app",
+        title: "Demo v2",
+        url: "/p/demo/live/",
+        size: defaultCanvasCardSize("app"),
+      },
+      "2026-12-29T12:00:00.000Z",
+    );
+
+    assert.equal(res.replaced, true);
+    assert.equal(res.state.cards[0]!.id, "papp:demo");
+    assert.equal(res.state.cards[0]!.title, "Demo v2");
+    assert.deepEqual(res.state.cards[0]!.size, { cols: 4, rows: 9, full: false });
+    assert.equal(res.state.cards[0]!.heightPx, 420);
+    assert.equal(res.state.cards[0]!.collapsed, true);
+    assert.equal(res.state.cards[0]!.pinned, true);
+    assert.equal(res.state.cards[0]!.updatedAt, "2026-12-29T10:00:00.000Z");
+  });
+});

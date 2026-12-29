@@ -1296,7 +1296,15 @@
         cardDates = { ...cardDates, ...(payload.cardDates as Record<string, string>) };
       }
       if (Array.isArray(payload?.cards)) {
-        cards = sanitizeCanvasCards(payload.cards);
+        const incoming = sanitizeCanvasCards(payload.cards);
+        const prevById = new Map(cards.map((c) => [c.id, c]));
+        cards = incoming.map((c) => {
+          if (resizeState.cardId === c.id) {
+            const local = prevById.get(c.id);
+            if (local) return { ...c, size: local.size, heightPx: local.heightPx };
+          }
+          return c;
+        });
         boardLoadedFor = targetId;
         if (fullscreenCardId && !cards.some((c) => c.id === fullscreenCardId)) {
           fullscreenCardId = null;
