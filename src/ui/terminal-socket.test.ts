@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { TERMINAL_ENDPOINT, TerminalSocket, terminalUrl } from "./terminal-socket";
+import { MACHINE_TERMINAL_ENDPOINT, SANDBOX_TARGET, TERMINAL_ENDPOINT, TerminalSocket, terminalMachines, terminalTarget, terminalUrl } from "./terminal-socket";
 
 class FakeSocket {
   static last: FakeSocket | null = null;
@@ -42,6 +42,35 @@ function harness() {
 test("the terminal url upgrades the scheme and carries the size", () => {
   assert.equal(terminalUrl("https://example.invalid", 100, 30), `wss://example.invalid${TERMINAL_ENDPOINT}?cols=100&rows=30`);
   assert.equal(terminalUrl("http://127.0.0.1:8787", 80, 24), `ws://127.0.0.1:8787${TERMINAL_ENDPOINT}?cols=80&rows=24`);
+});
+
+test("a machine target gets its own endpoint, and no machine means the Sandbox", () => {
+  assert.equal(terminalUrl("https://example.invalid", 80, 24, SANDBOX_TARGET), terminalUrl("https://example.invalid", 80, 24));
+  assert.deepEqual(terminalTarget("", "anything at all"), SANDBOX_TARGET);
+  assert.deepEqual(terminalTarget("work", ""), { kind: "machine", machine: "work", session: "main" });
+  assert.equal(terminalTarget("work", "a b"), null);
+  assert.equal(terminalUrl("https://example.invalid", 80, 24, { kind: "machine", machine: "work", session: "pi" }), `wss://example.invalid${MACHINE_TERMINAL_ENDPOINT}?machine=work&cols=80&rows=24&session=pi`);
+});
+
+test("only connected machines that publish a shell can host a terminal", () => {
+  const machine = { name: "work", title: "", connected: true, tools: ["shell"] };
+  assert.deepEqual(terminalMachines({ machines: [machine, { ...machine, connected: false }, { ...machine, tools: [] }, null] }), [{ name: "work", title: "work" }]);
+  assert.deepEqual(terminalMachines(null), []);
+});
+
+test("a replaced socket cannot paint, change status or disconnect the new one", () => {
+  const { socket, bytes, statuses, fake } = harness();
+  const old = fake();
+  old.close = () => {};
+  socket.connect("wss://example.invalid/api/machinectl/terminal");
+  const seen = statuses.length;
+  old.onclose?.();
+  old.onerror?.();
+  old.deliver(new TextEncoder().encode("stale").buffer);
+  assert.equal(statuses.length, seen);
+  assert.equal(bytes.length, 0);
+  assert.equal(socket.send(new Uint8Array([1])), true);
+  assert.equal(fake().sent.length, 1);
 });
 
 test("the socket asks for arraybuffers, because pty output arrives as binary frames", () => {

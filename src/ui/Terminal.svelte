@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { usableTerminalGrid } from "../terminal-protocol";
-  import { TerminalSocket, terminalUrl, type TerminalStatus } from "./terminal-socket";
+  import { TerminalSocket, terminalMachines, terminalTarget, terminalUrl, type TerminalMachine, type TerminalStatus } from "./terminal-socket";
 
   let { onClose }: { onClose?: () => void } = $props();
+  const sessionListId = $props.id();
 
   let status = $state<TerminalStatus>("closed");
   let detail = $state<string | null>(null);
@@ -12,6 +13,10 @@
   let term: { write: (data: string | Uint8Array) => void; cols?: number; rows?: number; destroy?: () => void } | null = null;
   let connectedUrl = "";
   let painted = $state(false);
+  let machines = $state<TerminalMachine[]>([]);
+  let machine = $state("");
+  let session = $state("main");
+  let usedSandbox = false;
 
   const statusLabel = $derived(
     !painted && status === "ready"
@@ -30,7 +35,14 @@
       detail = "waiting for a wide enough host before opening the pty";
       return;
     }
-    const url = terminalUrl(window.location.origin, cols, rows);
+    const target = terminalTarget(machine, session);
+    if (!target) {
+      detail = "a session name may only use letters, digits, - and _";
+      return;
+    }
+    const url = terminalUrl(window.location.origin, cols, rows, target);
+    // A machine terminal keeps its connection when the size changes.
+    const connection = target.kind === "machine" ? terminalUrl(window.location.origin, 0, 0, target) : url;
     if (!socket) {
       socket = new TerminalSocket({
         onBytes: (bytes) => {
@@ -40,15 +52,17 @@
         onStatus: (next, why) => {
           status = next;
           detail = why ?? null;
+          if (next === "ready" && machine) socket?.resize(Number(term?.cols ?? 0), Number(term?.rows ?? 0));
         },
       });
     }
-    if (connectedUrl === url && (status === "ready" || status === "connecting")) {
+    if (connectedUrl === connection && (status === "ready" || status === "connecting")) {
       socket.resize(cols, rows);
       return;
     }
     socket.close();
-    connectedUrl = url;
+    connectedUrl = connection;
+    if (target.kind === "sandbox") usedSandbox = true;
     socket.connect(url);
   }
 
@@ -72,7 +86,19 @@
     attachWhenWide(Number(term?.cols ?? 0), Number(term?.rows ?? 0));
   }
 
+  async function loadMachines() {
+    const response = await fetch("/api/machines", { credentials: "include" }).catch(() => null);
+    if (response?.ok) machines = terminalMachines(await response.json().catch(() => null));
+  }
+
+  function switchTarget() {
+    socket?.close();
+    term?.write("\x1bc");
+    reconnect();
+  }
+
   async function persistWorkspace() {
+    if (!usedSandbox) return;
     const response = await fetch("/api/workspace/snapshot", { method: "POST", credentials: "include", keepalive: true });
     if (!response.ok) detail = "workspace changes could not be saved";
   }
@@ -85,6 +111,7 @@
 
   onMount(() => {
     void start();
+    void loadMachines();
     return () => {
       socket?.close();
       void persistWorkspace();
@@ -97,6 +124,22 @@
   <header class="term-head">
     <strong>Terminal</strong>
     <span class="term-pill" data-status={painted ? status : status === "ready" ? "connecting" : status}>{statusLabel}</span>
+    <select class="term-btn" aria-label="Where the terminal runs" bind:value={machine} onchange={switchTarget} onfocus={() => void loadMachines()}>
+      <option value="">Sandbox</option>
+      {#if machine && !machines.some((item) => item.name === machine)}
+        <option value={machine}>{machine} (offline)</option>
+      {/if}
+      {#each machines as item (item.name)}
+        <option value={item.name}>{item.title}</option>
+      {/each}
+    </select>
+    {#if machine}
+      <input class="term-btn term-session" aria-label="Session name" list={sessionListId} maxlength="64" spellcheck="false" autocapitalize="off" autocomplete="off" bind:value={session} onchange={switchTarget} />
+      <datalist id={sessionListId}>
+        <option value="main"></option>
+        <option value="pi"></option>
+      </datalist>
+    {/if}
     <div class="term-spacer"></div>
     {#if status !== "ready" || !painted}
       <button type="button" class="term-btn" onclick={reconnect}>Reconnect</button>
@@ -147,6 +190,7 @@
     color: inherit;
     cursor: pointer;
   }
+  .term-session { width: 9ch; cursor: text; }
   .term-btn:hover { border-color: var(--s-brand, #f6821f); }
   .term-detail {
     margin: 0;

@@ -10,6 +10,8 @@
   import { installWidgetPwa } from "./pwa-launch";
   import { LIVE_PAGE_SANDBOX } from "../live-page";
   import { installLivePageHost } from "./live-page-host";
+  import { BLOODTERM_PATH, bloodtermCard, isBloodtermCard } from "../bloodterm-card";
+  import { focusPaneContent, isMacPlatform, paneAfterMove, paneKeyLabel, paneKeysInFrame, paneMoveForKey, panesOnScreen } from "./canvas-pane-switch";
   import { installWidgetRuntimeHost } from "./widget-runtime-host";
   import {
     ARTIFACT_PANEL_DEFAULT_WIDTH,
@@ -429,6 +431,7 @@
   const groupedCards = $derived(
     groupAndSortCanvasCards(cards, sortMode, clockNowMs, cardDates, mergedMissionStatuses),
   );
+  const paneOrder = $derived(panesOnScreen(groupedCards, earlierOpen));
 
   function kindLabel(card: CanvasCard): string {
     if (extractMissionIdFromCard(card)) return "Mission";
@@ -685,6 +688,72 @@
     void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
     open = true;
     persistPanelLayout();
+  }
+
+  async function addBloodtermCard() {
+    if (!activeSessionId) return;
+    void commitCards(activeSessionId, addCanvasCard({ cards }, bloodtermCard()).cards);
+    const card = cards.find(isBloodtermCard);
+    if (card) await showPane(card.id);
+  }
+
+  const onMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
+  let panelEl = $state<HTMLElement | null>(null);
+  let lastPaneId: string | null = null;
+
+  function currentPaneId(): string | null {
+    if (fullscreenCardId) return fullscreenCardId;
+    // A focused frame is the active element here, so this also covers typing inside a pane.
+    return document.activeElement?.closest<HTMLElement>("[data-card-id]")?.dataset.cardId ?? lastPaneId;
+  }
+
+  async function showPane(id: string) {
+    const card = cards.find((c) => c.id === id);
+    if (!card) return;
+    lastPaneId = id;
+    menuCardId = null;
+    addMenuOpen = false;
+    picker = null;
+    if (!open) {
+      open = true;
+      persistPanelLayout();
+    }
+    if (fullscreenCardId) fullscreenCardId = id;
+    if (card.collapsed && activeSessionId) {
+      void commitCards(activeSessionId, updateCanvasCard({ cards }, id, { collapsed: false }).state.cards);
+    }
+    await tick();
+    const pane = fullscreenCardId
+      ? document.querySelector<HTMLElement>(".artifact-fullscreen__body")
+      : panelEl?.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(id)}"]`);
+    if (!pane) return;
+    pane.scrollIntoView({ block: "nearest" });
+    if (!focusPaneContent(pane)) pane.querySelector<HTMLElement>(".artifact-card__main")?.focus({ preventScroll: true });
+    // Terminals take the focus when they finish loading, and opening the drawer loads all of them.
+    // Hold it on this pane until they are done or the owner does something.
+    const owner = new AbortController();
+    for (const type of ["keydown", "pointerdown"]) window.addEventListener(type, () => owner.abort(), { capture: true, signal: owner.signal });
+    for (let tries = 0; tries < 30; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (owner.signal.aborted || lastPaneId !== id || !pane.isConnected) break;
+      const held = document.activeElement;
+      if (!held?.matches(".cloudterm-input, iframe") || !pane.contains(held)) focusPaneContent(pane);
+    }
+    owner.abort();
+  }
+
+  function onPaneKey(event: KeyboardEvent) {
+    const move = paneMoveForKey(event, onMac);
+    if (!move) return;
+    const target = paneAfterMove(paneOrder, currentPaneId(), move);
+    if (!target) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    void showPane(target);
+  }
+
+  function paneKeys(frame: HTMLIFrameElement) {
+    return paneKeysInFrame(frame, onPaneKey);
   }
 
   function attachComputerCard(comp: ComputerOption) {
@@ -1304,6 +1373,8 @@
     const onOpenLink = (event: Event) => void openLink((event as CustomEvent<OpenLinkDetail>).detail);
     window.addEventListener(OPEN_LINK_EVENT, onOpenLink);
     window.addEventListener("keydown", onKeydown);
+    // First in line, so a terminal does not also receive the keys.
+    window.addEventListener("keydown", onPaneKey, true);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       stopCanvasLive();
@@ -1315,6 +1386,7 @@
       window.removeEventListener("my-ax:artifacts-open", onOpen);
       window.removeEventListener(OPEN_LINK_EVENT, onOpenLink);
       window.removeEventListener("keydown", onKeydown);
+      window.removeEventListener("keydown", onPaneKey, true);
       document.documentElement.style.setProperty("--artifacts-dock-width", "0px");
     };
   });
@@ -1361,6 +1433,7 @@
       class="artifact-card__frame"
       data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
       src={`/api/computers/${encodeURIComponent(card.computerId)}/screen/`}
+      use:paneKeys
       title={card.title}
       loading="lazy"
       allow="clipboard-read; clipboard-write"
@@ -1507,6 +1580,7 @@
               class="artifact-card__frame"
               data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
               src={`/api/computers/${encodeURIComponent(card.computerId)}/screen/?mode=browser`}
+              use:paneKeys
               title={card.title}
               loading="lazy"
               allow="clipboard-read; clipboard-write"
@@ -1549,6 +1623,27 @@
     {:else}
       <div class="artifact-card__fallback">{card.url || "Browser"}</div>
     {/if}
+  {:else if isBloodtermCard(card)}
+    <div class="artifact-browser" data-bloodterm>
+      {#if frameState[card.id] !== "loaded"}
+        <div class="artifact-card__fallback" style="height:auto" role="status">Starting Bloodterm in your Sandbox…</div>
+      {/if}
+      <iframe
+        class="artifact-card__frame"
+        data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
+        data-pane-input="#kb"
+        src={BLOODTERM_PATH}
+        title={card.title}
+        allow="clipboard-read; clipboard-write"
+        referrerpolicy="no-referrer"
+        use:paneKeys
+        onload={(event) => {
+          trackFrameLoaded(card.id);
+          const frame = event.currentTarget as HTMLIFrameElement;
+          if (document.activeElement === frame && frame.parentElement) focusPaneContent(frame.parentElement);
+        }}
+      ></iframe>
+    </div>
   {:else if card.kind === "embed" && card.url}
     {@const rev = cardLiveRev(card)}
     <div class="artifact-browser" data-embed-card={card.id}>
@@ -1636,6 +1731,7 @@
 {/if}
 
 <aside
+  bind:this={panelEl}
   id="artifacts-panel"
   class="artifact-drawer"
   data-open={open ? "1" : "0"}
@@ -1702,6 +1798,13 @@
               <span>Live interactive browser</span>
             </span>
           </button>
+          <button type="button" role="menuitem" data-canvas-add-bloodterm onclick={() => void addBloodtermCard()}>
+            <span class="artifact-add-menu__icon">{@render kindIcon("browser")}</span>
+            <span class="artifact-add-menu__copy">
+              <strong>Bloodterm</strong>
+              <span>Text-first browser in your Sandbox</span>
+            </span>
+          </button>
           <button type="button" role="menuitem" onclick={openWidgetPicker}>
             <span class="artifact-add-menu__icon">{@render kindIcon("widget")}</span>
             <span class="artifact-add-menu__copy">
@@ -1754,6 +1857,9 @@
     </div>
 
     <div class="artifact-drawer__head-actions">
+      <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="terminal" disabled={!activeSessionId} title="New terminal" onclick={addTerminalCard}>{@render kindIcon("terminal")}Terminal</button>
+      <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="browser" disabled={!activeSessionId} title="Open a browser" onclick={openBrowserPicker}>{@render kindIcon("browser")}Browser</button>
+      <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="bloodterm" disabled={!activeSessionId} title="Open Bloodterm" onclick={() => void addBloodtermCard()}>{@render kindIcon("browser")}Bloodterm</button>
       {#if docked}
         <button
           type="button"
@@ -1870,6 +1976,7 @@
   {@const typeTag = tinyKindTag(card)}
   {@const popOutHref = cardPopOutTarget(card)}
   {@const menuOpen = menuCardId === card.id}
+  {@const paneKey = paneKeyLabel(paneOrder.indexOf(card.id), onMac)}
   <li
     class="artifact-card"
     role="region"
@@ -1898,6 +2005,8 @@
         type="button"
         class="artifact-card__main"
         aria-expanded={!card.collapsed}
+        aria-keyshortcuts={paneKey ? `Control+Alt+${paneOrder.indexOf(card.id) + 1}` : undefined}
+        title={paneKey ? `${card.title} (${paneKey})` : card.title}
         onclick={() => toggleCollapse(card)}
       >
         {#if missionVis}
@@ -1912,7 +2021,7 @@
         {:else}
           <span class="artifact-card__icon">{@render kindIcon(card.kind)}</span>
         {/if}
-        <span class="artifact-card__name" title={card.title}>{card.title}</span>
+        <span class="artifact-card__name">{card.title}</span>
         <span class="artifact-card__tag">{typeTag}</span>
         {#if effStatus === "waiting"}
           <i class="artifact-card__await-dot" title={card.statusText || "Waiting for you"} aria-label={card.statusText || "Waiting for you"}></i>
@@ -2368,6 +2477,28 @@
     border: 0;
     border-top: 1px solid var(--line);
     margin: 3px 4px;
+  }
+  .artifact-drawer__quick-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-mut);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .artifact-drawer__quick-btn:hover:not(:disabled) {
+    background: var(--bg);
+    color: var(--fg);
+  }
+  .artifact-drawer__quick-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .artifact-drawer__icon-btn {
     display: inline-flex;

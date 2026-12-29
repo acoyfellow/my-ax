@@ -9,6 +9,8 @@ import { isCurrentGeneration, laptopAnnounced, laptopConnected, laptopDisconnect
 import { callOpId } from "./rpc/op-id";
 import { DurableObject } from "cloudflare:workers";
 import { laptopBusyResult } from "./machinectl-output";
+import { MachineTerminals, MAX_MACHINE_TERMINALS, type PtyUpFrame } from "./machine-terminal";
+import { isWebSocketUpgrade, terminalDimensions, terminalSessionName } from "./terminal-protocol";
 import { announceMachinesChanged } from "./machines-live";
 import { buildMachineOfflineEvent, parseLaptopEventFrame, planMachineHelloEvent } from "./machine-events";
 import { emitOwnerMcpEventInWorker } from "./mcp-events-delivery";
@@ -27,6 +29,7 @@ type LaptopFrame =
   | { type: "event"; eventType: string; payload?: Record<string, unknown> }
   | { type: "result"; id: string; ok: true; content: string; metrics?: { toolExecMs?: number; resultBytes?: number } }
   | { type: "result"; id: string; ok: false; error: string; metrics?: { toolExecMs?: number; resultBytes?: number } }
+  | PtyUpFrame
   | { type: "ping" }
   | { type: "pong" };
 
@@ -99,7 +102,9 @@ function validateTools(tools: unknown): tools is PublishedTool[] {
 }
 
 function summarizeArgs(tool: string, args: Record<string, unknown>) {
-  const allowedKeys = tool === "shell"
+  const allowedKeys = tool === "pty_open"
+    ? ["session", "cols", "rows"]
+    : tool === "shell"
     ? ["cwd", "timeoutMs"]
     : tool === "mouse"
       ? ["action", "x", "y", "delta"]
@@ -141,6 +146,11 @@ export class MachineHost extends DurableObject<HostEnv> {
   private cachedTools?: PublishedTool[];
   private cachedMachineName?: string;
   private cachedMachineUser?: string;
+  private readonly terminals = new MachineTerminals(this.ctx, () => {
+    const socket = this.socket();
+    const generation = (socket?.deserializeAttachment() as SocketAttachment | null)?.generation;
+    return socket && generation ? { socket, generation } : null;
+  });
 
   constructor(ctx: DurableObjectState, env: HostEnv) {
     super(ctx, env);
@@ -150,6 +160,7 @@ export class MachineHost extends DurableObject<HostEnv> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/connect") return this.acceptLaptopConnection(request);
+    if (url.pathname === "/terminal") return this.openTerminal(request, url);
     if (url.pathname === "/mcp") return this.mcp(request);
     if (url.pathname === "/invoke") return this.invoke(request);
     if (url.pathname === "/cancel" && request.method === "POST") return this.cancelByOpId(request);
@@ -160,6 +171,28 @@ export class MachineHost extends DurableObject<HostEnv> {
       return Response.json({ connected, machineName, tools });
     }
     return new Response("not found", { status: 404 });
+  }
+
+  private async openTerminal(request: Request, url: URL): Promise<Response> {
+    if (!isWebSocketUpgrade(request.headers.get("Upgrade"))) return new Response("Expected websocket upgrade", { status: 426 });
+    const session = terminalSessionName(url.searchParams.get("session"));
+    if (!session) return new Response("invalid session name", { status: 400 });
+    if (!this.socket()) return new Response("No laptop is currently connected.", { status: 409 });
+    if (this.terminals.size >= MAX_MACHINE_TERMINALS) return new Response("too many open terminals", { status: 429 });
+    const { cols, rows } = terminalDimensions({ cols: url.searchParams.get("cols"), rows: url.searchParams.get("rows") });
+    const pair = new WebSocketPair();
+    this.terminals.open(pair[1], { cols, rows, session });
+    this.ctx.waitUntil(this.auditTerminal(request.headers.get("X-Machinectl-User"), { session, cols, rows }));
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  private async auditTerminal(user: string | null, args: { session: string; cols: number; rows: number }): Promise<void> {
+    try {
+      const machineName = (await this.machineName()) ?? "unknown";
+      await this.audit(user ?? await this.machineUser(), machineName, "pty_open", args, { ok: true, content: "" });
+    } catch (error) {
+      console.error("machinectl_receipt_failed", error);
+    }
   }
 
   private async cancelByOpId(request: Request): Promise<Response> {
@@ -206,6 +239,7 @@ export class MachineHost extends DurableObject<HostEnv> {
       return new Response("Expected websocket upgrade", { status: 426 });
     }
     for (const old of this.ctx.getWebSockets("laptop")) {
+      this.terminals.laptopGone((old.deserializeAttachment() as SocketAttachment | null)?.generation, "The machine reconnected. Reconnect to resume the session.");
       try { old.close(1012, "new laptop connection replaced this one"); } catch { /* already gone */ }
     }
     const user = request.headers.get("X-Machinectl-User") ?? "unknown";
@@ -224,6 +258,7 @@ export class MachineHost extends DurableObject<HostEnv> {
   }
 
   async webSocketMessage(ws: WebSocket, message: ArrayBuffer | string): Promise<void> {
+    if (this.terminals.owns(ws)) return this.terminals.fromBrowser(ws, message);
     let frame: LaptopFrame;
     try {
       frame = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message)) as LaptopFrame;
@@ -231,6 +266,7 @@ export class MachineHost extends DurableObject<HostEnv> {
       return;
     }
     const attachment = ws.deserializeAttachment() as SocketAttachment | null;
+    if (frame?.type === "pty_out" || frame?.type === "pty_exit") return this.terminals.fromLaptop(attachment?.generation, frame);
     if (!await isCurrentGeneration(this.ctx.storage, attachment?.generation)) return;
     if (frame.type === "hello") {
       if (frame.machineName.length > 128 || !validateTools(frame.tools)) {
@@ -276,6 +312,7 @@ export class MachineHost extends DurableObject<HostEnv> {
 
   private async clearActiveSocket(ws: WebSocket, error: string): Promise<void> {
     const attachment = ws.deserializeAttachment() as SocketAttachment | null;
+    this.terminals.laptopGone(attachment?.generation, "The machine disconnected. Reconnect to resume the session.");
     const [owner, machineName] = await Promise.all([this.machineUser(), this.machineName()]);
     if (await laptopDisconnected(this.ctx.storage, attachment?.generation)) {
       this.cachedTools = undefined;
@@ -288,10 +325,12 @@ export class MachineHost extends DurableObject<HostEnv> {
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
+    if (this.terminals.owns(ws)) return this.terminals.browserClosed(ws);
     await this.clearActiveSocket(ws, "Laptop disconnected while executing the tool call.");
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
+    if (this.terminals.owns(ws)) return this.terminals.browserClosed(ws);
     await this.clearActiveSocket(ws, "Laptop WebSocket failed while executing the tool call.");
   }
 

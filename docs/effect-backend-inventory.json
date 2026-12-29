@@ -2,18 +2,18 @@
   "version": 1,
   "generatedBy": "scripts/effect-backend-inventory.mjs",
   "summary": {
-    "total": 965,
+    "total": 1412,
     "classifications": {
-      "static-evidence": 354,
-      "runtime-adapter": 107,
-      "effect-program": 98,
-      "plain-typescript": 294,
-      "frontend-generated": 112
+      "static-evidence": 548,
+      "runtime-adapter": 124,
+      "effect-program": 195,
+      "plain-typescript": 363,
+      "frontend-generated": 182
     },
     "statuses": {
-      "accepted": 867,
-      "migrated": 26,
-      "pending": 72
+      "accepted": 1217,
+      "migrated": 27,
+      "pending": 168
     }
   },
   "entries": [
@@ -192,6 +192,24 @@
       "reason": "shell or live-proof execution boundary"
     },
     {
+      "path": "scripts/adr-lint.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "scripts/bloodterm-workerd.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "scripts/build-bloodterm-release.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "scripts/build-brand.mjs",
       "classification": "plain-typescript",
       "status": "accepted",
@@ -226,6 +244,18 @@
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
+    },
+    {
+      "path": "scripts/comparison-smoke.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "scripts/computer-browse-smoke.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "scripts/deploy-remote.mjs",
@@ -270,6 +300,18 @@
       "reason": "test or fixture"
     },
     {
+      "path": "scripts/golden-paths-runner.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "scripts/local-browse.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "scripts/loop-disagree.mjs",
       "classification": "plain-typescript",
       "status": "accepted",
@@ -286,6 +328,18 @@
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "CLI or operational execution boundary"
+    },
+    {
+      "path": "scripts/my-ax-oauth.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "scripts/my-ax-oauth.test.mjs",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "scripts/native-proxy/build.sh",
@@ -360,6 +414,12 @@
       "reason": "CLI or operational execution boundary"
     },
     {
+      "path": "scripts/release-spore-to-github.sh",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "scripts/rpc-audit.allow.json",
       "classification": "static-evidence",
       "status": "accepted",
@@ -384,6 +444,18 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "scripts/scout-crawl-sessions.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "scripts/scout-smoke.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "scripts/seed-e2e.mjs",
       "classification": "plain-typescript",
       "status": "accepted",
@@ -394,6 +466,18 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "reviewed pure or build-time module"
+    },
+    {
+      "path": "scripts/smoke-blank-spore.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "scripts/spore-browse-proof.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "scripts/test-computer-integration.mjs",
@@ -438,6 +522,24 @@
       "reason": "CLI or operational execution boundary"
     },
     {
+      "path": "scripts/tsrs-workerd-smoke/run.sh",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "scripts/tsrs-workerd-smoke/worker.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "scripts/vendor-cosmic.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "scripts/verify-deployable-config.mjs",
       "classification": "runtime-adapter",
       "status": "accepted",
@@ -456,10 +558,46 @@
       "reason": "reviewed pure or build-time module"
     },
     {
+      "path": "scripts/verify-missions-and-mcps-prod.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "scripts/verify-moonclimb.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "scripts/verify-predictive-replies.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "scripts/verify-preview-isolation.mjs",
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "reviewed pure or build-time module"
+    },
+    {
+      "path": "scripts/verify-prod-chat-tree-policy.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "scripts/verify-prod-golden-paths.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "scripts/verify-prod-voice-gp10.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "scripts/verify-public-clean.mjs",
@@ -472,6 +610,60 @@
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
+    },
+    {
+      "path": "scripts/verify-spec-drift.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "scripts/verify-ssr-smoke.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "scripts/voice-composer-dom.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "scripts/voice-mirror-smoke.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/accent.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/accent.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/agent-settings-limits.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/agent-settings.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/agent-settings.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "src/agent-stub.ts",
@@ -498,6 +690,54 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/amber-effect.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/amber-effect.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/amber-external-resolve.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/amber-hitl.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/amber-hitl.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/amber-resume.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/amber-script.ts",
+      "classification": "effect-program",
+      "status": "migrated",
+      "reason": "Effect workflow"
+    },
+    {
+      "path": "src/amber-wasm.d.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/amber.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -510,10 +750,22 @@
       "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
+      "path": "src/answer-tone.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/app-env.ts",
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "reviewed pure or build-time module"
+    },
+    {
+      "path": "src/artifact-pwa.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/artifact-runtime.test.ts",
@@ -552,6 +804,12 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/assay-relay.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/assistant-backfill.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -562,6 +820,18 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/attach-video.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/attach-video.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/attachment-alignment.test.ts",
@@ -606,6 +876,24 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/aura-patch.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/aura-patch.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/aura-room-settings.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/auth.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -628,6 +916,78 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "reviewed pure or build-time module"
+    },
+    {
+      "path": "src/baro-loop.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/baro-loop.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/batch-a-ux.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/batch-b-mcp.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/bento-tile-size.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/bento-tile-size.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/blank-spore-smoke.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/bloodterm-card.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/bloodterm-card.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/bloodterm-release.generated.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/bloodterm.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/bloodterm.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/bridge-origin.test.ts",
@@ -654,10 +1014,52 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/browser-run-runtime.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/browser-tools.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/browser-tools.ts",
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/builder-loop.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/byte-range.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/canvas-board.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/canvas-board.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/canvas-tools.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/capability-intersect.test.ts",
@@ -684,6 +1086,18 @@
       "reason": "reviewed pure or build-time module"
     },
     {
+      "path": "src/chat-policy.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/chat-policy.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/check-in.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -696,6 +1110,18 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/clef-model.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/clef-model.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/client-snapshot.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -706,6 +1132,24 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "reviewed pure or build-time module"
+    },
+    {
+      "path": "src/cloudflare-alerts-tool.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/cloudflare-alerts.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/cloudflare-alerts.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/cm-snippets.test.ts",
@@ -792,6 +1236,12 @@
       "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
+      "path": "src/commands/mention-sources.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/commands/mention-sources.ts",
       "classification": "effect-program",
       "status": "pending",
@@ -822,6 +1272,24 @@
       "reason": "reviewed pure or build-time module"
     },
     {
+      "path": "src/comparison-app.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/computer-browser.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/computer-browser.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/computer-control.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -844,6 +1312,12 @@
       "classification": "effect-program",
       "status": "pending",
       "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/computer-display-guard.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/computer-filesystem.ts",
@@ -892,6 +1366,12 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "reviewed pure or build-time module"
+    },
+    {
+      "path": "src/computer-screen-page.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/computer-screen-tools.test.ts",
@@ -966,16 +1446,40 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/connector-reconnect.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/connectors.ts",
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "reviewed pure or build-time module"
     },
     {
+      "path": "src/context-management.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/context-management.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/control-plane-mcp.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
+    },
+    {
+      "path": "src/conversation-hooks.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/conversation-log-durability.test.ts",
@@ -1026,6 +1530,72 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/cosm-effect-ui-server.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "Effect workflow"
+    },
+    {
+      "path": "src/cosm-effect-ui.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/cosm-effect-ui.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/cosm-surfaces.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/cosm-tile.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/cosm-tile.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/cosmic-feelings.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/cosmic/app.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/cosmic/vendor.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/custom-classifier.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/custom-classifier.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/cycle-costs-program.ts",
       "classification": "effect-program",
       "status": "migrated",
@@ -1042,6 +1612,18 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/d1-read.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/d1-read.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/dead-session-detector.ts",
@@ -1183,6 +1765,12 @@
     },
     {
       "path": "src/desk-live-app.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/desk-live-targets.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
@@ -2040,6 +2628,12 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/domain/Session/SporeTriage.store.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/domain/Session/StartPiRun.command.ts",
       "classification": "plain-typescript",
       "status": "accepted",
@@ -2484,6 +3078,18 @@
       "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
+      "path": "src/fsm/bento-resize.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/fsm/bento-resize.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/fsm/chat-message.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -2515,6 +3121,12 @@
     },
     {
       "path": "src/fsm/job-status.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/fsm/loop-primitive.ts",
       "classification": "effect-program",
       "status": "pending",
       "reason": "external, concurrent, timed, or fallible workflow"
@@ -2634,6 +3246,24 @@
       "reason": "test or fixture"
     },
     {
+      "path": "src/golden-paths/boundary-fuzz.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/golden-paths/golden-paths-e2e.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/golden-paths/voice-phone-call.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/grant-crypto.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -2652,6 +3282,36 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/idea-collider.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/idea-collider.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/image-gen.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/image-gen.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/image-size.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/index.tsx",
       "classification": "runtime-adapter",
       "status": "accepted",
@@ -2662,6 +3322,18 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/ios-stage1.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ios-widgets.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/issue-286-partial-results.test.ts",
@@ -2736,6 +3408,42 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/killable-shell.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/killable-shell.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/layers-speed-scout.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/link-open.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/live-page.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/live-page.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/llm.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -2748,6 +3456,42 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/loop-primitive.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/loop-primitive.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/machine-choice.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/machine-choice.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/machine-events.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/machine-events.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/machine-pairing.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -2755,6 +3499,30 @@
     },
     {
       "path": "src/machine-pairing.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/machine-target.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/machine-target.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/machine-terminal.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/machine-terminal.ts",
       "classification": "effect-program",
       "status": "pending",
       "reason": "external, concurrent, timed, or fallible workflow"
@@ -2778,10 +3546,28 @@
       "reason": "reviewed pure or build-time module"
     },
     {
+      "path": "src/machines-live.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/manage-tools.ts",
       "classification": "effect-program",
       "status": "pending",
       "reason": "Effect workflow"
+    },
+    {
+      "path": "src/mcp-app-approval.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/mcp-apps.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "src/mcp-code-mode-policy.test.ts",
@@ -2800,6 +3586,24 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/mcp-events-delivery.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/mcp-events-tool.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/mcp-events.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/mcp-method-names.test.ts",
@@ -2880,6 +3684,66 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/mission-assay-integration.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/mission-decision-cta.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/mission-durable-heartbeat.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/mission-incremental-spend.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/mission-parent-heartbeat.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/missions-cost-and-oauth.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/missions-hardening.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/missions-tool.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/missions.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/missions.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/model-auth.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -2890,6 +3754,18 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "reviewed pure or build-time module"
+    },
+    {
+      "path": "src/model-layers-any-model.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/model-layers.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "src/model-message-urls.test.ts",
@@ -2994,6 +3870,12 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/oauth-upstream.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/observe-events.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3013,6 +3895,18 @@
     },
     {
       "path": "src/observe.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/oidc-bindings.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/oidc-bindings.ts",
       "classification": "effect-program",
       "status": "pending",
       "reason": "external, concurrent, timed, or fallible workflow"
@@ -3042,6 +3936,24 @@
       "reason": "Effect workflow"
     },
     {
+      "path": "src/owner-issue.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/owner-issue.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/owner-only-calls.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/page-connection.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3058,6 +3970,72 @@
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
+    },
+    {
+      "path": "src/personal-apps-tool.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/personal-apps.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/personal-apps.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/brain-tools.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/brain-tools.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/chat-transfer.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/chat-transfer.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/pi-engine/compaction-guard.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/compaction-guard.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/compaction-policy.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/compaction-policy.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "src/pi-engine/connector-tools.ts",
@@ -3078,6 +4056,30 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/pi-engine/crew-signer.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/custom-classifier-runner.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/entries-page.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/entries-page.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/pi-engine/fork.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3088,6 +4090,12 @@
       "classification": "effect-program",
       "status": "pending",
       "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/gateway-models-openai.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/pi-engine/gateway-models.test.ts",
@@ -3102,6 +4110,18 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/pi-engine/image-references.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/image-references.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/pi-engine/last-turn-failed.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3114,10 +4134,10 @@
       "reason": "no managed side effects detected"
     },
     {
-      "path": "src/pi-engine/legacy-tools.ts",
-      "classification": "plain-typescript",
+      "path": "src/pi-engine/live-turn-stability.test.ts",
+      "classification": "static-evidence",
       "status": "accepted",
-      "reason": "no managed side effects detected"
+      "reason": "test or fixture"
     },
     {
       "path": "src/pi-engine/machine-tools.test.ts",
@@ -3127,9 +4147,27 @@
     },
     {
       "path": "src/pi-engine/machine-tools.ts",
-      "classification": "plain-typescript",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/mcp-harness.test.ts",
+      "classification": "static-evidence",
       "status": "accepted",
-      "reason": "no managed side effects detected"
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/mcp-tools.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/mcp-tools.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/pi-engine/memory-tools.ts",
@@ -3138,7 +4176,55 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/pi-engine/message-queue-pause.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/pi-engine/message-queue.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/message-queue.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/model-layers-runner.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/model-layers-v2.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/model-layers.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/pi-engine/owner-instructions-tools.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/pi-engine/persistent-reasoning.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/persistent-reasoning.ts",
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "no managed side effects detected"
@@ -3162,6 +4248,12 @@
       "reason": "test or fixture"
     },
     {
+      "path": "src/pi-engine/pi-model-choices.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/pi-engine/radar-connector.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3178,6 +4270,18 @@
       "classification": "effect-program",
       "status": "pending",
       "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/run-refs.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/shared-tools.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "src/pi-engine/sibling-tools.ts",
@@ -3198,6 +4302,24 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/pi-engine/span-log.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/span-log.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/pi-engine/span-store.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/pi-engine/think-convert.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3210,10 +4332,106 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/pi-engine/thinking-level.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/thinking-level.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/pi-engine/tool-images.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/tool-images.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/tool-stop.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/tool-stop.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/pi-engine/view-events.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/view-events.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/pi-engine/voice-binding.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/warden-engine.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/pi-engine/warden-pack.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/pi-engine/watchdog-race.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/workers-ai-compat.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/pi-engine/workers-ai-compat.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/pi-engine/workspace-tools.ts",
       "classification": "effect-program",
       "status": "pending",
       "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/predictive-reply.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/predictive-reply.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "src/preview-isolation.test.ts",
@@ -3250,6 +4468,18 @@
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/pwa-icon-png.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/reaction-ack.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/recipe-approval-policy.test.ts",
@@ -3322,6 +4552,66 @@
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
+    },
+    {
+      "path": "src/reply-intent.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/reply-intent.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/reply-prompt-coi.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/reply-prompt-coi.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/reply-prompt.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/reply-prompt.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/reply-replay.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/reply-replay.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/reply-suggestion.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/reply-suggestion.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "src/request-origin-guard.test.ts",
@@ -3426,6 +4716,30 @@
       "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
+      "path": "src/routes/accent.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/artifact-pwa.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/routes/artifacts-cache.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/routes/artifacts-perf.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/routes/artifacts.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3438,6 +4752,12 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/routes/assay-relay.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
       "path": "src/routes/attention.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3445,6 +4765,42 @@
     },
     {
       "path": "src/routes/attention.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/aura-mood.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/routes/aura-mood.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/bloodterm.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/routes/bloodterm.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/brand.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/routes/brand.ts",
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "Cloudflare or HTTP runtime edge"
@@ -3474,6 +4830,12 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/routes/cloudflare-alerts.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
       "path": "src/routes/commands.ts",
       "classification": "runtime-adapter",
       "status": "accepted",
@@ -3492,7 +4854,25 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/routes/connector-signin.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/routes/connectors.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/cosmic.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/routes/cosmic.ts",
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "Cloudflare or HTTP runtime edge"
@@ -3502,6 +4882,12 @@
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/cost-summary-pi-spans.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/routes/cost-summary.test.ts",
@@ -3540,7 +4926,25 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/routes/hooks.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/routes/hooks.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
       "path": "src/routes/instructions.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/ios-widgets.ts",
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "Cloudflare or HTTP runtime edge"
@@ -3558,6 +4962,18 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/routes/link-open.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/machine-terminal.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/routes/machinectl.ts",
       "classification": "runtime-adapter",
       "status": "accepted",
@@ -3570,10 +4986,28 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/routes/mcp-apps.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/mcp-events.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
       "path": "src/routes/mcp-explore.ts",
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/mcp.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/routes/mcp.ts",
@@ -3588,6 +5022,12 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/routes/missions.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
       "path": "src/routes/models.ts",
       "classification": "runtime-adapter",
       "status": "accepted",
@@ -3595,6 +5035,12 @@
     },
     {
       "path": "src/routes/morning-pick.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/personal-apps.ts",
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "Cloudflare or HTTP runtime edge"
@@ -3630,6 +5076,18 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/routes/scout.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/routes/scout.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
       "path": "src/routes/sessions.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3637,6 +5095,18 @@
     },
     {
       "path": "src/routes/sessions.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/spans.ts",
+      "classification": "runtime-adapter",
+      "status": "accepted",
+      "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/spore.ts",
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "Cloudflare or HTTP runtime edge"
@@ -3682,6 +5152,12 @@
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/routes/widget-media.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/routes/workspaces.ts",
@@ -3786,6 +5262,24 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/sanotts-fallback.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/sanotts-g2p.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/sanotts-runtime.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/saved-recipe-execution-budget.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3820,6 +5314,72 @@
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
+    },
+    {
+      "path": "src/scout-bughunt-regressions.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/scout-extra-invariants.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/scout-preview.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/scout-preview.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/scout-report.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/scout-report.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/scout-watchdog.test.mjs",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/secret-scrubber.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/secret-scrubber.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/seismograph.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/seismograph.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "src/send-and-wait.test.ts",
@@ -3930,6 +5490,18 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/session-reparent.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/session-reparent.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/session-title.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3966,6 +5538,54 @@
       "reason": "test or fixture"
     },
     {
+      "path": "src/signet-gh-requests.fixture.json",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "documentation, configuration, or receipt"
+    },
+    {
+      "path": "src/signet-graphql.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/signet-graphql.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/signet-override-flow.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/signet-providers.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/signet-providers.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/signet.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/signet.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/source-href.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -3976,6 +5596,78 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "reviewed pure or build-time module"
+    },
+    {
+      "path": "src/spore/branch-diff.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/spore/cell.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/spore/spore-tool.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/spore/spore.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/spore/vendor/box-preview.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/spore/vendor/browser-engine.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/spore/vendor/git-smart-http.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/spore/vendor/hot-reload.mjs",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/spore/vendor/ifc-lattice.mjs",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/spore/vfs-path.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/spore/vfs.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/stop-dedup-and-tile-colors.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/suggest-recipe-name.test.ts",
@@ -4044,6 +5736,24 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/tile-panel-tools.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "Effect workflow"
+    },
+    {
+      "path": "src/tile-panel.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/tile-panel.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/tool-arguments.ts",
       "classification": "plain-typescript",
       "status": "accepted",
@@ -4098,6 +5808,18 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/trace-safety.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/trace-safety.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/transient-client-errors.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -4108,6 +5830,36 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/tsrs-loader-engine.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/tsrs-node-engine.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/tsrs-preflight-decls.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/tsrs-preflight.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/tsrs-preflight.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/turn-continuation.test.ts",
@@ -4176,6 +5928,12 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/accent-client.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/activity-signal.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -4219,6 +5977,18 @@
     },
     {
       "path": "src/ui/appbar-corner-smoke.mjs",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/artifact-drawer-layout.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/artifact-drawer-layout.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
@@ -4290,6 +6060,18 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/aura-settings.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/aura-settings.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/auth-recovery.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -4332,7 +6114,73 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/canvas-card-layout.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/canvas-card-layout.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/canvas-pane-switch-dom.test.mjs",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/canvas-pane-switch.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/canvas-pane-switch.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/card-popout.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/card-popout.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/chat-autogrow.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/chat-autogrow.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/chat-composer-smoke.mjs",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/chat-format.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/chat-format.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
@@ -4342,6 +6190,18 @@
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/chat-voice-status.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/check-in-cosm.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
     },
     {
       "path": "src/ui/check-in-display-href.test.ts",
@@ -4386,6 +6246,12 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/compaction-timeline.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/ui/composer-keys.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -4393,6 +6259,30 @@
     },
     {
       "path": "src/ui/composer-keys.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/composer-layout.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/composer-layout.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/composer-lock-aura.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/composer-lock-aura.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
@@ -4422,10 +6312,148 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/context-menu.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/context-menu.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/conversation-context-smoke.mjs",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/convo-switch-perf.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/convo-switch-perf.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/cosm-aura-bridge.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/cosm-live-feed.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/cosm-live-feed.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/cosmic-default-layer.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/cosmic-default-layer.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/cosmic-hooks.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/cosmic-hooks.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/cosmic-layer-engine.d.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/cosmic-memory.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/cosmic-memory.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/cosmic-page-layer.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/cosmic-page-layer.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/cosmic-program-runner.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/cosmic-program-runner.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/cosmic-restart.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/cosmic-restart.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/cross-thread-guard.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/cross-thread-guard.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/cross-thread-leak-browser.test.mjs",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/ui/d1-transcript.test.ts",
@@ -4438,6 +6466,12 @@
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/decision-focus-older.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/ui/decision-focus.ts",
@@ -4482,6 +6516,18 @@
       "reason": "test or fixture"
     },
     {
+      "path": "src/ui/draft-sync.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/draft-sync.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/durable-conversation.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -4494,7 +6540,37 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/frame-pacer.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/frame-pacer.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/highlight-css.d.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/history-beneath-live-turn-smoke.mjs",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/hljs-client.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/host-context.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
@@ -4506,7 +6582,25 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/ios-idle-loops.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/ios-pwa.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/ios-safe-area-frame.test.mjs",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/ios-scroll-follow-regression.test.mjs",
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
@@ -4536,16 +6630,40 @@
       "reason": "test or fixture"
     },
     {
-      "path": "src/ui/local-queue.test.ts",
+      "path": "src/ui/lazy-settings-entry.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/lazy-voice-entry.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/link-open-client.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/link-open-dom.test.mjs",
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
     },
     {
-      "path": "src/ui/local-queue.ts",
+      "path": "src/ui/live-page-host.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/local-draft-writer.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/ui/local-smoke.mjs",
@@ -4566,10 +6684,76 @@
       "reason": "test or fixture"
     },
     {
+      "path": "src/ui/machines-panel.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/machines-panel.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/mcp-app-approval-dom.test.mjs",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/mission-card-status.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/mission-card-status.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/named-computer-widget.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/nav-sheet-dom.test.mjs",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/nav-sheet.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/nav-sheet.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/no-esm-cdn.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/noise-circuit.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/noise-circuit.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
     },
     {
       "path": "src/ui/notification-stream.test.ts",
@@ -4591,6 +6775,18 @@
     },
     {
       "path": "src/ui/owner-error.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/owner-live.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/owner-live.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
@@ -4642,6 +6838,12 @@
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/pi-run-end-clears-timer.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/ui/pi-transcript.test.ts",
@@ -4698,6 +6900,30 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/prompt-links.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/pwa-launch.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/pwa-launch.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/queue-composer-dom.test.mjs",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/ui/reconnecting-socket.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -4705,6 +6931,48 @@
     },
     {
       "path": "src/ui/reconnecting-socket.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/remote-turn-guard.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/remote-turn-guard.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/reply-links.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/reply-links.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/reply-prompt-anchor.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/reply-prompt-anchor.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/reply-prompt-cosm.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
@@ -4770,6 +7038,18 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/server-queue.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/server-queue.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/session-binding.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -4824,6 +7104,18 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/session-job-indicator.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/session-job-indicator.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/session-latch.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -4831,6 +7123,18 @@
     },
     {
       "path": "src/ui/session-latch.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/session-list-cache.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/session-list-cache.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
@@ -4854,6 +7158,24 @@
       "reason": "test or fixture"
     },
     {
+      "path": "src/ui/session-row-hit-browser.test.mjs",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/session-row-hit.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/session-row-hit.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/session-signal.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -4866,13 +7188,49 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/session-sort.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/session-sort.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/session-tiles-width.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
     },
     {
+      "path": "src/ui/session-tree.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/session-tree.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/settings-snippets-smoke.mjs",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/shell-legible.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/shell-legible.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
@@ -4894,6 +7252,18 @@
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/slash-menu-mentions.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/slash-menu-mentions.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
     },
     {
       "path": "src/ui/slash-menu-state.ts",
@@ -4920,6 +7290,48 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/step-group-summary.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/step-group-summary.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/step-motion.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/step-motion.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/stop-confirm-controller.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/stop-confirm-controller.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/stop-ledger.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/ui/stop-turn.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -4939,6 +7351,18 @@
     },
     {
       "path": "src/ui/streaming-turn-fsm.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/surface-bridge.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/surface-bridge.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
@@ -5010,6 +7434,18 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/terminal-target-dom.test.mjs",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/token-usage-wiring.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
       "path": "src/ui/token-usage.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -5076,6 +7512,18 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/turn-artifacts.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/turn-artifacts.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/turn-duration.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -5107,6 +7555,42 @@
     },
     {
       "path": "src/ui/user-message-markdown.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/vendor/cosm-aura-bridge.d.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/vendor/cosm-emitters.d.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/vendor/cosm-reflex.d.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/vendor/cosm2-parser.d.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/vendor/lock-aura.d.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/vision-copy.ts",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
@@ -5148,6 +7632,18 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/voice-composer-bar.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/voice-composer-bar.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/ui/voice-continue.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -5155,6 +7651,12 @@
     },
     {
       "path": "src/ui/voice-continue.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/voice-dual-brain-smoke.mjs",
       "classification": "frontend-generated",
       "status": "accepted",
       "reason": "frontend or generated"
@@ -5182,6 +7684,30 @@
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/voice-offline-fallback.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/voice-realtime.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/voice-reconnect.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/voice-reconnect.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
     },
     {
       "path": "src/ui/voice-transcript-guard.test.ts",
@@ -5292,6 +7818,24 @@
       "reason": "frontend or generated"
     },
     {
+      "path": "src/ui/widget-media-host.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/ui/widget-media-host.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
+      "path": "src/ui/widget-runtime-host.ts",
+      "classification": "frontend-generated",
+      "status": "accepted",
+      "reason": "frontend or generated"
+    },
+    {
       "path": "src/unicode-text.ts",
       "classification": "plain-typescript",
       "status": "accepted",
@@ -5346,6 +7890,12 @@
       "reason": "Cloudflare or HTTP runtime edge"
     },
     {
+      "path": "src/view-image.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/views/BetaPage.tsx",
       "classification": "frontend-generated",
       "status": "accepted",
@@ -5382,6 +7932,24 @@
       "reason": "no managed side effects detected"
     },
     {
+      "path": "src/voice-admission.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-admission.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/voice-audio-dsp.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
       "path": "src/voice-check-prompt-program.ts",
       "classification": "effect-program",
       "status": "migrated",
@@ -5410,6 +7978,24 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/voice-contact.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/voice-dual-brain.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-dual-brain.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
       "path": "src/voice-echo-gate.test.ts",
@@ -5460,6 +8046,30 @@
       "reason": "external, concurrent, timed, or fallible workflow"
     },
     {
+      "path": "src/voice-layers.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-layers.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/voice-mirror.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-mirror.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/voice-narration.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -5479,6 +8089,48 @@
     },
     {
       "path": "src/voice-pipeline.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/voice-prefix.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-prefix.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/voice-realtime-server.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-realtime-server.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
+      "path": "src/voice-realtime-session.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/voice-reconnecting-transcriber.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-reconnecting-transcriber.ts",
       "classification": "effect-program",
       "status": "pending",
       "reason": "external, concurrent, timed, or fallible workflow"
@@ -5532,6 +8184,24 @@
       "reason": "reviewed pure or build-time module"
     },
     {
+      "path": "src/voice-tts-providers.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-tts.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/voice-tts.ts",
+      "classification": "effect-program",
+      "status": "pending",
+      "reason": "external, concurrent, timed, or fallible workflow"
+    },
+    {
       "path": "src/web-search-binding.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
@@ -5539,6 +8209,12 @@
     },
     {
       "path": "src/web-search-failure.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/web-search-gateway.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"
@@ -5785,6 +8461,12 @@
     },
     {
       "path": "src/workspace-write-path.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/workspace-write-reconnect.test.ts",
       "classification": "static-evidence",
       "status": "accepted",
       "reason": "test or fixture"

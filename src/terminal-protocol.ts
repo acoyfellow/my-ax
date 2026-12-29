@@ -27,6 +27,13 @@ export function isWebSocketUpgrade(upgradeHeader: string | null | undefined): bo
   return upgradeHeader?.toLowerCase() === "websocket";
 }
 
+export const TERMINAL_DEFAULT_SESSION = "main";
+
+export function terminalSessionName(raw: string | null | undefined): string | null {
+  const name = raw?.trim() || TERMINAL_DEFAULT_SESSION;
+  return /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/.test(name) ? name : null;
+}
+
 export function encodeKeystrokes(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }

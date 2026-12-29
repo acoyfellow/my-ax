@@ -2,6 +2,7 @@ import { LIVE_PAGE_SANDBOX } from "../live-page";
 import { installLivePageHost } from "./live-page-host";
 import { installWidgetMediaHost } from "./widget-media-host";
 import type { CanvasCard } from "../canvas-board";
+import { BLOODTERM_PATH, isBloodtermCard } from "../bloodterm-card";
 
 export type ScreenOption = {
   readonly id: string;
@@ -46,6 +47,7 @@ export function cardPopOutTarget(card: CanvasCard): { src: string; sandbox: stri
       return { src: `/browser/replay/${encodeURIComponent(card.recordingId)}?embed=1`, sandbox: null };
     }
   }
+  if (isBloodtermCard(card)) return { src: BLOODTERM_PATH, sandbox: null };
   if (card.kind === "app" && card.url) {
     return { src: card.url, sandbox: LIVE_PAGE_SANDBOX };
   }
