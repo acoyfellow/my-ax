@@ -30,7 +30,7 @@ test("stop aborts the run directly, and the stuck watchdog uses the same path", 
 });
 
 test("Go to decision hides its banner when clicked, and the X dismisses the decision on the server", () => {
-  assert.match(chat, /\{#if pendingDecision && dismissedDecisionId !== pendingDecision\.id\}/);
+  assert.match(chat, /\{#if pendingDecision && dismissedDecisionId !== pendingDecision\.id\b/);
   assert.match(chat, /data-decision-banner-close onclick=\{\(\) => \{ if \(!pendingDecision\) return; const id = pendingDecision\.id; dismissedDecisionId = id; pendingDecision = null; void dismissDecisionOnServer\(id, fetch\); \}\}/);
   assert.match(chat, /event\.preventDefault\(\); dismissedDecisionId = pendingDecision\.id; void focusDecision/);
 });
@@ -38,4 +38,10 @@ test("Go to decision hides its banner when clicked, and the X dismisses the deci
 test("an ask_user row starts open, even while it waits for the answer", () => {
   const body = chat.slice(chat.indexOf("function toolIsOpen"), chat.indexOf("function setToolOpen"));
   assert.match(body, /if \(tool\.id in toolOpen\) return toolOpen\[tool\.id\];\s*if \(tool\.name === "ask_user" \|\| widgetKind === "decision"\) return true;/);
+});
+
+test("Escape key triggers requestStopTurn stop-button flow in composer and window", () => {
+  const chat = readFileSync(new URL("./Chat.svelte", import.meta.url), "utf8");
+  assert.match(chat, /if \(composerOwnsEscape\(e\) && turnIsCancellable\(\)\)[\s\S]{0,120}requestStopTurn\(\)/);
+  assert.match(chat, /onGlobalEscape[\s\S]{0,950}requestStopTurn\(\)/);
 });

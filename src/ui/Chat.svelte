@@ -4695,10 +4695,10 @@
       }
     }
     if (e.key === "Escape") {
-      if (composerOwnsEscape(e) && agentIsBusy()) {
+      if (composerOwnsEscape(e) && turnIsCancellable()) {
         e.preventDefault();
         e.stopPropagation();
-        cancelAgent();
+        requestStopTurn();
       }
       return;
     }
@@ -5151,6 +5151,28 @@
   $effect(() => {
     const active = turnIsCancellable();
     if (!active) stopConfirmController.onTurnEnded();
+  });
+
+  $effect(() => {
+    if (!binding.followsTab || !turnIsCancellable() || stopConfirmOpen) return;
+    const onGlobalEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (event.defaultPrevented || event.repeat || event.isComposing || (event as any).keyCode === 229) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (plusMenuOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (target && target !== inputEl) {
+        if (target.closest('[role="dialog"], [aria-modal="true"], [data-menu-open="1"], [data-canvas-menu="1"]')) return;
+        const tag = target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return;
+      }
+      if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      requestStopTurn();
+    };
+    window.addEventListener("keydown", onGlobalEscape);
+    return () => window.removeEventListener("keydown", onGlobalEscape);
   });
 
   $effect(() => {
