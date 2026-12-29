@@ -24,10 +24,11 @@ const bundle = await build({
 const code = bundle.outputFiles[0].text.replace(/\bimport\(/g, "window.__lazyImport(");
 const term = (n, collapsed) => ({ id: `terminal:${n}`, kind: "terminal", title: `Terminal ${n}`, size: "2x4", collapsed, createdAt: new Date().toISOString() });
 
-async function openDrawer(cards, open = true) {
+async function openDrawer(cards, open = true, reply = () => undefined) {
   const dom = new JSDOM("<!doctype html><body><main></main></body>", { url: "https://ax.test/", runScripts: "outside-only", pretendToBeVisual: true });
   const w = dom.window;
   const puts = [];
+  const calls = [];
   w.fetch = async (input, init = {}) => {
     const { pathname } = new URL(String(input), w.location.href);
     if (init.method === "PUT" && pathname.endsWith("/canvas")) {
@@ -35,6 +36,10 @@ async function openDrawer(cards, open = true) {
       puts.push(body.cards);
       return new Response(JSON.stringify({ ok: true, result: { cards: body.cards } }));
     }
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    if (init.method) calls.push([init.method, pathname, body]);
+    const special = await reply(init.method ?? "GET", pathname, body);
+    if (special) return special;
     return new Response(JSON.stringify({ ok: true, result: pathname.endsWith("/canvas") ? { cards } : {} }));
   };
   w.Response = Response;
@@ -61,7 +66,7 @@ async function openDrawer(cards, open = true) {
   const tiles = () => [...w.document.querySelectorAll("li[data-card-id]")];
   await until(() => tiles().length === cards.length, "the board");
   return {
-    w, puts, until, tiles,
+    w, puts, calls, until, tiles,
     tile: (id) => tiles().find((el) => el.dataset.cardId === id),
     focused: () => w.document.activeElement?.closest("[data-card-id]")?.dataset.cardId ?? null,
     press: (code, key, init = {}, target = w.document.activeElement ?? w.document.body) => {
@@ -106,21 +111,115 @@ test("Ctrl+Alt+brackets go around, and a terminal never sees the keys", async ()
   } finally { await app.close(); }
 });
 
-test("the Bloodterm button opens one pane on the signed-in route, and reuses it", async () => {
-  const app = await openDrawer([term(1, true)]);
+const json = (result, status = 200) => new Response(JSON.stringify(status < 400 ? { ok: true, result } : { ok: false, error: result }), { status });
+/** Browser Run that hands out live-1, live-2 and so on. */
+function browserRun() {
+  let n = 0;
+  return (method, path, body) => {
+    if (method === "POST" && path === "/api/browser/sessions") return json({ sessionId: `live-${++n}`, liveViewUrl: `https://live.test/${n}`, url: body.url });
+    if (path.endsWith("/live-view")) return json({ liveViewUrl: `https://live.test/again/${path.split("/")[4]}` });
+  };
+}
+const starts = (app) => app.calls.filter(([method, path]) => method === "POST" && path === "/api/browser/sessions").map(([, , body]) => body.url);
+const closed = (app) => app.calls.filter(([method]) => method === "DELETE").map(([, path]) => path);
+const engineOf = (app, id) => app.tile(id).querySelector('[data-browser-engine][aria-pressed="true"]')?.dataset.browserEngine ?? null;
+const pick = (app, id, engine) => app.tile(id).querySelector(`[data-browser-engine="${engine}"]`).click();
+const frameSrc = (app, id) => app.tile(id).querySelector("iframe")?.getAttribute("src") ?? null;
+const openBrowser = (app) => app.w.document.querySelector('[data-canvas-quick="browser"]').click();
+const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+test("the Browser button opens one pane on Chromium, and reuses it", async () => {
+  const app = await openDrawer([term(1, true)], true, browserRun());
   try {
-    const button = app.w.document.querySelector('[data-canvas-quick="browser"]');
     assert.deepEqual([...app.w.document.querySelectorAll("[data-canvas-quick]")].map((el) => el.dataset.canvasQuick), ["terminal", "browser"]);
-    button.click();
-    await app.until(() => app.tile("bloodterm")?.querySelector("iframe"), "the pane");
-    const frame = app.tile("bloodterm").querySelector("iframe");
-    assert.equal(frame.getAttribute("src"), "/api/workspace/bloodterm/");
-    assert.equal(frame.hasAttribute("sandbox"), false, "its socket needs this page's origin");
-    button.click();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(app.tiles().filter((el) => el.dataset.cardId === "bloodterm").length, 1);
-    await app.until(() => app.puts.length > 0, "the save");
-    assert.equal(app.puts.at(-1).filter((card) => card.id === "bloodterm").length, 1);
+    openBrowser(app);
+    openBrowser(app);
+    await app.until(() => app.tile("browser") && frameSrc(app, "browser") === "https://live.test/1", "Live View");
+    openBrowser(app);
+    await settle();
+    assert.deepEqual(starts(app), ["https://example.com/"]);
+    assert.equal(engineOf(app, "browser"), "chromium");
+    assert.deepEqual([...app.tile("browser").querySelectorAll("[data-browser-engine]")].map((el) => el.textContent), ["Chromium", "Firefox", "Bloodterm"]);
+    assert.equal(app.puts.at(-1).filter((card) => card.kind === "browser").length, 1);
+    assert.equal(app.puts.at(-1).find((card) => card.id === "browser").liveSessionId, "live-1");
+  } finally { await app.close(); }
+});
+
+test("the add menu has one Browser item", async () => {
+  const app = await openDrawer([term(1, true)], true, browserRun());
+  try {
+    app.w.document.querySelector("[data-canvas-add-browser]") ?? app.w.document.querySelector('[aria-haspopup="menu"], [data-canvas-add]').click();
+    await app.until(() => app.w.document.querySelector("[data-canvas-add-browser]"), "the menu");
+    const items = [...app.w.document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent.trim());
+    assert.equal(items.filter((text) => /^(Browser|Bloodterm|Chromium|Firefox)/.test(text)).length, 1, items.join(" | "));
+    app.w.document.querySelector("[data-canvas-add-browser]").click();
+    await app.until(() => app.tile("browser") && engineOf(app, "browser") === "chromium" && starts(app).length === 1, "Chromium");
+  } finally { await app.close(); }
+});
+
+test("switching engines keeps the card and its page, and closes Chromium", async () => {
+  const saved = { id: "browser", kind: "browser", title: "Browser", liveSessionId: "old", url: "https://a.dev/x", size: "3x7", collapsed: false, pinned: true, createdAt: new Date().toISOString() };
+  const app = await openDrawer([saved], true, browserRun());
+  try {
+    await app.until(() => frameSrc(app, "browser") === "https://live.test/again/old", "the saved session");
+    assert.deepEqual(starts(app), [], "a saved session is not started again");
+    pick(app, "browser", "firefox");
+    await app.until(() => frameSrc(app, "browser")?.startsWith("/api/computers/"), "Firefox");
+    assert.equal(frameSrc(app, "browser"), "/api/computers/browser/screen/?mode=browser&url=https%3A%2F%2Fa.dev%2Fx");
+    assert.deepEqual(closed(app), ["/api/browser/sessions/old"]);
+    assert.deepEqual(app.calls.filter(([, path]) => path === "/api/computers/browser/browser").map(([, , body]) => body), [{ action: "open", url: "https://a.dev/x" }]);
+    pick(app, "browser", "bloodterm");
+    await app.until(() => frameSrc(app, "browser") === "/api/workspace/bloodterm/", "Bloodterm");
+    assert.equal(app.tile("browser").querySelector("iframe").hasAttribute("sandbox"), false, "its socket needs this page's origin");
+    pick(app, "browser", "chromium");
+    await app.until(() => frameSrc(app, "browser") === "https://live.test/1", "Chromium");
+    assert.deepEqual(starts(app), ["https://a.dev/x"]);
+    for (const [card] of app.puts) assert.deepEqual([card.id, card.size, card.pinned], [app.puts[0][0].id, app.puts[0][0].size, true]);
+  } finally { await app.close(); }
+});
+
+test("when Browser Run is unavailable the card says so and offers the other engines", async () => {
+  for (const engine of ["firefox", "bloodterm"]) {
+    const app = await openDrawer([], true, (method, path) => method === "POST" && path === "/api/browser/sessions" ? json({ message: "BROWSER_API_TOKEN is not set" }, 503) : undefined);
+    try {
+      openBrowser(app);
+      await app.until(() => app.tile("browser")?.querySelector("[data-chromium-error]"), "the error");
+      assert.match(app.tile("browser").querySelector("[data-chromium-error]").textContent, /BROWSER_API_TOKEN is not set/);
+      app.tile("browser").querySelector(`[data-engine-fallback="${engine}"]`).click();
+      await app.until(() => engineOf(app, "browser") === engine && frameSrc(app, "browser"), engine);
+      assert.equal(app.tile("browser").querySelector("[data-chromium-error]"), null);
+    } finally { await app.close(); }
+  }
+});
+
+test("a Chromium that starts after the owner moved on is closed", async () => {
+  let release;
+  const app = await openDrawer([], true, (method, path) => method === "POST" && path === "/api/browser/sessions"
+    ? new Promise((resolve) => { release = () => resolve(json({ sessionId: "late", liveViewUrl: "https://live.test/late" })); }) : undefined);
+  try {
+    openBrowser(app);
+    await app.until(() => release, "the start");
+    pick(app, "browser", "bloodterm");
+    release();
+    await app.until(() => closed(app).length === 1, "the close");
+    assert.deepEqual(closed(app), ["/api/browser/sessions/late"]);
+    assert.equal(engineOf(app, "browser"), "bloodterm");
+    assert.equal(app.puts.at(-1)[0].liveSessionId, undefined);
+  } finally { await app.close(); }
+});
+
+test("saved Firefox and Bloodterm cards open on their own engine", async () => {
+  const at = { size: "2x4", collapsed: false, createdAt: new Date().toISOString() };
+  const app = await openDrawer([
+    { id: "browser:browser", kind: "browser", title: "Live browser", computerId: "browser", url: "https://a.dev/", ...at },
+    { id: "bloodterm", kind: "embed", title: "Bloodterm", url: "/api/workspace/bloodterm/", ...at },
+  ], true, browserRun());
+  try {
+    await app.until(() => frameSrc(app, "browser:browser") && frameSrc(app, "bloodterm"), "both panes");
+    assert.equal(engineOf(app, "browser:browser"), "firefox");
+    assert.equal(frameSrc(app, "browser:browser"), "/api/computers/browser/screen/?mode=browser&url=https%3A%2F%2Fa.dev%2F");
+    assert.equal(engineOf(app, "bloodterm"), "bloodterm");
+    assert.deepEqual(starts(app), []);
   } finally { await app.close(); }
 });
 

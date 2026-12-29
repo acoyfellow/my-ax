@@ -2,16 +2,16 @@
   "version": 1,
   "generatedBy": "scripts/effect-backend-inventory.mjs",
   "summary": {
-    "total": 1417,
+    "total": 1420,
     "classifications": {
-      "static-evidence": 550,
+      "static-evidence": 552,
       "runtime-adapter": 124,
       "effect-program": 196,
-      "plain-typescript": 364,
+      "plain-typescript": 365,
       "frontend-generated": 183
     },
     "statuses": {
-      "accepted": 1221,
+      "accepted": 1224,
       "migrated": 27,
       "pending": 169
     }
@@ -1030,6 +1030,18 @@
       "classification": "runtime-adapter",
       "status": "accepted",
       "reason": "Cloudflare or HTTP runtime edge"
+    },
+    {
+      "path": "src/browser-engine.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
+    },
+    {
+      "path": "src/browser-engine.ts",
+      "classification": "plain-typescript",
+      "status": "accepted",
+      "reason": "no managed side effects detected"
     },
     {
       "path": "src/browser-run-runtime.ts",
@@ -3826,6 +3838,12 @@
       "classification": "plain-typescript",
       "status": "accepted",
       "reason": "no managed side effects detected"
+    },
+    {
+      "path": "src/named-computer-firefox.test.ts",
+      "classification": "static-evidence",
+      "status": "accepted",
+      "reason": "test or fixture"
     },
     {
       "path": "src/named-computer-idle.test.ts",

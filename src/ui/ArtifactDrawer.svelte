@@ -10,7 +10,9 @@
   import { installWidgetPwa } from "./pwa-launch";
   import { LIVE_PAGE_SANDBOX } from "../live-page";
   import { installLivePageHost } from "./live-page-host";
-  import { BLOODTERM_PATH, bloodtermCard, isBloodtermCard } from "../bloodterm-card";
+  import { BLOODTERM_PATH, isBloodtermCard } from "../bloodterm-card";
+  import { BROWSER_CARD_ID, BROWSER_ENGINES, browserCard, browserEngineOf, browserUrlOf, firefoxScreenSrc, withBrowserEngine, type BrowserEngine } from "../browser-engine";
+  import { optionalBrowserUrl } from "../computer-browser";
   import { focusPaneContent, isMacPlatform, paneAfterMove, paneKeyLabel, paneKeysInFrame, paneMoveForKey, panesOnScreen } from "./canvas-pane-switch";
   import { installWidgetRuntimeHost } from "./widget-runtime-host";
   import {
@@ -74,12 +76,6 @@
     updated_at?: string;
   }
 
-  interface RecordingOption {
-    id: string;
-    session_id?: string;
-    created_at?: string;
-  }
-
   const initialLayout =
     typeof localStorage !== "undefined"
       ? parseArtifactPanelLayout(localStorage.getItem(ARTIFACT_PANEL_LAYOUT_KEY))
@@ -95,10 +91,9 @@
   let cards = $state<CanvasCard[]>([]);
   let computers = $state<ComputerOption[]>([]);
   let libraryWidgets = $state<WidgetOption[]>([]);
-  let libraryRecordings = $state<RecordingOption[]>([]);
   let loading = $state(false);
 
-  let picker = $state<"computer" | "browser" | "widget" | null>(null);
+  let picker = $state<"computer" | "widget" | null>(null);
   let addMenuOpen = $state(false);
   let personalApps = $state<Array<{ slug: string; title: string; description: string; liveUrl: string; pwaUrl: string }>>([]);
   let personalAppsLoaded = false;
@@ -182,60 +177,70 @@
   }
   let newComputerName = $state("");
   let creatingComputer = $state(false);
-  let newBrowserUrl = $state("");
   let browserUrlDrafts = $state<Record<string, string>>({});
   let browserBusy = $state<Record<string, boolean>>({});
   let browserErrors = $state<Record<string, string | null>>({});
   let browserPendingBoot = $state<Record<string, boolean>>({});
+  let chromiumStarting = $state<Record<string, boolean>>({});
+  // By Browser Run session, because card ids repeat between chats.
   let liveViewUrls = $state<Record<string, string>>({});
   let liveViewLoading = $state<Record<string, boolean>>({});
 
   async function ensureLiveViewUrl(card: CanvasCard, force = false) {
-    if (!card.liveSessionId) return;
-    if (!force && (liveViewUrls[card.id] || liveViewLoading[card.id])) return;
-    liveViewLoading = { ...liveViewLoading, [card.id]: true };
+    const live = card.liveSessionId;
+    if (!live) return;
+    if (!force && (liveViewUrls[live] || liveViewLoading[live])) return;
+    const fail = (message: string) => {
+      if (cards.some((c) => c.id === card.id && c.liveSessionId === live)) browserErrors = { ...browserErrors, [card.id]: message };
+    };
+    liveViewLoading = { ...liveViewLoading, [live]: true };
     browserErrors = { ...browserErrors, [card.id]: null };
     try {
-      const res = await fetch(`/api/browser/sessions/${encodeURIComponent(card.liveSessionId)}/live-view?mode=tab`, {
+      const res = await fetch(`/api/browser/sessions/${encodeURIComponent(live)}/live-view?mode=tab`, {
         credentials: "include",
       });
       const body = (await res.json().catch(() => null)) as { ok?: boolean; result?: { liveViewUrl?: string; url?: string }; error?: { message?: string } } | null;
       if (!res.ok || !body?.ok || !body.result?.liveViewUrl) {
-        browserErrors = { ...browserErrors, [card.id]: body?.error?.message || `Live View unavailable (HTTP ${res.status})` };
+        fail(body?.error?.message || `Live View unavailable (HTTP ${res.status})`);
         return;
       }
-      liveViewUrls = { ...liveViewUrls, [card.id]: body.result.liveViewUrl };
+      liveViewUrls = { ...liveViewUrls, [live]: body.result.liveViewUrl };
       if (body.result.url && !browserUrlDrafts[card.id]) {
         browserUrlDrafts = { ...browserUrlDrafts, [card.id]: body.result.url };
       }
     } catch (err) {
-      browserErrors = { ...browserErrors, [card.id]: err instanceof Error ? err.message : String(err) };
+      fail(err instanceof Error ? err.message : String(err));
     } finally {
-      liveViewLoading = { ...liveViewLoading, [card.id]: false };
+      liveViewLoading = { ...liveViewLoading, [live]: false };
     }
   }
 
   async function navigateLiveSession(card: CanvasCard, targetUrl: string) {
-    if (!card.liveSessionId || !targetUrl.trim()) return;
+    const live = card.liveSessionId;
+    const sessionId = activeSessionId;
+    if (!live || !targetUrl.trim()) return;
+    const current = () => sessionId === activeSessionId && cards.some((c) => c.id === card.id && c.liveSessionId === live);
     browserBusy = { ...browserBusy, [card.id]: true };
     browserErrors = { ...browserErrors, [card.id]: null };
     try {
-      const url = /^https?:\/\//i.test(targetUrl.trim()) ? targetUrl.trim() : `https://${targetUrl.trim()}`;
-      const res = await fetch(`/api/browser/sessions/${encodeURIComponent(card.liveSessionId)}/navigate`, {
+      const url = optionalBrowserUrl(targetUrl) ?? targetUrl.trim();
+      const res = await fetch(`/api/browser/sessions/${encodeURIComponent(live)}/navigate`, {
         method: "POST",
         credentials: "include",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ url }),
       });
       const body = (await res.json().catch(() => null)) as { ok?: boolean; error?: { message?: string } } | null;
+      if (!current()) return;
       if (!res.ok || !body?.ok) {
         browserErrors = { ...browserErrors, [card.id]: body?.error?.message || `Navigate failed (HTTP ${res.status})` };
         return;
       }
       browserUrlDrafts = { ...browserUrlDrafts, [card.id]: url };
-      if (!liveViewUrls[card.id]) void ensureLiveViewUrl(card, true);
+      void commitCards(sessionId, cards.map((c) => (c.id === card.id ? { ...c, url } : c)));
+      if (!liveViewUrls[live]) void ensureLiveViewUrl(card, true);
     } catch (err) {
-      browserErrors = { ...browserErrors, [card.id]: err instanceof Error ? err.message : String(err) };
+      if (current()) browserErrors = { ...browserErrors, [card.id]: err instanceof Error ? err.message : String(err) };
     } finally {
       browserBusy = { ...browserBusy, [card.id]: false };
     }
@@ -243,7 +248,7 @@
 
   $effect(() => {
     for (const c of cards) {
-      if (c.kind === "browser" && c.liveSessionId && !c.collapsed && !liveViewUrls[c.id] && !liveViewLoading[c.id] && !browserErrors[c.id]) {
+      if (c.kind === "browser" && c.liveSessionId && !c.collapsed && !liveViewUrls[c.liveSessionId] && !liveViewLoading[c.liveSessionId] && !browserErrors[c.id]) {
         void ensureLiveViewUrl(c);
       }
     }
@@ -548,6 +553,11 @@
     earlierOpen = false;
     undoNotice = null;
     clockNowMs = Date.now();
+    chromiumStarts.clear();
+    chromiumStarting = {};
+    browserPendingBoot = {};
+    browserErrors = {};
+    browserUrlDrafts = {};
 
     if (!sessionId) {
       cards = [];
@@ -614,28 +624,6 @@
     } catch {}
   }
 
-  async function openBrowserPicker() {
-    addMenuOpen = false;
-    if (picker === "browser") {
-      picker = null;
-      return;
-    }
-    picker = "browser";
-    pickerError = null;
-    try {
-      const res = await fetch("/api/browser/recordings", { credentials: "include" });
-      if (res.ok) {
-        const body = (await res.json().catch(() => null)) as { result?: { recordings?: RecordingOption[] } } | null;
-        const rows = body?.result?.recordings ?? [];
-        libraryRecordings = [...rows].sort((a, b) => {
-          const aHere = a.session_id === activeSessionId ? 0 : 1;
-          const bHere = b.session_id === activeSessionId ? 0 : 1;
-          return aHere - bHere;
-        });
-      }
-    } catch {}
-  }
-
   async function openWidgetPicker() {
     addMenuOpen = false;
     if (picker === "widget") {
@@ -690,49 +678,123 @@
     persistPanelLayout();
   }
 
-  async function addBloodtermCard() {
-    if (!activeSessionId) return;
-    void commitCards(activeSessionId, addCanvasCard({ cards }, bloodtermCard()).cards);
-    const card = cards.find(isBloodtermCard);
-    if (card) await showPane(card.id);
+  /** The Browser button: one card, on Chromium until the owner picks another engine for it. */
+  async function openBrowserCard() {
+    const sessionId = activeSessionId;
+    if (!sessionId) return;
+    addMenuOpen = false;
+    await boardLoading;
+    if (sessionId !== activeSessionId) return;
+    const existing = cards.find((c) => c.id === BROWSER_CARD_ID);
+    if (!existing) void commitCards(sessionId, addCanvasCard({ cards }, browserCard()).cards);
+    else if (existing.archived) void commitCards(sessionId, updateCanvasCard({ cards }, BROWSER_CARD_ID, { archived: false }).state.cards);
+    const card = cards.find((c) => c.id === BROWSER_CARD_ID);
+    if (!card) return;
+    const connected = card.liveSessionId && (liveViewUrls[card.liveSessionId] || !browserErrors[card.id]);
+    if (browserEngineOf(card) === "chromium" && !connected && !chromiumStarting[card.id]) void startChromium(card, browserUrlOf(card, browserUrlDrafts[card.id]));
+    await showPane(card.id);
   }
 
-  function switchBrowserEngine(card: CanvasCard, engine: "bloodterm" | "chromium") {
-    if (!activeSessionId) return;
-    if (engine === "bloodterm") {
-      if (isBloodtermCard(card)) return;
-      if (card.kind === "browser" && card.liveSessionId) {
-        void fetch(`/api/browser/sessions/${encodeURIComponent(card.liveSessionId)}`, { method: "DELETE", credentials: "include" }).catch(() => {});
+  function closeLiveSession(liveSessionId: string) {
+    void fetch(`/api/browser/sessions/${encodeURIComponent(liveSessionId)}`, { method: "DELETE", credentials: "include" }).catch(() => {});
+  }
+
+  // The latest start per card. One that is no longer here was given up on, and closes its session when it arrives.
+  const chromiumStarts = new Map<string, symbol>();
+
+  function leaveChromium(card: CanvasCard) {
+    chromiumStarts.delete(card.id);
+    chromiumStarting = { ...chromiumStarting, [card.id]: false };
+    if (card.kind === "browser" && card.liveSessionId) closeLiveSession(card.liveSessionId);
+  }
+
+  /** Puts the card on a new Browser Run session, closing the one it had. */
+  async function startChromium(card: CanvasCard, url: string) {
+    const sessionId = activeSessionId;
+    if (!sessionId) return;
+    leaveChromium(card);
+    const start = Symbol();
+    chromiumStarts.set(card.id, start);
+    const wanted = () => chromiumStarts.get(card.id) === start && cards.some((c) => c.id === card.id);
+    const put = (live?: string) => void commitCards(sessionId, cards.map((c) => (c.id === card.id ? withBrowserEngine(c, "chromium", url, live) : c)));
+    const fail = (message: string) => {
+      if (wanted()) browserErrors = { ...browserErrors, [card.id]: `Chromium could not start: ${message}` };
+    };
+    chromiumStarting = { ...chromiumStarting, [card.id]: true };
+    browserErrors = { ...browserErrors, [card.id]: null };
+    browserUrlDrafts = { ...browserUrlDrafts, [card.id]: url };
+    put();
+    try {
+      const res = await fetch("/api/browser/sessions", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        result?: { sessionId?: string; liveViewUrl?: string; navigateError?: string };
+        error?: { message?: string };
+      } | null;
+      const live = body?.result?.sessionId;
+      if (!res.ok || !body?.ok || !live) {
+        fail(body?.error?.message || `HTTP ${res.status}`);
+        return;
       }
-      const next = cards.map((c) =>
-        c.id === card.id
-          ? {
-              ...c,
-              kind: "embed" as const,
-              title: c.title === "Browser" || c.title === "Live browser" ? "Bloodterm" : c.title,
-              url: BLOODTERM_PATH,
-              computerId: undefined,
-              liveSessionId: undefined,
-              recordingId: undefined,
-            }
-          : c,
-      );
-      void commitCards(activeSessionId, next);
-      return;
+      if (!wanted()) {
+        closeLiveSession(live);
+        return;
+      }
+      if (body.result?.liveViewUrl) liveViewUrls = { ...liveViewUrls, [live]: body.result.liveViewUrl };
+      if (body.result?.navigateError) browserErrors = { ...browserErrors, [card.id]: `Chromium could not open this page: ${body.result.navigateError}` };
+      put(live);
+    } catch (err) {
+      fail(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (chromiumStarts.get(card.id) === start) {
+        chromiumStarts.delete(card.id);
+        chromiumStarting = { ...chromiumStarting, [card.id]: false };
+      }
     }
-    if (card.kind === "browser") return;
-    const next = cards.map((c) =>
-      c.id === card.id
-        ? {
-            ...c,
-            kind: "browser" as const,
-            title: c.title === "Bloodterm" ? "Browser" : c.title,
-            url: "https://example.com",
-            computerId: c.computerId || "desk",
-          }
-        : c,
-    );
-    void commitCards(activeSessionId, next);
+  }
+
+  /** A Firefox that is already awake may be on another page, so the page is opened as well as named in the frame address. */
+  async function startFirefox(card: CanvasCard, url: string) {
+    const next = withBrowserEngine(card, "firefox", url);
+    browserPendingBoot = { ...browserPendingBoot, [card.id]: true };
+    void commitCards(activeSessionId, cards.map((c) => (c.id === card.id ? withBrowserEngine(c, "firefox", url) : c)));
+    try {
+      await sendBrowserCommand(next, { action: "open", url });
+    } finally {
+      browserPendingBoot = { ...browserPendingBoot, [card.id]: false };
+    }
+  }
+
+  function switchBrowserEngine(card: CanvasCard, engine: BrowserEngine, url = browserUrlOf(card, browserUrlDrafts[card.id])) {
+    if (!activeSessionId || cardEngine(card) === engine) return;
+    leaveChromium(card);
+    browserErrors = { ...browserErrors, [card.id]: null };
+    browserUrlDrafts = { ...browserUrlDrafts, [card.id]: url };
+    const { [card.id]: _frame, ...frames } = frameState;
+    frameState = frames;
+    if (engine === "chromium") void startChromium({ ...card, liveSessionId: undefined }, url);
+    else if (engine === "firefox") void startFirefox(card, url);
+    else void commitCards(activeSessionId, cards.map((c) => (c.id === card.id ? withBrowserEngine(c, "bloodterm", url) : c)));
+  }
+
+  /** The Kitesurf card is a picture of a page until an engine is picked for it. */
+  function showsPagePicture(card: CanvasCard): boolean {
+    return card.id === KITESURF_CARD_ID && Boolean(card.url) && browserEngineOf(card) === "chromium"
+      && !card.liveSessionId && !chromiumStarting[card.id] && !browserErrors[card.id];
+  }
+
+  function cardEngine(card: CanvasCard): BrowserEngine | null {
+    return showsPagePicture(card) ? null : browserEngineOf(card);
+  }
+
+  /** Set once, not bound: a new address must not reload a screen that is already showing Firefox. */
+  function firefoxScreen(frame: HTMLIFrameElement, card: CanvasCard) {
+    frame.src = firefoxScreenSrc(card.computerId!, card.url);
   }
 
   const onMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
@@ -852,6 +914,8 @@
     payload: { action: "open" | "new_tab" | "back" | "forward" | "reload"; url?: string },
   ) {
     if (!card.computerId) return;
+    const sessionId = activeSessionId;
+    const current = () => sessionId === activeSessionId && cards.some((c) => c.id === card.id && !c.liveSessionId && c.computerId === card.computerId);
     browserBusy = { ...browserBusy, [card.id]: true };
     browserErrors = { ...browserErrors, [card.id]: null };
     try {
@@ -866,6 +930,7 @@
         result?: { url?: string };
         error?: { message?: string };
       } | null;
+      if (!current()) return;
       if (!res.ok || !body?.ok) {
         browserErrors = { ...browserErrors, [card.id]: body?.error?.message || `Browser command failed (HTTP ${res.status})` };
         return;
@@ -877,7 +942,7 @@
         void commitCards(activeSessionId, nextCards);
       }
     } catch (err) {
-      browserErrors = { ...browserErrors, [card.id]: err instanceof Error ? err.message : String(err) };
+      if (current()) browserErrors = { ...browserErrors, [card.id]: err instanceof Error ? err.message : String(err) };
     } finally {
       browserBusy = { ...browserBusy, [card.id]: false };
     }
@@ -900,7 +965,6 @@
     }
     browserPendingBoot = { ...browserPendingBoot, [card.id]: true };
     void commitCards(activeSessionId, addCanvasCard({ cards }, card).cards);
-    newBrowserUrl = "";
     picker = null;
     try {
       await sendBrowserCommand(
@@ -954,9 +1018,13 @@
     await boardLoading;
     if (sessionId !== activeSessionId) return;
     const id = mode === "kitesurf" ? KITESURF_CARD_ID : "browser:browser";
-    const existing = cards.find((c) => c.id === id);
+    let existing = cards.find((c) => c.id === id);
     if (mode === "container") {
-      if (existing) {
+      if (existing?.liveSessionId) {
+        void navigateLiveSession(existing, url);
+      } else if (existing && browserEngineOf(existing) !== "firefox") {
+        switchBrowserEngine(existing, "firefox", url);
+      } else if (existing) {
         browserUrlDrafts = { ...browserUrlDrafts, [id]: url };
         const card = { ...existing, url, collapsed: false };
         void commitCards(sessionId, addCanvasCard({ cards }, card).cards);
@@ -965,6 +1033,12 @@
         void attachLiveBrowserCard("browser", url);
       }
     } else {
+      if (existing && !showsPagePicture(existing)) {
+        leaveChromium(existing);
+        browserErrors = { ...browserErrors, [id]: null };
+        existing = withBrowserEngine(existing, "chromium", url);
+        cards = cards.map((c) => (c.id === id ? existing! : c));
+      }
       const card: CanvasCard = { size: defaultCanvasCardSize("browser"), ...existing, id, kind: "browser", title: new URL(url).hostname, url, collapsed: false };
       void commitCards(sessionId, addCanvasCard({ cards }, card).cards);
     }
@@ -991,9 +1065,7 @@
     const sid = activeSessionId;
     menuCardId = null;
     if (fullscreenCardId === card.id) fullscreenCardId = null;
-    if (card.kind === "browser" && card.liveSessionId) {
-      void fetch(`/api/browser/sessions/${encodeURIComponent(card.liveSessionId)}`, { method: "DELETE", credentials: "include" }).catch(() => {});
-    }
+    leaveChromium(card);
     void commitCards(sid, removeCanvasCard({ cards }, card.id).state.cards);
     showUndo(`Removed ${card.title}.`, () => {
       undoNotice = null;
@@ -1485,15 +1557,17 @@
       allow="clipboard-read; clipboard-write"
     ></iframe>
   {:else if card.kind === "browser"}
-    {#if card.liveSessionId}
-      <div class="artifact-browser" data-live-view-browser={card.liveSessionId}>
+    {#if cardEngine(card) === "chromium"}
+      {@const live = card.liveSessionId ?? ""}
+      {@const url = browserUrlOf(card, browserUrlDrafts[card.id])}
+      <div class="artifact-browser" data-live-view-browser={live}>
         <div class="artifact-browser__bar">
           <button
             type="button"
             class="artifact-browser__btn"
             title="Refresh Live View"
             aria-label="Refresh Live View"
-            disabled={Boolean(liveViewLoading[card.id])}
+            disabled={!live || Boolean(liveViewLoading[live])}
             onclick={() => void ensureLiveViewUrl(card, true)}
           >
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
@@ -1503,7 +1577,8 @@
             onsubmit={(e) => {
               e.preventDefault();
               const target = (browserUrlDrafts[card.id] ?? card.url ?? "").trim();
-              if (target) void navigateLiveSession(card, target);
+              if (target && live) void navigateLiveSession(card, target);
+              else if (target) void startChromium(card, optionalBrowserUrl(target) ?? target);
             }}
           >
             <input
@@ -1519,18 +1594,23 @@
               spellcheck="false"
             />
           </form>
-          {#if liveViewUrls[card.id]}
-            <a href={liveViewUrls[card.id]} target="_blank" rel="noopener noreferrer" class="artifact-browser__btn" title="Open Live View" aria-label="Open Live View">↗</a>
+          {#if liveViewUrls[live]}
+            <a href={liveViewUrls[live]} target="_blank" rel="noopener noreferrer" class="artifact-browser__btn" title="Open Live View" aria-label="Open Live View">↗</a>
           {/if}
         </div>
         {#if browserErrors[card.id]}
-          <div class="artifact-browser__err">{browserErrors[card.id]}</div>
+          <div class="artifact-browser__err artifact-browser__err--choices" role="alert" data-chromium-error>
+            <span>{browserErrors[card.id]}</span>
+            <button type="button" class="artifact-browser__live" onclick={() => void startChromium(card, url)}>Restart Chromium</button>
+            <button type="button" class="artifact-browser__live" data-engine-fallback="firefox" onclick={() => switchBrowserEngine(card, "firefox")}>Use Firefox</button>
+            <button type="button" class="artifact-browser__live" data-engine-fallback="bloodterm" onclick={() => switchBrowserEngine(card, "bloodterm")}>Use Bloodterm</button>
+          </div>
         {/if}
-        {#if liveViewUrls[card.id]}
+        {#if liveViewUrls[live]}
           <iframe
             class="artifact-card__frame"
             data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-            src={liveViewUrls[card.id]}
+            src={liveViewUrls[live]}
             title={card.title}
             loading="lazy"
             allow="clipboard-read; clipboard-write"
@@ -1538,7 +1618,17 @@
             onload={() => trackFrameLoaded(card.id)}
           ></iframe>
         {:else}
-          <div class="artifact-card__fallback">{liveViewLoading[card.id] ? "Connecting Browser Run Live View…" : "Live View ready"}</div>
+          <div class="artifact-card__fallback" role="status">
+            {#if chromiumStarting[card.id]}
+              Starting Chromium…
+            {:else if live && !browserErrors[card.id]}
+              Connecting to Chromium…
+            {:else if browserErrors[card.id]}
+              Chromium is not connected.
+            {:else}
+              <button type="button" class="artifact-browser__live" data-chromium-start onclick={() => void startChromium(card, url)}>Start Chromium</button>
+            {/if}
+          </div>
         {/if}
       </div>
     {:else if card.computerId}
@@ -1625,7 +1715,7 @@
             <iframe
               class="artifact-card__frame"
               data-dragging={!isFullscreen && interactionBusy ? "1" : "0"}
-              src={`/api/computers/${encodeURIComponent(card.computerId)}/screen/?mode=browser`}
+              use:firefoxScreen={card}
               use:paneKeys
               title={card.title}
               loading="lazy"
@@ -1837,11 +1927,11 @@
               <span>Linux desktop display</span>
             </span>
           </button>
-          <button type="button" role="menuitem" data-canvas-add-browser onclick={() => { addMenuOpen = false; void addBloodtermCard(); }}>
+          <button type="button" role="menuitem" data-canvas-add-browser onclick={() => void openBrowserCard()}>
             <span class="artifact-add-menu__icon">{@render kindIcon("browser")}</span>
             <span class="artifact-add-menu__copy">
               <strong>Browser</strong>
-              <span>Bloodterm · switch to Chromium anytime</span>
+              <span>Chromium, Firefox or Bloodterm</span>
             </span>
           </button>
           <button type="button" role="menuitem" onclick={openWidgetPicker}>
@@ -1897,7 +1987,7 @@
 
     <div class="artifact-drawer__head-actions">
       <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="terminal" disabled={!activeSessionId} title="New terminal" onclick={addTerminalCard}>{@render kindIcon("terminal")}Terminal</button>
-      <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="browser" disabled={!activeSessionId} title="Open Browser (Bloodterm · Chromium)" onclick={() => void addBloodtermCard()}>{@render kindIcon("browser")}Browser</button>
+      <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="browser" disabled={!activeSessionId} title="Open Browser (Chromium · Firefox · Bloodterm)" onclick={() => void openBrowserCard()}>{@render kindIcon("browser")}Browser</button>
       {#if docked}
         <button
           type="button"
@@ -1953,31 +2043,6 @@
       {:else}
         <p class="artifact-picker__empty">No saved computers yet. Enter a name above to create one.</p>
       {/if}
-    </div>
-  {:else if picker === "browser"}
-    <div class="artifact-picker" data-picker="browser">
-      <div class="artifact-picker__head">
-        <span>Live browser</span>
-        <button type="button" class="artifact-drawer__icon-btn" aria-label="Close picker" onclick={() => { picker = null; }}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-        </button>
-      </div>
-      <form
-        class="artifact-picker__create"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void attachLiveBrowserCard("browser", newBrowserUrl);
-        }}
-      >
-        <input
-          type="text"
-          bind:value={newBrowserUrl}
-          placeholder="https://… or localhost:3000"
-          aria-label="Initial URL"
-        />
-        <button type="submit">Open</button>
-      </form>
-      <p class="artifact-picker__empty">Opens an interactive browser tab in the sidebar.</p>
     </div>
   {:else if picker === "widget"}
     <div class="artifact-picker" data-picker="widget">
@@ -2071,22 +2136,20 @@
         {/if}
       </button>
       <div class="artifact-card__actions">
-        {#if !card.collapsed && (isBloodtermCard(card) || card.kind === "browser")}
+        {#if !card.collapsed && browserEngineOf(card)}
+          {@const active = cardEngine(card)}
           <span class="artifact-card__engine" role="group" aria-label="Browser engine" data-browser-engine-toggle>
-            <button
-              type="button"
-              class="artifact-card__engine-btn"
-              data-active={isBloodtermCard(card) ? "1" : "0"}
-              aria-pressed={isBloodtermCard(card)}
-              onclick={(e) => { e.stopPropagation(); switchBrowserEngine(card, "bloodterm"); }}
-            >Bloodterm</button>
-            <button
-              type="button"
-              class="artifact-card__engine-btn"
-              data-active={card.kind === "browser" ? "1" : "0"}
-              aria-pressed={card.kind === "browser"}
-              onclick={(e) => { e.stopPropagation(); switchBrowserEngine(card, "chromium"); }}
-            >Chromium</button>
+            {#each BROWSER_ENGINES as engine (engine.id)}
+              <button
+                type="button"
+                class="artifact-card__engine-btn"
+                data-browser-engine={engine.id}
+                data-active={active === engine.id ? "1" : "0"}
+                aria-pressed={active === engine.id}
+                title={engine.about}
+                onclick={(e) => { e.stopPropagation(); switchBrowserEngine(card, engine.id); }}
+              >{engine.label}</button>
+            {/each}
           </span>
         {/if}
         {#if popOutHref}
@@ -2253,10 +2316,10 @@
             <span class="canvas-starter__title">Computer</span>
             <span class="canvas-starter__sub">Linux desktop display</span>
           </button>
-          <button type="button" class="canvas-starter" disabled={!activeSessionId} onclick={openBrowserPicker}>
+          <button type="button" class="canvas-starter" disabled={!activeSessionId} onclick={() => void openBrowserCard()}>
             <span class="canvas-starter__icon">{@render kindIcon("browser")}</span>
             <span class="canvas-starter__title">Browser</span>
-            <span class="canvas-starter__sub">Session replays</span>
+            <span class="canvas-starter__sub">Chromium, Firefox or Bloodterm</span>
           </button>
           <button type="button" class="canvas-starter" disabled={!activeSessionId} onclick={openWidgetPicker}>
             <span class="canvas-starter__icon">{@render kindIcon("widget")}</span>
@@ -3319,6 +3382,13 @@
     border-bottom: 1px solid var(--line);
     background: var(--bg-alt);
   }
+  .artifact-browser__err--choices {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .artifact-browser__err--choices > span { flex: 1 1 160px; }
   .artifact-card__terminal {
     width: 100%;
     height: 100%;

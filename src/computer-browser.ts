@@ -46,6 +46,15 @@ export function normalizeBrowserUrl(raw: unknown): string {
   return parsed.toString();
 }
 
+/** Undefined instead of an error, for addresses that are only a hint. */
+export function optionalBrowserUrl(raw: unknown): string | undefined {
+  try {
+    return typeof raw === "string" && !raw.trim().startsWith("/") ? normalizeBrowserUrl(raw) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseComputerBrowserAction(raw: Record<string, unknown>): ComputerBrowserAction {
   switch (raw.action) {
     case "open":
@@ -66,6 +75,24 @@ export function parseComputerBrowserAction(raw: Record<string, unknown>): Comput
 }
 
 const FOCUS_FIREFOX = "win=$(DISPLAY=:1 xdotool search --onlyvisible --class firefox 2>/dev/null | tail -n 1); if [ -n \"$win\" ]; then DISPLAY=:1 xdotool windowactivate --sync \"$win\"; fi";
+
+/**
+ * Starts Firefox unless it is already there, and prints running, launched or missing.
+ * Firefox is found by process name: pgrep -f would also find the shell running this script. Zombies do not count.
+ * The lock keeps two requests that wake the computer together from starting two; Firefox itself must not inherit it.
+ */
+export function buildFirefoxWakeCommand(url?: string): string {
+  return [
+    "(",
+    "  flock -w 5 9 || true",
+    "  running() { ps -eo stat=,comm= | awk '$1 !~ /^Z/ && $2 ~ /^firefox(-bin)?$/ { found = 1 } END { exit !found }'; }",
+    "  if running; then echo running; exit 0; fi",
+    `  DISPLAY=:1 setsid firefox --kiosk --width 1280 --height 800 ${url ? shellQuote(url) : "about:blank"} </dev/null >/dev/null 2>&1 9>&- &`,
+    "  for _ in $(seq 20); do sleep 0.1; if running; then echo launched; exit 0; fi; done",
+    "  echo missing",
+    ") 9>/tmp/my-ax-firefox.lock",
+  ].join("\n");
+}
 
 export function buildComputerBrowserCommand(action: ComputerBrowserAction): string {
   switch (action.action) {

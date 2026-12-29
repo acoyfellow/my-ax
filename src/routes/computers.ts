@@ -5,7 +5,7 @@ import type { ApiResponse } from "../types";
 import { containScreen } from "../computer-screen-page";
 import { withoutLogin } from "../live-page";
 import { normalizeComputerId, screenContainerPath } from "../computer-id";
-import { buildComputerBrowserCommand, isBrowserOnlyComputer, parseComputerBrowserAction } from "../computer-browser";
+import { buildComputerBrowserCommand, isBrowserOnlyComputer, optionalBrowserUrl, parseComputerBrowserAction } from "../computer-browser";
 import { COMPUTER_SCREEN_PORT, deleteComputer, ensureBrowserDisplay, ensureComputerDisplay, getComputerRow, getNamedComputer, getNamedComputerStub, listNamedComputers, recordComputer, renameComputer, snapshotNamedComputer } from "../named-computer";
 
 export function screenUpstreamUrl(requestUrl: string, containerPath: string): string {
@@ -35,7 +35,7 @@ async function proxyScreen(c: Context<AppEnv>) {
     const ensureReady = async () => {
       const { sandbox } = await getNamedComputer(c.env, c.get("identity"), computerId, { restoreLatest: !browserMode });
       if (browserMode) {
-        await ensureBrowserDisplay(sandbox);
+        await ensureBrowserDisplay(sandbox, optionalBrowserUrl(reqUrl.searchParams.get("url")));
       } else {
         await ensureComputerDisplay(sandbox);
       }
@@ -138,11 +138,13 @@ export function registerComputerRoutes(app: Hono<AppEnv>) {
       const computerId = normalizeComputerId(c.req.param("id"));
       await recordComputer(c.env, c.get("identity"), computerId, computerId);
       const { sandbox } = await getNamedComputer(c.env, c.get("identity"), computerId, { restoreLatest: false });
-      await ensureBrowserDisplay(sandbox);
-      const cmd = buildComputerBrowserCommand(action);
-      const out = await sandbox.exec(cmd, { cwd: "/", timeout: 20_000, env: { DISPLAY: ":1" } });
-      if (out.exitCode !== 0) {
-        throw new Error(out.stderr || out.stdout || `browser ${action.action} failed`);
+      const launched = await ensureBrowserDisplay(sandbox, "url" in action ? action.url : undefined);
+      if (!launched) {
+        const cmd = buildComputerBrowserCommand(action);
+        const out = await sandbox.exec(cmd, { cwd: "/", timeout: 20_000, env: { DISPLAY: ":1" } });
+        if (out.exitCode !== 0) {
+          throw new Error(out.stderr || out.stdout || `browser ${action.action} failed`);
+        }
       }
       return {
         computerId,

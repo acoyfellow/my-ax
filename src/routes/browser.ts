@@ -155,24 +155,30 @@ export function registerBrowserRoutes(app: Hono<AppEnv>) {
       return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "INVALID_URL", message: "Public http/https URL required" }, next_actions: [] }, 400);
     }
     const startedAt = Date.now();
-    const acquired = await browser.acquire({ keepAlive });
-    const sessionId = acquired.sessionId;
-    if (parsedUrl) {
-      await navigateSessionViaCdp(browser, sessionId, parsedUrl.href).catch(() => {});
+    let sessionId: string | undefined;
+    try {
+      sessionId = (await browser.acquire({ keepAlive })).sessionId;
+      const navigateError = parsedUrl
+        ? await navigateSessionViaCdp(browser, sessionId, parsedUrl.href).then(() => undefined, (err) => err instanceof Error ? err.message : String(err))
+        : undefined;
+      const lv = await browser.getLiveView(sessionId, { mode });
+      return c.json<ApiResponse>({
+        ok: true,
+        command: c.req.path,
+        result: {
+          sessionId,
+          liveViewUrl: lv.devtoolsFrontendUrl,
+          mode: lv.options?.mode ?? mode,
+          url: parsedUrl?.href ?? "",
+          ...(navigateError ? { navigateError } : {}),
+          elapsedMs: Date.now() - startedAt,
+        },
+        next_actions: [],
+      });
+    } catch (err) {
+      if (sessionId) await browser.closeSession?.(sessionId).catch(() => {});
+      return c.json<ApiResponse>({ ok: false, command: c.req.path, error: { code: "SESSION_FAILED", message: err instanceof Error ? err.message : String(err) }, next_actions: [] }, 502);
     }
-    const lv = await browser.getLiveView(sessionId, { mode });
-    return c.json<ApiResponse>({
-      ok: true,
-      command: c.req.path,
-      result: {
-        sessionId,
-        liveViewUrl: lv.devtoolsFrontendUrl,
-        mode: lv.options?.mode ?? mode,
-        url: parsedUrl?.href ?? "",
-        elapsedMs: Date.now() - startedAt,
-      },
-      next_actions: [],
-    });
   });
 
   // Mint or refresh a signed Live View URL for an active Browser Run session.

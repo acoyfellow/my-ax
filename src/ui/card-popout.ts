@@ -3,6 +3,7 @@ import { installLivePageHost } from "./live-page-host";
 import { installWidgetMediaHost } from "./widget-media-host";
 import type { CanvasCard } from "../canvas-board";
 import { BLOODTERM_PATH, isBloodtermCard } from "../bloodterm-card";
+import { firefoxScreenSrc } from "../browser-engine";
 
 export type ScreenOption = {
   readonly id: string;
@@ -41,7 +42,7 @@ export function cardPopOutTarget(card: CanvasCard): { src: string; sandbox: stri
   }
   if (card.kind === "browser") {
     if (card.computerId) {
-      return { src: `/api/computers/${encodeURIComponent(card.computerId)}/screen/?mode=browser`, sandbox: null };
+      return { src: firefoxScreenSrc(card.computerId, card.url), sandbox: null };
     }
     if (card.recordingId) {
       return { src: `/browser/replay/${encodeURIComponent(card.recordingId)}?embed=1`, sandbox: null };

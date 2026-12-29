@@ -51,3 +51,25 @@ test("browser replay CSP lets the reconstructed DOM render its images (img/media
   const imgSrc = csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("img-src")) ?? "";
   assert.ok(imgSrc.includes("data:") && imgSrc.includes("blob:"), `img-src must allow data:+blob:, got: ${imgSrc}`);
 });
+
+test("starting a session reports a page that did not open, and closes the session if Live View fails", async () => {
+  const closedSessions: string[] = [];
+  const start = (getLiveView: () => Promise<unknown>) => makeApp().request("/api/browser/sessions", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: "https://a.dev/" }),
+  }, { BROWSER: {
+    fetch: async () => { throw new Error("no page"); },
+    acquire: async () => ({ sessionId: "s1" }),
+    getLiveView,
+    closeSession: async (id: string) => { closedSessions.push(id); },
+  } } as never);
+  const opened = await start(async () => ({ devtoolsFrontendUrl: "https://live.test/s1" }));
+  const body = await opened.json() as { result: { sessionId: string; navigateError?: string } };
+  assert.equal(opened.status, 200);
+  assert.equal(body.result.sessionId, "s1");
+  assert.ok(body.result.navigateError);
+  assert.deepEqual(closedSessions, []);
+  const failed = await start(async () => { throw new Error("no live view"); });
+  assert.equal(failed.status, 502);
+  assert.equal((await failed.json() as { error: { message: string } }).error.message, "no live view");
+  assert.deepEqual(closedSessions, ["s1"]);
+});

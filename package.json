@@ -179,7 +179,7 @@
     "test:mcp-method-names": "tsx --test src/mcp-method-names.test.ts src/send-and-wait.test.ts && node --import ./scripts/cloudflare-test-loader.mjs --import tsx --test src/routes/mcp.test.ts src/coordinator-code.test.ts src/computer-screen-tools.test.ts src/computer-display-guard.test.ts src/ui/session-job-indicator.test.ts",
     "test:terminal": "node --import ./scripts/cloudflare-test-loader.mjs --import tsx --test src/terminal-protocol.test.ts src/machine-terminal.test.ts src/routes/machine-terminal.test.ts src/ui/terminal-socket.test.ts src/ui/terminal-target-dom.test.mjs",
     "build:bloodterm": "node scripts/build-bloodterm-release.mjs",
-    "test:bloodterm": "node --import ./scripts/cloudflare-test-loader.mjs --import tsx --test src/bloodterm.test.ts src/bloodterm-blocklist.test.ts src/bloodterm-card.test.ts src/routes/bloodterm.test.ts src/ui/canvas-pane-switch.test.ts src/ui/canvas-pane-switch-dom.test.mjs",
+    "test:bloodterm": "node --import ./scripts/cloudflare-test-loader.mjs --import tsx --test src/bloodterm.test.ts src/bloodterm-blocklist.test.ts src/bloodterm-card.test.ts src/browser-engine.test.ts src/named-computer-firefox.test.ts src/routes/bloodterm.test.ts src/ui/canvas-pane-switch.test.ts src/ui/canvas-pane-switch-dom.test.mjs",
     "test:desk-app": "tsx --test src/widget-names.test.ts src/desk-write.test.ts src/desk-app.test.ts src/ui/artifact-outbound.test.ts src/artifact-runtime.test.ts src/ui/desk-host.test.ts src/page-verb-parity.test.ts src/artifact-theme.test.ts src/desk-live-app.test.ts src/desk-promote.test.ts",
     "test:turn-stall": "tsx --test src/ui/turn-stall.test.ts",
     "test:inventory": "node --test scripts/test-inventory.test.mjs && node scripts/test-inventory.mjs",

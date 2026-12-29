@@ -7,7 +7,7 @@ import type { Env } from "./types";
 import { WORKSPACE_HOME } from "./workspace-path";
 import { verifyWorkspaceRestore } from "./workspace-snapshot";
 import * as rpc from "./rpc/contract";
-import { COMPUTER_SCREEN_PORT, VOXL_COMMAND } from "./computer-browser";
+import { buildFirefoxWakeCommand, COMPUTER_SCREEN_PORT, VOXL_COMMAND } from "./computer-browser";
 export { COMPUTER_SCREEN_PORT, VOXL_COMMAND };
 import { deleteComputerRecord, saveComputerSnapshot } from "./computer-records";
 
@@ -154,13 +154,25 @@ export async function ensureComputerDisplay(sandbox: Sandbox) {
   await ensureVoxl(sandbox);
 }
 
-export async function ensureBrowserDisplay(sandbox: Sandbox) {
+async function ensureFirefox(sandbox: Sandbox, initialUrl?: string): Promise<boolean> {
+  const woken = await sandbox.exec(buildFirefoxWakeCommand(initialUrl), { cwd: "/", timeout: 15_000, origin: "internal" }).catch(() => null);
+  const state = woken?.stdout.trim();
+  if (state !== "running" && state !== "launched") {
+    console.warn("named_computer.firefox_not_started", { state: state ?? "exec failed", error: woken?.stderr.slice(-400) });
+  }
+  return state === "launched";
+}
+
+/** True when this call started Firefox, which is then already on initialUrl. */
+export async function ensureBrowserDisplay(sandbox: Sandbox, initialUrl?: string): Promise<boolean> {
   if (!(await processRunning(sandbox, "Xvfb"))) await startDisplayServer(sandbox);
   await sandbox.exec("pkill -f 'xfce4-panel|xfdesktop|xfce4-session|xfsettingsd' >/dev/null 2>&1 || true", { cwd: "/", timeout: 5_000, origin: "internal" }).catch(() => null);
   if (!(await processRunning(sandbox, "xfwm4"))) {
     await sandbox.startProcess("xfwm4", { cwd: "/", env: { DISPLAY } });
   }
+  const launched = await ensureFirefox(sandbox, initialUrl);
   await ensureVoxl(sandbox);
+  return launched;
 }
 
 export { getComputerRow, listNamedComputers, recordComputer, renameComputer, type ComputerRow } from "./computer-records";
