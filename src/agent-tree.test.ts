@@ -8,7 +8,7 @@ test("spawn needs a task and names the child from it", () => {
   assert.deepEqual(parseSpawnArgs({ task: "  check the build  " }), { task: "check the build", name: "check the build" });
   assert.equal(parseSpawnArgs({ task: "x", name: "  Build   check " }).name, "Build check");
   assert.equal(parseSpawnArgs({ task: "a".repeat(200) }).name.length, 80);
-  assert.throws(() => parseSpawnArgs({ task: "a".repeat(20_001) }), /longer than/);
+  assert.throws(() => parseSpawnArgs({ task: "a".repeat(64_001) }), /longer than/);
 });
 
 test("wait is bounded to 600 seconds", () => {

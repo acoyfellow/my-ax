@@ -1,6 +1,6 @@
 export const CHILD_WAIT_DEFAULT_SECONDS = 120;
 export const CHILD_WAIT_MAX_SECONDS = 600;
-export const CHILD_TASK_MAX_CHARS = 20_000;
+export const CHILD_TASK_MAX_CHARS = 64_000;
 
 export type ChildRuntime = "auto" | "spore" | "sandbox";
 const BOARD_BOX_RE = /^[a-z0-9][a-z0-9._-]{0,47}$/;

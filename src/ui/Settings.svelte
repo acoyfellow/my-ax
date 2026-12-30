@@ -1994,7 +1994,7 @@
                       </label>
                       <label class="grid gap-1">
                         <span class="text-xs font-medium text-fg-mut">Prompt</span>
-                        <textarea rows={2} maxlength={4000} bind:value={editPrompt} class="settings-textarea"></textarea>
+                        <textarea rows={2} maxlength={32000} bind:value={editPrompt} class="settings-textarea"></textarea>
                       </label>
                       <div class="grid gap-2.5 sm:grid-cols-2">
                         <label class="grid gap-1">
@@ -2043,7 +2043,7 @@
             </label>
             <label class="grid gap-1">
               <span class="text-xs font-medium text-fg-mut">Prompt to run</span>
-              <textarea rows={2} maxlength={4000} placeholder="Prompt to run" bind:value={jobPrompt} class="settings-textarea"></textarea>
+              <textarea rows={2} maxlength={32000} placeholder="Prompt to run" bind:value={jobPrompt} class="settings-textarea"></textarea>
             </label>
             <div class="grid gap-3 sm:grid-cols-2">
               <label class="grid gap-1">

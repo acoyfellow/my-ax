@@ -44,7 +44,7 @@ export async function resolveRecurringJobTargetSession(env: Env, row: Pick<JobRo
 
 export const MIN_CADENCE_SECS = 60;
 export const MAX_CADENCE_SECS = 60 * 60 * 24 * 30; // 30 days
-export const MAX_PROMPT_CHARS = 4000;
+export const MAX_PROMPT_CHARS = 32_000;
 export const MAX_NAME_CHARS = 200;
 export const MAX_ACTIVE_JOBS_PER_OWNER = 10;
 
