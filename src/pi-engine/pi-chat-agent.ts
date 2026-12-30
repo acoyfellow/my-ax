@@ -672,8 +672,16 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
           this.ctx.waitUntil(this.offerReply(next).catch(() => undefined));
           this.ctx.waitUntil(this.checkpointSporeTurn(next).catch(() => undefined));
           this.ctx.waitUntil(this.generateReplyPrompt(next).catch(() => undefined));
+          if (Date.now() - this.lastWorkspaceSaveAt >= 2 * 60_000) {
+            this.lastWorkspaceSaveAt = Date.now();
+            this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("turn")));
+          }
         }
-        if (compactionFinished(events)) this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("compaction")));
+        this.maybePeriodicWorkspaceSave(events);
+        if (compactionFinished(events)) {
+          this.lastWorkspaceSaveAt = Date.now();
+          this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("compaction")));
+        }
       });
       void stream.closed.finally(() => {
         this.cachedSlimView = null;
@@ -1955,7 +1963,18 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
 
   async retryWorkspaceBackupAfterCooldown(): Promise<void> {}
 
-  private async saveWorkspaceAt(boundary: "compaction"): Promise<void> {
+  private lastWorkspaceSaveAt = 0;
+
+  private maybePeriodicWorkspaceSave(events: readonly { type?: string }[]): void {
+    if (!this.state?.chatId || !this.state?.ownerEmail) return;
+    const now = Date.now();
+    if (now - this.lastWorkspaceSaveAt < 15 * 60_000) return;
+    if (!events.some((e) => e.type === "tool_end" || e.type === "tool_result" || e.type === "tool_execution_end")) return;
+    this.lastWorkspaceSaveAt = now;
+    this.ctx.waitUntil(this.keepAliveWhile(() => this.saveWorkspaceAt("periodic")));
+  }
+
+  private async saveWorkspaceAt(boundary: "compaction" | "periodic" | "turn"): Promise<void> {
     const identity = this.identity();
     const scope = this.chatScope();
     await saveWorkspaceDisk(this.env, identity, scope, boundary).catch((error: unknown) => console.error("pi_disk_snapshot_failed", { boundary, chatId: scope.chatId, err: String(error) }));

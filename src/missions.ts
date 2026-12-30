@@ -1393,9 +1393,7 @@ export async function haltMission(
      WHERE id = ? AND owner_email = ?`,
   ).bind(reason.slice(0, 600), now, id, email).run();
   if (row.session_id) {
-    await import("./chat-policy")
-      .then((mod) => mod.writeChatPolicy(env.DB, email, row.session_id as string, { titleLocked: false }))
-      .catch(() => undefined);
+    await detachMissionChatPolicy(env.DB, email, row.session_id as string, id);
   }
 
   if (options.notify) {
@@ -1905,17 +1903,29 @@ export async function verifyAndCompleteMission(
   const updated = await getMissionRow(env, email, id);
   if (!updated) throw new Error(`Mission ${id} vanished after verify`);
   if (updated.status === "done" && updated.session_id) {
-    await import("./chat-policy")
-      .then((mod) => mod.writeChatPolicy(env.DB, email, updated.session_id as string, { titleLocked: false }))
-      .catch(() => undefined);
+    await detachMissionChatPolicy(env.DB, email, updated.session_id as string, id);
   }
   return missionRowToView(updated);
+}
+
+async function detachMissionChatPolicy(db: D1Database, email: string, sessionId: string, missionId: string): Promise<void> {
+  await import("./chat-policy")
+    .then(async (mod) => {
+      const current = await mod.loadChatPolicy(db, email, sessionId);
+      if (current.missionId === missionId) {
+        await mod.writeChatPolicy(db, email, sessionId, { titleLocked: false, missionId: null, scope: [] });
+      } else {
+        await mod.writeChatPolicy(db, email, sessionId, { titleLocked: false });
+      }
+    })
+    .catch(() => undefined);
 }
 
 export async function deleteMission(env: Env, ownerEmail: string, id: string): Promise<boolean> {
   const email = ownerEmail.toLowerCase();
   const row = await getMissionRow(env, email, id);
   if (!row) return false;
+  if (row.session_id) await detachMissionChatPolicy(env.DB, email, row.session_id as string, id);
   await cancelScheduleBestEffort(env, email, row.schedule_id);
   await env.DB.prepare(`DELETE FROM mission_ticks WHERE mission_id = ? AND owner_email = ?`).bind(id, email).run();
   await env.DB.prepare(`DELETE FROM missions WHERE id = ? AND owner_email = ?`).bind(id, email).run();

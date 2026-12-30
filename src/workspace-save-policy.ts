@@ -1,6 +1,6 @@
-export type SaveBoundary = "pause" | "compaction" | "fork" | "recycle" | "restore" | "seed";
+export type SaveBoundary = "pause" | "compaction" | "periodic" | "turn" | "fork" | "recycle" | "restore" | "seed";
 
-export const SAVE_BOUNDARIES: readonly SaveBoundary[] = ["pause", "compaction", "fork", "recycle", "restore", "seed"];
+export const SAVE_BOUNDARIES: readonly SaveBoundary[] = ["pause", "compaction", "periodic", "turn", "fork", "recycle", "restore", "seed"];
 
 export function isSaveBoundary(value: string): value is SaveBoundary {
   return (SAVE_BOUNDARIES as readonly string[]).includes(value);
