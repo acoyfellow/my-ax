@@ -3123,7 +3123,8 @@
     const textOf = (items: readonly QueuedMessage[]) => items.map((item) => item.display).filter(Boolean).join("\n\n");
     const recalledText = textOf(recalled);
     const earlier = pendingAttachments;
-    composerText = recalledText;
+    const existingDraft = composerText.trim();
+    composerText = existingDraft && recalledText ? `${recalledText}\n${existingDraft}` : recalledText || composerText;
     pendingAttachments = [...recalled.flatMap((item) => item.attachments), ...earlier];
     void tick().then(() => {
       autoGrow();
@@ -5197,13 +5198,13 @@
         const tag = target.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return;
       }
-      if (document.querySelector('dialog[open], [aria-modal="true"]:not([aria-hidden="true"])')) return;
+      if (hasVisibleModal(document)) return;
       event.preventDefault();
       event.stopPropagation();
       requestStopTurn();
     };
-    window.addEventListener("keydown", onGlobalEscape);
-    return () => window.removeEventListener("keydown", onGlobalEscape);
+    window.addEventListener("keydown", onGlobalEscape, true);
+    return () => window.removeEventListener("keydown", onGlobalEscape, true);
   });
 
   $effect(() => {
@@ -5318,16 +5319,24 @@
     applyStatus("idle");
   }
 
+  function hasVisibleModal(doc: Document): boolean {
+    const nodes = doc.querySelectorAll('dialog[open], [aria-modal="true"]:not([aria-hidden="true"]):not(dialog), :popover-open');
+    for (const el of nodes) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) return true;
+    }
+    return false;
+  }
+
   function composerOwnsEscape(e: KeyboardEvent): boolean {
     const field = inputEl;
     if (!field || !binding.followsTab || e.target !== field || field.disabled || field.readOnly) return false;
     if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
     const doc = field.ownerDocument;
     if (doc.activeElement !== field || !doc.hasFocus() || field.closest("[inert], [hidden]")) return false;
-    if (doc.querySelector('dialog[open], [aria-modal="true"]:not([aria-hidden="true"]):not(dialog), :popover-open')) return false;
-    if (doc.documentElement.dataset.svelteSessionsOpen === "1") return false;
+    if (hasVisibleModal(doc)) return false;
     const rect = field.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0 && doc.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === field;
+    return rect.width > 0 && rect.height > 0;
   }
   // ── Onboarding cards ──────────────────────────────────────────────
   // Owner-editable conversation starters. Seeded with sensible defaults so the

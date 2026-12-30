@@ -1749,6 +1749,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
     } finally {
       this.stopping -= 1;
     }
+    this.releaseMessageQueue({ retry: true });
   }
 
   /** Stops single tool calls. The turn goes on, and the model is told which calls were stopped. */
