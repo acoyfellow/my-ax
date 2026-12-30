@@ -144,7 +144,6 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
     background: var(--bg-alt);
   }
   @media (min-width: 640px) { .modal-panel:not([data-maximized="true"]) { top: 6vh; } }

@@ -94,3 +94,17 @@ test("replyPromptInput builds a classifier request for the latest assistant mess
   assert.equal(inp?.messages.length, 2);
   assert.equal(replyPromptInput([{ id: 1, model: [{ role: "assistant", content: "All done.", stopReason: "stop" }] }]), null);
 });
+
+test("catches a question placed more than 750 characters before the end", () => {
+  const longReceipt = "detail row ".repeat(95);
+  const text = `Want me to ship these 3 fixes to prod now?\n\n${longReceipt}`;
+  const spec = classifyReplyPromptFallback(text);
+  assert.ok(spec);
+  assert.equal(spec.kind, "review");
+});
+
+test("catches casual phrasing without a question mark", () => {
+  const spec = classifyReplyPromptFallback("All staging checks passed. Ready whenever you say go.");
+  assert.ok(spec);
+  assert.equal(spec.kind, "confirm");
+});

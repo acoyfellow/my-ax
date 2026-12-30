@@ -1327,7 +1327,7 @@
 
   <div
     bind:this={scrollEl}
-    class="sessions-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden [scrollbar-width:thin] pb-3"
+    class="sessions-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-3"
   >
     {#if errorText && sessions.length > 0}
       <p class="px-3 py-1 text-xs text-fg-mut" role="status">Could not refresh. Showing the last list.</p>
@@ -1795,7 +1795,7 @@
   .sessions-icon { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); display: grid; place-items: center; color: var(--fg-mut); }
   .sessions-icon:hover { border-color: color-mix(in srgb, var(--fg-mut) 45%, var(--line)); background: var(--color-surface-2); color: var(--fg); }
   .sessions-head, .sessions-scroll { --rail-inset: 12px; --rail-gap: 6px; padding-inline: var(--rail-inset); scrollbar-gutter: stable; }
-  .sessions-head { padding-block: 10px var(--rail-gap); overflow-y: hidden; scrollbar-width: thin; }
+  .sessions-head { padding-block: 10px var(--rail-gap); overflow-y: hidden; }
   .sessions-tools { display: flex; align-items: center; gap: var(--rail-gap); }
   .sessions-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 9px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); background: color-mix(in srgb, var(--color-surface-1) 70%, var(--bg)); color: var(--fg-mut); }
   .sessions-search:hover { background: var(--color-surface-1); border-color: var(--line); }

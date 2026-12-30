@@ -1926,7 +1926,7 @@
   const activeReplyPrompt = $derived.by<ReplyPromptSpec | null>(() => {
     if (
       !composerEmptyIdle ||
-      composerText ||
+      composerText.trim().length > 0 ||
       pendingDecision ||
       voiceEnabled ||
       voiceStarting ||
@@ -1940,7 +1940,12 @@
     }
     const sid = currentSessionId();
     const entryId = piTranscript?.latestEntryId();
-    if (serverReplyPrompt && serverReplyPrompt.session === sid && serverReplyPrompt.entry === entryId) {
+    if (
+      serverReplyPrompt &&
+      serverReplyPrompt.spec &&
+      serverReplyPrompt.session === sid &&
+      (entryId === undefined || serverReplyPrompt.entry === entryId || (serverReplyPrompt.entry <= entryId && entryId - serverReplyPrompt.entry <= 4))
+    ) {
       return serverReplyPrompt.spec;
     }
     return lastAssistantPromptText ? classifyReplyPromptFallback(lastAssistantPromptText) : null;

@@ -125,17 +125,17 @@ const closed = (app) => app.calls.filter(([method]) => method === "DELETE").map(
 const engineOf = (app, id) => app.tile(id).querySelector("[data-browser-engine-select]")?.value ?? null;
 const pick = (app, id, engine) => { const sel = app.tile(id).querySelector("[data-browser-engine-select]"); sel.value = engine; sel.dispatchEvent(new app.w.Event("change", { bubbles: true })); };
 const frameSrc = (app, id) => app.tile(id).querySelector("iframe")?.getAttribute("src") ?? null;
-const openBrowser = (app) => app.w.document.querySelector('[data-canvas-quick="browser"]').click();
+const openBrowser = async (app) => { app.w.document.querySelector("[data-canvas-add]").click(); await app.until(() => app.w.document.querySelector("[data-canvas-add-browser]"), "browser menu item"); app.w.document.querySelector("[data-canvas-add-browser]").click(); };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 
 test("the Browser button opens one pane on Chromium, and reuses it", async () => {
   const app = await openDrawer([term(1, true)], true, browserRun());
   try {
-    assert.deepEqual([...app.w.document.querySelectorAll("[data-canvas-quick]")].map((el) => el.dataset.canvasQuick), ["terminal", "browser"]);
-    openBrowser(app);
-    openBrowser(app);
+    assert.equal(app.w.document.querySelectorAll("[data-canvas-quick]").length, 0);
+    await openBrowser(app);
+    await openBrowser(app);
     await app.until(() => app.tile("browser") && frameSrc(app, "browser") === "https://live.test/1", "Live View");
-    openBrowser(app);
+    await openBrowser(app);
     await settle();
     assert.deepEqual(starts(app), ["https://example.com/"]);
     assert.equal(engineOf(app, "browser"), "chromium");
@@ -182,7 +182,7 @@ test("when Browser Run is unavailable the card says so and offers the other engi
   for (const engine of ["firefox", "bloodterm"]) {
     const app = await openDrawer([], true, (method, path) => method === "POST" && path === "/api/browser/sessions" ? json({ message: "BROWSER_API_TOKEN is not set" }, 503) : undefined);
     try {
-      openBrowser(app);
+      await openBrowser(app);
       await app.until(() => app.tile("browser")?.querySelector("[data-chromium-error]"), "the error");
       assert.match(app.tile("browser").querySelector("[data-chromium-error]").textContent, /BROWSER_API_TOKEN is not set/);
       app.tile("browser").querySelector(`[data-engine-fallback="${engine}"]`).click();
@@ -197,7 +197,7 @@ test("a Chromium that starts after the owner moved on is closed", async () => {
   const app = await openDrawer([], true, (method, path) => method === "POST" && path === "/api/browser/sessions"
     ? new Promise((resolve) => { release = () => resolve(json({ sessionId: "late", liveViewUrl: "https://live.test/late" })); }) : undefined);
   try {
-    openBrowser(app);
+    await openBrowser(app);
     await app.until(() => release, "the start");
     pick(app, "browser", "bloodterm");
     release();

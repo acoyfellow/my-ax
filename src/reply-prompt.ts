@@ -14,7 +14,7 @@ export type ReplyPromptSpec = {
 };
 
 const PROPOSAL_CUE_RE =
-  /\?|(?:^|[\s.,;:])(want me to|should i|shall i|would you like|do you want|ready (?:for me )?to|let me know (?:if|which)|pick one|choose one|which one|which option|go ahead and|say\s+\*{0,2}[a-z0-9 ]+\*{0,2}\s+and i['’]ll)\b/i;
+  /\?|(?:^|[\s.,;:])(want me to|want to|should i|shall i|would you like|do you want|ready (?:for me )?to|ready whenever|let me know (?:if|which|when)|tell me (?:if|which|when)|pick one|choose one|which one|which option|go ahead and|give (?:me )?the go[- ]ahead|say the word|standing by for your|say\s+\*{0,2}[a-z0-9 ]+\*{0,2}\s+and i['’]ll)\b/i;
 
 const CONSEQUENTIAL_RE =
   /\b(deploy\w*|push\w*|publish\w*|merge\w*|delete\w*|destroy\w*|drop\w*|migrat\w*|production|prod|live|billing|secret\w*|credential\w*|permission\w*|overwrite|force[- ]push|revert|rollback)\b/i;
@@ -22,7 +22,7 @@ const CONSEQUENTIAL_RE =
 const SENSITIVE_INPUT_RE = /password|private key|bearer\s+\S|api[_ -]?key|client[_ -]?secret/i;
 
 const YES_NO_LEAD_RE =
-  /\b(want me to|do you want me to|should i|shall i|would you like me to|can i|may i|ready for me to|are you ready to|okay to|ok to|good to)\b/i;
+  /\b(want me to|do you want me to|should i|shall i|would you like me to|can i|may i|ready for me to|are you ready to|ready whenever you|say the word|give (?:me )?the go[- ]ahead|okay to|ok to|good to|if you want me to)\b/i;
 
 const CHOICE_CUE_RE =
   /\b(which(?: one| option| approach| path| bundle| pack| mode)?|choose|pick(?: one)?|prefer)\b/i;
@@ -46,7 +46,7 @@ function cleanLine(raw: unknown, maxLen: number): string {
   return s.length > maxLen ? s.slice(0, maxLen - 1).trimEnd() + "…" : s;
 }
 
-function tailSegment(text: string, maxChars = 750): string {
+function tailSegment(text: string, maxChars = 2200): string {
   const trimmed = text.trim();
   if (trimmed.length <= maxChars) return trimmed;
   return trimmed.slice(-maxChars);
@@ -55,7 +55,7 @@ function tailSegment(text: string, maxChars = 750): string {
 export function shouldClassifyReplyPrompt(text: string): boolean {
   const trimmed = text.trim();
   if (trimmed.length < 12) return false;
-  return PROPOSAL_CUE_RE.test(tailSegment(trimmed, 750));
+  return PROPOSAL_CUE_RE.test(tailSegment(trimmed, 2200));
 }
 
 export function toCosmWire(spec: Omit<ReplyPromptSpec, "cosm">): string {
@@ -88,7 +88,7 @@ function extractClosingQuestion(text: string): string {
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l && !/^[-*]{3,}$/.test(l));
-  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 5); i -= 1) {
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 14); i -= 1) {
     const line = lines[i]!;
     if (line.includes("?") || PROPOSAL_CUE_RE.test(line)) {
       const cleaned = cleanLine(line, 88);
@@ -125,13 +125,13 @@ function extractTrailingChoices(text: string): ReplyPromptOption[] {
 
 export function classifyReplyPromptFallback(text: string): ReplyPromptSpec | null {
   if (!shouldClassifyReplyPrompt(text)) return null;
-  const tail = tailSegment(text, 900);
+  const tail = tailSegment(text, 2200);
   const prompt = extractClosingQuestion(tail);
   if (!prompt) return null;
 
-  if (CHOICE_CUE_RE.test(tail)) {
-    const choices = extractTrailingChoices(tail);
-    if (choices.length >= 2) {
+  const choices = extractTrailingChoices(tail);
+  if (choices.length >= 2 && (CHOICE_CUE_RE.test(tail) || /\?/.test(prompt))) {
+    {
       return finalizeSpec({
         kind: "choice",
         prompt,
@@ -212,7 +212,7 @@ export function replyPromptInput(entries: readonly Record<string, unknown>[]): {
   }
   if (!lastAssistant || SENSITIVE_INPUT_RE.test(lastAssistant)) return null;
   if (!shouldClassifyReplyPrompt(lastAssistant)) return null;
-  const snippet = tailSegment(sanitizeText(lastAssistant), 900);
+  const snippet = tailSegment(sanitizeText(lastAssistant), 2200);
   return {
     id: anchor,
     text: lastAssistant,

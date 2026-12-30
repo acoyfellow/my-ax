@@ -1008,22 +1008,57 @@
       transition-duration: 0.01ms !important;
     }
   }
-  /* Slim themed scrollbar, only on hover. Uses --color-line so it adapts
-   * to whichever theme is active. */
-  *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+  /* Sleek custom scrollbars everywhere (dark + light, zero white gutter). */
+  :root {
+    --scroll-thumb: rgba(226, 215, 195, 0.22);
+    --scroll-thumb-hover: rgba(226, 215, 195, 0.42);
+    --scroll-thumb-active: rgba(226, 215, 195, 0.48);
   }
-  *::-webkit-scrollbar-track {
+  .light {
+    --scroll-thumb: rgba(28, 25, 23, 0.22);
+    --scroll-thumb-hover: rgba(28, 25, 23, 0.40);
+    --scroll-thumb-active: rgba(28, 25, 23, 0.46);
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not(.dark):not(.light) {
+      --scroll-thumb: rgba(28, 25, 23, 0.22);
+      --scroll-thumb-hover: rgba(28, 25, 23, 0.40);
+      --scroll-thumb-active: rgba(28, 25, 23, 0.46);
+    }
+  }
+  *::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
     background: transparent;
   }
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
   *::-webkit-scrollbar-thumb {
-    background: var(--color-line);
-    border-radius: 4px;
+    background-color: var(--scroll-thumb);
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+    min-height: 28px;
   }
   *::-webkit-scrollbar-thumb:hover {
-    background: var(--color-fg-mut);
-    opacity: 0.4;
+    background-color: var(--scroll-thumb-hover);
+    border-width: 1px;
+  }
+  *::-webkit-scrollbar-thumb:active {
+    background-color: var(--scroll-thumb-active);
+    border-width: 1px;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scroll-thumb) transparent;
+    }
   }
 }
 

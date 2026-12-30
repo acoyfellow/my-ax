@@ -2469,7 +2469,6 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
     scrollbar-gutter: stable;
     padding: 24px 28px 36px;
     background: var(--s-canvas);

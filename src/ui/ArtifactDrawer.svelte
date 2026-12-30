@@ -95,6 +95,17 @@
 
   let picker = $state<"computer" | "widget" | null>(null);
   let addMenuOpen = $state(false);
+  let addMenuQuery = $state("");
+  const filteredPersonalApps = $derived.by(() => {
+    const q = addMenuQuery.trim().toLowerCase();
+    if (!q) return personalApps;
+    return personalApps.filter((p) => p.title.toLowerCase().includes(q) || p.slug.toLowerCase().includes(q) || (p.description || "").toLowerCase().includes(q));
+  });
+  const filteredMissions = $derived.by(() => {
+    const q = addMenuQuery.trim().toLowerCase();
+    if (!q) return missions;
+    return missions.filter((m) => m.title.toLowerCase().includes(q) || m.status.toLowerCase().includes(q));
+  });
   let personalApps = $state<Array<{ slug: string; title: string; description: string; liveUrl: string; pwaUrl: string }>>([]);
   let personalAppsLoaded = false;
   let missions = $state<Array<{ id: string; title: string; status: string; ticksUsed: number; maxTicks: number; boardUrl: string }>>([]);
@@ -1353,6 +1364,7 @@
 
   function toggleAddMenu() {
     addMenuOpen = !addMenuOpen;
+    if (addMenuOpen) addMenuQuery = "";
     if (addMenuOpen) {
       picker = null;
       if (!personalAppsLoaded) void loadPersonalApps();
@@ -1913,81 +1925,95 @@
 
       {#if addMenuOpen}
         <div class="artifact-add-menu" role="menu" data-canvas-add-menu>
-          <button type="button" role="menuitem" onclick={addTerminalCard}>
-            <span class="artifact-add-menu__icon">{@render kindIcon("terminal")}</span>
-            <span class="artifact-add-menu__copy">
-              <strong>Terminal</strong>
-              <span>Live workspace shell</span>
-            </span>
-          </button>
-          <button type="button" role="menuitem" onclick={openComputerPicker}>
-            <span class="artifact-add-menu__icon">{@render kindIcon("computer")}</span>
-            <span class="artifact-add-menu__copy">
-              <strong>Computer</strong>
-              <span>Linux desktop display</span>
-            </span>
-          </button>
-          <button type="button" role="menuitem" data-canvas-add-browser onclick={() => void openBrowserCard()}>
-            <span class="artifact-add-menu__icon">{@render kindIcon("browser")}</span>
-            <span class="artifact-add-menu__copy">
-              <strong>Browser</strong>
-              <span>Chromium, Firefox or Bloodterm</span>
-            </span>
-          </button>
-          <button type="button" role="menuitem" onclick={openWidgetPicker}>
-            <span class="artifact-add-menu__icon">{@render kindIcon("widget")}</span>
-            <span class="artifact-add-menu__copy">
-              <strong>Widget</strong>
-              <span>Interactive Svelte view</span>
-            </span>
-          </button>
-          <button type="button" role="menuitem" onclick={addLiveAppCard}>
-            <span class="artifact-add-menu__icon">{@render kindIcon("app")}</span>
-            <span class="artifact-add-menu__copy">
-              <strong>Live App</strong>
-              <span>Zero-container Worker preview</span>
-            </span>
-          </button>
-          {#if personalApps.length > 0}
-            <hr class="artifact-add-menu__sep" />
-            {#each personalApps.slice(0, 8) as papp (papp.slug)}
-              <button type="button" role="menuitem" data-canvas-add-personal-app={papp.slug} onclick={() => addPersonalAppCard(papp)}>
-                <span class="artifact-add-menu__icon">{@render kindIcon("app")}</span>
-                <span class="artifact-add-menu__copy">
-                  <strong>{papp.title}</strong>
-                  <span>{papp.description || `/p/${papp.slug}`}</span>
-                </span>
-              </button>
-            {/each}
-          {/if}
-          {#if missions.length > 0}
-            <hr class="artifact-add-menu__sep" />
-            {#each missions.slice(0, 6) as msn (msn.id)}
-              <button type="button" role="menuitem" data-canvas-add-mission={msn.id} onclick={() => addMissionCard(msn)}>
-                <span class="artifact-add-menu__icon">{@render kindIcon("app")}</span>
-                <span class="artifact-add-menu__copy">
-                  <strong>{msn.title}</strong>
-                  <span class="flex items-center gap-2">{#if msn.status === "running"}<SessionSignalDot signal="mission" />{/if}{msn.status} · {msn.ticksUsed}/{msn.maxTicks} ticks</span>
-                </span>
-              </button>
-            {/each}
-          {/if}
+          <div class="artifact-add-menu__search">
+            <input
+              type="search"
+              bind:value={addMenuQuery}
+              placeholder="Filter panels, apps, missions…"
+              aria-label="Filter panels, apps, and missions"
+              data-canvas-add-filter
+              onclick={(e) => e.stopPropagation()}
+            />
+          </div>
+          <div class="artifact-add-menu__body">
+            {#if !addMenuQuery.trim()}
+              <div class="artifact-add-menu__quick-grid">
+                <button type="button" role="menuitem" class="artifact-add-menu__tile" data-canvas-add-terminal onclick={addTerminalCard}>
+                  <span class="artifact-add-menu__tile-icon">{@render kindIcon("terminal")}</span>
+                  <span>Terminal</span>
+                </button>
+                <button type="button" role="menuitem" class="artifact-add-menu__tile" data-canvas-add-browser onclick={() => void openBrowserCard()}>
+                  <span class="artifact-add-menu__tile-icon">{@render kindIcon("browser")}</span>
+                  <span>Browser</span>
+                </button>
+                <button type="button" role="menuitem" class="artifact-add-menu__tile" onclick={openComputerPicker}>
+                  <span class="artifact-add-menu__tile-icon">{@render kindIcon("computer")}</span>
+                  <span>Computer</span>
+                </button>
+                <button type="button" role="menuitem" class="artifact-add-menu__tile" onclick={openWidgetPicker}>
+                  <span class="artifact-add-menu__tile-icon">{@render kindIcon("widget")}</span>
+                  <span>Widget</span>
+                </button>
+                <button type="button" role="menuitem" class="artifact-add-menu__tile artifact-add-menu__tile--wide" onclick={addLiveAppCard}>
+                  <span class="artifact-add-menu__tile-icon">{@render kindIcon("app")}</span>
+                  <span>Live App preview</span>
+                </button>
+              </div>
+            {/if}
+            {#if filteredPersonalApps.length > 0}
+              <div class="artifact-add-menu__section">Apps <span>{filteredPersonalApps.length}</span></div>
+              {#each filteredPersonalApps as papp (papp.slug)}
+                <button type="button" role="menuitem" class="artifact-add-menu__row" data-canvas-add-personal-app={papp.slug} title={papp.description || papp.title} onclick={() => addPersonalAppCard(papp)}>
+                  <span class="artifact-add-menu__row-icon">{@render kindIcon("app")}</span>
+                  <span class="artifact-add-menu__row-title">{papp.title}</span>
+                  <span class="artifact-add-menu__row-meta">/{papp.slug}</span>
+                </button>
+              {/each}
+            {/if}
+            {#if filteredMissions.length > 0}
+              <div class="artifact-add-menu__section">Missions <span>{filteredMissions.length}</span></div>
+              {#each filteredMissions as msn (msn.id)}
+                <button type="button" role="menuitem" class="artifact-add-menu__row" data-canvas-add-mission={msn.id} title={msn.title} onclick={() => addMissionCard(msn)}>
+                  <span class="artifact-add-menu__row-icon">
+                    {#if msn.status === "running"}<SessionSignalDot signal="mission" />{:else}{@render kindIcon("app")}{/if}
+                  </span>
+                  <span class="artifact-add-menu__row-title">{msn.title}</span>
+                  <span class="artifact-add-menu__row-meta">{msn.status}</span>
+                </button>
+              {/each}
+            {/if}
+            {#if addMenuQuery.trim() && filteredPersonalApps.length === 0 && filteredMissions.length === 0}
+              <div class="artifact-add-menu__empty">No matches for “{addMenuQuery.trim()}”</div>
+            {/if}
+          </div>
           {#if cards.length > 0}
-            <hr class="artifact-add-menu__sep" />
-            <button type="button" role="menuitem" data-canvas-clear-all onclick={clearAllCards}>
-              <span class="artifact-add-menu__copy">
-                <strong>Close all</strong>
-                <span>Clear this board</span>
-              </span>
-            </button>
+            <div class="artifact-add-menu__foot">
+              <button type="button" role="menuitem" class="artifact-add-menu__clear" data-canvas-clear-all onclick={clearAllCards}>
+                Close all ({cards.length})
+              </button>
+            </div>
           {/if}
         </div>
       {/if}
     </div>
 
     <div class="artifact-drawer__head-actions">
-      <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="terminal" disabled={!activeSessionId} title="New terminal" onclick={addTerminalCard}>{@render kindIcon("terminal")}Terminal</button>
-      <button type="button" class="artifact-drawer__quick-btn" data-canvas-quick="browser" disabled={!activeSessionId} title="Open Browser (Chromium · Firefox · Bloodterm)" onclick={() => void openBrowserCard()}>{@render kindIcon("browser")}Browser</button>
+      {#if cards.length > 1}
+        <label class="artifact-card__engine-wrap artifact-sort-wrap" data-canvas-sort>
+          <select
+            class="artifact-card__engine-select"
+            aria-label="Sort panels"
+            data-canvas-sort-select
+            value={sortMode}
+            onchange={(e) => setSortMode(e.currentTarget.value as CanvasSortMode)}
+          >
+            <option value="newest">Newest</option>
+            <option value="kind">Kind</option>
+            <option value="status">Status</option>
+          </select>
+          <svg class="artifact-card__engine-caret" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </label>
+      {/if}
       {#if docked}
         <button
           type="button"
@@ -2335,18 +2361,7 @@
         </div>
       </div>
     {:else if cards.length > 0}
-      {#if cards.length > 1}
-        <div class="canvas-sort" role="group" aria-label="Sort panels" data-canvas-sort>
-          {#each [["newest", "Newest"], ["kind", "Kind"], ["status", "Status"]] as [mode, label] (mode)}
-            <button
-              type="button"
-              class="canvas-sort__btn"
-              aria-pressed={sortMode === mode}
-              onclick={() => setSortMode(mode as CanvasSortMode)}
-            >{label}</button>
-          {/each}
-        </div>
-      {/if}
+
 
       {#if groupedCards.waiting.length > 0}
         <h3 class="canvas-section__title" data-canvas-section="waiting">Waiting for you</h3>
@@ -2542,18 +2557,175 @@
     top: calc(100% + 6px);
     left: 0;
     z-index: 20;
-    width: 224px;
-    max-height: calc(100dvh - 72px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 4px;
-    border-radius: 10px;
+    width: 276px;
+    max-width: calc(100vw - 24px);
+    max-height: min(460px, calc(100dvh - 72px));
+    overflow: hidden;
+    border-radius: 11px;
     border: 1px solid var(--line);
     background: var(--bg);
-    box-shadow: 0 10px 28px rgb(0 0 0 / 0.14);
+    box-shadow: 0 12px 30px rgb(0 0 0 / 0.18);
+    display: flex;
+    flex-direction: column;
+  }
+  .artifact-add-menu__search {
+    flex: none;
+    padding: 6px;
+    border-bottom: 1px solid var(--line);
+  }
+  .artifact-add-menu__search input {
+    width: 100%;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--bg-alt);
+    color: var(--fg);
+    font-size: 12px;
+    outline: none;
+  }
+  .artifact-add-menu__search input:focus {
+    border-color: var(--fg-mut);
+  }
+  .artifact-add-menu__body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding: 6px;
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  .artifact-add-menu__quick-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  .artifact-add-menu button.artifact-add-menu__tile {
+    width: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--bg-alt);
+    color: var(--fg);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .artifact-add-menu button.artifact-add-menu__tile:hover {
+    background: color-mix(in srgb, var(--fg) 7%, var(--bg-alt));
+  }
+  .artifact-add-menu button.artifact-add-menu__tile--wide {
+    grid-column: 1 / -1;
+  }
+  .artifact-add-menu__tile-icon {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fg-mut);
+  }
+  .artifact-add-menu__section {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 6px 2px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--fg-mut);
+  }
+  .artifact-add-menu__section span {
+    font-weight: 600;
+    opacity: 0.7;
+  }
+  .artifact-add-menu button.artifact-add-menu__row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    min-width: 0;
+    height: 29px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--fg);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .artifact-add-menu button.artifact-add-menu__row:hover {
+    background: color-mix(in srgb, var(--fg) 7%, transparent);
+  }
+  .artifact-add-menu__row-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fg-mut);
+  }
+  .artifact-add-menu__row-title {
+    flex: 1;
+    min-width: 0;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .artifact-add-menu__row-meta {
+    flex: none;
+    max-width: 82px;
+    font-size: 10.5px;
+    color: var(--fg-mut);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .artifact-add-menu__empty {
+    padding: 14px 8px;
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--fg-mut);
+  }
+  .artifact-add-menu__foot {
+    flex: none;
+    padding: 4px 6px;
+    border-top: 1px solid var(--line);
+  }
+  .artifact-add-menu button.artifact-add-menu__clear {
+    width: 100%;
+    height: 28px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--bad);
+    font-size: 12px;
+    font-weight: 500;
+    text-align: left;
+    padding: 0 8px;
+    cursor: pointer;
+  }
+  .artifact-add-menu button.artifact-add-menu__clear:hover {
+    background: color-mix(in srgb, var(--bad) 10%, transparent);
+  }
+  .artifact-sort-wrap {
+    margin-right: 4px;
   }
   .artifact-add-menu button {
     width: 100%;
