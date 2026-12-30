@@ -179,7 +179,11 @@ ${renderScoutExtraObserversSnippet()}
         pushNetwork({ id: ++seq, method, url: safeUrl, rawKey: method + " " + hashState(rawUrl), status: res.status, ok: res.ok || res.status === 304, durationMs: Math.round(performance.now() - started), atMs: Math.round(started), faultId: active ? active.id : null });
         return res;
       } catch (err) {
-        pushNetwork({ id: ++seq, method, url: safeUrl, status: 0, ok: false, durationMs: Math.round(performance.now() - started), atMs: Math.round(started), faultId: active ? active.id : null, error: String(err) });
+        const isAborted = Boolean((init && init.signal && init.signal.aborted) || (err && (err.name === "AbortError" || /aborted|AbortError/i.test(String(err)))));
+        const isOfflineOrHidden = Boolean((typeof navigator !== "undefined" && navigator.onLine === false) || (typeof document !== "undefined" && document.visibilityState === "hidden"));
+        if (!isAborted && !isOfflineOrHidden) {
+          pushNetwork({ id: ++seq, method, url: safeUrl, status: 0, ok: false, durationMs: Math.round(performance.now() - started), atMs: Math.round(started), faultId: active ? active.id : null, error: String(err) });
+        }
         throw err;
       }
     };

@@ -61,14 +61,20 @@ export function renderScoutExtraObserversSnippet(): string {
     startRafWindow(4000);
   }
 
+  let layerVoicePrevLastId = "";
   const checkLayerTraceTransition = () => {
     if (location.search !== layerTrackSession) {
       layerTrackSession = location.search;
       sawLiveLayerVoice = false;
       layerTraceLost = false;
+      layerVoicePrevLastId = "";
     }
+    const assistants = Array.from(document.querySelectorAll("article.msg-assistant[data-id]")).filter((el) => el.getAttribute("data-id") !== "pi-partial");
+    const last = assistants.length ? assistants[assistants.length - 1] : null;
+    const lastId = last ? (last.getAttribute("data-id") || "") : "";
     const liveVoice = document.querySelector("[data-layer-voice]");
     if (liveVoice) {
+      if (!sawLiveLayerVoice) layerVoicePrevLastId = lastId;
       sawLiveLayerVoice = true;
       layerTraceLost = false;
       return;
@@ -77,12 +83,16 @@ export function renderScoutExtraObserversSnippet(): string {
     const hasStop = Boolean(document.querySelector("button[aria-label*='Stop' i], [data-turn-active='true']"));
     const hasPartial = Boolean(document.querySelector('article[data-id="pi-partial"]'));
     if (hasStop || hasPartial) return;
-    const assistants = Array.from(document.querySelectorAll("article.msg-assistant[data-id]")).filter((el) => el.getAttribute("data-id") !== "pi-partial");
-    const last = assistants.length ? assistants[assistants.length - 1] : null;
-    if (last && last.querySelector("[data-layer-trace].step-group")) {
+    if (!last || !lastId || lastId === layerVoicePrevLastId) {
+      // Turn was stopped or cancelled before a new assistant message settled; not a lost trace.
       sawLiveLayerVoice = false;
       layerTraceLost = false;
-    } else if (last) {
+      return;
+    }
+    if (last.querySelector("[data-layer-trace].step-group")) {
+      sawLiveLayerVoice = false;
+      layerTraceLost = false;
+    } else {
       layerTraceLost = true;
     }
   };
