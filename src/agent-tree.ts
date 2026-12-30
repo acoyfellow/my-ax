@@ -2,7 +2,17 @@ export const CHILD_WAIT_DEFAULT_SECONDS = 120;
 export const CHILD_WAIT_MAX_SECONDS = 600;
 export const CHILD_TASK_MAX_CHARS = 20_000;
 
-export type SpawnRequest = { task: string; name: string; model?: string; reasoning?: string };
+export type ChildRuntime = "auto" | "spore" | "sandbox";
+const BOARD_BOX_RE = /^[a-z0-9][a-z0-9._-]{0,47}$/;
+
+export type SpawnRequest = {
+  task: string;
+  name: string;
+  model?: string;
+  reasoning?: string;
+  boardBox?: string;
+  runtime?: ChildRuntime;
+};
 
 export function parseSpawnArgs(args: Record<string, unknown>): SpawnRequest {
   const task = typeof args.task === "string" ? args.task.trim() : "";
@@ -12,7 +22,24 @@ export function parseSpawnArgs(args: Record<string, unknown>): SpawnRequest {
   const name = (requested || task.replace(/\s+/g, " ")).slice(0, 80);
   const model = typeof args.model === "string" && args.model.trim() ? args.model.trim() : undefined;
   const reasoning = typeof args.reasoning === "string" && args.reasoning.trim() ? args.reasoning.trim() : undefined;
-  return { task, name, ...(model ? { model } : {}), ...(reasoning ? { reasoning } : {}) };
+  const rawBoard = typeof args.boardBox === "string" ? args.boardBox.trim() : "";
+  if (rawBoard && !BOARD_BOX_RE.test(rawBoard)) {
+    throw new Error("boardBox must be a valid Spore box slug (lowercase letters, digits, ., _, -)");
+  }
+  const boardBox = rawBoard || undefined;
+  const rawRuntime = typeof args.runtime === "string" ? args.runtime.trim() : "";
+  if (rawRuntime && rawRuntime !== "auto" && rawRuntime !== "spore" && rawRuntime !== "sandbox") {
+    throw new Error("runtime must be auto, spore, or sandbox");
+  }
+  const runtime = (rawRuntime || undefined) as ChildRuntime | undefined;
+  return {
+    task,
+    name,
+    ...(model ? { model } : {}),
+    ...(reasoning ? { reasoning } : {}),
+    ...(boardBox ? { boardBox } : {}),
+    ...(runtime ? { runtime } : {}),
+  };
 }
 
 export function waitSeconds(raw: unknown): number {
@@ -21,13 +48,26 @@ export function waitSeconds(raw: unknown): number {
   return Math.min(Math.max(Math.floor(value), 1), CHILD_WAIT_MAX_SECONDS);
 }
 
-export function childTaskMessage(parentId: string, task: string): string {
-  return [
-    `[task from parent conversation ${parentId}]`,
-    task,
-    "",
-    "When you finish, end your reply with one line that starts with DONE: and says the result in one sentence. That line is sent back to the parent.",
-  ].join("\n");
+export function childTaskMessage(
+  parentId: string,
+  task: string,
+  options: { childId?: string; boardBox?: string; runtime?: ChildRuntime } = {},
+): string {
+  const lines = [`[task from parent conversation ${parentId}]`, task, ""];
+  const runtime = options.runtime ?? "auto";
+  if (runtime === "spore") {
+    lines.push("Runtime: stay zero-container in Spore DO (spore / exec_spore: sh, qjs, jq, sqlite3, tcc, tsrs, blood, zero, previews). Do not wake the Linux sandbox container.");
+  } else if (runtime === "auto") {
+    lines.push("Runtime: prefer zero-container Spore DO tools (spore / exec_spore: sh, qjs, jq, sqlite3, tcc, tsrs, blood, zero) first; wake the Linux sandbox container (exec/read_file/write_file) only for native toolchains (node, bun, python3, cargo, clang, playwright) or exitCode 127.");
+  }
+  if (options.boardBox) {
+    const cid = options.childId || "this-session";
+    lines.push(`Swarm board: Spore box "${options.boardBox}". Post claims, checkpoints, and results via board_post (box="${options.boardBox}", childId="${cid}") instead of dumping long reports to your parent.`);
+    lines.push("When you finish, end your reply with one compact line: DONE: <shortSha> <one-sentence verdict>. That line is sent back to the parent.");
+  } else {
+    lines.push("When you finish, end your reply with one line that starts with DONE: and says the result in one sentence. That line is sent back to the parent.");
+  }
+  return lines.join("\n");
 }
 
 export function doneLine(text: string): string | null {

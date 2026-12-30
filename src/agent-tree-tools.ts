@@ -48,6 +48,8 @@ export const SPAWN_CHILD_TOOL: ToolDef = {
       model: { type: "string", description: "Optional model id to pin on the conversation (e.g. claude-haiku-5-5, gpt-6-luna, @cf/zai-org/glm-5.3-flash)" },
       reasoning: { type: "string", description: "Optional reasoning effort for the conversation (low, medium, or high)" },
       mode: { type: "string", enum: ["full", "coordinate", "work"], description: "Optional tool policy mode for the conversation" },
+      boardBox: { type: "string", description: "Optional Spore box slug for swarm board coordination (workers post claims/results via board_post and return only DONE: <shortSha> <verdict>)" },
+      runtime: { type: "string", enum: ["auto", "spore", "sandbox"], description: "Execution tier hint: auto (default: zero-container Spore DO first, lazy Linux container promotion on native toolchains), spore (zero-container only), or sandbox (Linux container)." },
     },
     required: ["task"],
   },
@@ -96,7 +98,9 @@ export const SPAWN_CHILD_TOOL: ToolDef = {
       if (settingsPatch) await chat.setAgentSettings(settingsPatch);
     }
     const { sessionControl } = await import("./session-control");
-    const opening = resolved.parentId ? childTaskMessage(resolved.parentId, request.task) : request.task;
+    const opening = resolved.parentId
+      ? childTaskMessage(resolved.parentId, request.task, { childId, boardBox: request.boardBox, runtime: request.runtime })
+      : request.task;
     await (await sessionControl(ctx.env, ctx.identity, childId)).inject(opening, `child:${childId}:task`);
     return JSON.stringify({
       ok: true,
@@ -108,6 +112,8 @@ export const SPAWN_CHILD_TOOL: ToolDef = {
       ...(choice ? { model: choice.id } : {}),
       ...(reasoning ? { reasoning } : {}),
       ...(policy ? { mode: policy.mode } : {}),
+      ...(request.boardBox ? { boardBox: request.boardBox } : {}),
+      runtime: request.runtime ?? "auto",
     });
   },
 };

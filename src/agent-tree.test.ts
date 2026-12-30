@@ -109,3 +109,21 @@ test("a wait that ends for the owner's message does not claim the child finished
   assert.equal(outcome.done, false);
   assert.match(outcome.answer, /Builder is still working.*owner sent a message/);
 });
+
+test("parseSpawnArgs validates boardBox and runtime and childTaskMessage injects Spore board + lazy tier contract", () => {
+  const parsed = parseSpawnArgs({ task: "run check", boardBox: "swarm-42", runtime: "spore" });
+  assert.equal(parsed.boardBox, "swarm-42");
+  assert.equal(parsed.runtime, "spore");
+  assert.throws(() => parseSpawnArgs({ task: "x", boardBox: "../bad" }), /boardBox/);
+  assert.throws(() => parseSpawnArgs({ task: "x", runtime: "docker" }), /runtime/);
+
+  const msg = childTaskMessage("parent-1", "audit worker", { childId: "child-9", boardBox: "swarm-42", runtime: "spore" });
+  assert.ok(msg.includes("stay zero-container in Spore DO"));
+  assert.ok(msg.includes('Swarm board: Spore box "swarm-42"'));
+  assert.ok(msg.includes('childId="child-9"'));
+  assert.ok(msg.includes("DONE: <shortSha> <one-sentence verdict>"));
+
+  const autoMsg = childTaskMessage("parent-1", "build app");
+  assert.ok(autoMsg.includes("prefer zero-container Spore DO tools"));
+  assert.ok(autoMsg.includes("exitCode 127"));
+});
