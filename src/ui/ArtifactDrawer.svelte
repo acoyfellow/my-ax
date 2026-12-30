@@ -11,6 +11,17 @@
   import { LIVE_PAGE_SANDBOX } from "../live-page";
   import { installLivePageHost } from "./live-page-host";
   import { BLOODTERM_PATH, isBloodtermCard } from "../bloodterm-card";
+  const WORK_BLOODTERM_PATH = "/api/machinectl/bloodterm/work/";
+  async function resolveBloodtermUrl(): Promise<string> {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 1800);
+      const res = await fetch(`${WORK_BLOODTERM_PATH}healthz`, { credentials: "include", signal: ctrl.signal });
+      clearTimeout(t);
+      if (res.ok) return WORK_BLOODTERM_PATH;
+    } catch {}
+    return BLOODTERM_PATH;
+  }
   import { BROWSER_CARD_ID, BROWSER_ENGINES, browserCard, browserEngineOf, browserUrlOf, firefoxScreenSrc, withBrowserEngine, type BrowserEngine } from "../browser-engine";
   import { optionalBrowserUrl } from "../computer-browser";
   import { focusPaneContent, isMacPlatform, paneAfterMove, paneKeyLabel, paneKeysInFrame, paneMoveForKey, panesOnScreen } from "./canvas-pane-switch";

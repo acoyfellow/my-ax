@@ -28,7 +28,7 @@ export function hasOwnerAccessCredentials(request: Request): boolean {
 
 export function shouldInjectScout(request: Request, authenticated = false): boolean {
   const url = new URL(request.url);
-  if (url.pathname.startsWith("/api/artifacts/") || url.pathname.startsWith("/artifacts/")) return false;
+  if (url.pathname.startsWith("/api/artifacts/") || url.pathname.startsWith("/artifacts/") || url.pathname.startsWith("/api/machinectl/preview/")) return false;
   if (isScoutPreviewHost(url.hostname, url.search)) return true;
   return authenticated || hasOwnerAccessCredentials(request);
 }
