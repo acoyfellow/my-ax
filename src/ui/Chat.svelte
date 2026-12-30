@@ -1766,9 +1766,10 @@
   const wsDown = $derived(wsState.conn !== "live");
   const composerEmptyIdle = $derived(!composerText.trim() && pendingAttachments.length === 0 && pendingFiles.length === 0 && pendingLargePastes.length === 0 && !piBusy && !(composerLocked && wsState.status !== "done") && wsState.conn !== "offline");
   const sendStatus = $derived.by(() => {
-    if (piBusy && !wsDown) return composerText.trim() || pendingAttachments.length || pendingFiles.length || pendingLargePastes.length ? "idle" : "running";
+    const hasDraft = Boolean(composerText.trim() || pendingAttachments.length || pendingFiles.length || pendingLargePastes.length);
+    if ((piBusy || sessionTurnLocksComposer(remoteTurn)) && !wsDown) return hasDraft ? "idle" : "running";
     if (wsDown && !composerLocked) return "offline";
-    if (composerLocked && wsState.status !== "done" && composerText.trim()) return "idle";
+    if (composerLocked && wsState.status !== "done" && hasDraft) return "idle";
     if (composerLocked && wsState.status !== "done") return wsState.status;
     return "idle";
   });
@@ -5151,6 +5152,12 @@
       toggleVoiceMode();
       return;
     }
+    if (primaryAction === "stop") {
+      e.preventDefault();
+      e.stopPropagation();
+      requestStopTurn();
+      return;
+    }
     onSendClick(e);
   }
 
@@ -5186,11 +5193,11 @@
       if (plusMenuOpen) return;
       const target = event.target as HTMLElement | null;
       if (target && target !== inputEl) {
-        if (target.closest('[role="dialog"], [aria-modal="true"], [data-menu-open="1"], [data-canvas-menu="1"]')) return;
+        if (target.closest('dialog[open], [aria-modal="true"]:not([aria-hidden="true"]), [data-menu-open="1"], [data-canvas-menu="1"]')) return;
         const tag = target.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return;
       }
-      if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]:not([aria-hidden="true"])')) return;
       event.preventDefault();
       event.stopPropagation();
       requestStopTurn();
@@ -5228,7 +5235,8 @@
       stopConfirmController.onTurnEnded();
       return;
     }
-    stopConfirmController.handleStopClick();
+    stopConfirmController.cancel();
+    executeStopTurn();
   }
 
   function onSendClick(e: MouseEvent) {

@@ -239,7 +239,7 @@ test("Chat.svelte and app.css wire stop confirmation popover, double-tap manipul
   assert.match(chat, /data-stop-confirm-popover="1"/);
   assert.match(chat, /data-stop-confirm="1"/);
   assert.match(chat, /data-stop-cancel="1"/);
-  assert.match(chat, /stopConfirmController\.handleStopClick\(\)/);
+  assert.match(chat, /executeStopTurn\(\)/);
   assert.match(chat, /stopConfirmController\.onTurnEnded\(\)/);
   assert.match(chat, /\.grok-composer__primary[\s\S]*?touch-action:\s*manipulation;/);
   assert.match(css, /\.msg-duration__stop[\s\S]*?touch-action:\s*manipulation;/);
