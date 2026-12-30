@@ -2611,6 +2611,7 @@
   }
   .artifact-add-menu__quick-grid {
     display: grid;
+    flex: none;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px;
     margin-bottom: 4px;
@@ -2649,6 +2650,7 @@
   }
   .artifact-add-menu__section {
     display: flex;
+    flex: none;
     align-items: center;
     justify-content: space-between;
     padding: 6px 6px 2px;
@@ -2664,6 +2666,7 @@
   }
   .artifact-add-menu button.artifact-add-menu__row {
     display: flex;
+    flex: none;
     align-items: center;
     gap: 7px;
     width: 100%;
