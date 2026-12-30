@@ -353,3 +353,28 @@ test("joining a turn keeps its opener and settings check, and steers instead of 
   assert.equal(agent.activeLayerTurn, opener);
   assert.deepEqual(calls, ["model claude-opus-5-6"]);
 });
+
+test("coalesces consecutive child DONE envelopes without merging across a human message", () => {
+  const mem = new Map<string, unknown>();
+  const q = new MessageQueue({ get: (k) => mem.get(k) as never, put: (k, v) => mem.set(k, v) });
+  q.add({ id: "child-done-01", text: "[message from child conversation A (id1)]\nDONE: built A" });
+  q.add({ id: "child-done-02", text: "[message from child conversation B (id2)]\nDONE: built B" });
+  q.add({ id: "human-msg-03", text: "Wait, check B first" });
+  q.add({ id: "child-done-04", text: "[Child idle: C (id3)]\nIdle" });
+
+  const b1 = q.claim();
+  assert.ok(b1);
+  assert.ok(b1.text.includes("DONE: built A") && b1.text.includes("DONE: built B"));
+  assert.ok(!b1.text.includes("Wait, check B first"));
+  q.sent();
+
+  const b2 = q.claim();
+  assert.ok(b2);
+  assert.equal(b2.text, "Wait, check B first");
+  q.sent();
+
+  const b3 = q.claim();
+  assert.ok(b3);
+  assert.ok(b3.text.includes("[Child idle: C"));
+  q.sent();
+});

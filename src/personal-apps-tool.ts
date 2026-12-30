@@ -134,7 +134,7 @@ export const PERSONAL_APP_TOOL: ToolDef = {
       const { broadcastPersonalAppUpdated } = await import("./canvas-tools");
       await broadcastPersonalAppUpdated(ctx.env, email, app.slug);
       const kv = await readPersonalAppKv(ctx.env.DB, email, slug);
-      return JSON.stringify({ ok: true, slug: app.slug, key, deleted: Boolean(args.deleteKey), kvKeys: Object.keys(kv) });
+      return JSON.stringify({ ok: true, slug: app.slug, key, deleted: Boolean(args.deleteKey), kvCount: Object.keys(kv).length });
     }
 
     if (action === "pin") {

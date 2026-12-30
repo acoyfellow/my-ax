@@ -135,11 +135,18 @@ export class MessageQueue {
     };
   }
 
+  private static isChildEnvelope(item: QueuedMessageInput): boolean {
+    const t = item.text.trimStart();
+    return t.startsWith("[message from child conversation ") || t.startsWith("[Child idle:");
+  }
+
   private nextBatch(items: readonly QueuedMessageInput[]): QueuedMessageInput[] {
     const batch: QueuedMessageInput[] = [];
     let images = 0;
     let bytes = 0;
+    const firstIsChild = items.length > 0 ? MessageQueue.isChildEnvelope(items[0]!) : false;
     for (const item of items) {
+      if (batch.length && MessageQueue.isChildEnvelope(item) !== firstIsChild) break;
       images += item.attachments?.length ?? 0;
       bytes += imageBytes(item);
       if (batch.length && (images > TURN_MAX_IMAGES || bytes > TURN_MAX_IMAGE_BYTES)) break;

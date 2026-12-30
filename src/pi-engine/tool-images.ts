@@ -15,15 +15,18 @@ type Message = { role: string; content: unknown };
 const ARTIFACT_SRC_RE = /^\/api\/artifacts\/([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
 const MAX_PER_RESULT = 4;
 /** Old pictures leave in groups of DROP_STEP, so the cached start of the prompt changes rarely. */
-export const TOOL_IMAGE_KEEP = 8;
-const DROP_STEP = 4;
+export const TOOL_IMAGE_KEEP = 4;
+const DROP_STEP = 2;
+export const TOOL_IMAGE_KEEP_USER_TURNS = 2;
+export const STALE_TOOL_TEXT_KEEP_USER_TURNS = 6;
+export const STALE_TOOL_TEXT_MAX_CHARS = 4096;
 /** Providers reject larger pictures, and a rejected picture would fail every later request in the chat. */
 const MAX_IMAGE_BYTES = 3.5 * 1024 * 1024;
 const MAX_IMAGE_EDGE = 8000;
 /** Above this many pictures in one request, providers allow only small ones. */
 const MAX_REQUEST_IMAGES = 20;
 
-const GONE = "[Earlier picture no longer shown. Capture it again to look at it.]";
+const goneFor = (id: string) => `[Earlier screenshot omitted: /api/artifacts/${id} — re-read with view_image if needed]`;
 const UNAVAILABLE = "[Picture unavailable.]";
 const TOO_LARGE = "[Picture too large to show you. Capture a smaller area or a smaller width.]";
 
@@ -64,6 +67,11 @@ export async function loadToolImages<M extends Message>(
   });
   if (!refs.length) return messages;
   const dropped = refs.length > TOOL_IMAGE_KEEP ? Math.ceil((refs.length - TOOL_IMAGE_KEEP) / DROP_STEP) * DROP_STEP : 0;
+  const userIndices: number[] = [];
+  messages.forEach((m, idx) => { if (m.role === "user") userIndices.push(idx); });
+  const recencyCutoff = userIndices.length > TOOL_IMAGE_KEEP_USER_TURNS
+    ? userIndices[userIndices.length - TOOL_IMAGE_KEEP_USER_TURNS]!
+    : 0;
   const output = [...messages];
   const put = (ref: { message: number; part: number }, part: Part) => {
     const content = [...(output[ref.message].content as Part[])];
@@ -75,7 +83,7 @@ export async function loadToolImages<M extends Message>(
   for (let i = refs.length - 1; i >= 0; i--) {
     const ref = refs[i];
     if (options.signal?.aborted) throw new Error("Image load cancelled");
-    if (i < dropped || slots <= 0) { put(ref, { type: "text", text: GONE }); continue; }
+    if (i < dropped || ref.message < recencyCutoff || slots <= 0) { put(ref, { type: "text", text: goneFor(ref.id) }); continue; }
     // A missing or oversized picture must never fail the turn: the text of the result still stands.
     const object = await getRasterArtifact(options.env, options.owner, ref.id).catch(() => null);
     const mimeType = object?.httpMetadata?.contentType ?? "";
@@ -86,7 +94,7 @@ export async function loadToolImages<M extends Message>(
     }
     if (object.size > MAX_IMAGE_BYTES || object.size > bytesLeft) {
       await object.body?.cancel().catch(() => undefined);
-      put(ref, { type: "text", text: object.size > MAX_IMAGE_BYTES ? TOO_LARGE : GONE });
+      put(ref, { type: "text", text: object.size > MAX_IMAGE_BYTES ? TOO_LARGE : goneFor(ref.id) });
       continue;
     }
     const bytes = await object.arrayBuffer().then((buffer) => new Uint8Array(buffer)).catch(() => null);
@@ -98,4 +106,34 @@ export async function loadToolImages<M extends Message>(
     put(ref, { type: "image", mimeType, data: options.encode(bytes) });
   }
   return output;
+}
+
+/**
+ * Deterministically collapse oversized (>4 KB) toolResult text blocks older than the last
+ * STALE_TOOL_TEXT_KEEP_USER_TURNS user turns. Small tool outputs (<=4 KB) are untouched so
+ * prompt caches stay warm; UI transcript is never mutated.
+ */
+export function pruneStaleToolResults<M extends Message>(messages: M[]): M[] {
+  const userIndices: number[] = [];
+  messages.forEach((m, idx) => { if (m.role === "user") userIndices.push(idx); });
+  if (userIndices.length <= STALE_TOOL_TEXT_KEEP_USER_TURNS) return messages;
+  const cutoff = userIndices[userIndices.length - STALE_TOOL_TEXT_KEEP_USER_TURNS]!;
+  let changed = false;
+  const out = messages.map((message, idx) => {
+    if (idx >= cutoff || message.role !== "toolResult" || !Array.isArray(message.content)) return message;
+    let msgChanged = false;
+    const content = (message.content as Part[]).map((part) => {
+      if (part.type !== "text" || typeof part.text !== "string" || part.text.length <= STALE_TOOL_TEXT_MAX_CHARS) return part;
+      msgChanged = true;
+      const omitted = part.text.length - 900;
+      return {
+        ...part,
+        text: `${part.text.slice(0, 600)}\n\n[... ${omitted} chars omitted from earlier tool output ...]\n\n${part.text.slice(-300)}`,
+      };
+    });
+    if (!msgChanged) return message;
+    changed = true;
+    return { ...message, content };
+  });
+  return changed ? out : messages;
 }

@@ -1,3 +1,4 @@
+import { pruneStaleToolResults } from "./tool-images";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -86,7 +87,7 @@ test("only recent pictures are sent, and old ones leave in groups", async () => 
   const run = async (count: number, imagesUsed = 0) => kinds(await loadToolImages(results(count), { env, owner, encode, bytesLeft: 12 << 20, imagesUsed }));
   const first = async (count: number) => (await run(count)).indexOf("image");
   assert.equal(await first(TOOL_IMAGE_KEEP), 0);
-  assert.deepEqual([await first(9), await first(10), await first(12), await first(13)], [4, 4, 4, 8]);
+  assert.deepEqual([await first(5), await first(6), await first(7), await first(8)], [2, 2, 4, 4]);
   assert.equal((await run(30)).filter((kind) => kind === "image").length <= TOOL_IMAGE_KEEP, true);
   assert.equal((await run(5, 32)).includes("image"), false);
 });
@@ -148,4 +149,36 @@ test("a new workspace gets ffmpeg the first time a picture is opened, a connecte
   assert.deepEqual(await open("workspace"), [0, "redraw", "install", "redraw"]);
   assert.deepEqual(await open("workspace", false), [5, "redraw", "install"]);
   assert.deepEqual(await open("machine"), [5, "redraw"]);
+});
+
+test("drops tool-result pictures older than 2 user turns with deterministic artifact placeholder", async () => {
+  const bytes = await png(8, 8);
+  const { env } = store({ [keyOf(1)]: { bytes }, [keyOf(2)]: { bytes } });
+  const msgs = [
+    { role: "user", content: [{ type: "text", text: "turn 1" }] },
+    { role: "toolResult", content: [{ type: "text", text: "old" }, ...toolImageBlocks(JSON.stringify(shot(1)))] },
+    { role: "user", content: [{ type: "text", text: "turn 2" }] },
+    { role: "user", content: [{ type: "text", text: "turn 3" }] },
+    { role: "toolResult", content: [{ type: "text", text: "new" }, ...toolImageBlocks(JSON.stringify(shot(2)))] },
+  ];
+  const out = await loadToolImages(msgs, { env, owner, encode, bytesLeft: 12 << 20, imagesUsed: 0 });
+  const oldPart = (out[1]!.content as Array<{ type: string; text?: string }>)[1]!;
+  assert.equal(oldPart.type, "text");
+  assert.equal(oldPart.text, `[Earlier screenshot omitted: /api/artifacts/${id(1)} — re-read with view_image if needed]`);
+  const newPart = (out[4]!.content as Array<{ type: string }>)[1]!;
+  assert.equal(newPart.type, "image");
+});
+
+test("pruneStaleToolResults collapses >4KB tool text older than 6 user turns while leaving small outputs intact", () => {
+  const big = "x".repeat(6000);
+  const small = "ok small result";
+  const msgs: Array<{ role: string; content: Array<{ type: string; text: string }> }> = [
+    { role: "user", content: [{ type: "text", text: "u1" }] },
+    { role: "toolResult", content: [{ type: "text", text: big }, { type: "text", text: small }] },
+  ];
+  for (let i = 2; i <= 7; i++) msgs.push({ role: "user", content: [{ type: "text", text: `u${i}` }] });
+  const out = pruneStaleToolResults(msgs);
+  const prunedBig = out[1]!.content[0]!.text;
+  assert.ok(prunedBig.includes("[... 5100 chars omitted from earlier tool output ...]"));
+  assert.equal(out[1]!.content[1]!.text, small);
 });
