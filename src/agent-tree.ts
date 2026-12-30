@@ -62,7 +62,7 @@ export function childTaskMessage(
   }
   if (options.boardBox) {
     const cid = options.childId || "this-session";
-    lines.push(`Swarm board: Spore box "${options.boardBox}". Post claims, checkpoints, and results via board_post (box="${options.boardBox}", childId="${cid}") instead of dumping long reports to your parent.`);
+    lines.push(`Swarm board: Spore box "${options.boardBox}". Claim with board_claim (box="${options.boardBox}", taskId="${cid}", sessionId="${cid}") and post updates/results via board_post (box="${options.boardBox}", taskId="${cid}", sessionId="${cid}", status="checkpoint"|"done"|"blocked", summary="...") instead of dumping long reports to your parent.`);
     lines.push("When you finish, end your reply with one compact line: DONE: <shortSha> <one-sentence verdict>. That line is sent back to the parent.");
   } else {
     lines.push("When you finish, end your reply with one line that starts with DONE: and says the result in one sentence. That line is sent back to the parent.");

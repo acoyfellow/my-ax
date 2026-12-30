@@ -120,7 +120,7 @@ test("parseSpawnArgs validates boardBox and runtime and childTaskMessage injects
   const msg = childTaskMessage("parent-1", "audit worker", { childId: "child-9", boardBox: "swarm-42", runtime: "spore" });
   assert.ok(msg.includes("stay zero-container in Spore DO"));
   assert.ok(msg.includes('Swarm board: Spore box "swarm-42"'));
-  assert.ok(msg.includes('childId="child-9"'));
+  assert.ok(msg.includes('taskId="child-9", sessionId="child-9"'));
   assert.ok(msg.includes("DONE: <shortSha> <one-sentence verdict>"));
 
   const autoMsg = childTaskMessage("parent-1", "build app");
