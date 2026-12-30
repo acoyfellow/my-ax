@@ -88,6 +88,7 @@
   import { createScrollFollower, type ScrollFollower } from "./scroll-follow";
   import { createStopConfirmController } from "./stop-confirm-controller";
   import { deriveVoiceBarPresentation, shortVoiceModelLabel } from "./voice-composer-bar";
+  import { speakS0Voice, stopS0Voice } from "./s0-voice-client";
   import { stepFlip } from "./step-motion";
   import { isTransientClientError } from "../transient-client-errors";
   import TraceSafetyDot from "./TraceSafetyDot.svelte";
