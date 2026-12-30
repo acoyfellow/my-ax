@@ -67,7 +67,8 @@
   import { VoiceActivationLifecycle, createAndPrepareVoiceSession, startCallWhenConnected } from "./voice-activation";
   import { shouldResumeVoiceCall } from "./voice-continue";
   import { isRetryableVoiceError, MAX_VOICE_RECONNECT_ATTEMPTS, nextVoiceReconnectPlan } from "./voice-reconnect";
-  import { defaultVoiceTtsConfig, findVoiceTtsModel, isRealtimeVoiceModel, sanitizeVoiceTtsConfig, VOICE_TTS_MODELS, VOICE_TTS_STORAGE_KEY, type VoiceTtsConfig } from "../voice-tts";
+  import { defaultVoiceTtsConfig, findVoiceTtsModel, isRealtimeVoiceModel,
+    isS0VoiceModel, sanitizeVoiceTtsConfig, VOICE_TTS_MODELS, VOICE_TTS_STORAGE_KEY, type VoiceTtsConfig } from "../voice-tts";
   import type { RealtimeVoiceClient } from "./voice-realtime";
   import { initialTranscriptGuard, onSuppress as guardSuppress, onReArm as guardReArm, acceptTranscript, type TranscriptGuardState } from "./voice-transcript-guard";
   import ToolResultWidget from "./ToolResultWidget.svelte";
@@ -1392,7 +1393,23 @@
     );
   }
 
+  let lastS0SpokenMsgId = $state("");
+
+  $effect(() => {
+    if (!voiceEnabled || !isS0VoiceModel(voiceTts.model)) return;
+    const last = messages.at(-1);
+    if (!last || last.role !== "assistant" || last.streaming || last.id === "pi-partial") return;
+    if (last.id === lastS0SpokenMsgId) return;
+    const text = last.parts.length
+      ? last.parts.map((part) => (part.kind === "text" ? part.text : "")).join(" ").trim()
+      : (last.content || "").trim();
+    if (!text) return;
+    lastS0SpokenMsgId = last.id;
+    void speakS0Voice(text);
+  });
+
   async function stopVoiceMode() {
+    stopS0Voice();
     clearVoiceRearmTimer();
     clearVoiceReconnectTimer();
     voiceLifecycleGeneration += 1;
@@ -5205,6 +5222,7 @@
   });
 
   function requestStopTurn() {
+    stopS0Voice();
     if (!turnIsCancellable()) {
       stopConfirmController.onTurnEnded();
       return;

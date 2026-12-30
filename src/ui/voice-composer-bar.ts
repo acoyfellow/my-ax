@@ -41,6 +41,7 @@ const SHORT_MODEL_LABELS: Record<string, string> = {
   "openai/tts-1": "TTS-1",
   "gemini-4-live": "Gemini 4",
   "gemini-4-live-translate": "Translate",
+  "s0-voice/local": "s0-voice",
   "sanotts/en-hfc-26k": "sanoTTS",
 };
 

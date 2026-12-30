@@ -6,7 +6,8 @@ export type VoiceTtsProvider =
   | "openai-gateway"
   | "openai-realtime"
   | "google-live"
-  | "sanotts-local";
+  | "sanotts-local"
+  | "s0-voice-local";
 
 export type VoiceTtsModelOption = {
   readonly id: string;
@@ -223,6 +224,13 @@ export const VOICE_TTS_MODELS: readonly VoiceTtsModelOption[] = [
     ],
   },
   {
+    id: "s0-voice/local",
+    label: "s0-voice (Local S0 · <50 ms · $0)",
+    provider: "s0-voice-local",
+    defaultSpeaker: "s0",
+    speakers: ["s0"],
+  },
+  {
     id: "sanotts/en-hfc-26k",
     label: "sanoTTS Tiny English (53 KB offline fallback)",
     provider: "sanotts-local",
@@ -235,6 +243,7 @@ export const DEFAULT_VOICE_TTS_MODEL = VOICE_TTS_MODELS[0].id;
 export const DEFAULT_VOICE_TTS_SPEAKER = VOICE_TTS_MODELS[0].defaultSpeaker;
 export const FALLBACK_VOICE_TTS_MODEL = "@cf/deepgram/aura-1";
 export const SANOTTS_LOCAL_TTS_MODEL = "sanotts/en-hfc-26k";
+export const S0_VOICE_LOCAL_TTS_MODEL = "s0-voice/local";
 export const VOICE_TTS_STORAGE_KEY = "my-ax-voice-tts";
 
 export interface LocalTtsFallback {
@@ -263,6 +272,10 @@ export function isRealtimeVoiceModel(id: string | undefined): boolean {
 
 export function isLocalFallbackVoiceModel(id: string | undefined): boolean {
   return findVoiceTtsModel(id)?.provider === "sanotts-local";
+}
+
+export function isS0VoiceModel(id: string | undefined): boolean {
+  return findVoiceTtsModel(id)?.provider === "s0-voice-local";
 }
 
 export function defaultVoiceTtsConfig(): VoiceTtsConfig {
@@ -617,6 +630,7 @@ export class SwappableWorkersAITTS implements TTSProvider {
     const option = findVoiceTtsModel(config.model) ?? VOICE_TTS_MODELS[0];
     try {
       let primary: ArrayBuffer | null = null;
+      if (option.provider === "s0-voice-local") return null;
       if (option.provider === "openai-realtime") {
         primary = null;
       } else if (option.provider === "sanotts-local") {
@@ -673,7 +687,7 @@ export class SwappableWorkersAITTS implements TTSProvider {
         if (signal?.aborted) return null;
       }
     }
-    if (signal?.aborted || option.provider === "sanotts-local" || !this.localFallback) return null;
+    if (signal?.aborted || option.provider === "sanotts-local" || option.provider === "s0-voice-local" || !this.localFallback) return null;
     try {
       const local = await this.localFallback.synthesize(text, signal);
       return signal?.aborted ? null : local;
