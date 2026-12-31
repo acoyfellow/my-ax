@@ -171,7 +171,7 @@ export async function attachmentShell(ctx: ToolContext, input: { source: AttachV
   } else {
     const { createMachineWorkProvider } = await import("./routes/machinectl");
     const provider = await createMachineWorkProvider(ctx, input.machine);
-    if (!provider.connected) throw new Error("My Machine is not connected");
+    if (!provider.connected) throw new Error((provider as { error?: string; message?: string }).error || (provider as { message?: string }).message || "My Machine is not connected (if multiple machines are online, pass machine: \"<name>\")");
     const shell = provider.fns.shell;
     if (!shell) throw new Error("My Machine must publish shell to read a file");
     exec = async (command) => {

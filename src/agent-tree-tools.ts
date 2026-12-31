@@ -47,7 +47,7 @@ export const SPAWN_CHILD_TOOL: ToolDef = {
       parentId: { type: ["string", "null"], description: "Optional target parent conversation id, or null for a top-level conversation. Overrides sibling." },
       model: { type: "string", description: "Optional model id to pin on the conversation (e.g. claude-haiku-5-5, gpt-6-luna, @cf/zai-org/glm-5.3-flash)" },
       reasoning: { type: "string", description: "Optional reasoning effort for the conversation (low, medium, or high)" },
-      mode: { type: "string", enum: ["full", "coordinate", "work"], description: "Optional tool policy mode for the conversation" },
+      mode: { type: "string", enum: ["full", "coordinate", "work"], description: "Optional tool policy mode: full (all tools incl. machinectl), work (workspace/git/web, no machinectl), coordinate (read-only, caps children at work)" },
       boardBox: { type: "string", description: "Optional Spore box slug for swarm board coordination (workers post claims/results via board_post and return only DONE: <shortSha> <verdict>)" },
       runtime: { type: "string", enum: ["auto", "spore", "sandbox"], description: "Execution tier hint: auto (default: zero-container Spore DO first, lazy Linux container promotion on native toolchains), spore (zero-container only), or sandbox (Linux container)." },
     },

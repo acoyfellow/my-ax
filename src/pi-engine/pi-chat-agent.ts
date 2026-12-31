@@ -1930,7 +1930,7 @@ export class PiChatAgent extends Agent<Env, PiChatState> {
       },
       read: async (sessionId, limit) => {
         const rows = await this.env.DB.prepare(
-          "SELECT ts, role, tool, substr(content, 1, 4000) AS content FROM (SELECT id, ts, role, tool, content FROM conversation_entries WHERE session_id = ? AND owner_email = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
+          "SELECT ts, role, tool, substr(content, 1, 2000) AS content FROM (SELECT id, ts, role, tool, content FROM conversation_entries WHERE session_id = ? AND owner_email = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
         ).bind(sessionId, email, limit).all<{ ts: string; role: string; tool: string | null; content: string }>();
         return rows.results ?? [];
       },

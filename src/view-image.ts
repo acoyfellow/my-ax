@@ -152,7 +152,14 @@ export const VIEW_IMAGE_TOOL: ToolDef = {
     const made = await shrinkImage(exec, input);
     const path = made.stdout.trim();
     const label = input.paths ? `${input.paths.length} pictures` : input.path;
-    if (made.exitCode !== 0 || !/\/v\.(png|jpg)$/.test(path)) throw new Error(`Could not read ${label} as a picture: ${(made.stderr ?? "").trim().slice(0, 300) || `exit ${made.exitCode}`}`);
+    if (made.exitCode !== 0 || !/\/v\.(png|jpg)$/.test(path)) {
+      const rawErr = (made.stderr ?? "").trim().slice(0, 300);
+      if (made.exitCode === 2 || /No such file/i.test(rawErr)) {
+        const hint = input.source === "workspace" ? ' (if the file is on your connected Mac, pass source: "machine" and machine: "<name>")' : "";
+        throw new Error(`ENOENT: ${label} not found in ${input.source}${input.machine ? ` (${input.machine})` : ""}${hint}`);
+      }
+      throw new Error(`Could not read ${label} from ${input.source} as a picture: ${rawErr || `exit ${made.exitCode}`}`);
+    }
     try {
       const bytes = await readVideoBytesChunked(exec, path, { maxBytes: 10 * 1024 * 1024, label: "Picture" });
       let binary = "";
